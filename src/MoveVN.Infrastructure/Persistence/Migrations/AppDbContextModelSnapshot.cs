@@ -172,11 +172,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PricingRegionId");
-
-                    b.HasIndex("Province", "District");
-
-                    b.ToTable("Area", (string)null);
+                    b.ToTable("Area");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.AuditLog", b =>
@@ -219,11 +215,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("ip_address");
 
                     b.Property<string>("NewValue")
-                        .HasColumnType("jsonb")
+                        .HasColumnType("text")
                         .HasColumnName("new_value");
 
                     b.Property<string>("OldValue")
-                        .HasColumnType("jsonb")
+                        .HasColumnType("text")
                         .HasColumnName("old_value");
 
                     b.Property<string>("UserAgent")
@@ -232,11 +228,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("CreatedAt");
-
-                    b.HasIndex("EntityType", "EntityId");
-
-                    b.ToTable("AuditLogs", (string)null);
+                    b.ToTable("AuditLogs");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.BlockedDate", b =>
@@ -266,9 +258,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("VehicleId", "StartDate", "EndDate");
-
-                    b.ToTable("BlockedDates", (string)null);
+                    b.ToTable("BlockedDates");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Booking", b =>
@@ -281,8 +271,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
                     b.Property<decimal>("BasePrice")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("base_price");
 
                     b.Property<string>("BookingCode")
@@ -315,8 +304,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("customer_note");
 
                     b.Property<decimal>("DepositAmount")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("deposit_amount");
 
                     b.Property<DateOnly>("EndDate")
@@ -333,8 +321,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("pickup_address");
 
                     b.Property<decimal>("PlatformFee")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("platform_fee");
 
                     b.Property<long?>("PlatformFeeRuleId")
@@ -347,8 +334,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("platform_fee_type");
 
                     b.Property<decimal>("PlatformFeeValue")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("platform_fee_value");
 
                     b.Property<string>("ReturnAddress")
@@ -357,8 +343,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("return_address");
 
                     b.Property<decimal?>("RiskScore")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("risk_score");
 
                     b.Property<DateOnly>("StartDate")
@@ -371,8 +356,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("status");
 
                     b.Property<decimal>("TotalAmount")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("total_amount");
 
                     b.Property<int>("TotalDays")
@@ -389,16 +373,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingCode")
-                        .IsUnique();
-
-                    b.HasIndex("PlatformFeeRuleId");
-
-                    b.HasIndex("VehicleId");
-
-                    b.HasIndex("CustomerId", "VehicleId", "StartDate", "EndDate");
-
-                    b.ToTable("Bookings", (string)null);
+                    b.ToTable("Bookings");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.BookingStatusHistory", b =>
@@ -437,16 +412,17 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId");
-
-                    b.ToTable("BookingStatusHistory", (string)null);
+                    b.ToTable("BookingStatusHistory");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.CarDetail", b =>
                 {
                     b.Property<long>("VehicleId")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("bigint")
                         .HasColumnName("vehicle_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("VehicleId"));
 
                     b.Property<string>("BodyType")
                         .IsRequired()
@@ -473,7 +449,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("VehicleId");
 
-                    b.ToTable("CarDetail", (string)null);
+                    b.ToTable("CarDetail");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.CashbackRule", b =>
@@ -486,8 +462,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<decimal>("CashbackPercent")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("cashback_percent");
 
                     b.Property<bool>("IsActive")
@@ -495,8 +470,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("is_active");
 
                     b.Property<decimal>("MinDepositReduction")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("min_deposit_reduction");
 
                     b.Property<string>("TrustTier")
@@ -510,10 +484,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TrustTier")
-                        .IsUnique();
-
-                    b.ToTable("CashbackRules", (string)null);
+                    b.ToTable("CashbackRules");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.CheckInOutImage", b =>
@@ -553,9 +524,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId");
-
-                    b.ToTable("CheckInOutImages", (string)null);
+                    b.ToTable("CheckInOutImages");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Contract", b =>
@@ -598,13 +567,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId")
-                        .IsUnique();
-
-                    b.HasIndex("ContractNumber")
-                        .IsUnique();
-
-                    b.ToTable("Contracts", (string)null);
+                    b.ToTable("Contracts");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.CustomerProfile", b =>
@@ -658,12 +621,9 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId")
-                        .IsUnique();
-
                     b.HasIndex("NationalIdHash");
 
-                    b.ToTable("CustomerProfiles", (string)null);
+                    b.ToTable("CustomerProfiles");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.DemandForecast", b =>
@@ -704,10 +664,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("District", "VehicleType", "ForecastDate")
-                        .IsUnique();
-
-                    b.ToTable("DemandForecasts", (string)null);
+                    b.ToTable("DemandForecasts");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Dispute", b =>
@@ -728,8 +685,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("booking_id");
 
                     b.Property<decimal?>("CompensationAmount")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("compensation_amount");
 
                     b.Property<DateTime>("CreatedAt")
@@ -759,9 +715,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId", "Status");
-
-                    b.ToTable("Disputes", (string)null);
+                    b.ToTable("Disputes");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.FeatureFlag", b =>
@@ -774,7 +728,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<string>("AllowedRoles")
-                        .HasColumnType("jsonb")
+                        .HasColumnType("text")
                         .HasColumnName("allowed_roles");
 
                     b.Property<string>("Description")
@@ -804,10 +758,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("FlagKey")
-                        .IsUnique();
-
-                    b.ToTable("FeatureFlags", (string)null);
+                    b.ToTable("FeatureFlags");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.InspectionReport", b =>
@@ -862,10 +813,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId", "Type")
-                        .IsUnique();
-
-                    b.ToTable("InspectionReports", (string)null);
+                    b.ToTable("InspectionReports");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.MLPredictionLog", b =>
@@ -887,7 +835,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.Property<string>("FeatureSnapshot")
                         .IsRequired()
-                        .HasColumnType("jsonb")
+                        .HasColumnType("text")
                         .HasColumnName("feature_snapshot");
 
                     b.Property<string>("ModelVersion")
@@ -896,26 +844,26 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("model_version");
 
                     b.Property<decimal>("RiskScore")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("risk_score");
 
                     b.Property<string>("TopRiskFactors")
-                        .HasColumnType("jsonb")
+                        .HasColumnType("text")
                         .HasColumnName("top_risk_factors");
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId");
-
-                    b.ToTable("MLPredictionLogs", (string)null);
+                    b.ToTable("MLPredictionLogs");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.MotorbikeDetail", b =>
                 {
                     b.Property<long>("VehicleId")
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("bigint")
                         .HasColumnName("vehicle_id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("VehicleId"));
 
                     b.Property<string>("BikeType")
                         .IsRequired()
@@ -928,7 +876,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("VehicleId");
 
-                    b.ToTable("MotorbikeDetail", (string)null);
+                    b.ToTable("MotorbikeDetail");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Notification", b =>
@@ -955,7 +903,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("created_at");
 
                     b.Property<string>("DataJson")
-                        .HasColumnType("jsonb")
+                        .HasColumnType("text")
                         .HasColumnName("data_json");
 
                     b.Property<bool>("IsRead")
@@ -986,11 +934,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Type");
-
-                    b.HasIndex("UserId");
-
-                    b.ToTable("Notifications", (string)null);
+                    b.ToTable("Notifications");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.NotificationPreference", b =>
@@ -1036,10 +980,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId")
-                        .IsUnique();
-
-                    b.ToTable("NotificationPreferences", (string)null);
+                    b.ToTable("NotificationPreferences");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.OtpCode", b =>
@@ -1096,11 +1037,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId");
-
-                    b.HasIndex("Email", "Purpose", "ExpiresAt");
-
-                    b.ToTable("OtpCodes", (string)null);
+                    b.ToTable("OtpCodes");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.OwnerApplication", b =>
@@ -1140,10 +1077,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("national_id_verification_request_id");
 
-                    b.Property<string>("RejectionReason")
-                        .HasColumnType("text")
-                        .HasColumnName("rejection_reason");
-
                     b.Property<DateTime?>("RejectedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("rejected_at");
@@ -1151,6 +1084,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<long?>("RejectedBy")
                         .HasColumnType("bigint")
                         .HasColumnName("rejected_by");
+
+                    b.Property<string>("RejectionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("rejection_reason");
 
                     b.Property<string>("Status")
                         .IsRequired()
@@ -1175,7 +1112,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("UserId", "Status");
 
-                    b.ToTable("OwnerApplications", (string)null);
+                    b.ToTable("OwnerApplications");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.OwnerProfile", b =>
@@ -1188,25 +1125,23 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
                     b.Property<decimal?>("AverageRating")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("average_rating");
-
-                    b.Property<string>("BankAccountNumber")
-                        .HasColumnType("text")
-                        .HasColumnName("bank_account_number");
 
                     b.Property<string>("BankAccountHolderName")
                         .HasColumnType("text")
                         .HasColumnName("bank_account_holder_name");
+
+                    b.Property<string>("BankAccountNumber")
+                        .HasColumnType("text")
+                        .HasColumnName("bank_account_number");
 
                     b.Property<string>("BankName")
                         .HasColumnType("text")
                         .HasColumnName("bank_name");
 
                     b.Property<decimal>("CommissionRate")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("commission_rate");
 
                     b.Property<bool>("IsVerified")
@@ -1232,10 +1167,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId")
-                        .IsUnique();
-
-                    b.ToTable("OwnerProfiles", (string)null);
+                    b.ToTable("OwnerProfiles");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Payment", b =>
@@ -1248,8 +1180,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
                     b.Property<decimal>("Amount")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("amount");
 
                     b.Property<long>("BookingId")
@@ -1303,15 +1234,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId");
-
-                    b.HasIndex("GatewayTransactionId")
-                        .IsUnique();
-
-                    b.HasIndex("IdempotencyKey")
-                        .IsUnique();
-
-                    b.ToTable("Payments", (string)null);
+                    b.ToTable("Payments");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Permission", b =>
@@ -1334,10 +1257,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Code")
-                        .IsUnique();
-
-                    b.ToTable("Permissions", (string)null);
+                    b.ToTable("Permissions");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.PlatformFeeRule", b =>
@@ -1363,8 +1283,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("fee_type");
 
                     b.Property<decimal>("FeeValue")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("fee_value");
 
                     b.Property<bool>("IsActive")
@@ -1372,13 +1291,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("is_active");
 
                     b.Property<decimal?>("MaxFee")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("max_fee");
 
                     b.Property<decimal?>("MinFee")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("min_fee");
 
                     b.Property<string>("Name")
@@ -1409,9 +1326,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TargetType", "TargetId", "Priority", "IsActive");
-
-                    b.ToTable("PlatformFeeRules", (string)null);
+                    b.ToTable("PlatformFeeRules");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.PricingRegion", b =>
@@ -1438,10 +1353,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Code")
-                        .IsUnique();
-
-                    b.ToTable("PricingRegion", (string)null);
+                    b.ToTable("PricingRegion");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.PricingRule", b =>
@@ -1458,8 +1370,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("end_date");
 
                     b.Property<decimal?>("FixedPrice")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("fixed_price");
 
                     b.Property<bool>("IsActive")
@@ -1467,8 +1378,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("is_active");
 
                     b.Property<decimal?>("Multiplier")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("multiplier");
 
                     b.Property<int>("Priority")
@@ -1490,9 +1400,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("VehicleId", "IsActive");
-
-                    b.ToTable("PricingRules", (string)null);
+                    b.ToTable("PricingRules");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.RefreshToken", b =>
@@ -1531,12 +1439,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TokenHash")
-                        .IsUnique();
-
-                    b.HasIndex("UserId", "ExpiresAt");
-
-                    b.ToTable("RefreshTokens", (string)null);
+                    b.ToTable("RefreshTokens");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Report", b =>
@@ -1562,7 +1465,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("description");
 
                     b.Property<string>("EvidenceUrls")
-                        .HasColumnType("jsonb")
+                        .HasColumnType("text")
                         .HasColumnName("evidence_urls");
 
                     b.Property<string>("ReportType")
@@ -1581,9 +1484,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId", "Status");
-
-                    b.ToTable("Reports", (string)null);
+                    b.ToTable("Reports");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Review", b =>
@@ -1641,10 +1542,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BookingId", "ReviewerId")
-                        .IsUnique();
-
-                    b.ToTable("Reviews", (string)null);
+                    b.ToTable("Reviews");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Role", b =>
@@ -1667,10 +1565,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Name")
-                        .IsUnique();
-
-                    b.ToTable("Roles", (string)null);
+                    b.ToTable("Roles");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.RolePermission", b =>
@@ -1685,9 +1580,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("RoleId", "PermissionId");
 
-                    b.HasIndex("PermissionId");
-
-                    b.ToTable("RolePermissions", (string)null);
+                    b.ToTable("RolePermissions");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.StaffProfile", b =>
@@ -1718,13 +1611,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("EmployeeCode")
-                        .IsUnique();
-
-                    b.HasIndex("UserId")
-                        .IsUnique();
-
-                    b.ToTable("StaffProfiles", (string)null);
+                    b.ToTable("StaffProfiles");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.SupportTicket", b =>
@@ -1779,14 +1666,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Status");
-
-                    b.HasIndex("TicketNumber")
-                        .IsUnique();
-
-                    b.HasIndex("UserId");
-
-                    b.ToTable("SupportTickets", (string)null);
+                    b.ToTable("SupportTickets");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.SystemConfig", b =>
@@ -1827,10 +1707,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ConfigKey")
-                        .IsUnique();
-
-                    b.ToTable("SystemConfig", (string)null);
+                    b.ToTable("SystemConfig");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.TicketMessage", b =>
@@ -1843,7 +1720,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
                     b.Property<string>("AttachmentUrls")
-                        .HasColumnType("jsonb")
+                        .HasColumnType("text")
                         .HasColumnName("attachment_urls");
 
                     b.Property<DateTime>("CreatedAt")
@@ -1865,9 +1742,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("TicketId");
-
-                    b.ToTable("TicketMessages", (string)null);
+                    b.ToTable("TicketMessages");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.TrustScore", b =>
@@ -1880,8 +1755,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
                     b.Property<decimal?>("AverageRating")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("average_rating");
 
                     b.Property<int>("CancellationCount")
@@ -1901,8 +1775,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("report_count");
 
                     b.Property<decimal>("Score")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("score");
 
                     b.Property<string>("Tier")
@@ -1916,10 +1789,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId")
-                        .IsUnique();
-
-                    b.ToTable("TrustScores", (string)null);
+                    b.ToTable("TrustScores");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.User", b =>
@@ -1930,6 +1800,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("id");
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AuthProvider")
+                        .HasColumnType("text")
+                        .HasColumnName("auth_provider");
 
                     b.Property<string>("AvatarUrl")
                         .HasColumnType("text")
@@ -1943,6 +1817,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("email");
+
+                    b.Property<string>("ExternalId")
+                        .HasColumnType("text")
+                        .HasColumnName("external_id");
 
                     b.Property<string>("FullName")
                         .IsRequired()
@@ -1966,7 +1844,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("last_seen_at");
 
                     b.Property<string>("PasswordHash")
-                        .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("password_hash");
 
@@ -1985,17 +1862,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Email")
-                        .IsUnique();
-
-                    b.HasIndex("LastSeenAt");
-
-                    b.HasIndex("Phone")
-                        .IsUnique();
-
-                    b.HasIndex("Status");
-
-                    b.ToTable("Users", (string)null);
+                    b.ToTable("Users");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.UserRole", b =>
@@ -2025,12 +1892,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("RoleId");
-
-                    b.HasIndex("UserId", "RoleId")
-                        .IsUnique();
-
-                    b.ToTable("UserRoles", (string)null);
+                    b.ToTable("UserRoles");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.UserSession", b =>
@@ -2077,12 +1939,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ConnectionId")
-                        .IsUnique();
-
-                    b.HasIndex("UserId", "LastHeartbeatAt");
-
-                    b.ToTable("UserSessions", (string)null);
+                    b.ToTable("UserSessions");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>
@@ -2120,8 +1977,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("description");
 
                     b.Property<decimal?>("Latitude")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("latitude");
 
                     b.Property<string>("LicensePlate")
@@ -2130,8 +1986,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("license_plate");
 
                     b.Property<decimal?>("Longitude")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("longitude");
 
                     b.Property<int>("ModelId")
@@ -2143,8 +1998,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("owner_id");
 
                     b.Property<decimal>("PricePerDay")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("price_per_day");
 
                     b.Property<string>("RejectionReason")
@@ -2162,18 +2016,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BrandId");
-
-                    b.HasIndex("LicensePlate")
-                        .IsUnique();
-
-                    b.HasIndex("ModelId");
-
-                    b.HasIndex("OwnerId");
-
-                    b.HasIndex("Status");
-
-                    b.ToTable("Vehicles", (string)null);
+                    b.ToTable("Vehicles");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleBrand", b =>
@@ -2201,10 +2044,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Name")
-                        .IsUnique();
-
-                    b.ToTable("VehicleBrand", (string)null);
+                    b.ToTable("VehicleBrand");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleDocument", b =>
@@ -2244,9 +2084,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("VehicleId");
-
-                    b.ToTable("VehicleDocuments", (string)null);
+                    b.ToTable("VehicleDocuments");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleFeature", b =>
@@ -2274,10 +2112,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("Name", "VehicleType")
-                        .IsUnique();
-
-                    b.ToTable("VehicleFeature", (string)null);
+                    b.ToTable("VehicleFeature");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleFeatureMapping", b =>
@@ -2292,9 +2127,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("VehicleId", "FeatureId");
 
-                    b.HasIndex("FeatureId");
-
-                    b.ToTable("VehicleFeatureMapping", (string)null);
+                    b.ToTable("VehicleFeatureMapping");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleImage", b =>
@@ -2329,9 +2162,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("VehicleId");
-
-                    b.ToTable("VehicleImages", (string)null);
+                    b.ToTable("VehicleImages");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleModel", b =>
@@ -2358,10 +2189,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("BrandId", "Name")
-                        .IsUnique();
-
-                    b.ToTable("VehicleModel", (string)null);
+                    b.ToTable("VehicleModel");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleModelPricing", b =>
@@ -2374,8 +2202,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
                     b.Property<decimal>("BasePrice")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("base_price");
 
                     b.Property<DateTime>("CreatedAt")
@@ -2395,13 +2222,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("pricing_region_id");
 
                     b.Property<decimal>("SuggestedMaxPrice")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("suggested_max_price");
 
                     b.Property<decimal>("SuggestedMinPrice")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("suggested_min_price");
 
                     b.Property<DateTime>("UpdatedAt")
@@ -2418,11 +2243,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("PricingRegionId");
-
-                    b.HasIndex("ModelId", "PricingRegionId", "YearFrom", "YearTo");
-
-                    b.ToTable("VehicleModelPricing", (string)null);
+                    b.ToTable("VehicleModelPricing");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehiclePricing", b =>
@@ -2435,23 +2256,19 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
                     b.Property<decimal?>("AutoMaxPrice")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("auto_max_price");
 
                     b.Property<decimal?>("AutoMinPrice")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("auto_min_price");
 
                     b.Property<decimal>("CurrentPricePerDay")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("current_price_per_day");
 
                     b.Property<decimal?>("FixedPricePerDay")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("fixed_price_per_day");
 
                     b.Property<DateTime?>("LastCalculatedAt")
@@ -2473,10 +2290,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("VehicleId")
-                        .IsUnique();
-
-                    b.ToTable("VehiclePricing", (string)null);
+                    b.ToTable("VehiclePricing");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VerificationRequest", b =>
@@ -2488,13 +2302,13 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
-                    b.Property<string>("BackImageUrl")
-                        .HasColumnType("text")
-                        .HasColumnName("back_image_url");
-
                     b.Property<string>("BackImagePublicId")
                         .HasColumnType("text")
                         .HasColumnName("back_image_public_id");
+
+                    b.Property<string>("BackImageUrl")
+                        .HasColumnType("text")
+                        .HasColumnName("back_image_url");
 
                     b.Property<decimal?>("Confidence")
                         .HasPrecision(15, 2)
@@ -2570,9 +2384,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId", "Status");
-
-                    b.ToTable("VerificationRequests", (string)null);
+                    b.ToTable("VerificationRequests");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Wallet", b =>
@@ -2585,18 +2397,15 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
                     b.Property<decimal>("Balance")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("balance");
 
                     b.Property<decimal>("TotalEarned")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("total_earned");
 
                     b.Property<decimal>("TotalSpent")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("total_spent");
 
                     b.Property<DateTime>("UpdatedAt")
@@ -2609,10 +2418,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("UserId")
-                        .IsUnique();
-
-                    b.ToTable("Wallets", (string)null);
+                    b.ToTable("Wallets");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.WalletTransaction", b =>
@@ -2625,13 +2431,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
                     b.Property<decimal>("Amount")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("amount");
 
                     b.Property<decimal>("BalanceAfter")
-                        .HasPrecision(15, 2)
-                        .HasColumnType("numeric(15,2)")
+                        .HasColumnType("numeric")
                         .HasColumnName("balance_after");
 
                     b.Property<DateTime>("CreatedAt")
@@ -2662,12 +2466,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("IdempotencyKey")
-                        .IsUnique();
-
-                    b.HasIndex("WalletId");
-
-                    b.ToTable("WalletTransactions", (string)null);
+                    b.ToTable("WalletTransactions");
                 });
 
             modelBuilder.Entity("MoveVN.Infrastructure.Identity.ApplicationRole", b =>
@@ -2841,142 +2640,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
-            modelBuilder.Entity("MoveVN.Domain.Entities.Area", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.PricingRegion", null)
-                        .WithMany()
-                        .HasForeignKey("PricingRegionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.BlockedDate", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Vehicle", null)
-                        .WithMany()
-                        .HasForeignKey("VehicleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.Booking", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("CustomerId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-
-                    b.HasOne("MoveVN.Domain.Entities.PlatformFeeRule", null)
-                        .WithMany()
-                        .HasForeignKey("PlatformFeeRuleId")
-                        .OnDelete(DeleteBehavior.SetNull);
-
-                    b.HasOne("MoveVN.Domain.Entities.Vehicle", null)
-                        .WithMany()
-                        .HasForeignKey("VehicleId")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.BookingStatusHistory", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
-                        .WithMany()
-                        .HasForeignKey("BookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.CarDetail", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Vehicle", null)
-                        .WithOne()
-                        .HasForeignKey("MoveVN.Domain.Entities.CarDetail", "VehicleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.CheckInOutImage", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
-                        .WithMany()
-                        .HasForeignKey("BookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.Contract", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
-                        .WithMany()
-                        .HasForeignKey("BookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.CustomerProfile", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.Dispute", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
-                        .WithMany()
-                        .HasForeignKey("BookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.InspectionReport", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
-                        .WithMany()
-                        .HasForeignKey("BookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.MotorbikeDetail", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Vehicle", null)
-                        .WithOne()
-                        .HasForeignKey("MoveVN.Domain.Entities.MotorbikeDetail", "VehicleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.Notification", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.NotificationPreference", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.OtpCode", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.SetNull);
-                });
-
             modelBuilder.Entity("MoveVN.Domain.Entities.OwnerApplication", b =>
                 {
                     b.HasOne("MoveVN.Domain.Entities.VerificationRequest", null)
@@ -2987,249 +2650,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasOne("MoveVN.Domain.Entities.User", null)
                         .WithMany()
                         .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.OwnerProfile", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.Payment", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
-                        .WithMany()
-                        .HasForeignKey("BookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.PricingRule", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Vehicle", null)
-                        .WithMany()
-                        .HasForeignKey("VehicleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.RefreshToken", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.Report", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
-                        .WithMany()
-                        .HasForeignKey("BookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.Review", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
-                        .WithMany()
-                        .HasForeignKey("BookingId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.RolePermission", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Permission", null)
-                        .WithMany()
-                        .HasForeignKey("PermissionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("MoveVN.Domain.Entities.Role", null)
-                        .WithMany()
-                        .HasForeignKey("RoleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.StaffProfile", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.SupportTicket", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.TicketMessage", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.SupportTicket", null)
-                        .WithMany()
-                        .HasForeignKey("TicketId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.TrustScore", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.UserRole", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Role", null)
-                        .WithMany()
-                        .HasForeignKey("RoleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.UserSession", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.VehicleBrand", null)
-                        .WithMany()
-                        .HasForeignKey("BrandId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("MoveVN.Domain.Entities.VehicleModel", null)
-                        .WithMany()
-                        .HasForeignKey("ModelId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("OwnerId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.VehicleDocument", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Vehicle", null)
-                        .WithMany()
-                        .HasForeignKey("VehicleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.VehicleFeatureMapping", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.VehicleFeature", null)
-                        .WithMany()
-                        .HasForeignKey("FeatureId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("MoveVN.Domain.Entities.Vehicle", null)
-                        .WithMany()
-                        .HasForeignKey("VehicleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.VehicleImage", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Vehicle", null)
-                        .WithMany()
-                        .HasForeignKey("VehicleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.VehicleModel", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.VehicleBrand", null)
-                        .WithMany()
-                        .HasForeignKey("BrandId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.VehicleModelPricing", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.VehicleModel", null)
-                        .WithMany()
-                        .HasForeignKey("ModelId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-
-                    b.HasOne("MoveVN.Domain.Entities.PricingRegion", null)
-                        .WithMany()
-                        .HasForeignKey("PricingRegionId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.VehiclePricing", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Vehicle", null)
-                        .WithOne()
-                        .HasForeignKey("MoveVN.Domain.Entities.VehiclePricing", "VehicleId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.VerificationRequest", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.Wallet", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.User", null)
-                        .WithMany()
-                        .HasForeignKey("UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.WalletTransaction", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.Wallet", null)
-                        .WithMany()
-                        .HasForeignKey("WalletId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
