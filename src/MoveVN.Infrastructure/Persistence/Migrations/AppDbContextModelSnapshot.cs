@@ -701,6 +701,64 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("Disputes");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.DriverLicenseClass", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Code")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("code");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<string>("DisplayName")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("display_name");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("SystemVersion")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("system_version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Code")
+                        .IsUnique();
+
+                    b.ToTable("DriverLicenseClasses");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.DriverLicenseClassCompatibility", b =>
+                {
+                    b.Property<int>("LicenseClassId")
+                        .HasColumnType("integer")
+                        .HasColumnName("license_class_id");
+
+                    b.Property<int>("AllowedRequiredLicenseClassId")
+                        .HasColumnType("integer")
+                        .HasColumnName("allowed_required_license_class_id");
+
+                    b.HasKey("LicenseClassId", "AllowedRequiredLicenseClassId");
+
+                    b.HasIndex("AllowedRequiredLicenseClassId");
+
+                    b.ToTable("DriverLicenseClassCompatibility");
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.FeatureFlag", b =>
                 {
                     b.Property<int>("Id")
@@ -2272,6 +2330,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("name");
 
+                    b.Property<int?>("RequiredLicenseClassId")
+                        .HasColumnType("integer")
+                        .HasColumnName("required_license_class_id");
+
                     b.Property<byte?>("SeatCount")
                         .HasColumnType("smallint")
                         .HasColumnName("seat_count");
@@ -2290,6 +2352,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("vehicle_type");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("RequiredLicenseClassId");
 
                     b.HasIndex("ModelId", "Name");
 
@@ -2698,6 +2762,21 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .OnDelete(DeleteBehavior.Restrict);
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.DriverLicenseClassCompatibility", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.DriverLicenseClass", null)
+                        .WithMany()
+                        .HasForeignKey("AllowedRequiredLicenseClassId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.DriverLicenseClass", null)
+                        .WithMany()
+                        .HasForeignKey("LicenseClassId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.MotorbikeDetail", b =>
                 {
                     b.HasOne("MoveVN.Domain.Entities.VehicleModelVariant", null)
@@ -2727,6 +2806,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasForeignKey("ModelId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.DriverLicenseClass", null)
+                        .WithMany()
+                        .HasForeignKey("RequiredLicenseClassId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 #pragma warning restore 612, 618
         }
