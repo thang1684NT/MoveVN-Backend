@@ -2082,6 +2082,9 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Name", "VehicleType")
+                        .IsUnique();
+
                     b.ToTable("VehicleBrand");
                 });
 
