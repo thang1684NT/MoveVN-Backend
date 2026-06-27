@@ -1384,6 +1384,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("code");
 
+                    b.Property<decimal>("Coefficient")
+                        .HasColumnType("numeric")
+                        .HasColumnName("coefficient");
+
                     b.Property<string>("Description")
                         .HasColumnType("text")
                         .HasColumnName("description");
@@ -1409,6 +1413,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<int?>("BrandId")
+                        .HasColumnType("integer")
+                        .HasColumnName("brand_id");
+
                     b.Property<DateOnly?>("EndDate")
                         .HasColumnType("date")
                         .HasColumnName("end_date");
@@ -1421,9 +1429,22 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
 
+                    b.Property<int?>("ModelId")
+                        .HasColumnType("integer")
+                        .HasColumnName("model_id");
+
                     b.Property<decimal?>("Multiplier")
                         .HasColumnType("numeric")
                         .HasColumnName("multiplier");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<int?>("PricingRegionId")
+                        .HasColumnType("integer")
+                        .HasColumnName("pricing_region_id");
 
                     b.Property<int>("Priority")
                         .HasColumnType("integer")
@@ -1438,11 +1459,13 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("start_date");
 
-                    b.Property<long>("VehicleId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("vehicle_id");
-
                     b.HasKey("Id");
+
+                    b.HasIndex("BrandId");
+
+                    b.HasIndex("ModelId");
+
+                    b.HasIndex("PricingRegionId");
 
                     b.ToTable("PricingRules");
                 });
@@ -2287,10 +2310,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("model_id");
 
-                    b.Property<int>("PricingRegionId")
-                        .HasColumnType("integer")
-                        .HasColumnName("pricing_region_id");
-
                     b.Property<decimal>("SuggestedMaxPrice")
                         .HasColumnType("numeric")
                         .HasColumnName("suggested_max_price");
@@ -2305,7 +2324,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
-                    b.HasIndex("ModelId", "PricingRegionId")
+                    b.HasIndex("ModelId")
                         .IsUnique();
 
                     b.ToTable("VehicleModelPricing");
@@ -2826,6 +2845,30 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.PricingRule", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.VehicleBrand", "Brand")
+                        .WithMany()
+                        .HasForeignKey("BrandId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("MoveVN.Domain.Entities.VehicleModel", "Model")
+                        .WithMany()
+                        .HasForeignKey("ModelId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.HasOne("MoveVN.Domain.Entities.PricingRegion", "PricingRegion")
+                        .WithMany()
+                        .HasForeignKey("PricingRegionId")
+                        .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Brand");
+
+                    b.Navigation("Model");
+
+                    b.Navigation("PricingRegion");
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>
                 {
                     b.HasOne("MoveVN.Domain.Entities.Area", null)
@@ -2837,6 +2880,17 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("VariantId")
                         .OnDelete(DeleteBehavior.SetNull);
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.VehicleModelPricing", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.VehicleModel", "Model")
+                        .WithMany()
+                        .HasForeignKey("ModelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.Navigation("Model");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleModelVariant", b =>
