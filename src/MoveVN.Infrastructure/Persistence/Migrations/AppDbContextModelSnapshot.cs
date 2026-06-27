@@ -2031,6 +2031,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("model_id");
 
+                    b.Property<int?>("OdometerKm")
+                        .HasColumnType("integer")
+                        .HasColumnName("odometer_km");
+
                     b.Property<long>("OwnerId")
                         .HasColumnType("bigint")
                         .HasColumnName("owner_id");
@@ -2048,11 +2052,24 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("status");
 
+                    b.Property<int?>("VariantId")
+                        .HasColumnType("integer")
+                        .HasColumnName("variant_id");
+
+                    b.Property<string>("VehicleType")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("vehicle_type");
+
                     b.Property<short>("Year")
                         .HasColumnType("smallint")
                         .HasColumnName("year");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("VariantId");
+
+                    b.HasIndex("OwnerId", "Status", "VehicleType");
 
                     b.ToTable("Vehicles");
                 });
@@ -2800,6 +2817,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasForeignKey("UserId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.VehicleModelVariant", null)
+                        .WithMany()
+                        .HasForeignKey("VariantId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleModelVariant", b =>
