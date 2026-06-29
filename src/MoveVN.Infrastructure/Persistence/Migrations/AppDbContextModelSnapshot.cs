@@ -2153,6 +2153,18 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<string>("DecisionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("decision_reason");
+
+                    b.Property<string>("DeleteReason")
+                        .HasColumnType("text")
+                        .HasColumnName("delete_reason");
+
+                    b.Property<DateTime?>("DeletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("deleted_at");
+
                     b.Property<string>("DocType")
                         .IsRequired()
                         .HasColumnType("text")
@@ -2162,20 +2174,76 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("expiry_date");
 
+                    b.Property<string>("FilePublicId")
+                        .HasColumnType("text")
+                        .HasColumnName("file_public_id");
+
                     b.Property<string>("FileUrl")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("file_url");
 
+                    b.Property<bool>("IsCurrent")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("boolean")
+                        .HasDefaultValue(true)
+                        .HasColumnName("is_current");
+
+                    b.Property<string>("OcrBrand")
+                        .HasColumnType("text")
+                        .HasColumnName("ocr_brand");
+
+                    b.Property<string>("OcrChassisNumber")
+                        .HasColumnType("text")
+                        .HasColumnName("ocr_chassis_number");
+
+                    b.Property<decimal?>("OcrConfidence")
+                        .HasPrecision(15, 2)
+                        .HasColumnType("numeric(15,2)")
+                        .HasColumnName("ocr_confidence");
+
+                    b.Property<string>("OcrEngineNumber")
+                        .HasColumnType("text")
+                        .HasColumnName("ocr_engine_number");
+
+                    b.Property<string>("OcrLicensePlate")
+                        .HasColumnType("text")
+                        .HasColumnName("ocr_license_plate");
+
+                    b.Property<string>("OcrModel")
+                        .HasColumnType("text")
+                        .HasColumnName("ocr_model");
+
+                    b.Property<DateTime?>("ProcessedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("processed_at");
+
                     b.Property<long>("VehicleId")
                         .HasColumnType("bigint")
                         .HasColumnName("vehicle_id");
+
+                    b.Property<string>("VerificationProvider")
+                        .HasColumnType("text")
+                        .HasColumnName("verification_provider");
+
+                    b.Property<string>("VerificationStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Pending")
+                        .HasColumnName("verification_status");
 
                     b.Property<bool>("Verified")
                         .HasColumnType("boolean")
                         .HasColumnName("verified");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("VehicleId");
+
+                    b.HasIndex("VerificationStatus");
+
+                    b.HasIndex("VehicleId", "IsCurrent");
 
                     b.ToTable("VehicleDocuments");
                 });
