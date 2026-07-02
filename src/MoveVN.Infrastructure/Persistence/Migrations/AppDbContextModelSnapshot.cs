@@ -2043,6 +2043,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<decimal?>("DepositAmount")
+                        .HasPrecision(15, 2)
+                        .HasColumnType("numeric(15,2)")
+                        .HasColumnName("deposit_amount");
+
                     b.Property<string>("Description")
                         .HasColumnType("text")
                         .HasColumnName("description");
@@ -2079,6 +2084,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<string>("RejectionReason")
                         .HasColumnType("text")
                         .HasColumnName("rejection_reason");
+
+                    b.Property<bool>("RequiresDeposit")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requires_deposit");
 
                     b.Property<string>("Status")
                         .IsRequired()
