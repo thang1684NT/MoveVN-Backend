@@ -310,8 +310,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric")
                         .HasColumnName("deposit_amount");
 
-                    b.Property<DateOnly>("EndDate")
-                        .HasColumnType("date")
+                    b.Property<DateTime>("EndDate")
+                        .HasColumnType("timestamp with time zone")
                         .HasColumnName("end_date");
 
                     b.Property<long>("OwnerId")
@@ -349,8 +349,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric")
                         .HasColumnName("risk_score");
 
-                    b.Property<DateOnly>("StartDate")
-                        .HasColumnType("date")
+                    b.Property<DateTime>("StartDate")
+                        .HasColumnType("timestamp with time zone")
                         .HasColumnName("start_date");
 
                     b.Property<string>("Status")
