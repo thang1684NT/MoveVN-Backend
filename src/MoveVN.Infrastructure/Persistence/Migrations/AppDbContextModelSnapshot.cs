@@ -573,13 +573,25 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("date")
                         .HasColumnName("date_of_birth");
 
+                    b.Property<string>("DriverLicenseClass")
+                        .HasColumnType("text")
+                        .HasColumnName("driver_license_class");
+
                     b.Property<string>("DriverLicenseNumber")
                         .HasColumnType("text")
                         .HasColumnName("driver_license_number");
 
+                    b.Property<long?>("DriverLicenseVerificationRequestId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("driver_license_verification_request_id");
+
                     b.Property<bool>("DriverLicenseVerified")
                         .HasColumnType("boolean")
                         .HasColumnName("driver_license_verified");
+
+                    b.Property<DateTime?>("DriverLicenseVerifiedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("driver_license_verified_at");
 
                     b.Property<string>("NationalId")
                         .HasColumnType("text")
@@ -606,6 +618,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("user_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DriverLicenseVerificationRequestId");
 
                     b.HasIndex("NationalIdHash");
 
@@ -2621,6 +2635,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("UserId", "Type", "CreatedAt");
+
+                    b.HasIndex("UserId", "Type", "Status");
+
                     b.ToTable("VerificationRequests");
                 });
 
@@ -2883,6 +2901,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .WithMany()
                         .HasForeignKey("ModelVariantId")
                         .OnDelete(DeleteBehavior.Restrict);
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.CustomerProfile", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.VerificationRequest", null)
+                        .WithMany()
+                        .HasForeignKey("DriverLicenseVerificationRequestId")
+                        .OnDelete(DeleteBehavior.SetNull);
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.DriverLicenseClassCompatibility", b =>
