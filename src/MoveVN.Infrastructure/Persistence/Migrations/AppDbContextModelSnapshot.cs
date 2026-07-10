@@ -593,6 +593,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("driver_license_verified_at");
 
+                    b.Property<string>("DriverLicenseVerifiedVehicleTypes")
+                        .HasColumnType("text")
+                        .HasColumnName("driver_license_verified_vehicle_types");
+
                     b.Property<string>("NationalId")
                         .HasColumnType("text")
                         .HasColumnName("national_id");
@@ -620,6 +624,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("DriverLicenseVerificationRequestId");
+
+                    b.HasIndex("DriverLicenseVerifiedVehicleTypes");
 
                     b.HasIndex("NationalIdHash");
 
@@ -2607,6 +2613,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("rejection_reason");
 
+                    b.Property<string>("RequestedVehicleType")
+                        .HasColumnType("text")
+                        .HasColumnName("requested_vehicle_type");
+
                     b.Property<DateTime?>("ReviewedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("reviewed_at");
@@ -2636,6 +2646,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("UserId", "Type", "CreatedAt");
+
+                    b.HasIndex("UserId", "Type", "RequestedVehicleType");
 
                     b.HasIndex("UserId", "Type", "Status");
 
