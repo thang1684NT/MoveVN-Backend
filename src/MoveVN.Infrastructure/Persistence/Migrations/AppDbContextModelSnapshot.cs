@@ -286,6 +286,30 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("cancel_reason");
 
+                    b.Property<decimal>("CancellationForfeitedAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("cancellation_forfeited_amount");
+
+                    b.Property<decimal>("CancellationOwnerCompensation")
+                        .HasColumnType("numeric")
+                        .HasColumnName("cancellation_owner_compensation");
+
+                    b.Property<decimal>("CancellationPlatformFee")
+                        .HasColumnType("numeric")
+                        .HasColumnName("cancellation_platform_fee");
+
+                    b.Property<string>("CancellationPolicyTier")
+                        .HasColumnType("text")
+                        .HasColumnName("cancellation_policy_tier");
+
+                    b.Property<decimal>("CancellationRefundAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("cancellation_refund_amount");
+
+                    b.Property<string>("CancellationSource")
+                        .HasColumnType("text")
+                        .HasColumnName("cancellation_source");
+
                     b.Property<DateTime?>("CancelledAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("cancelled_at");
@@ -314,9 +338,32 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("end_date");
 
+                    b.Property<decimal>("EscrowAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("escrow_amount");
+
+                    b.Property<DateTime?>("EscrowHeldAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("escrow_held_at");
+
+                    b.Property<DateTime?>("EscrowSettledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("escrow_settled_at");
+
+                    b.Property<string>("EscrowStatus")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("None")
+                        .HasColumnName("escrow_status");
+
                     b.Property<long>("OwnerId")
                         .HasColumnType("bigint")
                         .HasColumnName("owner_id");
+
+                    b.Property<DateTime?>("PaymentDueAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("payment_due_at");
 
                     b.Property<string>("PickupAddress")
                         .IsRequired()
@@ -375,6 +422,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("vehicle_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Status", "PaymentDueAt");
 
                     b.ToTable("Bookings");
                 });
@@ -1473,6 +1522,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<long>("PayerId")
                         .HasColumnType("bigint")
                         .HasColumnName("payer_id");
+
+                    b.Property<decimal>("RefundedAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("refunded_amount");
+
+                    b.Property<DateTime?>("RefundedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("refunded_at");
 
                     b.Property<string>("Status")
                         .IsRequired()
