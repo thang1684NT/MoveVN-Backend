@@ -2438,6 +2438,12 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("AreaId");
 
+                    b.HasIndex("BrandId");
+
+                    b.HasIndex("ModelId");
+
+                    b.HasIndex("OwnerId");
+
                     b.HasIndex("VariantId");
 
                     b.HasIndex("OwnerId", "Status", "VehicleType");
@@ -2659,6 +2665,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("VehicleId");
+
                     b.ToTable("VehicleImages");
                 });
 
@@ -2853,6 +2861,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("vehicle_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("VehicleId");
 
                     b.ToTable("VehiclePricing");
                 });
@@ -3382,15 +3392,35 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>
                 {
-                    b.HasOne("MoveVN.Domain.Entities.Area", null)
+                    b.HasOne("MoveVN.Domain.Entities.Area", "Area")
                         .WithMany()
                         .HasForeignKey("AreaId")
                         .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("MoveVN.Domain.Entities.VehicleModelVariant", null)
+                    b.HasOne("MoveVN.Domain.Entities.VehicleBrand", "Brand")
+                        .WithMany()
+                        .HasForeignKey("BrandId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.VehicleModel", "Model")
+                        .WithMany()
+                        .HasForeignKey("ModelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.VehicleModelVariant", "Variant")
                         .WithMany()
                         .HasForeignKey("VariantId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Area");
+
+                    b.Navigation("Brand");
+
+                    b.Navigation("Model");
+
+                    b.Navigation("Variant");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleModelPricing", b =>
