@@ -562,6 +562,55 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("CheckInOutImages");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.CmsPage", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("content");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("Slug")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("slug");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("title");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("CmsPages");
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.Contract", b =>
                 {
                     b.Property<long>("Id")
@@ -2389,6 +2438,12 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("AreaId");
 
+                    b.HasIndex("BrandId");
+
+                    b.HasIndex("ModelId");
+
+                    b.HasIndex("OwnerId");
+
                     b.HasIndex("VariantId");
 
                     b.HasIndex("OwnerId", "Status", "VehicleType");
@@ -2610,6 +2665,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("VehicleId");
+
                     b.ToTable("VehicleImages");
                 });
 
@@ -2804,6 +2861,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("vehicle_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("VehicleId");
 
                     b.ToTable("VehiclePricing");
                 });
@@ -3333,15 +3392,35 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>
                 {
-                    b.HasOne("MoveVN.Domain.Entities.Area", null)
+                    b.HasOne("MoveVN.Domain.Entities.Area", "Area")
                         .WithMany()
                         .HasForeignKey("AreaId")
                         .OnDelete(DeleteBehavior.SetNull);
 
-                    b.HasOne("MoveVN.Domain.Entities.VehicleModelVariant", null)
+                    b.HasOne("MoveVN.Domain.Entities.VehicleBrand", "Brand")
+                        .WithMany()
+                        .HasForeignKey("BrandId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.VehicleModel", "Model")
+                        .WithMany()
+                        .HasForeignKey("ModelId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.VehicleModelVariant", "Variant")
                         .WithMany()
                         .HasForeignKey("VariantId")
                         .OnDelete(DeleteBehavior.SetNull);
+
+                    b.Navigation("Area");
+
+                    b.Navigation("Brand");
+
+                    b.Navigation("Model");
+
+                    b.Navigation("Variant");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleModelPricing", b =>
