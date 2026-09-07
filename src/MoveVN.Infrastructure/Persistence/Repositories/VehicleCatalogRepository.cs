@@ -46,16 +46,16 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         => _context.OwnerProfiles.AnyAsync(op => op.UserId == ownerId, cancellationToken);
 
     public Task<VehicleBrand?> GetVehicleBrandByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.VehicleBrand.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.VehicleBrand.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<VehicleModel?> GetVehicleModelByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.VehicleModel.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.VehicleModel.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<VehicleModelVariant?> GetVehicleModelVariantByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.VehicleModelVariant.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.VehicleModelVariant.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<DriverLicenseClass?> GetDriverLicenseClassByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.DriverLicenseClasses.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.DriverLicenseClasses.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public async Task<IReadOnlyCollection<string>> GetAllowedVehicleTypesForDriverLicenseClassesAsync(
         IReadOnlyCollection<string> licenseClassCodes,
@@ -113,10 +113,10 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         => _context.VehicleFeature.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<Area?> GetAreaByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.Area.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.Area.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<PricingRegion?> GetPricingRegionByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.PricingRegion.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.PricingRegion.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<VehiclePricing?> GetVehiclePricingByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default)
         => _context.VehiclePricing.FirstOrDefaultAsync(x => x.VehicleId == vehicleId, cancellationToken);
