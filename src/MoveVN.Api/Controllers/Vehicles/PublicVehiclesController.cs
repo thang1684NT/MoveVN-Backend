@@ -52,6 +52,8 @@ public class PublicVehiclesController : BaseApiController
         [FromQuery] string? bodyTypes = null,
         [FromQuery] string? bikeTypes = null,
         [FromQuery] int? areaId = null,
+        [FromQuery] string? province = null,
+        [FromQuery] string? district = null,
         CancellationToken cancellationToken = default)
     {
         page = Math.Max(1, page);
@@ -66,7 +68,7 @@ public class PublicVehiclesController : BaseApiController
             transmission, bodyType, bikeType, engineCapacity,
             priceFrom ?? minPrice, priceTo ?? maxPrice, featureIds, searchStartDate ?? startDate, searchEndDate ?? endDate,
             brandIds, transmissions, fuelTypes, bodyTypes, bikeTypes,
-            areaId, cancellationToken);
+            areaId, province, district, cancellationToken);
         return Success(result);
     }
 

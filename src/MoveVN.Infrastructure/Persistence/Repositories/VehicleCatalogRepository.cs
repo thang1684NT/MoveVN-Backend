@@ -46,16 +46,16 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         => _context.OwnerProfiles.AnyAsync(op => op.UserId == ownerId, cancellationToken);
 
     public Task<VehicleBrand?> GetVehicleBrandByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.VehicleBrand.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.VehicleBrand.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<VehicleModel?> GetVehicleModelByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.VehicleModel.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.VehicleModel.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<VehicleModelVariant?> GetVehicleModelVariantByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.VehicleModelVariant.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.VehicleModelVariant.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<DriverLicenseClass?> GetDriverLicenseClassByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.DriverLicenseClasses.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.DriverLicenseClasses.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public async Task<IReadOnlyCollection<string>> GetAllowedVehicleTypesForDriverLicenseClassesAsync(
         IReadOnlyCollection<string> licenseClassCodes,
@@ -113,10 +113,10 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         => _context.VehicleFeature.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<Area?> GetAreaByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.Area.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.Area.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<PricingRegion?> GetPricingRegionByIdAsync(int id, CancellationToken cancellationToken = default)
-        => _context.PricingRegion.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        => _context.PricingRegion.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
 
     public Task<VehiclePricing?> GetVehiclePricingByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default)
         => _context.VehiclePricing.FirstOrDefaultAsync(x => x.VehicleId == vehicleId, cancellationToken);
@@ -405,6 +405,8 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         string? bodyTypes = null,
         string? bikeTypes = null,
         int? areaId = null,
+        string? province = null,
+        string? district = null,
         CancellationToken cancellationToken = default)
     {
         var query = _context.Vehicles.Where(v => v.Status == VehicleStatus.Approved);
@@ -421,6 +423,13 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         else if (brandId.HasValue) query = query.Where(v => v.BrandId == brandId.Value);
         if (modelId.HasValue) query = query.Where(v => v.ModelId == modelId.Value);
         if (areaId.HasValue) query = query.Where(v => v.AreaId == areaId.Value);
+        if (!string.IsNullOrWhiteSpace(province) || !string.IsNullOrWhiteSpace(district))
+        {
+            query = query.Where(v => v.AreaId != null && _context.Area
+                .Any(a => a.Id == v.AreaId
+                    && (string.IsNullOrWhiteSpace(province) || a.Province == province)
+                    && (string.IsNullOrWhiteSpace(district) || a.District == district)));
+        }
         if (!string.IsNullOrWhiteSpace(fuelType))
         {
             var fuelList = fuelType.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
