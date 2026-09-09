@@ -405,6 +405,8 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         string? bodyTypes = null,
         string? bikeTypes = null,
         int? areaId = null,
+        string? province = null,
+        string? district = null,
         CancellationToken cancellationToken = default)
     {
         var query = _context.Vehicles.Where(v => v.Status == VehicleStatus.Approved);
@@ -421,6 +423,13 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         else if (brandId.HasValue) query = query.Where(v => v.BrandId == brandId.Value);
         if (modelId.HasValue) query = query.Where(v => v.ModelId == modelId.Value);
         if (areaId.HasValue) query = query.Where(v => v.AreaId == areaId.Value);
+        if (!string.IsNullOrWhiteSpace(province) || !string.IsNullOrWhiteSpace(district))
+        {
+            query = query.Where(v => v.AreaId != null && _context.Area
+                .Any(a => a.Id == v.AreaId
+                    && (string.IsNullOrWhiteSpace(province) || a.Province == province)
+                    && (string.IsNullOrWhiteSpace(district) || a.District == district)));
+        }
         if (!string.IsNullOrWhiteSpace(fuelType))
         {
             var fuelList = fuelType.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
