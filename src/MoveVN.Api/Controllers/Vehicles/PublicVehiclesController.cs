@@ -54,6 +54,9 @@ public class PublicVehiclesController : BaseApiController
         [FromQuery] int? areaId = null,
         [FromQuery] string? province = null,
         [FromQuery] string? district = null,
+        [FromQuery] double? customerLat = null,
+        [FromQuery] double? customerLng = null,
+        [FromQuery] double? radiusKm = null,
         CancellationToken cancellationToken = default)
     {
         page = Math.Max(1, page);
@@ -61,6 +64,14 @@ public class PublicVehiclesController : BaseApiController
 
         if (searchStartDate.HasValue && searchEndDate.HasValue && searchStartDate > searchEndDate)
             return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_DATE_RANGE", "searchStartDate must not be after searchEndDate"));
+        if (customerLat is < -90 or > 90)
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_CUSTOMER_LATITUDE", "customerLat must be between -90 and 90"));
+        if (customerLng is < -180 or > 180)
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_CUSTOMER_LONGITUDE", "customerLng must be between -180 and 180"));
+        if (radiusKm is <= 0 or > 200)
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_RADIUS_KM", "radiusKm must be greater than 0 and less than or equal to 200"));
+        if ((customerLat.HasValue || customerLng.HasValue || radiusKm.HasValue) && !(customerLat.HasValue && customerLng.HasValue))
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_LOCATION_FILTER", "customerLat and customerLng are required when filtering by location"));
 
         var result = await _publicVehicleService.GetAvailableVehiclesAsync(
             type, keyword, sortBy, page, pageSize,
@@ -68,7 +79,7 @@ public class PublicVehiclesController : BaseApiController
             transmission, bodyType, bikeType, engineCapacity,
             priceFrom ?? minPrice, priceTo ?? maxPrice, featureIds, searchStartDate ?? startDate, searchEndDate ?? endDate,
             brandIds, transmissions, fuelTypes, bodyTypes, bikeTypes,
-            areaId, province, district, cancellationToken);
+            areaId, province, district, customerLat, customerLng, radiusKm, cancellationToken);
         return Success(result);
     }
 

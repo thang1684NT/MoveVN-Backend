@@ -2738,6 +2738,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("VariantId");
 
+                    b.HasIndex("Latitude", "Longitude");
+
                     b.HasIndex("OwnerId", "Status", "VehicleType");
 
                     b.ToTable("Vehicles");
