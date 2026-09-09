@@ -407,6 +407,9 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         int? areaId = null,
         string? province = null,
         string? district = null,
+        double? customerLatitude = null,
+        double? customerLongitude = null,
+        double? radiusKm = null,
         CancellationToken cancellationToken = default)
     {
         var query = _context.Vehicles.Where(v => v.Status == VehicleStatus.Approved);
@@ -497,6 +500,101 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 || _context.VehicleModel.Any(m => m.Id == v.ModelId && m.Name.ToLower().Contains(kw))
                 || (v.VariantId != null && _context.VehicleModelVariant.Any(var => var.Id == v.VariantId && var.Name.ToLower().Contains(kw)))
                 || (v.AreaId.HasValue && _context.Area.Any(a => a.Id == v.AreaId.Value && (a.Province.ToLower().Contains(kw) || a.District.ToLower().Contains(kw)))));
+        }
+
+        if (customerLatitude.HasValue && customerLongitude.HasValue)
+        {
+            const double earthRadiusKm = 6371.0088d;
+            var latitude = customerLatitude.Value;
+            var longitude = customerLongitude.Value;
+            var latitudeRadians = latitude * Math.PI / 180d;
+            var longitudeRadians = longitude * Math.PI / 180d;
+            var maxDistanceKm = radiusKm;
+
+            if (maxDistanceKm.HasValue)
+            {
+                var latitudeDelta = maxDistanceKm.Value / 111.32d;
+                var latitudeCosine = Math.Cos(latitudeRadians);
+                var longitudeDelta = Math.Abs(latitudeCosine) < 0.000001d
+                    ? 180d
+                    : maxDistanceKm.Value / (111.32d * latitudeCosine);
+
+                query = query.Where(v => v.Latitude.HasValue
+                    && v.Longitude.HasValue
+                    && (double)v.Latitude.Value >= latitude - latitudeDelta
+                    && (double)v.Latitude.Value <= latitude + latitudeDelta
+                    && (double)v.Longitude.Value >= longitude - longitudeDelta
+                    && (double)v.Longitude.Value <= longitude + longitudeDelta);
+            }
+            else
+            {
+                query = query.Where(v => v.Latitude.HasValue && v.Longitude.HasValue);
+            }
+
+            var vehiclesWithDistance = query.Select(v => new
+            {
+                Vehicle = v,
+                DistanceKm = 2d * earthRadiusKm * Math.Asin(Math.Sqrt(
+                    Math.Pow(Math.Sin((((double)v.Latitude!.Value * Math.PI / 180d) - latitudeRadians) / 2d), 2d)
+                    + Math.Cos(latitudeRadians)
+                    * Math.Cos((double)v.Latitude.Value * Math.PI / 180d)
+                    * Math.Pow(Math.Sin((((double)v.Longitude!.Value * Math.PI / 180d) - longitudeRadians) / 2d), 2d)))
+            });
+
+            if (maxDistanceKm.HasValue)
+            {
+                vehiclesWithDistance = vehiclesWithDistance.Where(v => v.DistanceKm <= maxDistanceKm.Value);
+            }
+
+            var locatedTotalCount = await vehiclesWithDistance.CountAsync(cancellationToken);
+            var orderedLocatedQuery = sortBy switch
+            {
+                "price_asc" => vehiclesWithDistance.OrderBy(v => v.Vehicle.PricePerDay),
+                "price_desc" => vehiclesWithDistance.OrderByDescending(v => v.Vehicle.PricePerDay),
+                "rating_desc" => vehiclesWithDistance.OrderByDescending(v => _context.Reviews
+                    .Where(r => r.VehicleId == v.Vehicle.Id && r.IsPublic)
+                    .Average(r => (decimal?)r.Rating) ?? 0m),
+                "distance_asc" => vehiclesWithDistance.OrderBy(v => v.DistanceKm),
+                _ => vehiclesWithDistance.OrderByDescending(v => v.Vehicle.CreatedAt)
+            };
+
+            var locatedItems = await orderedLocatedQuery.Skip((page - 1) * pageSize).Take(pageSize)
+                .Select(v => new VehicleListItemResponse
+                {
+                    Id = v.Vehicle.Id,
+                    BrandName = _context.VehicleBrand.Where(b => b.Id == v.Vehicle.BrandId).Select(b => b.Name).FirstOrDefault() ?? "",
+                    ModelName = _context.VehicleModel.Where(m => m.Id == v.Vehicle.ModelId).Select(m => m.Name).FirstOrDefault() ?? "",
+                    VariantName = v.Vehicle.VariantId != null ? _context.VehicleModelVariant.Where(var => var.Id == v.Vehicle.VariantId).Select(var => var.Name).FirstOrDefault() : null,
+                    VehicleType = v.Vehicle.VehicleType,
+                    Year = v.Vehicle.Year,
+                    LicensePlate = v.Vehicle.LicensePlate,
+                    PricePerDay = v.Vehicle.PricePerDay,
+                    DepositPercent = v.Vehicle.DepositPercent,
+                    SecurityRequiresDeposit = v.Vehicle.SecurityRequiresDeposit,
+                    SecurityDepositAmount = v.Vehicle.SecurityDepositAmount,
+                    AreaName = v.Vehicle.AreaId.HasValue ? _context.Area.Where(a => a.Id == v.Vehicle.AreaId.Value).Select(a => a.Province + " - " + a.District).FirstOrDefault() : null,
+                    PricingMode = _context.VehiclePricing.Where(p => p.VehicleId == v.Vehicle.Id).Select(p => p.PricingMode).FirstOrDefault(),
+                    Status = v.Vehicle.Status,
+                    FeaturedImage = _context.VehicleImages.Where(img => img.VehicleId == v.Vehicle.Id && img.IsPrimary).Select(img => img.ImageUrl).FirstOrDefault(),
+                    AverageRating = _context.Reviews.Where(r => r.VehicleId == v.Vehicle.Id && r.IsPublic).Select(r => (double?)r.Rating).Average() ?? 0,
+                    ReviewCount = _context.Reviews.Count(r => r.VehicleId == v.Vehicle.Id && r.IsPublic),
+                    DistanceKm = v.DistanceKm,
+                    CreatedAt = v.Vehicle.CreatedAt,
+                    NextAvailableDate = _context.BlockedDates
+                        .Where(bd => bd.VehicleId == v.Vehicle.Id && bd.EndDate >= DateOnly.FromDateTime(DateTime.UtcNow))
+                        .OrderBy(bd => bd.EndDate)
+                        .Select(bd => (DateOnly?)bd.EndDate.AddDays(1))
+                        .FirstOrDefault()
+                        ?? _context.Bookings
+                            .Where(b => b.VehicleId == v.Vehicle.Id && b.EndDate > DateTime.UtcNow
+                                && b.Status != "Cancelled" && b.Status != "Rejected")
+                            .OrderBy(b => b.EndDate)
+                            .Select(b => (DateOnly?)DateOnly.FromDateTime(b.EndDate).AddDays(1))
+                            .FirstOrDefault()
+                })
+                .ToListAsync(cancellationToken);
+
+            return new PagedResult<VehicleListItemResponse> { Items = locatedItems, TotalCount = locatedTotalCount, Page = page, PageSize = pageSize };
         }
 
         var totalCount = await query.CountAsync(cancellationToken);

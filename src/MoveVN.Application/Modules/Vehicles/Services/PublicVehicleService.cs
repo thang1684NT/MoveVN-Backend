@@ -32,11 +32,13 @@ public class PublicVehicleService : IPublicVehicleService
         string? brandIds = null, string? transmissions = null, string? fuelTypes = null,
         string? bodyTypes = null, string? bikeTypes = null, int? areaId = null,
         string? province = null, string? district = null,
+        double? customerLatitude = null, double? customerLongitude = null, double? radiusKm = null,
         CancellationToken cancellationToken = default)
         => await _repository.GetAvailableVehiclesAsync(type, keyword, sortBy, page, pageSize,
             brandId, modelId, fuelType, seatCount, transmission, bodyType, bikeType, engineCapacity,
             priceFrom, priceTo, featureIds, searchStartDate, searchEndDate,
-            brandIds, transmissions, fuelTypes, bodyTypes, bikeTypes, areaId, province, district, cancellationToken);
+            brandIds, transmissions, fuelTypes, bodyTypes, bikeTypes, areaId, province, district,
+            customerLatitude, customerLongitude, radiusKm, cancellationToken);
 
     public async Task<VehicleResponse> GetVehicleDetailAsync(long id, CancellationToken cancellationToken = default)
     {

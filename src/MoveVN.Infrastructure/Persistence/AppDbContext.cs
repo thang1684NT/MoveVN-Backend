@@ -188,6 +188,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<Vehicle>().HasIndex(v => v.VariantId);
         builder.Entity<Vehicle>().HasIndex(v => v.AreaId);
         builder.Entity<Vehicle>().HasIndex(v => v.OwnerId);
+        builder.Entity<Vehicle>().HasIndex(v => new { v.Latitude, v.Longitude });
         builder.Entity<VehicleImage>().HasIndex(img => img.VehicleId);
         builder.Entity<VehiclePricing>().HasIndex(p => p.VehicleId);
         builder.Entity<Vehicle>().Property(entity => entity.DepositPercent).HasDefaultValue(0);
