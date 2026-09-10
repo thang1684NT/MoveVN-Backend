@@ -477,18 +477,20 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         {
             var searchStartOnly = DateOnly.FromDateTime(searchStartDate.Value);
             var searchEndOnly = DateOnly.FromDateTime(searchEndDate.Value);
-            var searchStartDt = searchStartDate.Value;
-            var searchEndDt = searchEndDate.Value;
+            // Browser `datetime-local` values are model-bound as Unspecified. Npgsql requires
+            // UTC values when comparing against the booking timestamp-with-time-zone columns.
+            var searchStartDt = AsUtc(searchStartDate.Value);
+            var searchEndDt = AsUtc(searchEndDate.Value);
             query = query.Where(v => !_context.BlockedDates
                 .Any(bd => bd.VehicleId == v.Id
                     && bd.StartDate <= searchEndOnly
                     && bd.EndDate >= searchStartOnly));
-                query = query.Where(v => !_context.Bookings
-                    .Any(b => b.VehicleId == v.Id
-                        && b.Status != "Rejected"
-                        && b.Status != "Cancelled"
-                        && b.StartDate < searchEndDt
-                        && b.EndDate > searchStartDt));
+            query = query.Where(v => !_context.Bookings
+                .Any(b => b.VehicleId == v.Id
+                    && b.Status != "Rejected"
+                    && b.Status != "Cancelled"
+                    && b.StartDate < searchEndDt
+                    && b.EndDate > searchStartDt));
         }
         if (!string.IsNullOrWhiteSpace(keyword))
         {
@@ -645,6 +647,14 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
 
         return new PagedResult<VehicleListItemResponse> { Items = items, TotalCount = totalCount, Page = page, PageSize = pageSize };
     }
+
+    private static DateTime AsUtc(DateTime value)
+        => value.Kind switch
+        {
+            DateTimeKind.Utc => value,
+            DateTimeKind.Local => value.ToUniversalTime(),
+            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
+        };
 
     public async Task<List<CatalogBrandResponse>> GetCatalogBrandsAsync(string? vehicleType, CancellationToken cancellationToken = default)
     {
