@@ -193,7 +193,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<Vehicle>().Property(entity => entity.DepositPercent).HasDefaultValue(0);
         builder.Entity<Vehicle>().HasIndex(entity => new { entity.OwnerId, entity.Status, entity.VehicleType });
         builder.Entity<Dispute>().Property(entity => entity.PlatformSettledAmount).HasDefaultValue(0);
-        builder.Entity<Dispute>().Property(entity => entity.SettlementMethod).HasDefaultValue("DepositThenExternal");
+        builder.Entity<Dispute>().Property(entity => entity.SettlementMethod).HasDefaultValue("ExternalOnly");
+        builder.Entity<Dispute>().Property(entity => entity.UpdatedAt).IsConcurrencyToken();
         builder.Entity<Dispute>().Property(entity => entity.ExternalSettlementAmount).HasDefaultValue(0);
         builder.Entity<Dispute>()
             .HasIndex(entity => entity.BookingId)

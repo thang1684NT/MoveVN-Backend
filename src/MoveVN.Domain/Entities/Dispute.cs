@@ -10,7 +10,14 @@ public class Dispute
     public string Status { get; set; } = "Open";
     public string? Resolution { get; set; }
     public string CompensationDirection { get; set; } = "NoCompensation";
-    public string SettlementMethod { get; set; } = "DepositThenExternal";
+    public string SettlementMethod { get; set; } = "ExternalOnly";
+    public string? PaymentScope { get; set; }
+    public string? PaymentAdjustmentNote { get; set; }
+    public bool AdminManaged { get; set; }
+    public bool CustomerAccepted { get; set; }
+    public bool OwnerAccepted { get; set; }
+    public DateTime? CustomerAcceptedAt { get; set; }
+    public DateTime? OwnerAcceptedAt { get; set; }
     public decimal? CompensationAmount { get; set; }
     public decimal? AdminApprovedAmount { get; set; }
     public decimal PlatformSettledAmount { get; set; }
