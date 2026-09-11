@@ -5,6 +5,7 @@ namespace MoveVN.Application.Modules.Disputes.Interfaces;
 
 public interface IDisputeRepository
 {
+    Task<bool> HasPlatformPaymentAsync(long bookingId, string scope, CancellationToken cancellationToken = default);
     Task<Booking?> GetBookingByIdAsync(long bookingId, CancellationToken cancellationToken = default);
     Task<Dispute?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
     Task<Report?> GetReportByIdAsync(long id, CancellationToken cancellationToken = default);
