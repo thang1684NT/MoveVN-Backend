@@ -62,8 +62,10 @@ public class PublicVehiclesController : BaseApiController
         page = Math.Max(1, page);
         pageSize = Math.Clamp(pageSize, 1, 50);
 
-        if (searchStartDate.HasValue && searchEndDate.HasValue && searchStartDate > searchEndDate)
-            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_DATE_RANGE", "searchStartDate must not be after searchEndDate"));
+        var effectiveStartDate = searchStartDate ?? startDate;
+        var effectiveEndDate = searchEndDate ?? endDate;
+        if (effectiveStartDate.HasValue && effectiveEndDate.HasValue && effectiveStartDate >= effectiveEndDate)
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_DATE_RANGE", "Start date must be before end date"));
         if (customerLat is < -90 or > 90)
             return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_CUSTOMER_LATITUDE", "customerLat must be between -90 and 90"));
         if (customerLng is < -180 or > 180)
@@ -77,7 +79,7 @@ public class PublicVehiclesController : BaseApiController
             type, keyword, sortBy, page, pageSize,
             brandId, modelId, fuelType, seatCount,
             transmission, bodyType, bikeType, engineCapacity,
-            priceFrom ?? minPrice, priceTo ?? maxPrice, featureIds, searchStartDate ?? startDate, searchEndDate ?? endDate,
+            priceFrom ?? minPrice, priceTo ?? maxPrice, featureIds, effectiveStartDate, effectiveEndDate,
             brandIds, transmissions, fuelTypes, bodyTypes, bikeTypes,
             areaId, province, district, customerLat, customerLng, radiusKm, cancellationToken);
         return Success(result);
