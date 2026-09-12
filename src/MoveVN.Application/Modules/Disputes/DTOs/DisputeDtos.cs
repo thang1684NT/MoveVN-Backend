@@ -12,14 +12,17 @@ public class DisputeListRequest
 
 public class CreateDisputeRequest
 {
+    public List<string> EvidenceUploadTokens { get; set; } = [];
     public long BookingId { get; set; }
-    public string ReportType { get; set; } = "Dispute";
+    public string ReportType { get; set; } = "Other";
+    public string? PaymentScope { get; set; }
     public string Description { get; set; } = string.Empty;
     public string? EvidenceUrls { get; set; }
 }
 
 public class ResolveDisputeRequest
 {
+    public string? PaymentAdjustmentNote { get; set; }
     public string Resolution { get; set; } = string.Empty;
     public string CompensationDirection { get; set; } = "NoCompensation";
     public string SettlementMethod { get; set; } = "ExternalOnly";
@@ -36,6 +39,7 @@ public class RequestMoreEvidenceRequest
 
 public class AddDisputeEvidenceRequest
 {
+    public List<string> EvidenceUploadTokens { get; set; } = [];
     public string? EvidenceUrls { get; set; }
     public string Message { get; set; } = string.Empty;
     public DateTime? UpdatedAt { get; set; }
@@ -54,6 +58,13 @@ public class AdminCloseDisputeRequest
 
 public class DisputeListItem
 {
+    public string? PaymentScope { get; set; }
+    public string? PaymentAdjustmentNote { get; set; }
+    public bool AdminManaged { get; set; }
+    public bool CustomerAccepted { get; set; }
+    public bool OwnerAccepted { get; set; }
+    public DateTime? CustomerAcceptedAt { get; set; }
+    public DateTime? OwnerAcceptedAt { get; set; }
     public long Id { get; set; }
     public long BookingId { get; set; }
     public string BookingCode { get; set; } = string.Empty;

@@ -919,6 +919,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("admin_close_reason");
 
+                    b.Property<bool>("AdminManaged")
+                        .HasColumnType("boolean")
+                        .HasColumnName("admin_managed");
+
                     b.Property<long?>("AssignedStaffId")
                         .HasColumnType("bigint")
                         .HasColumnName("assigned_staff_id");
@@ -947,6 +951,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<bool>("CustomerAccepted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("customer_accepted");
+
+                    b.Property<DateTime?>("CustomerAcceptedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("customer_accepted_at");
 
                     b.Property<bool>("CustomerExternalConfirmed")
                         .HasColumnType("boolean")
@@ -998,6 +1010,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("opened_by");
 
+                    b.Property<bool>("OwnerAccepted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("owner_accepted");
+
+                    b.Property<DateTime?>("OwnerAcceptedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("owner_accepted_at");
+
                     b.Property<bool>("OwnerExternalConfirmed")
                         .HasColumnType("boolean")
                         .HasColumnName("owner_external_confirmed");
@@ -1005,6 +1025,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("OwnerExternalConfirmedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("owner_external_confirmed_at");
+
+                    b.Property<string>("PaymentAdjustmentNote")
+                        .HasColumnType("text")
+                        .HasColumnName("payment_adjustment_note");
+
+                    b.Property<string>("PaymentScope")
+                        .HasColumnType("text")
+                        .HasColumnName("payment_scope");
 
                     b.Property<decimal>("PlatformSettledAmount")
                         .ValueGeneratedOnAdd()
@@ -1032,7 +1060,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasColumnType("text")
-                        .HasDefaultValue("DepositThenExternal")
+                        .HasDefaultValue("ExternalOnly")
                         .HasColumnName("settlement_method");
 
                     b.Property<string>("Status")
@@ -1041,6 +1069,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("status");
 
                     b.Property<DateTime>("UpdatedAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
