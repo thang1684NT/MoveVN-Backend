@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
@@ -16,15 +17,18 @@ public class PublicVehicleService : IPublicVehicleService
     private readonly IVehicleCatalogRepository _repository;
     private readonly IUserRepository _userRepository;
     private readonly IDynamicPricingService _dynamicPricingService;
+    private readonly ILogger<PublicVehicleService> _logger;
 
     public PublicVehicleService(
         IVehicleCatalogRepository repository,
         IUserRepository userRepository,
-        IDynamicPricingService dynamicPricingService)
+        IDynamicPricingService dynamicPricingService,
+        ILogger<PublicVehicleService> logger)
     {
         _repository = repository;
         _userRepository = userRepository;
         _dynamicPricingService = dynamicPricingService;
+        _logger = logger;
     }
 
     public async Task<PagedResult<VehicleListItemResponse>> GetAvailableVehiclesAsync(
@@ -168,9 +172,14 @@ PlatformFeeType = feeRule?.FeeType,
         DateTime end,
         CancellationToken cancellationToken)
     {
+        var ids = vehicles.Select(v => v.Id).ToList();
+        if (ids.Count == 0)
+            return;
+
+        var quotes = await _dynamicPricingService.CreateQuotesBulkAsync(ids, start, end, cancellationToken);
         foreach (var vehicle in vehicles)
         {
-            var quote = await _dynamicPricingService.CreateQuoteAsync(vehicle.Id, start, end, false, cancellationToken);
+            var quote = quotes[vehicle.Id];
             vehicle.TotalDynamicPrice = quote.TotalDynamicPrice;
             vehicle.RentalDays = quote.RentalDays;
             vehicle.AverageDailyPrice = quote.AverageDailyPrice;

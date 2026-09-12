@@ -158,6 +158,32 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .AsNoTracking()
             .FirstOrDefaultAsync(v => v.Id == id, cancellationToken);
 
+    public Task<List<Vehicle>> GetVehiclesWithDetailsByIdsAsync(IEnumerable<long> ids, CancellationToken cancellationToken = default)
+        => _context.Vehicles
+            .Where(v => ids.Contains(v.Id))
+            .Include(v => v.Brand)
+            .Include(v => v.Model)
+            .Include(v => v.Variant)
+            .Include(v => v.Area)
+                .ThenInclude(a => a.PricingRegion)
+            .Include(v => v.Pricing)
+            .Include(v => v.Owner)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+    public async Task<Dictionary<long, List<DateTime>>> GetBookingEndDatesByVehicleIdsAsync(IEnumerable<long> ids, DateTime lastDayEnd, CancellationToken cancellationToken = default)
+    {
+        var rows = await _context.Bookings.AsNoTracking()
+            .Where(b => ids.Contains(b.VehicleId)
+                && b.Status != "Cancelled" && b.Status != "Rejected"
+                && b.EndDate <= lastDayEnd)
+            .Select(b => new { b.VehicleId, b.EndDate })
+            .ToListAsync(cancellationToken);
+        return rows
+            .GroupBy(r => r.VehicleId)
+            .ToDictionary(g => g.Key, g => g.Select(r => r.EndDate).ToList());
+    }
+
     public Task<Vehicle?> GetVehicleByIdAndOwnerIdAsync(long id, long ownerId, CancellationToken cancellationToken = default)
         => _context.Vehicles.FirstOrDefaultAsync(x => x.Id == id && x.OwnerId == ownerId, cancellationToken);
 
