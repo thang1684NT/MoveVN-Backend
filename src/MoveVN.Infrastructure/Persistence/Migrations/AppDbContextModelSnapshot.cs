@@ -443,7 +443,79 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("Status", "PaymentDueAt");
 
+                    b.HasIndex("VehicleId", "StartDate", "EndDate", "Status");
+
                     b.ToTable("Bookings");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.BookingPricingDetail", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("AppliedRuleNames")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("applied_rule_names");
+
+                    b.Property<decimal>("BasePrice")
+                        .HasColumnType("numeric")
+                        .HasColumnName("base_price");
+
+                    b.Property<long>("BookingId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("booking_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<decimal>("DateAdjustment")
+                        .HasColumnType("numeric")
+                        .HasColumnName("date_adjustment");
+
+                    b.Property<decimal>("DemandAdjustment")
+                        .HasColumnType("numeric")
+                        .HasColumnName("demand_adjustment");
+
+                    b.Property<decimal>("DemandRate")
+                        .HasColumnType("numeric")
+                        .HasColumnName("demand_rate");
+
+                    b.Property<decimal>("FinalDailyPrice")
+                        .HasColumnType("numeric")
+                        .HasColumnName("final_daily_price");
+
+                    b.Property<decimal>("FinalMultiplier")
+                        .HasColumnType("numeric")
+                        .HasColumnName("final_multiplier");
+
+                    b.Property<decimal>("IdleAdjustment")
+                        .HasColumnType("numeric")
+                        .HasColumnName("idle_adjustment");
+
+                    b.Property<int>("IdleDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("idle_days");
+
+                    b.Property<DateOnly>("RentalDate")
+                        .HasColumnType("date")
+                        .HasColumnName("rental_date");
+
+                    b.Property<decimal>("TotalAdjustment")
+                        .HasColumnType("numeric")
+                        .HasColumnName("total_adjustment");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BookingId", "RentalDate")
+                        .IsUnique();
+
+                    b.ToTable("BookingPricingDetails", (string)null);
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.BookingStatusHistory", b =>
@@ -847,6 +919,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("admin_close_reason");
 
+                    b.Property<bool>("AdminManaged")
+                        .HasColumnType("boolean")
+                        .HasColumnName("admin_managed");
+
                     b.Property<long?>("AssignedStaffId")
                         .HasColumnType("bigint")
                         .HasColumnName("assigned_staff_id");
@@ -875,6 +951,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<bool>("CustomerAccepted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("customer_accepted");
+
+                    b.Property<DateTime?>("CustomerAcceptedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("customer_accepted_at");
 
                     b.Property<bool>("CustomerExternalConfirmed")
                         .HasColumnType("boolean")
@@ -926,6 +1010,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("opened_by");
 
+                    b.Property<bool>("OwnerAccepted")
+                        .HasColumnType("boolean")
+                        .HasColumnName("owner_accepted");
+
+                    b.Property<DateTime?>("OwnerAcceptedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("owner_accepted_at");
+
                     b.Property<bool>("OwnerExternalConfirmed")
                         .HasColumnType("boolean")
                         .HasColumnName("owner_external_confirmed");
@@ -933,6 +1025,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("OwnerExternalConfirmedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("owner_external_confirmed_at");
+
+                    b.Property<string>("PaymentAdjustmentNote")
+                        .HasColumnType("text")
+                        .HasColumnName("payment_adjustment_note");
+
+                    b.Property<string>("PaymentScope")
+                        .HasColumnType("text")
+                        .HasColumnName("payment_scope");
 
                     b.Property<decimal>("PlatformSettledAmount")
                         .ValueGeneratedOnAdd()
@@ -960,7 +1060,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .ValueGeneratedOnAdd()
                         .HasColumnType("text")
-                        .HasDefaultValue("DepositThenExternal")
+                        .HasDefaultValue("ExternalOnly")
                         .HasColumnName("settlement_method");
 
                     b.Property<string>("Status")
@@ -969,6 +1069,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("status");
 
                     b.Property<DateTime>("UpdatedAt")
+                        .IsConcurrencyToken()
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("updated_at");
 
@@ -1868,9 +1969,18 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<decimal>("AdjustmentPercent")
+                        .HasColumnType("numeric")
+                        .HasColumnName("adjustment_percent");
+
                     b.Property<int?>("BrandId")
                         .HasColumnType("integer")
                         .HasColumnName("brand_id");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("category");
 
                     b.Property<DateOnly?>("EndDate")
                         .HasColumnType("date")
@@ -1921,6 +2031,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasIndex("ModelId");
 
                     b.HasIndex("PricingRegionId");
+
+                    b.HasIndex("StartDate", "EndDate", "IsActive", "PricingRegionId");
 
                     b.ToTable("PricingRules");
                 });
@@ -2737,6 +2849,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasIndex("OwnerId");
 
                     b.HasIndex("VariantId");
+
+                    b.HasIndex("Latitude", "Longitude");
+
+                    b.HasIndex("AreaId", "VehicleType", "Status");
 
                     b.HasIndex("OwnerId", "Status", "VehicleType");
 
@@ -3649,6 +3765,17 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Navigation("PricingRegion");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.BookingPricingDetail", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.Booking", "Booking")
+                        .WithMany("PricingDetails")
+                        .HasForeignKey("BookingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Booking");
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.CarDetail", b =>
                 {
                     b.HasOne("MoveVN.Domain.Entities.VehicleModelVariant", null)
@@ -3840,6 +3967,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasForeignKey("MoveVN.Domain.Entities.VehiclePricing", "VehicleId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.Booking", b =>
+                {
+                    b.Navigation("PricingDetails");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>

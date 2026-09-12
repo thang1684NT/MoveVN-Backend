@@ -6,16 +6,19 @@ using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Areas.DTOs;
 using MoveVN.Application.Modules.Areas.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Application.Modules.Areas.Services;
 
 public class AreaService : IAreaService
 {
     private readonly IVehicleCatalogRepository _repository;
+    private readonly IRegionalPriceSyncService _regionalPriceSync;
 
-    public AreaService(IVehicleCatalogRepository repository)
+    public AreaService(IVehicleCatalogRepository repository, IRegionalPriceSyncService regionalPriceSync)
     {
         _repository = repository;
+        _regionalPriceSync = regionalPriceSync;
     }
 
     public async Task<PagedResult<AreaResponse>> GetAllAsync(string? keyword, string? province, int? pricingRegionId, bool? isActive, int page, int pageSize, CancellationToken cancellationToken = default)
@@ -81,6 +84,7 @@ public class AreaService : IAreaService
 
         _repository.Add(entity);
         await _repository.SaveChangesAsync(cancellationToken);
+        await _regionalPriceSync.SyncAreaAsync(entity.Id, cancellationToken);
         return await GetByIdAsync(entity.Id, cancellationToken);
     }
 
@@ -103,6 +107,7 @@ public class AreaService : IAreaService
         entity.IsActive = request.IsActive;
 
         await _repository.SaveChangesAsync(cancellationToken);
+        await _regionalPriceSync.SyncAreaAsync(entity.Id, cancellationToken);
         return await GetByIdAsync(id, cancellationToken);
     }
 
@@ -113,6 +118,7 @@ public class AreaService : IAreaService
 
         entity.IsActive = false;
         await _repository.SaveChangesAsync(cancellationToken);
+        await _regionalPriceSync.SyncAreaAsync(entity.Id, cancellationToken);
     }
 
     private IQueryable<AreaResponse> Project(IQueryable<Area> query)

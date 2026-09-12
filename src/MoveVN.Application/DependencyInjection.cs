@@ -14,6 +14,8 @@ using MoveVN.Application.Modules.DriverLicenseClasses.Interfaces;
 using MoveVN.Application.Modules.DriverLicenseClasses.Services;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Disputes.Services;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
+using MoveVN.Application.Modules.DynamicPricing.Services;
 using MoveVN.Application.Modules.DriverLicenses.Interfaces;
 using MoveVN.Application.Modules.DriverLicenses.Services;
 using MoveVN.Application.Modules.Reviews.Interfaces;
@@ -97,6 +99,8 @@ public static class DependencyInjection
         services.AddScoped<IVehicleModelPricingService, VehicleModelPricingService>();
         services.AddScoped<IPricingRuleService, PricingRuleService>();
         services.AddScoped<IPricingCalculatorService, PricingCalculatorService>();
+        services.AddScoped<IDynamicPricingService, DynamicPricingService>();
+        services.AddScoped<IRegionalPriceSyncService, RegionalPriceSyncService>();
         services.AddScoped<IPlatformFeeRuleService, PlatformFeeRuleService>();
         services.AddScoped<IVehiclePricingService, VehiclePricingService>();
         services.AddScoped<IBookingRiskScorer, RuleBasedBookingRiskScorer>();

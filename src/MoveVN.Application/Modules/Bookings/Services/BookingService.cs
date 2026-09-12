@@ -19,6 +19,7 @@ using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using Microsoft.Extensions.Logging;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Application.Modules.Bookings.Services;
 
@@ -39,6 +40,7 @@ public class BookingService : IBookingService
     private readonly IPromotionRepository _promoRepo;
     private readonly ILogger<BookingService> _logger;
     private readonly ISystemConfigService _systemConfigService;
+    private readonly IDynamicPricingService _dynamicPricingService;
 
     private static readonly (int MinDays, int MaxDays, decimal DiscountPercent)[] RentalDiscountTiers =
     {
@@ -62,7 +64,8 @@ public class BookingService : IBookingService
         IVehicleCatalogRepository catalogRepository,
         IPromotionRepository promoRepo,
         ISystemConfigService systemConfigService,
-        ILogger<BookingService> logger)
+        ILogger<BookingService> logger,
+        IDynamicPricingService dynamicPricingService)
     {
         _repo = repo;
         _emailSender = emailSender;
@@ -78,6 +81,7 @@ public class BookingService : IBookingService
         _promoRepo = promoRepo;
         _systemConfigService = systemConfigService;
         _logger = logger;
+        _dynamicPricingService = dynamicPricingService;
     }
 
     public async Task<BookingResponse> CreateAsync(CreateBookingRequest request, long customerId, CancellationToken cancellationToken = default)
@@ -144,7 +148,24 @@ public class BookingService : IBookingService
         if (totalDays <= 0)
             throw new ValidationException(new[] { "Thời gian thuê phải ít nhất 1 ngày." });
 
-        var basePrice = vehicle.PricePerDay * totalDays;
+        var quote = !string.IsNullOrWhiteSpace(request.QuoteId)
+            ? await _dynamicPricingService.GetQuoteAsync(request.QuoteId, cancellationToken)
+            : null;
+        if (quote is null
+            || quote.ExpiresAt <= DateTime.UtcNow
+            || quote.VehicleId != request.VehicleId
+            || quote.StartDateTime != request.StartDate
+            || quote.EndDateTime != request.EndDate)
+        {
+            quote = await _dynamicPricingService.CreateQuoteAsync(
+                request.VehicleId,
+                request.StartDate,
+                request.EndDate,
+                persistQuote: false,
+                cancellationToken);
+        }
+
+        var basePrice = quote.TotalDynamicPrice;
         var discountPercent = GetDiscountPercent(totalDays);
         var discountAmount = Math.Round(basePrice * discountPercent / 100, 0);
         var afterDiscount = basePrice - discountAmount;
@@ -247,8 +268,33 @@ public class BookingService : IBookingService
             PromotionDiscount = promoDiscount,
         };
 
+        foreach (var day in quote.DailyPrices)
+        {
+            booking.PricingDetails.Add(new BookingPricingDetail
+            {
+                RentalDate = day.RentalDate,
+                BasePrice = day.BasePrice,
+                DateAdjustment = day.DateAdjustment,
+                DemandRate = day.DemandRate,
+                DemandAdjustment = day.DemandAdjustment,
+                IdleDays = day.IdleDays,
+                IdleAdjustment = day.IdleAdjustment,
+                TotalAdjustment = day.TotalAdjustment,
+                FinalMultiplier = day.FinalMultiplier,
+                FinalDailyPrice = day.FinalDailyPrice,
+                AppliedRuleNames = JsonSerializer.Serialize(day.AppliedRuleNames),
+            });
+        }
+
         await _repo.AddAsync(booking, cancellationToken);
         await _repo.SaveChangesAsync(cancellationToken);
+        await _dynamicPricingService.InvalidateAsync(
+            booking.VehicleId,
+            vehicle.AreaId,
+            vehicle.VehicleType,
+            booking.StartDate,
+            booking.EndDate,
+            cancellationToken);
 
         await _repo.AddStatusHistoryAsync(new BookingStatusHistory
         {
@@ -438,6 +484,7 @@ public class BookingService : IBookingService
         }, cancellationToken);
 
         await _repo.SaveChangesAsync(cancellationToken);
+        await InvalidatePricingForBookingAsync(booking, cancellationToken);
 
         await NotifyUserAsync(
             booking.CustomerId,
@@ -527,6 +574,7 @@ public class BookingService : IBookingService
 
                 await _repo.SaveChangesAsync(ct);
             }, cancellationToken);
+            await InvalidatePricingForBookingAsync(booking, cancellationToken);
 
             await NotifyUserAsync(
                 booking.OwnerId,
@@ -1057,6 +1105,7 @@ public class BookingService : IBookingService
     private async Task<BookingResponse> MapAsync(Booking b, CancellationToken cancellationToken)
     {
         var history = await _repo.GetStatusHistoryAsync(b.Id, cancellationToken);
+        var pricingDetails = await _repo.GetPricingDetailsAsync(b.Id, cancellationToken);
         var vehicle = await _repo.GetVehicleByIdAsync(b.VehicleId, cancellationToken);
         var risk = await CalculateBookingRiskAsync(
             b.CustomerId,
@@ -1117,6 +1166,33 @@ public class BookingService : IBookingService
             CreatedAt = b.CreatedAt,
             UpdatedAt = b.UpdatedAt,
             StatusHistory = history,
+            PricingDetails = pricingDetails.Select(detail => new BookingPricingDetailResponse
+            {
+                RentalDate = detail.RentalDate,
+                BasePrice = detail.BasePrice,
+                DateAdjustment = detail.DateAdjustment,
+                DemandRate = detail.DemandRate,
+                DemandAdjustment = detail.DemandAdjustment,
+                IdleDays = detail.IdleDays,
+                IdleAdjustment = detail.IdleAdjustment,
+                TotalAdjustment = detail.TotalAdjustment,
+                FinalMultiplier = detail.FinalMultiplier,
+                FinalDailyPrice = detail.FinalDailyPrice,
+                AppliedRuleNames = JsonSerializer.Deserialize<List<string>>(detail.AppliedRuleNames) ?? [],
+            }).ToList(),
         };
+    }
+
+    private async Task InvalidatePricingForBookingAsync(Booking booking, CancellationToken cancellationToken)
+    {
+        var vehicle = await _repo.GetVehicleByIdAsync(booking.VehicleId, cancellationToken);
+        if (vehicle is null) return;
+        await _dynamicPricingService.InvalidateAsync(
+            booking.VehicleId,
+            vehicle.AreaId,
+            vehicle.VehicleType,
+            booking.StartDate,
+            booking.EndDate,
+            cancellationToken);
     }
 }

@@ -1,4 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
+using System.Security.Cryptography;
+using System.Text.Json;
 using Microsoft.AspNetCore.Mvc;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
@@ -15,15 +18,18 @@ public class DisputesController : BaseApiController
     private readonly IDisputeService _disputeService;
     private readonly ICurrentUserContext _currentUser;
     private readonly ICloudinaryService _cloudinaryService;
+    private readonly IDataProtector _evidenceProtector;
 
     public DisputesController(
         IDisputeService disputeService,
         ICurrentUserContext currentUser,
-        ICloudinaryService cloudinaryService)
+        ICloudinaryService cloudinaryService,
+        IDataProtectionProvider dataProtectionProvider)
     {
         _disputeService = disputeService;
         _currentUser = currentUser;
         _cloudinaryService = cloudinaryService;
+        _evidenceProtector = dataProtectionProvider.CreateProtector("MoveVN.DisputeEvidence.v1");
     }
 
     [Authorize(Roles = "Customer,Owner")]
@@ -41,14 +47,21 @@ public class DisputesController : BaseApiController
 
         var folder = $"movevn/disputes/{CurrentUserId()}/evidence";
         var urls = new List<string>(images.Count);
+        var tokens = new List<string>(images.Count);
         foreach (var image in images)
         {
             await using var stream = image.OpenReadStream();
+            var header = new byte[12];
+            var read = await stream.ReadAsync(header, cancellationToken);
+            if (!IsSupportedImage(header, read))
+                return BadRequest(ApiResponse<object>.Failed("DISPUTE_9001", "Chỉ hỗ trợ nội dung ảnh JPG, PNG hoặc WebP."));
+            stream.Position = 0;
             var result = await _cloudinaryService.UploadAsync(stream, image.FileName, folder, cancellationToken);
             urls.Add(result.Url);
+            tokens.Add(_evidenceProtector.Protect(JsonSerializer.Serialize(new EvidenceReceipt(CurrentUserId(), result.Url, DateTime.UtcNow.AddDays(1)))));
         }
 
-        return Success<object>(new { urls }, "Evidence images uploaded.");
+        return Success<object>(new { urls, tokens }, "Evidence images uploaded.");
     }
 
     [Authorize(Roles = "Customer,Owner")]
@@ -57,6 +70,7 @@ public class DisputesController : BaseApiController
         CreateDisputeRequest request,
         CancellationToken cancellationToken)
     {
+        ValidateUploadedEvidence(request.EvidenceUrls, request.EvidenceUploadTokens);
         var result = await _disputeService.CreateAsync(request, CurrentUserId(), ActorRole(), cancellationToken);
         return Success(result, "Dispute created.");
     }
@@ -116,6 +130,7 @@ public class DisputesController : BaseApiController
         AddDisputeEvidenceRequest request,
         CancellationToken cancellationToken)
     {
+        ValidateUploadedEvidence(request.EvidenceUrls, request.EvidenceUploadTokens);
         var result = await _disputeService.AddEvidenceAsync(id, CurrentUserId(), ActorRole(), request, cancellationToken);
         return Success(result, "Evidence submitted.");
     }
@@ -131,7 +146,7 @@ public class DisputesController : BaseApiController
         return Success(result, "Dispute resolved.");
     }
 
-    [Authorize(Roles = "Staff")]
+    [Authorize(Roles = "Staff,Customer,Owner")]
     [HttpPut("{id:long}/escalate")]
     public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> Escalate(
         long id,
@@ -164,6 +179,14 @@ public class DisputesController : BaseApiController
         return Success(result, "External settlement confirmed.");
     }
 
+    [Authorize(Roles = "Customer,Owner")]
+    [HttpPut("{id:long}/accept-resolution")]
+    public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> AcceptResolution(
+        long id, ConfirmExternalSettlementRequest request, CancellationToken cancellationToken)
+    {
+        return Success(await _disputeService.AcceptResolutionAsync(id, CurrentUserId(), ActorRole(), request, cancellationToken));
+    }
+
     [Authorize(Roles = "Admin")]
     [HttpPut("{id:long}/admin-close")]
     public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> AdminClose(
@@ -177,6 +200,32 @@ public class DisputesController : BaseApiController
 
     private long CurrentUserId()
         => _currentUser.UserId!.Value;
+
+    private sealed record EvidenceReceipt(long UserId, string Url, DateTime ExpiresAt);
+
+    private void ValidateUploadedEvidence(string? evidenceUrls, List<string> tokens)
+    {
+        var urls = (evidenceUrls ?? "").Split(['\n', '\r', ','], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (urls.Length == 0) return;
+        if (urls.Length > 6 || tokens is null || tokens.Count != urls.Length)
+            throw new MoveVN.Application.Common.Exceptions.ValidationException(["Upload at most six evidence images before submitting."]);
+        try
+        {
+            var receipts = tokens.Select(token => JsonSerializer.Deserialize<EvidenceReceipt>(_evidenceProtector.Unprotect(token))).ToList();
+            if (receipts.Any(receipt => receipt is null || receipt.UserId != CurrentUserId() || receipt.ExpiresAt < DateTime.UtcNow)
+                || !urls.Order().SequenceEqual(receipts.Select(receipt => receipt!.Url).Order()))
+                throw new CryptographicException();
+        }
+        catch (Exception exception) when (exception is CryptographicException or JsonException or ArgumentException)
+        {
+            throw new MoveVN.Application.Common.Exceptions.ValidationException(["Evidence upload is invalid or expired. Upload the images again."]);
+        }
+    }
+
+    private static bool IsSupportedImage(byte[] header, int length)
+        => length >= 12 && ((header[0] == 0xff && header[1] == 0xd8 && header[2] == 0xff)
+            || header.AsSpan(0, 8).SequenceEqual(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 })
+            || (header.AsSpan(0, 4).SequenceEqual("RIFF"u8) && header.AsSpan(8, 4).SequenceEqual("WEBP"u8)));
 
     private bool IsStaffOrAdmin()
         => User.IsInRole("Staff") || User.IsInRole("Admin");

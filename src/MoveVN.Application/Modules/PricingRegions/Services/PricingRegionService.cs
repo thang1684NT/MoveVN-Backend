@@ -6,16 +6,19 @@ using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.PricingRegions.DTOs;
 using MoveVN.Application.Modules.PricingRegions.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Application.Modules.PricingRegions.Services;
 
 public class PricingRegionService : IPricingRegionService
 {
     private readonly IVehicleCatalogRepository _repository;
+    private readonly IRegionalPriceSyncService _regionalPriceSync;
 
-    public PricingRegionService(IVehicleCatalogRepository repository)
+    public PricingRegionService(IVehicleCatalogRepository repository, IRegionalPriceSyncService regionalPriceSync)
     {
         _repository = repository;
+        _regionalPriceSync = regionalPriceSync;
     }
 
     public async Task<PagedResult<PricingRegionResponse>> GetAllAsync(string? keyword, string? sortBy, bool? isActive, int page, int pageSize, CancellationToken cancellationToken = default)
@@ -76,6 +79,7 @@ public class PricingRegionService : IPricingRegionService
 
         _repository.Add(entity);
         await _repository.SaveChangesAsync(cancellationToken);
+        await _regionalPriceSync.SyncRegionAsync(entity.Id, cancellationToken);
         return ToResponse(entity);
     }
 
@@ -93,6 +97,7 @@ public class PricingRegionService : IPricingRegionService
         entity.IsActive = request.IsActive;
 
         await _repository.SaveChangesAsync(cancellationToken);
+        await _regionalPriceSync.SyncRegionAsync(entity.Id, cancellationToken);
         return ToResponse(entity);
     }
 
@@ -103,6 +108,7 @@ public class PricingRegionService : IPricingRegionService
 
         entity.IsActive = false;
         await _repository.SaveChangesAsync(cancellationToken);
+        await _regionalPriceSync.SyncRegionAsync(entity.Id, cancellationToken);
     }
 
     private async Task EnsureCodeUniqueAsync(string code, int? excludeId, CancellationToken cancellationToken)

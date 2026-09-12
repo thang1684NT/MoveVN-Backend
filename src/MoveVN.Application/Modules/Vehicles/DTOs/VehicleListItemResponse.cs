@@ -10,6 +10,9 @@ public class VehicleListItemResponse
     public short Year { get; set; }
     public string LicensePlate { get; set; } = string.Empty;
     public decimal PricePerDay { get; set; }
+    public decimal TotalDynamicPrice { get; set; }
+    public int RentalDays { get; set; }
+    public decimal AverageDailyPrice { get; set; }
     public int DepositPercent { get; set; }
     public bool SecurityRequiresDeposit { get; set; }
     public decimal SecurityDepositAmount { get; set; }
@@ -19,6 +22,7 @@ public class VehicleListItemResponse
     public string? FeaturedImage { get; set; }
     public double AverageRating { get; set; }
     public int ReviewCount { get; set; }
+    public double? DistanceKm { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateOnly? NextAvailableDate { get; set; }
 }

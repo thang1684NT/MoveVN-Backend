@@ -21,6 +21,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<CmsPage> CmsPages => Set<CmsPage>();
     public DbSet<BlockedDate> BlockedDates => Set<BlockedDate>();
     public DbSet<Booking> Bookings => Set<Booking>();
+    public DbSet<BookingPricingDetail> BookingPricingDetails => Set<BookingPricingDetail>();
     public DbSet<BookingStatusHistory> BookingStatusHistory => Set<BookingStatusHistory>();
     public DbSet<CarDetail> CarDetail => Set<CarDetail>();
     public DbSet<CashbackRule> CashbackRules => Set<CashbackRule>();
@@ -93,6 +94,15 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<SystemConfig>().HasIndex(entity => entity.ConfigKey).IsUnique();
         builder.Entity<Booking>().Property(entity => entity.EscrowStatus).HasDefaultValue("None");
         builder.Entity<Booking>().HasIndex(entity => new { entity.Status, entity.PaymentDueAt });
+        builder.Entity<Booking>().HasIndex(entity => new { entity.VehicleId, entity.StartDate, entity.EndDate, entity.Status });
+        builder.Entity<BookingPricingDetail>().ToTable("BookingPricingDetails");
+        builder.Entity<BookingPricingDetail>().HasIndex(entity => new { entity.BookingId, entity.RentalDate }).IsUnique();
+        builder.Entity<BookingPricingDetail>().Property(entity => entity.AppliedRuleNames).HasColumnType("jsonb");
+        builder.Entity<BookingPricingDetail>()
+            .HasOne(entity => entity.Booking)
+            .WithMany(booking => booking.PricingDetails)
+            .HasForeignKey(entity => entity.BookingId)
+            .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<EmailLog>().HasIndex(entity => new { entity.Status, entity.NextAttemptAt });
         builder.Entity<EmailLog>().Property(entity => entity.EmailType).HasMaxLength(50);
         builder.Entity<EmailLog>().Property(entity => entity.RecipientEmail).HasMaxLength(320);
@@ -147,6 +157,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .WithMany()
             .HasForeignKey(x => x.BrandId)
             .OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<PricingRule>().HasIndex(entity => new { entity.StartDate, entity.EndDate, entity.IsActive, entity.PricingRegionId });
         builder.Entity<PricingRule>()
             .HasOne(x => x.Model)
             .WithMany()
@@ -188,12 +199,15 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<Vehicle>().HasIndex(v => v.VariantId);
         builder.Entity<Vehicle>().HasIndex(v => v.AreaId);
         builder.Entity<Vehicle>().HasIndex(v => v.OwnerId);
+        builder.Entity<Vehicle>().HasIndex(v => new { v.Latitude, v.Longitude });
+        builder.Entity<Vehicle>().HasIndex(v => new { v.AreaId, v.VehicleType, v.Status });
         builder.Entity<VehicleImage>().HasIndex(img => img.VehicleId);
-        builder.Entity<VehiclePricing>().HasIndex(p => p.VehicleId);
+        builder.Entity<VehiclePricing>().HasIndex(p => p.VehicleId).IsUnique();
         builder.Entity<Vehicle>().Property(entity => entity.DepositPercent).HasDefaultValue(0);
         builder.Entity<Vehicle>().HasIndex(entity => new { entity.OwnerId, entity.Status, entity.VehicleType });
         builder.Entity<Dispute>().Property(entity => entity.PlatformSettledAmount).HasDefaultValue(0);
-        builder.Entity<Dispute>().Property(entity => entity.SettlementMethod).HasDefaultValue("DepositThenExternal");
+        builder.Entity<Dispute>().Property(entity => entity.SettlementMethod).HasDefaultValue("ExternalOnly");
+        builder.Entity<Dispute>().Property(entity => entity.UpdatedAt).IsConcurrencyToken();
         builder.Entity<Dispute>().Property(entity => entity.ExternalSettlementAmount).HasDefaultValue(0);
         builder.Entity<Dispute>()
             .HasIndex(entity => entity.BookingId)
