@@ -4,6 +4,8 @@ public class PricingRuleResponse
 {
     public long Id { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string Category { get; set; } = string.Empty;
+    public decimal AdjustmentPercent { get; set; }
     public string RuleType { get; set; } = string.Empty;
     public decimal? Multiplier { get; set; }
     public decimal? FixedPrice { get; set; }
@@ -22,7 +24,9 @@ public class PricingRuleResponse
 public class CreatePricingRuleRequest
 {
     public string Name { get; set; } = string.Empty;
-    public string RuleType { get; set; } = string.Empty;
+    public string Category { get; set; } = string.Empty;
+    public decimal AdjustmentPercent { get; set; }
+    public string? RuleType { get; set; }
     public decimal? Multiplier { get; set; }
     public decimal? FixedPrice { get; set; }
     public int? BrandId { get; set; }
@@ -36,7 +40,9 @@ public class CreatePricingRuleRequest
 public class UpdatePricingRuleRequest
 {
     public string Name { get; set; } = string.Empty;
-    public string RuleType { get; set; } = string.Empty;
+    public string Category { get; set; } = string.Empty;
+    public decimal AdjustmentPercent { get; set; }
+    public string? RuleType { get; set; }
     public decimal? Multiplier { get; set; }
     public decimal? FixedPrice { get; set; }
     public int? BrandId { get; set; }

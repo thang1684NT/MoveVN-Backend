@@ -5,6 +5,8 @@ using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
+using MoveVN.Application.Modules.DynamicPricing.DTOs;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Api.Controllers.Vehicles;
 
@@ -15,11 +17,13 @@ public class PublicVehiclesController : BaseApiController
 {
     private readonly IPublicVehicleService _publicVehicleService;
     private readonly IVehicleCatalogRepository _vehicleCatalogRepository;
+    private readonly IDynamicPricingService _dynamicPricingService;
 
-    public PublicVehiclesController(IPublicVehicleService publicVehicleService, IVehicleCatalogRepository vehicleCatalogRepository)
+    public PublicVehiclesController(IPublicVehicleService publicVehicleService, IVehicleCatalogRepository vehicleCatalogRepository, IDynamicPricingService dynamicPricingService)
     {
         _publicVehicleService = publicVehicleService;
         _vehicleCatalogRepository = vehicleCatalogRepository;
+        _dynamicPricingService = dynamicPricingService;
     }
 
     [HttpGet]
@@ -77,6 +81,21 @@ public class PublicVehiclesController : BaseApiController
     {
         var periods = await _vehicleCatalogRepository.GetVehicleBusyPeriodsAsync(id, cancellationToken);
         return Success(new VehicleAvailabilityResponse { VehicleId = id, BusyPeriods = periods });
+    }
+
+    [HttpPost("{id:long}/pricing-quote")]
+    public async Task<ActionResult<ApiResponse<PricingQuoteResponse>>> CreatePricingQuote(
+        long id,
+        PricingQuoteRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _dynamicPricingService.CreateQuoteAsync(
+            id,
+            request.StartDateTime,
+            request.EndDateTime,
+            persistQuote: true,
+            cancellationToken);
+        return Success(result);
     }
 
     [HttpGet("{id}")]

@@ -1,6 +1,5 @@
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Vehicles.DTOs;
-using MoveVN.Application.Modules.Vehicles.DTOs;
 
 namespace MoveVN.Application.Modules.Vehicles.Interfaces;
 

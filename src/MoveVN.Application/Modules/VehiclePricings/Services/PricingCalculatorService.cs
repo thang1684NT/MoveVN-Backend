@@ -1,7 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Microsoft.Extensions.Caching.Memory;
-using Microsoft.Extensions.Logging;
-using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Interfaces;
@@ -14,54 +11,16 @@ namespace MoveVN.Application.Modules.VehiclePricings.Services;
 public class PricingCalculatorService : IPricingCalculatorService
 {
     private readonly IVehicleCatalogRepository _repository;
-    private readonly IDynamicPricingSuggestionClient _dynamicPricingClient;
-    private readonly ILogger<PricingCalculatorService> _logger;
-    private readonly IMemoryCache _cache;
-    private static readonly TimeSpan CacheTtl = TimeSpan.FromHours(1);
-    private const string CacheKeyPrefix = "pricing-suggestion";
-    private const string CacheKeyPrefixFull = "pricing-suggestion-full";
-    private sealed record CachedSuggestion(PricingSuggestionResponse Suggestion, int BrandId);
 
-    public PricingCalculatorService(
-        IVehicleCatalogRepository repository,
-        IDynamicPricingSuggestionClient dynamicPricingClient,
-        ILogger<PricingCalculatorService> logger,
-        IMemoryCache cache)
+    public PricingCalculatorService(IVehicleCatalogRepository repository)
     {
         _repository = repository;
-        _dynamicPricingClient = dynamicPricingClient;
-        _logger = logger;
-        _cache = cache;
     }
 
     public async Task<PricingSuggestionResponse> GetSuggestionAsync(int modelId, int areaId, DateOnly? date = null, decimal? vacantRate = null, CancellationToken cancellationToken = default, bool includeDynamic = false)
     {
         if (vacantRate is < 0 or > 1)
             throw new AppException(ErrorCode.PRICING_INVALID_RANGE);
-
-        var cacheKey = $"{CacheKeyPrefix}:{modelId}:{areaId}";
-        var fullCacheKey = $"{CacheKeyPrefixFull}:{modelId}:{areaId}";
-
-        if (_cache.TryGetValue(fullCacheKey, out PricingSuggestionResponse? cachedFull) && cachedFull is not null)
-            return cachedFull;
-
-        if (_cache.TryGetValue(cacheKey, out CachedSuggestion? cached) && cached is not null)
-        {
-            var result = new PricingSuggestionResponse
-            {
-                HasSuggestion = cached.Suggestion.HasSuggestion,
-                ModelId = cached.Suggestion.ModelId,
-                AreaId = cached.Suggestion.AreaId,
-                PricingRegionId = cached.Suggestion.PricingRegionId,
-                PricingRegionCode = cached.Suggestion.PricingRegionCode,
-                BasePrice = cached.Suggestion.BasePrice,
-                SuggestedMinPrice = cached.Suggestion.SuggestedMinPrice,
-                SuggestedMaxPrice = cached.Suggestion.SuggestedMaxPrice
-            };
-            await EnrichDynamicSuggestionAsync(result, cached.BrandId, date, vacantRate, cancellationToken);
-            _cache.Set(fullCacheKey, result, CacheTtl);
-            return result;
-        }
 
         var model = await _repository.GetVehicleModelByIdAsync(modelId, cancellationToken);
         if (model is null)
@@ -101,13 +60,6 @@ public class PricingCalculatorService : IPricingCalculatorService
             };
         }
 
-if (includeDynamic)
-        {
-            await EnrichDynamicSuggestionAsync(suggestion, model.BrandId, date, vacantRate, cancellationToken);
-        }
-
-        _cache.Set(cacheKey, new CachedSuggestion(suggestion, model.BrandId), CacheTtl);
-        _cache.Set(fullCacheKey, suggestion, CacheTtl);
         return suggestion;
     }
 
@@ -172,22 +124,6 @@ if (includeDynamic)
                 price = suggestion.BasePrice.Value;
         }
 
-        var area = vehicle.AreaId.HasValue
-            ? await _repository.GetAreaByIdAsync(vehicle.AreaId.Value, cancellationToken)
-            : null;
-
-        var rules = await _repository.GetActivePricingRulesForVehicleAsync(vehicle, area?.PricingRegionId, date, cancellationToken);
-
-        foreach (var rule in rules)
-        {
-            price = rule.RuleType switch
-            {
-                PricingRuleTypes.Multiplier when rule.Multiplier.HasValue => price * rule.Multiplier.Value,
-                PricingRuleTypes.FixedPrice when rule.FixedPrice.HasValue => rule.FixedPrice.Value,
-                _ => price
-            };
-        }
-
         return Math.Round(Math.Min(Math.Max(price, min), max), 2);
     }
 
@@ -197,48 +133,4 @@ if (includeDynamic)
             throw new AppException(ErrorCode.PRICING_OUT_OF_SUGGESTED_RANGE);
     }
 
-    private async Task EnrichDynamicSuggestionAsync(
-        PricingSuggestionResponse suggestion,
-        int brandId,
-        DateOnly? date,
-        decimal? vacantRate,
-        CancellationToken cancellationToken)
-    {
-        if (!suggestion.BasePrice.HasValue)
-            return;
-
-        try
-        {
-            var vehicleType = await _repository.VehicleBrands
-                .Where(x => x.Id == brandId)
-                .Select(x => x.VehicleType)
-                .FirstOrDefaultAsync(cancellationToken);
-
-            if (string.IsNullOrWhiteSpace(vehicleType))
-                return;
-
-            var result = await _dynamicPricingClient.SuggestAsync(new DynamicPricingSuggestionRequest
-            {
-                VehicleType = NormalizeVehicleType(vehicleType),
-                Date = date ?? DateOnly.FromDateTime(DateTime.UtcNow),
-                VacantRate = vacantRate ?? 1m,
-                BasePrice = suggestion.BasePrice.Value
-            }, cancellationToken);
-
-            suggestion.DynamicSuggestedPrice = result.SuggestedPrice;
-            suggestion.DynamicFormattedSuggestedPrice = result.FormattedSuggestedPrice;
-            suggestion.DynamicPricingMultiplier = result.Multiplier;
-            suggestion.DynamicPricingAppliedRules = result.AppliedRules;
-            suggestion.DynamicIsWeekend = result.IsWeekend;
-            suggestion.DynamicIsHoliday = result.IsHoliday;
-            suggestion.DynamicIsLowVacancy = result.IsLowVacancy;
-        }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or InvalidOperationException)
-        {
-            _logger.LogWarning(ex, "Dynamic pricing suggestion failed for model {ModelId}, area {AreaId}.", suggestion.ModelId, suggestion.AreaId);
-        }
-    }
-
-    private static string NormalizeVehicleType(string value)
-        => value.Trim().Equals("Motorcycle", StringComparison.OrdinalIgnoreCase) ? "Motorbike" : value.Trim();
 }

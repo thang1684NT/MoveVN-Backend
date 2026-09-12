@@ -20,6 +20,12 @@ public class BookingRepository : IBookingRepository
     public async Task AddAsync(Booking booking, CancellationToken cancellationToken = default)
         => await _context.Bookings.AddAsync(booking, cancellationToken);
 
+    public Task<List<BookingPricingDetail>> GetPricingDetailsAsync(long bookingId, CancellationToken cancellationToken = default)
+        => _context.BookingPricingDetails.AsNoTracking()
+            .Where(x => x.BookingId == bookingId)
+            .OrderBy(x => x.RentalDate)
+            .ToListAsync(cancellationToken);
+
     public void Update(Booking booking)
         => _context.Bookings.Update(booking);
 

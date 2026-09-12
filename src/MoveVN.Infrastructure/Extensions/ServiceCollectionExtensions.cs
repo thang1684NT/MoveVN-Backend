@@ -26,6 +26,7 @@ using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Infrastructure.Extensions;
 
@@ -82,6 +83,7 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<ICloudinaryService, CloudinaryService>();
         services.AddSingleton<IRedisLockService, RedisLockService>();
+        services.AddSingleton<IDynamicPricingCache, UpstashDynamicPricingCache>();
         services.AddSingleton<IDriverLicenseUploadAttemptLimiter, RedisDriverLicenseUploadAttemptLimiter>();
         services.AddSingleton<IVehicleDocumentUploadAttemptLimiter, RedisVehicleDocumentUploadAttemptLimiter>();
         services.AddScoped<IFptAiService, FptAiService>();
@@ -141,6 +143,7 @@ public static class ServiceCollectionExtensions
             services.AddSingleton<MongoDbContext>();
             services.AddSingleton<MongoIndexInitializer>();
             services.AddSingleton<MongoMigrationRunner>();
+            services.AddSingleton<IDynamicPricingAuditSink, DynamicPricingAuditSink>();
             services.AddScoped<ILoginSessionService, LoginSessionService>();
             services.AddScoped<IChatRepository, ChatRepository>();
             services.AddScoped<IBroadcastNotificationLogService, BroadcastNotificationLogService>();
@@ -151,6 +154,10 @@ public static class ServiceCollectionExtensions
             {
                 services.AddSingleton(typeof(IMongoMigration), migrationType);
             }
+        }
+        else
+        {
+            services.AddSingleton<IDynamicPricingAuditSink, NoOpDynamicPricingAuditSink>();
         }
 
         return services;
