@@ -22,6 +22,7 @@ public class VehicleListItemResponse
     public string? FeaturedImage { get; set; }
     public double AverageRating { get; set; }
     public int ReviewCount { get; set; }
+    public double? DistanceKm { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateOnly? NextAvailableDate { get; set; }
 }

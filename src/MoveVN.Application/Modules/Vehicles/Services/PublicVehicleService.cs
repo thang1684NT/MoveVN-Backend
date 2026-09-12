@@ -36,6 +36,7 @@ public class PublicVehicleService : IPublicVehicleService
         string? brandIds = null, string? transmissions = null, string? fuelTypes = null,
         string? bodyTypes = null, string? bikeTypes = null, int? areaId = null,
         string? province = null, string? district = null,
+        double? customerLatitude = null, double? customerLongitude = null, double? radiusKm = null,
         CancellationToken cancellationToken = default)
     {
         // Values from <input type="datetime-local"> do not contain an offset and
@@ -44,6 +45,21 @@ public class PublicVehicleService : IPublicVehicleService
         // effective range before both the availability query and pricing calculation.
         var start = AsUtc(searchStartDate ?? DateTime.UtcNow);
         var end = AsUtc(searchEndDate ?? start.AddDays(1));
+
+        var requiresFullPricing = priceFrom.HasValue
+            || priceTo.HasValue
+            || sortBy is "price_asc" or "price_desc";
+        if (!requiresFullPricing)
+        {
+            var result = await _repository.GetAvailableVehiclesAsync(type, keyword, sortBy, page, pageSize,
+                brandId, modelId, fuelType, seatCount, transmission, bodyType, bikeType, engineCapacity,
+                null, null, featureIds, start, end,
+                brandIds, transmissions, fuelTypes, bodyTypes, bikeTypes, areaId,
+                province, district, customerLatitude, customerLongitude, radiusKm, cancellationToken);
+            await ApplyDynamicPricingAsync(result.Items, start, end, cancellationToken);
+            return result;
+        }
+
         const int batchSize = 50;
         var candidates = new List<VehicleListItemResponse>();
         var batchPage = 1;
@@ -54,21 +70,14 @@ public class PublicVehicleService : IPublicVehicleService
                 brandId, modelId, fuelType, seatCount, transmission, bodyType, bikeType, engineCapacity,
                 null, null, featureIds, start, end,
                 brandIds, transmissions, fuelTypes, bodyTypes, bikeTypes, areaId,
-                province, district, cancellationToken);
+                province, district, customerLatitude, customerLongitude, radiusKm, cancellationToken);
             candidates.AddRange(batch.Items);
             total = batch.TotalCount;
             if (batch.Items.Count == 0) break;
             batchPage++;
         } while (candidates.Count < total);
 
-        foreach (var vehicle in candidates)
-        {
-            var quote = await _dynamicPricingService.CreateQuoteAsync(vehicle.Id, start, end, false, cancellationToken);
-            vehicle.TotalDynamicPrice = quote.TotalDynamicPrice;
-            vehicle.RentalDays = quote.RentalDays;
-            vehicle.AverageDailyPrice = quote.AverageDailyPrice;
-            vehicle.PricePerDay = quote.AverageDailyPrice;
-        }
+        await ApplyDynamicPricingAsync(candidates, start, end, cancellationToken);
 
         var filtered = candidates.AsEnumerable();
         if (priceFrom.HasValue) filtered = filtered.Where(x => x.TotalDynamicPrice >= priceFrom.Value);
@@ -78,6 +87,7 @@ public class PublicVehicleService : IPublicVehicleService
             "price_asc" => filtered.OrderBy(x => x.TotalDynamicPrice),
             "price_desc" => filtered.OrderByDescending(x => x.TotalDynamicPrice),
             "rating_desc" => filtered.OrderByDescending(x => x.AverageRating),
+            "distance_asc" => filtered.OrderBy(x => x.DistanceKm ?? double.MaxValue),
             _ => filtered.OrderByDescending(x => x.CreatedAt),
         };
 
@@ -151,6 +161,22 @@ PlatformFeeType = feeRule?.FeeType,
 
     public async Task<List<VehicleImageResponse>> GetVehicleImagesAsync(long vehicleId, CancellationToken cancellationToken = default)
         => await _repository.GetVehicleImageResponsesAsync(vehicleId, cancellationToken);
+
+    private async Task ApplyDynamicPricingAsync(
+        IEnumerable<VehicleListItemResponse> vehicles,
+        DateTime start,
+        DateTime end,
+        CancellationToken cancellationToken)
+    {
+        foreach (var vehicle in vehicles)
+        {
+            var quote = await _dynamicPricingService.CreateQuoteAsync(vehicle.Id, start, end, false, cancellationToken);
+            vehicle.TotalDynamicPrice = quote.TotalDynamicPrice;
+            vehicle.RentalDays = quote.RentalDays;
+            vehicle.AverageDailyPrice = quote.AverageDailyPrice;
+            vehicle.PricePerDay = quote.AverageDailyPrice;
+        }
+    }
 
     private static DateTime AsUtc(DateTime value) => value.Kind switch
     {

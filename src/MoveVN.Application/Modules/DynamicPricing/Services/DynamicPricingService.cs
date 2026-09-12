@@ -21,6 +21,8 @@ public sealed class DynamicPricingService : IDynamicPricingService
     private readonly IDynamicPricingAuditSink _auditSink;
     private readonly ILogger<DynamicPricingService> _logger;
     private readonly Dictionary<string, DemandCacheEntry> _requestDemandCache = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, VehicleModelPricing?> _requestModelPricingCache = [];
+    private readonly Dictionary<(int RegionId, DateOnly FirstDate, DateOnly LastDate), List<PricingRule>> _requestRulesCache = [];
 
     public DynamicPricingService(
         IVehicleCatalogRepository repository,
@@ -47,8 +49,10 @@ public sealed class DynamicPricingService : IDynamicPricingService
             throw new ValidationException(["Ngày trả phải sau ngày nhận."]);
 
         var rentalDays = Math.Max(1, (int)Math.Ceiling((endUtc - startUtc).TotalDays));
-        var vehicle = await _repository.Vehicles.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == vehicleId, cancellationToken)
+        // Load the vehicle, its pricing, area and pricing region in one query. Public
+        // search calculates several cards in the same request, so avoiding four
+        // separate round-trips per vehicle has a large impact on response time.
+        var vehicle = await _repository.GetVehicleWithDetailsByIdAsync(vehicleId, cancellationToken)
             ?? throw new NotFoundException("Xe không tồn tại.");
         if (vehicle.Status != VehicleStatus.Approved)
             throw new NotFoundException("Xe không tồn tại.");
@@ -56,16 +60,13 @@ public sealed class DynamicPricingService : IDynamicPricingService
         if (!vehicle.AreaId.HasValue)
             throw new ValidationException(["Xe chưa được cấu hình khu vực giá."]);
 
-        var pricing = await _repository.VehiclePricings.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.VehicleId == vehicleId, cancellationToken);
-        var area = await _repository.Areas.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == vehicle.AreaId.Value, cancellationToken)
+        var pricing = vehicle.Pricing;
+        var area = vehicle.Area
             ?? throw new ValidationException(["Khu vực của xe không tồn tại."]);
-        var region = await _repository.PricingRegions.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.Id == area.PricingRegionId && x.IsActive, cancellationToken)
-            ?? throw new ValidationException(["Vùng giá của xe chưa hoạt động."]);
-        var modelPricing = await _repository.VehicleModelPricings.AsNoTracking()
-            .FirstOrDefaultAsync(x => x.ModelId == vehicle.ModelId && x.IsActive, cancellationToken)
+        var region = area.PricingRegion;
+        if (region is null || !region.IsActive)
+            throw new ValidationException(["Vùng giá của xe chưa hoạt động."]);
+        var modelPricing = await GetModelPricingAsync(vehicle.ModelId, cancellationToken)
             ?? throw new ValidationException(["Dòng xe chưa được cấu hình khung giá."]);
 
         var regionalMin = Math.Round(modelPricing.SuggestedMinPrice * region.Coefficient, 2);
@@ -88,19 +89,19 @@ public sealed class DynamicPricingService : IDynamicPricingService
         var firstDate = rentalDates[0];
         var lastDate = rentalDates[^1];
 
-        var rules = await _repository.PricingRules.AsNoTracking()
-            .Where(x => x.IsActive
-                && x.StartDate.HasValue && x.EndDate.HasValue
-                && x.StartDate <= lastDate && x.EndDate >= firstDate
-                && (x.PricingRegionId == null || x.PricingRegionId == region.Id))
-            .ToListAsync(cancellationToken);
+        var rules = await GetRulesAsync(region.Id, firstDate, lastDate, cancellationToken);
         var idleDaysByDate = await GetIdleDaysByDateAsync(vehicle, rentalDates, cancellationToken);
 
         var dailyPrices = new List<DailyPriceResponse>(rentalDays);
         foreach (var rentalDate in rentalDates)
         {
             var dailyKey = DailyKey(vehicleId, rentalDate);
-            var cached = await _cache.GetAsync<DailyPriceResponse>(dailyKey, cancellationToken);
+            // Search-result quotes are short-lived previews. Avoid two remote cache
+            // requests per vehicle/day; the formula is cheaper than that network I/O.
+            // Persisted detail/booking quotes continue to use the shared cache.
+            var cached = persistQuote
+                ? await _cache.GetAsync<DailyPriceResponse>(dailyKey, cancellationToken)
+                : null;
             if (cached is not null)
             {
                 dailyPrices.Add(cached);
@@ -149,7 +150,8 @@ public sealed class DynamicPricingService : IDynamicPricingService
                 AppliedRuleNames = appliedRules,
             };
             dailyPrices.Add(day);
-            await _cache.SetAsync(dailyKey, day, DailyPriceTtl, cancellationToken);
+            if (persistQuote)
+                await _cache.SetAsync(dailyKey, day, DailyPriceTtl, cancellationToken);
         }
 
         var total = dailyPrices.Sum(x => x.FinalDailyPrice);
@@ -167,9 +169,10 @@ public sealed class DynamicPricingService : IDynamicPricingService
         };
 
         if (persistQuote)
+        {
             await _cache.SetAsync(QuoteKey(quote.QuoteId), quote, QuoteTtl, cancellationToken);
-
-        await WriteAuditSafelyAsync(quote, area.Id, vehicle.VehicleType, cancellationToken);
+            await WriteAuditSafelyAsync(quote, area.Id, vehicle.VehicleType, cancellationToken);
+        }
         return quote;
     }
 
@@ -271,6 +274,36 @@ public sealed class DynamicPricingService : IDynamicPricingService
             result[rentalDate] = Math.Max(0, (int)Math.Floor((dayStart - AsUtc(idleFrom)).TotalDays));
         }
         return result;
+    }
+
+    private async Task<VehicleModelPricing?> GetModelPricingAsync(int modelId, CancellationToken cancellationToken)
+    {
+        if (_requestModelPricingCache.TryGetValue(modelId, out var cached))
+            return cached;
+
+        var pricing = await _repository.GetActiveVehicleModelPricingByModelIdAsync(modelId, cancellationToken);
+        _requestModelPricingCache[modelId] = pricing;
+        return pricing;
+    }
+
+    private async Task<List<PricingRule>> GetRulesAsync(
+        int regionId,
+        DateOnly firstDate,
+        DateOnly lastDate,
+        CancellationToken cancellationToken)
+    {
+        var key = (regionId, firstDate, lastDate);
+        if (_requestRulesCache.TryGetValue(key, out var cached))
+            return cached;
+
+        var rules = await _repository.PricingRules.AsNoTracking()
+            .Where(x => x.IsActive
+                && x.StartDate.HasValue && x.EndDate.HasValue
+                && x.StartDate <= lastDate && x.EndDate >= firstDate
+                && (x.PricingRegionId == null || x.PricingRegionId == regionId))
+            .ToListAsync(cancellationToken);
+        _requestRulesCache[key] = rules;
+        return rules;
     }
 
     private async Task WriteAuditSafelyAsync(PricingQuoteResponse quote, int areaId, string vehicleType, CancellationToken cancellationToken)

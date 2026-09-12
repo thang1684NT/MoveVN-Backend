@@ -62,7 +62,105 @@ public class PublicVehicleSearchTests
         pricing.EndDateTime.Should().Be(DateTime.SpecifyKind(end, DateTimeKind.Utc));
     }
 
-    private static Vehicle CreateVehicle(long id, int areaId) => new()
+    [Fact]
+    public async Task Default_search_prices_only_the_requested_page()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var context = new AppDbContext(options);
+
+        context.Area.Add(new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 });
+        context.Vehicles.AddRange(Enumerable.Range(1, 25).Select(id => CreateVehicle(id, 1)));
+        await context.SaveChangesAsync();
+
+        var pricing = new CapturingDynamicPricingService();
+        var service = new PublicVehicleService(
+            new VehicleCatalogRepository(context),
+            userRepository: null!,
+            pricing);
+
+        var result = await service.GetAvailableVehiclesAsync(
+            type: null,
+            keyword: null,
+            sortBy: null,
+            page: 2,
+            pageSize: 5,
+            brandId: null,
+            modelId: null,
+            fuelType: null,
+            seatCount: null,
+            transmission: null,
+            bodyType: null,
+            bikeType: null,
+            engineCapacity: null,
+            searchStartDate: new DateTime(2026, 9, 15, 8, 0, 0, DateTimeKind.Utc),
+            searchEndDate: new DateTime(2026, 9, 16, 8, 0, 0, DateTimeKind.Utc),
+            areaId: 1);
+
+        result.Items.Should().HaveCount(5);
+        result.TotalCount.Should().Be(25);
+        result.Page.Should().Be(2);
+        pricing.QuotedVehicleIds.Should().HaveCount(5);
+        pricing.QuotedVehicleIds.Should().BeEquivalentTo(result.Items.Select(item => item.Id));
+    }
+
+    [Fact]
+    public async Task Radius_search_filters_orders_and_returns_vehicle_distance()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var context = new AppDbContext(options);
+
+        context.Area.Add(new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 });
+        context.Vehicles.AddRange(
+            CreateVehicle(1, 1, 16.047079m, 108.206230m),
+            CreateVehicle(2, 1, 16.055000m, 108.206230m),
+            CreateVehicle(3, 1, 17.000000m, 108.206230m));
+        await context.SaveChangesAsync();
+
+        var pricing = new CapturingDynamicPricingService();
+        var service = new PublicVehicleService(
+            new VehicleCatalogRepository(context),
+            userRepository: null!,
+            pricing);
+
+        var result = await service.GetAvailableVehiclesAsync(
+            type: null,
+            keyword: null,
+            sortBy: "distance_asc",
+            page: 1,
+            pageSize: 20,
+            brandId: null,
+            modelId: null,
+            fuelType: null,
+            seatCount: null,
+            transmission: null,
+            bodyType: null,
+            bikeType: null,
+            engineCapacity: null,
+            priceFrom: 1m,
+            searchStartDate: new DateTime(2026, 9, 15, 8, 0, 0, DateTimeKind.Utc),
+            searchEndDate: new DateTime(2026, 9, 16, 8, 0, 0, DateTimeKind.Utc),
+            areaId: 1,
+            customerLatitude: 16.047079,
+            customerLongitude: 108.206230,
+            radiusKm: 5);
+
+        result.Items.Select(item => item.Id).Should().Equal(1, 2);
+        result.Items.Should().OnlyContain(item => item.DistanceKm.HasValue && item.DistanceKm <= 5);
+        result.Items[0].DistanceKm!.Value.Should().BeApproximately(0, 0.001);
+        result.Items[1].DistanceKm!.Value.Should().BeGreaterThan(result.Items[0].DistanceKm!.Value);
+        result.TotalCount.Should().Be(2);
+        pricing.QuotedVehicleIds.Should().Equal(1, 2);
+    }
+
+    private static Vehicle CreateVehicle(
+        long id,
+        int areaId,
+        decimal? latitude = null,
+        decimal? longitude = null) => new()
     {
         Id = id,
         OwnerId = 1,
@@ -73,6 +171,8 @@ public class PublicVehicleSearchTests
         LicensePlate = $"TEST-{id}",
         Address = "Test address",
         AreaId = areaId,
+        Latitude = latitude,
+        Longitude = longitude,
         PricePerDay = 500_000m,
         Status = VehicleStatus.Approved,
         CreatedAt = new DateTime(2026, 1, 1, 0, 0, 0, DateTimeKind.Utc),
