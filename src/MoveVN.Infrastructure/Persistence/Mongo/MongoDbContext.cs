@@ -1,7 +1,6 @@
 using Microsoft.Extensions.Options;
 using MongoDB.Driver;
 using MoveVN.Domain.Documents;
-using MoveVN.Domain.Documents;
 using MoveVN.Infrastructure.Persistence.Mongo.Migrations;
 
 namespace MoveVN.Infrastructure.Persistence.Mongo;

@@ -4,6 +4,10 @@ public class PricingRule
 {
     public long Id { get; set; }
     public string Name { get; set; } = string.Empty;
+    public string Category { get; set; } = "Holiday";
+    public decimal AdjustmentPercent { get; set; }
+    // Legacy V0 fields are retained for a non-breaking database migration. V1 pricing
+    // only evaluates Category and AdjustmentPercent.
     public string RuleType { get; set; } = string.Empty;
     public decimal? Multiplier { get; set; }
     public decimal? FixedPrice { get; set; }

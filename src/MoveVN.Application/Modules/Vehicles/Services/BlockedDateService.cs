@@ -6,6 +6,7 @@ using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Application.Modules.Vehicles.Services;
 
@@ -13,11 +14,13 @@ public class BlockedDateService : IBlockedDateService
 {
     private readonly IVehicleCatalogRepository _repository;
     private readonly IMapper _mapper;
+    private readonly IDynamicPricingService _dynamicPricingService;
 
-    public BlockedDateService(IVehicleCatalogRepository repository, IMapper mapper)
+    public BlockedDateService(IVehicleCatalogRepository repository, IMapper mapper, IDynamicPricingService dynamicPricingService)
     {
         _repository = repository;
         _mapper = mapper;
+        _dynamicPricingService = dynamicPricingService;
     }
 
     public async Task<BlockedDateResponse> CreateAsync(long vehicleId, long ownerId, BlockedDateRequest request, CancellationToken cancellationToken = default)
@@ -53,6 +56,7 @@ public class BlockedDateService : IBlockedDateService
 
         _repository.Add(entity);
         await _repository.SaveChangesAsync(cancellationToken);
+        await _dynamicPricingService.InvalidateAsync(vehicle.Id, vehicle.AreaId, vehicle.VehicleType, blockedStart, blockedEndExclusive, cancellationToken);
 
         return _mapper.Map<BlockedDateResponse>(entity);
     }
@@ -87,5 +91,12 @@ public class BlockedDateService : IBlockedDateService
 
         _repository.Remove(blockedDate);
         await _repository.SaveChangesAsync(cancellationToken);
+        await _dynamicPricingService.InvalidateAsync(
+            vehicle.Id,
+            vehicle.AreaId,
+            vehicle.VehicleType,
+            blockedDate.StartDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
+            blockedDate.EndDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc),
+            cancellationToken);
     }
 }

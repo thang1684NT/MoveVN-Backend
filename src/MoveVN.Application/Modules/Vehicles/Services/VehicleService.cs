@@ -10,6 +10,7 @@ using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Application.Modules.Vehicles.Services;
 
@@ -21,6 +22,7 @@ public class VehicleService : IVehicleService
     private readonly IVehicleRegistrationVerificationService _vehicleRegistrationVerificationService;
     private readonly IVehicleVerificationLogService _vehicleVerificationLogService;
     private readonly IVehicleDocumentUploadAttemptLimiter _uploadAttemptLimiter;
+    private readonly IRegionalPriceSyncService _regionalPriceSync;
 
     public VehicleService(
         IVehicleCatalogRepository repository,
@@ -28,7 +30,8 @@ public class VehicleService : IVehicleService
         ICloudinaryService cloudinaryService,
         IVehicleRegistrationVerificationService vehicleRegistrationVerificationService,
         IVehicleVerificationLogService vehicleVerificationLogService,
-        IVehicleDocumentUploadAttemptLimiter uploadAttemptLimiter)
+        IVehicleDocumentUploadAttemptLimiter uploadAttemptLimiter,
+        IRegionalPriceSyncService regionalPriceSync)
     {
         _repository = repository;
         _pricingCalculator = pricingCalculator;
@@ -36,6 +39,7 @@ public class VehicleService : IVehicleService
         _vehicleRegistrationVerificationService = vehicleRegistrationVerificationService;
         _vehicleVerificationLogService = vehicleVerificationLogService;
         _uploadAttemptLimiter = uploadAttemptLimiter;
+        _regionalPriceSync = regionalPriceSync;
     }
 
     public async Task<PagedResult<VehicleListItemResponse>> GetMyVehiclesAsync(
@@ -336,6 +340,8 @@ public class VehicleService : IVehicleService
         }
 
         await _repository.SaveChangesAsync(cancellationToken);
+        if (vehicle.AreaId.HasValue)
+            await _regionalPriceSync.SyncAreaAsync(vehicle.AreaId.Value, cancellationToken);
 
         await ValidateFeaturesAsync(request.FeatureIds, vehicle.VehicleType, cancellationToken);
         var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
@@ -383,6 +389,8 @@ public class VehicleService : IVehicleService
         };
 
         await _repository.SaveChangesAsync(cancellationToken);
+        if (vehicle.AreaId.HasValue)
+            await _regionalPriceSync.SyncAreaAsync(vehicle.AreaId.Value, cancellationToken);
     }
 
     public async Task DeleteVehicleAsync(long id, long ownerId, CancellationToken cancellationToken = default)

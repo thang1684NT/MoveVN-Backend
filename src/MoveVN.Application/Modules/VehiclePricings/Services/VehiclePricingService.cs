@@ -5,6 +5,7 @@ using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.VehiclePricings.DTOs;
 using MoveVN.Application.Modules.VehiclePricings.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Application.Modules.VehiclePricings.Services;
 
@@ -12,11 +13,13 @@ public class VehiclePricingService : IVehiclePricingService
 {
     private readonly IVehicleCatalogRepository _repository;
     private readonly IPricingCalculatorService _calculator;
+    private readonly IDynamicPricingCache _pricingCache;
 
-    public VehiclePricingService(IVehicleCatalogRepository repository, IPricingCalculatorService calculator)
+    public VehiclePricingService(IVehicleCatalogRepository repository, IPricingCalculatorService calculator, IDynamicPricingCache pricingCache)
     {
         _repository = repository;
         _calculator = calculator;
+        _pricingCache = pricingCache;
     }
 
     public Task<PricingSuggestionResponse> GetSuggestionAsync(int modelId, int areaId, DateOnly? date = null, decimal? vacantRate = null, CancellationToken cancellationToken = default, bool includeDynamic = false)
@@ -68,6 +71,8 @@ public class VehiclePricingService : IVehiclePricingService
         vehicle.PricePerDay = currentPrice;
 
         await _repository.SaveChangesAsync(cancellationToken);
+        await _pricingCache.RemoveByPrefixAsync($"pricing:v1:daily:{vehicleId}:", cancellationToken);
+        await _pricingCache.RemoveByPrefixAsync("pricing:v1:quote:", cancellationToken);
         return await ToResponseAsync(vehicle, pricing, cancellationToken);
     }
 

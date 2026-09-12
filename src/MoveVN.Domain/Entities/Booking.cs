@@ -42,5 +42,6 @@ public class Booking
     public long? PromotionId { get; set; }
     public string? PromotionCode { get; set; }
     public decimal PromotionDiscount { get; set; }
+    public ICollection<BookingPricingDetail> PricingDetails { get; set; } = [];
 }
 

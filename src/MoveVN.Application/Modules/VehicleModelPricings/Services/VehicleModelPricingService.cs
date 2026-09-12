@@ -6,16 +6,19 @@ using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.VehicleModelPricings.DTOs;
 using MoveVN.Application.Modules.VehicleModelPricings.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Application.Modules.VehicleModelPricings.Services;
 
 public class VehicleModelPricingService : IVehicleModelPricingService
 {
     private readonly IVehicleCatalogRepository _repository;
+    private readonly IRegionalPriceSyncService _regionalPriceSync;
 
-    public VehicleModelPricingService(IVehicleCatalogRepository repository)
+    public VehicleModelPricingService(IVehicleCatalogRepository repository, IRegionalPriceSyncService regionalPriceSync)
     {
         _repository = repository;
+        _regionalPriceSync = regionalPriceSync;
     }
 
     public async Task<PagedResult<VehicleModelPricingResponse>> GetAllAsync(string? keyword, string? sortBy, string? vehicleType, int? brandId, int? modelId, bool? isActive, decimal? minPrice, decimal? maxPrice, int page, int pageSize, CancellationToken cancellationToken = default)
@@ -115,6 +118,7 @@ public class VehicleModelPricingService : IVehicleModelPricingService
 
         _repository.Add(entity);
         await _repository.SaveChangesAsync(cancellationToken);
+        await _regionalPriceSync.SyncModelAsync(entity.ModelId, cancellationToken);
         return await GetByIdAsync(entity.Id, cancellationToken);
     }
 
@@ -122,6 +126,7 @@ public class VehicleModelPricingService : IVehicleModelPricingService
     {
         var entity = await _repository.GetVehicleModelPricingByIdAsync(id, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_MODEL_PRICING_NOT_FOUND);
+        var previousModelId = entity.ModelId;
 
         await ValidateReferencesAsync(request.ModelId, request.IsActive, cancellationToken);
         if (request.IsActive)
@@ -135,6 +140,9 @@ public class VehicleModelPricingService : IVehicleModelPricingService
         entity.UpdatedAt = DateTime.UtcNow;
 
         await _repository.SaveChangesAsync(cancellationToken);
+        if (previousModelId != entity.ModelId)
+            await _regionalPriceSync.SyncModelAsync(previousModelId, cancellationToken);
+        await _regionalPriceSync.SyncModelAsync(entity.ModelId, cancellationToken);
         return await GetByIdAsync(id, cancellationToken);
     }
 
@@ -146,6 +154,7 @@ public class VehicleModelPricingService : IVehicleModelPricingService
         entity.IsActive = false;
         entity.UpdatedAt = DateTime.UtcNow;
         await _repository.SaveChangesAsync(cancellationToken);
+        await _regionalPriceSync.SyncModelAsync(entity.ModelId, cancellationToken);
     }
 
     private IQueryable<VehicleModelPricingResponse> Project(IQueryable<VehicleModelPricing> query)

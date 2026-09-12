@@ -629,6 +629,8 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         {
             Id = x.Id,
             Name = x.Name,
+            Category = x.Category,
+            AdjustmentPercent = x.AdjustmentPercent,
             RuleType = x.RuleType,
             Multiplier = x.Multiplier,
             FixedPrice = x.FixedPrice,
