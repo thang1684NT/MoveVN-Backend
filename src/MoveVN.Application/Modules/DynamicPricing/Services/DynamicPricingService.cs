@@ -36,12 +36,89 @@ public sealed class DynamicPricingService : IDynamicPricingService
         _logger = logger;
     }
 
-    public async Task<PricingQuoteResponse> CreateQuoteAsync(
-        long vehicleId,
+    private sealed record PriceBand(
+        decimal BasePrice,
+        decimal MinPrice,
+        decimal MaxPrice,
+        Area Area,
+        PricingRegion Region);
+
+    /// <summary>
+    /// Tính quote cho nhiều xe trong 1 lần gọi: gom load detail + idle bookings theo lô,
+    /// tận dụng cache request/Redis sẵn có cho model pricing, rules và demand.
+    /// Kết quả từng xe giống hệt <see cref="CreateQuoteAsync"/> (trừ QuoteId/ExpiresAt vốn ngẫu nhiên).
+    /// Không đọc/ghi cache daily/quote (giống search preview với persistQuote: false).
+    /// </summary>
+    public async Task<IReadOnlyDictionary<long, PricingQuoteResponse>> CreateQuotesBulkAsync(
+        IReadOnlyCollection<long> vehicleIds,
         DateTime startDateTime,
         DateTime endDateTime,
-        bool persistQuote = true,
         CancellationToken cancellationToken = default)
+    {
+        var (startUtc, endUtc, rentalDays, rentalDates, firstDate, lastDate) = ResolveRentalRange(startDateTime, endDateTime);
+        var quotes = new Dictionary<long, PricingQuoteResponse>();
+        if (vehicleIds.Count == 0)
+            return quotes;
+
+        var vehicles = (await _repository.GetVehiclesWithDetailsByIdsAsync(vehicleIds, cancellationToken))
+            .ToDictionary(v => v.Id);
+
+        // Validate + resolve theo đúng thứ tự được yêu cầu (giống foreach cũ: xe nào lỗi thì throw).
+        var prepared = new List<(Vehicle Vehicle, PriceBand Band)>(vehicleIds.Count);
+        foreach (var vehicleId in vehicleIds)
+        {
+            if (!vehicles.TryGetValue(vehicleId, out var vehicle))
+                throw new NotFoundException("Xe không tồn tại.");
+            var band = await ResolvePriceBandAsync(vehicle, cancellationToken);
+            prepared.Add((vehicle, band));
+        }
+
+        var lastDayEnd = lastDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var idleEndsByVehicle = await _repository.GetBookingEndDatesByVehicleIdsAsync(vehicleIds, lastDayEnd, cancellationToken);
+
+        // Prefetch demand cho mọi combo distinct (tận dụng cache request + Redis như bản lẻ).
+        var combos = prepared
+            .SelectMany(p => rentalDates.Select(d => (AreaId: p.Band.Area.Id, p.Vehicle.VehicleType, Date: d)))
+            .Distinct()
+            .ToList();
+        // Prefetch demand cho mọi combo distinct: đọc Redis song song (HttpClient thread-safe),
+        // combo nào hụt mới tính lại nối tiếp (DbContext không thread-safe).
+        await PrefetchDemandCacheAsync(combos, cancellationToken);
+        var demands = new Dictionary<(int AreaId, string VehicleType, DateOnly Date), (int Booked, int Total, decimal Rate)>();
+        foreach (var combo in combos)
+        {
+            var key = DemandKey(combo.AreaId, combo.VehicleType, combo.Date);
+            if (_requestDemandCache.TryGetValue(key, out var hit))
+                demands[combo] = (hit.Booked, hit.Total, hit.Rate);
+            else
+                demands[combo] = await ComputeAndStoreDemandAsync(
+                    combo.AreaId, combo.VehicleType, combo.Date, key, cancellationToken);
+        }
+
+        foreach (var (vehicle, band) in prepared)
+        {
+            var rules = await GetRulesAsync(band.Region.Id, firstDate, lastDate, cancellationToken);
+            var idleDaysByDate = ComputeIdleDaysByDate(
+                AsUtc(vehicle.CreatedAt),
+                idleEndsByVehicle.GetValueOrDefault(vehicle.Id, []),
+                rentalDates);
+            var dailyPrices = new List<DailyPriceResponse>(rentalDays);
+            foreach (var rentalDate in rentalDates)
+            {
+                var demand = demands[(band.Area.Id, vehicle.VehicleType, rentalDate)];
+                dailyPrices.Add(BuildDailyPrice(
+                    band.BasePrice, band.MinPrice, band.MaxPrice,
+                    rules, demand, idleDaysByDate[rentalDate], rentalDate));
+            }
+            quotes[vehicle.Id] = BuildQuote(vehicle.Id, startUtc, endUtc, rentalDays, dailyPrices);
+        }
+
+        return quotes;
+    }
+
+    private static (DateTime StartUtc, DateTime EndUtc, int RentalDays, List<DateOnly> RentalDates, DateOnly FirstDate, DateOnly LastDate) ResolveRentalRange(
+        DateTime startDateTime,
+        DateTime endDateTime)
     {
         var startUtc = AsUtc(startDateTime);
         var endUtc = AsUtc(endDateTime);
@@ -49,11 +126,14 @@ public sealed class DynamicPricingService : IDynamicPricingService
             throw new ValidationException(["Ngày trả phải sau ngày nhận."]);
 
         var rentalDays = Math.Max(1, (int)Math.Ceiling((endUtc - startUtc).TotalDays));
-        // Load the vehicle, its pricing, area and pricing region in one query. Public
-        // search calculates several cards in the same request, so avoiding four
-        // separate round-trips per vehicle has a large impact on response time.
-        var vehicle = await _repository.GetVehicleWithDetailsByIdAsync(vehicleId, cancellationToken)
-            ?? throw new NotFoundException("Xe không tồn tại.");
+        var rentalDates = Enumerable.Range(0, rentalDays)
+            .Select(offset => DateOnly.FromDateTime(startUtc).AddDays(offset))
+            .ToList();
+        return (startUtc, endUtc, rentalDays, rentalDates, rentalDates[0], rentalDates[^1]);
+    }
+
+    private async Task<PriceBand> ResolvePriceBandAsync(Vehicle vehicle, CancellationToken cancellationToken)
+    {
         if (vehicle.Status != VehicleStatus.Approved)
             throw new NotFoundException("Xe không tồn tại.");
 
@@ -83,11 +163,112 @@ public sealed class DynamicPricingService : IDynamicPricingService
         if (isAuto && (minPrice < regionalMin || maxPrice > regionalMax || minPrice > maxPrice))
             throw new ValidationException(["Khoảng giá Auto phải nằm trong khung giá khu vực."]);
 
-        var rentalDates = Enumerable.Range(0, rentalDays)
-            .Select(offset => DateOnly.FromDateTime(startUtc).AddDays(offset))
+        return new PriceBand(basePrice, minPrice, maxPrice, area, region);
+    }
+
+    private static Dictionary<DateOnly, int> ComputeIdleDaysByDate(
+        DateTime createdAtUtc,
+        List<DateTime> previousEnds,
+        IReadOnlyCollection<DateOnly> rentalDates)
+    {
+        var result = new Dictionary<DateOnly, int>();
+        foreach (var rentalDate in rentalDates)
+        {
+            var dayStart = rentalDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            var previousEnd = previousEnds.Where(end => end <= dayStart).DefaultIfEmpty().Max();
+            var idleFrom = previousEnd == default ? createdAtUtc : previousEnd;
+            result[rentalDate] = Math.Max(0, (int)Math.Floor((dayStart - AsUtc(idleFrom)).TotalDays));
+        }
+        return result;
+    }
+
+    private static DailyPriceResponse BuildDailyPrice(
+        decimal basePrice,
+        decimal minPrice,
+        decimal maxPrice,
+        IReadOnlyList<PricingRule> rules,
+        (int Booked, int Total, decimal Rate) demand,
+        int idleDays,
+        DateOnly rentalDate)
+    {
+        var matchingRules = rules
+            .Where(x => x.StartDate <= rentalDate && x.EndDate >= rentalDate)
+            .OrderByDescending(x => x.AdjustmentPercent)
+            .ThenBy(x => x.Id)
             .ToList();
-        var firstDate = rentalDates[0];
-        var lastDate = rentalDates[^1];
+        var selectedRule = matchingRules.FirstOrDefault();
+        var isWeekend = rentalDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
+        var dateAdjustment = selectedRule is not null
+            ? selectedRule.AdjustmentPercent / 100m
+            : isWeekend ? 0.05m : 0m;
+
+        var formula = DynamicPricingFormula.Calculate(
+            basePrice,
+            minPrice,
+            maxPrice,
+            dateAdjustment,
+            demand.Rate,
+            idleDays);
+
+        var appliedRules = new List<string>();
+        if (selectedRule is not null) appliedRules.Add(selectedRule.Name);
+        else if (isWeekend) appliedRules.Add("Weekend");
+        appliedRules.Add($"Demand {demand.Rate:P0}");
+        if (formula.IdleAdjustment != 0m) appliedRules.Add($"Idle {idleDays} days");
+
+        return new DailyPriceResponse
+        {
+            RentalDate = rentalDate,
+            BasePrice = basePrice,
+            DateAdjustment = dateAdjustment,
+            DemandRate = demand.Rate,
+            DemandAdjustment = formula.DemandAdjustment,
+            IdleDays = idleDays,
+            IdleAdjustment = formula.IdleAdjustment,
+            TotalAdjustment = formula.TotalAdjustment,
+            FinalMultiplier = formula.FinalMultiplier,
+            FinalDailyPrice = formula.FinalDailyPrice,
+            AppliedRuleNames = appliedRules,
+        };
+    }
+
+    private static PricingQuoteResponse BuildQuote(
+        long vehicleId,
+        DateTime startUtc,
+        DateTime endUtc,
+        int rentalDays,
+        List<DailyPriceResponse> dailyPrices)
+    {
+        var total = dailyPrices.Sum(x => x.FinalDailyPrice);
+        return new PricingQuoteResponse
+        {
+            QuoteId = Guid.NewGuid().ToString("N"),
+            VehicleId = vehicleId,
+            StartDateTime = startUtc,
+            EndDateTime = endUtc,
+            DailyPrices = dailyPrices,
+            TotalDynamicPrice = total,
+            RentalDays = rentalDays,
+            AverageDailyPrice = Math.Round(total / rentalDays, 0, MidpointRounding.AwayFromZero),
+            ExpiresAt = DateTime.UtcNow.Add(QuoteTtl),
+        };
+    }
+
+    public async Task<PricingQuoteResponse> CreateQuoteAsync(
+        long vehicleId,
+        DateTime startDateTime,
+        DateTime endDateTime,
+        bool persistQuote = true,
+        CancellationToken cancellationToken = default)
+    {
+        var (startUtc, endUtc, rentalDays, rentalDates, firstDate, lastDate) = ResolveRentalRange(startDateTime, endDateTime);
+        // Load the vehicle, its pricing, area and pricing region in one query. Public
+        // search calculates several cards in the same request, so avoiding four
+        // separate round-trips per vehicle has a large impact on response time.
+        var vehicle = await _repository.GetVehicleWithDetailsByIdAsync(vehicleId, cancellationToken)
+            ?? throw new NotFoundException("Xe không tồn tại.");
+        var band = await ResolvePriceBandAsync(vehicle, cancellationToken);
+        var (basePrice, minPrice, maxPrice, area, region) = band;
 
         var rules = await GetRulesAsync(region.Id, firstDate, lastDate, cancellationToken);
         var idleDaysByDate = await GetIdleDaysByDateAsync(vehicle, rentalDates, cancellationToken);
@@ -108,65 +289,16 @@ public sealed class DynamicPricingService : IDynamicPricingService
                 continue;
             }
 
-            var matchingRules = rules
-                .Where(x => x.StartDate <= rentalDate && x.EndDate >= rentalDate)
-                .OrderByDescending(x => x.AdjustmentPercent)
-                .ThenBy(x => x.Id)
-                .ToList();
-            var selectedRule = matchingRules.FirstOrDefault();
-            var isWeekend = rentalDate.DayOfWeek is DayOfWeek.Saturday or DayOfWeek.Sunday;
-            var dateAdjustment = selectedRule is not null
-                ? selectedRule.AdjustmentPercent / 100m
-                : isWeekend ? 0.05m : 0m;
-
             var demand = await GetDemandAsync(area.Id, vehicle.VehicleType, rentalDate, cancellationToken);
-            var idleDays = idleDaysByDate[rentalDate];
-            var formula = DynamicPricingFormula.Calculate(
-                basePrice,
-                minPrice,
-                maxPrice,
-                dateAdjustment,
-                demand.Rate,
-                idleDays);
-
-            var appliedRules = new List<string>();
-            if (selectedRule is not null) appliedRules.Add(selectedRule.Name);
-            else if (isWeekend) appliedRules.Add("Weekend");
-            appliedRules.Add($"Demand {demand.Rate:P0}");
-            if (formula.IdleAdjustment != 0m) appliedRules.Add($"Idle {idleDays} days");
-
-            var day = new DailyPriceResponse
-            {
-                RentalDate = rentalDate,
-                BasePrice = basePrice,
-                DateAdjustment = dateAdjustment,
-                DemandRate = demand.Rate,
-                DemandAdjustment = formula.DemandAdjustment,
-                IdleDays = idleDays,
-                IdleAdjustment = formula.IdleAdjustment,
-                TotalAdjustment = formula.TotalAdjustment,
-                FinalMultiplier = formula.FinalMultiplier,
-                FinalDailyPrice = formula.FinalDailyPrice,
-                AppliedRuleNames = appliedRules,
-            };
+            var day = BuildDailyPrice(
+                basePrice, minPrice, maxPrice,
+                rules, demand, idleDaysByDate[rentalDate], rentalDate);
             dailyPrices.Add(day);
             if (persistQuote)
                 await _cache.SetAsync(dailyKey, day, DailyPriceTtl, cancellationToken);
         }
 
-        var total = dailyPrices.Sum(x => x.FinalDailyPrice);
-        var quote = new PricingQuoteResponse
-        {
-            QuoteId = Guid.NewGuid().ToString("N"),
-            VehicleId = vehicleId,
-            StartDateTime = startUtc,
-            EndDateTime = endUtc,
-            DailyPrices = dailyPrices,
-            TotalDynamicPrice = total,
-            RentalDays = rentalDays,
-            AverageDailyPrice = Math.Round(total / rentalDays, 0, MidpointRounding.AwayFromZero),
-            ExpiresAt = DateTime.UtcNow.Add(QuoteTtl),
-        };
+        var quote = BuildQuote(vehicleId, startUtc, endUtc, rentalDays, dailyPrices);
 
         if (persistQuote)
         {
@@ -225,6 +357,52 @@ public sealed class DynamicPricingService : IDynamicPricingService
             return (cached.Booked, cached.Total, cached.Rate);
         }
 
+        return await ComputeAndStoreDemandAsync(areaId, vehicleType, rentalDate, key, cancellationToken);
+    }
+
+    /// <summary>
+    /// Đọc trước cache Redis cho nhiều combo cùng lúc. HttpClient thread-safe nên chạy
+    /// song song được; DbContext thì không — phần tính lại khi hụt cache vẫn giữ nối tiếp.
+    /// </summary>
+    private async Task PrefetchDemandCacheAsync(
+        IEnumerable<(int AreaId, string VehicleType, DateOnly Date)> combos,
+        CancellationToken cancellationToken)
+    {
+        var tasks = combos.Select(async combo =>
+        {
+            var key = DemandKey(combo.AreaId, combo.VehicleType, combo.Date);
+            lock (_requestDemandCache)
+            {
+                if (_requestDemandCache.ContainsKey(key))
+                    return;
+            }
+            DemandCacheEntry? cached = null;
+            try
+            {
+                cached = await _cache.GetAsync<DemandCacheEntry>(key, cancellationToken);
+            }
+            catch
+            {
+                cached = null;
+            }
+            if (cached is not null)
+            {
+                lock (_requestDemandCache)
+                {
+                    _requestDemandCache[key] = cached;
+                }
+            }
+        });
+        await Task.WhenAll(tasks);
+    }
+
+    private async Task<(int Booked, int Total, decimal Rate)> ComputeAndStoreDemandAsync(
+        int areaId,
+        string vehicleType,
+        DateOnly rentalDate,
+        string key,
+        CancellationToken cancellationToken)
+    {
         var dayStart = rentalDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
         var dayEnd = dayStart.AddDays(1);
         var eligibleVehicleIds = _repository.Vehicles.AsNoTracking()
@@ -248,7 +426,8 @@ public sealed class DynamicPricingService : IDynamicPricingService
         var cacheEntry = new DemandCacheEntry(booked, total, rate);
         _requestDemandCache[key] = cacheEntry;
         await _cache.SetAsync(key, cacheEntry, DemandTtl, cancellationToken);
-        await WriteDemandAuditSafelyAsync(areaId, vehicleType, rentalDate, booked, total, rate, cancellationToken);
+        // Audit chỉ để theo dõi, không ảnh hưởng giá → chạy nền, request không chờ.
+        _ = WriteDemandAuditSafelyAsync(areaId, vehicleType, rentalDate, booked, total, rate, cancellationToken);
         return (booked, total, rate);
     }
 
@@ -258,22 +437,9 @@ public sealed class DynamicPricingService : IDynamicPricingService
         CancellationToken cancellationToken)
     {
         var lastDayEnd = rentalDates.Max().AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        var previousEnds = await _repository.Bookings.AsNoTracking()
-            .Where(b => b.VehicleId == vehicle.Id
-                && b.Status != "Cancelled" && b.Status != "Rejected"
-                && b.EndDate <= lastDayEnd)
-            .Select(b => b.EndDate)
-            .ToListAsync(cancellationToken);
-
-        var result = new Dictionary<DateOnly, int>();
-        foreach (var rentalDate in rentalDates)
-        {
-            var dayStart = rentalDate.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-            var previousEnd = previousEnds.Where(end => end <= dayStart).DefaultIfEmpty().Max();
-            var idleFrom = previousEnd == default ? vehicle.CreatedAt : previousEnd;
-            result[rentalDate] = Math.Max(0, (int)Math.Floor((dayStart - AsUtc(idleFrom)).TotalDays));
-        }
-        return result;
+        var previousEnds = (await _repository.GetBookingEndDatesByVehicleIdsAsync([vehicle.Id], lastDayEnd, cancellationToken))
+            .GetValueOrDefault(vehicle.Id, []);
+        return ComputeIdleDaysByDate(AsUtc(vehicle.CreatedAt), previousEnds, rentalDates);
     }
 
     private async Task<VehicleModelPricing?> GetModelPricingAsync(int modelId, CancellationToken cancellationToken)
