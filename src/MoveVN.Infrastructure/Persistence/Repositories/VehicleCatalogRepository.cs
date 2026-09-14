@@ -301,6 +301,10 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 SecurityDepositAmount = v.SecurityDepositAmount,
                 AreaName = v.AreaId.HasValue ? _context.Area.Where(a => a.Id == v.AreaId.Value).Select(a => a.Province + " - " + a.District).FirstOrDefault() : null,
                 PricingMode = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.PricingMode).FirstOrDefault(),
+                FixedPricePerDay = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.FixedPricePerDay).FirstOrDefault(),
+                AutoMinPrice = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.AutoMinPrice).FirstOrDefault(),
+                AutoMaxPrice = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.AutoMaxPrice).FirstOrDefault(),
+                CurrentPricePerDay = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => (decimal?)p.CurrentPricePerDay).FirstOrDefault(),
                 Status = v.Status,
                 FeaturedImage = _context.VehicleImages.Where(img => img.VehicleId == v.Id && img.IsPrimary).Select(img => img.ImageUrl).FirstOrDefault(),
                 CreatedAt = v.CreatedAt

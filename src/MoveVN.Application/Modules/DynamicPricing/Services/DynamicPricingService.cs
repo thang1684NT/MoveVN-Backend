@@ -41,7 +41,8 @@ public sealed class DynamicPricingService : IDynamicPricingService
         decimal MinPrice,
         decimal MaxPrice,
         Area Area,
-        PricingRegion Region);
+        PricingRegion Region,
+        bool IsDynamic);
 
     /// <summary>
     /// Tính quote cho nhiều xe trong 1 lần gọi: gom load detail + idle bookings theo lô,
@@ -78,6 +79,7 @@ public sealed class DynamicPricingService : IDynamicPricingService
 
         // Prefetch demand cho mọi combo distinct (tận dụng cache request + Redis như bản lẻ).
         var combos = prepared
+            .Where(p => p.Band.IsDynamic)
             .SelectMany(p => rentalDates.Select(d => (AreaId: p.Band.Area.Id, p.Vehicle.VehicleType, Date: d)))
             .Distinct()
             .ToList();
@@ -97,6 +99,15 @@ public sealed class DynamicPricingService : IDynamicPricingService
 
         foreach (var (vehicle, band) in prepared)
         {
+            if (!band.IsDynamic)
+            {
+                var fixedDailyPrices = rentalDates
+                    .Select(rentalDate => BuildFixedDailyPrice(band.BasePrice, rentalDate))
+                    .ToList();
+                quotes[vehicle.Id] = BuildQuote(vehicle.Id, startUtc, endUtc, rentalDays, fixedDailyPrices);
+                continue;
+            }
+
             var rules = await GetRulesAsync(band.Region.Id, firstDate, lastDate, cancellationToken);
             var idleDaysByDate = ComputeIdleDaysByDate(
                 AsUtc(vehicle.CreatedAt),
@@ -146,6 +157,16 @@ public sealed class DynamicPricingService : IDynamicPricingService
         var region = area.PricingRegion;
         if (region is null || !region.IsActive)
             throw new ValidationException(["Vùng giá của xe chưa hoạt động."]);
+        var isAuto = string.Equals(pricing?.PricingMode, PricingModes.Auto, StringComparison.OrdinalIgnoreCase);
+        if (!isAuto)
+        {
+            var fixedPrice = pricing?.FixedPricePerDay ?? vehicle.PricePerDay;
+            if (fixedPrice <= 0m)
+                throw new ValidationException(["Fixed price must be greater than 0."]);
+
+            return new PriceBand(fixedPrice, fixedPrice, fixedPrice, area, region, IsDynamic: false);
+        }
+
         var modelPricing = await GetModelPricingAsync(vehicle.ModelId, cancellationToken)
             ?? throw new ValidationException(["Dòng xe chưa được cấu hình khung giá."]);
 
@@ -153,17 +174,14 @@ public sealed class DynamicPricingService : IDynamicPricingService
         var regionalBase = Math.Round(modelPricing.BasePrice * region.Coefficient, 2);
         var regionalMax = Math.Round(modelPricing.SuggestedMaxPrice * region.Coefficient, 2);
 
-        var isAuto = string.Equals(pricing?.PricingMode, PricingModes.Auto, StringComparison.OrdinalIgnoreCase);
-        var basePrice = isAuto
-            ? regionalBase
-            : pricing?.FixedPricePerDay ?? vehicle.PricePerDay;
-        var minPrice = isAuto ? pricing?.AutoMinPrice ?? regionalMin : regionalMin;
-        var maxPrice = isAuto ? pricing?.AutoMaxPrice ?? regionalMax : regionalMax;
+        var basePrice = regionalBase;
+        var minPrice = pricing?.AutoMinPrice ?? regionalMin;
+        var maxPrice = pricing?.AutoMaxPrice ?? regionalMax;
 
         if (isAuto && (minPrice < regionalMin || maxPrice > regionalMax || minPrice > maxPrice))
             throw new ValidationException(["Khoảng giá Auto phải nằm trong khung giá khu vực."]);
 
-        return new PriceBand(basePrice, minPrice, maxPrice, area, region);
+        return new PriceBand(basePrice, minPrice, maxPrice, area, region, IsDynamic: true);
     }
 
     private static Dictionary<DateOnly, int> ComputeIdleDaysByDate(
@@ -232,6 +250,22 @@ public sealed class DynamicPricingService : IDynamicPricingService
         };
     }
 
+    private static DailyPriceResponse BuildFixedDailyPrice(decimal fixedPrice, DateOnly rentalDate)
+        => new()
+        {
+            RentalDate = rentalDate,
+            BasePrice = fixedPrice,
+            DateAdjustment = 0m,
+            DemandRate = 0m,
+            DemandAdjustment = 0m,
+            IdleDays = 0,
+            IdleAdjustment = 0m,
+            TotalAdjustment = 0m,
+            FinalMultiplier = 1m,
+            FinalDailyPrice = Math.Round(fixedPrice, 0, MidpointRounding.AwayFromZero),
+            AppliedRuleNames = ["Fixed price"],
+        };
+
     private static PricingQuoteResponse BuildQuote(
         long vehicleId,
         DateTime startUtc,
@@ -268,7 +302,23 @@ public sealed class DynamicPricingService : IDynamicPricingService
         var vehicle = await _repository.GetVehicleWithDetailsByIdAsync(vehicleId, cancellationToken)
             ?? throw new NotFoundException("Xe không tồn tại.");
         var band = await ResolvePriceBandAsync(vehicle, cancellationToken);
-        var (basePrice, minPrice, maxPrice, area, region) = band;
+        var (basePrice, minPrice, maxPrice, area, region, _) = band;
+
+        if (!band.IsDynamic)
+        {
+            var fixedDailyPrices = rentalDates
+                .Select(rentalDate => BuildFixedDailyPrice(basePrice, rentalDate))
+                .ToList();
+            var fixedQuote = BuildQuote(vehicleId, startUtc, endUtc, rentalDays, fixedDailyPrices);
+
+            if (persistQuote)
+            {
+                await _cache.SetAsync(QuoteKey(fixedQuote.QuoteId), fixedQuote, QuoteTtl, cancellationToken);
+                await WriteAuditSafelyAsync(fixedQuote, area.Id, vehicle.VehicleType, cancellationToken);
+            }
+
+            return fixedQuote;
+        }
 
         var rules = await GetRulesAsync(region.Id, firstDate, lastDate, cancellationToken);
         var idleDaysByDate = await GetIdleDaysByDateAsync(vehicle, rentalDates, cancellationToken);

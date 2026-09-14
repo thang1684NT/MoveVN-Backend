@@ -18,6 +18,10 @@ public class VehicleListItemResponse
     public decimal SecurityDepositAmount { get; set; }
     public string? AreaName { get; set; }
     public string? PricingMode { get; set; }
+    public decimal? FixedPricePerDay { get; set; }
+    public decimal? AutoMinPrice { get; set; }
+    public decimal? AutoMaxPrice { get; set; }
+    public decimal? CurrentPricePerDay { get; set; }
     public string Status { get; set; } = string.Empty;
     public string? FeaturedImage { get; set; }
     public double AverageRating { get; set; }
