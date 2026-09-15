@@ -10,6 +10,9 @@ public class VehicleSurchargePolicyRequest
     public decimal UnitPrice { get; set; }
     public int? IncludedKm { get; set; }
     public string? AllowanceScope { get; set; }
+    public decimal? LateGraceHours { get; set; }
+    public decimal? LateDayThresholdHours { get; set; }
+    // Giữ lại để tương thích client cũ gửi phút -> backend tự quy đổi sang giờ.
     public int? LateGraceMinutes { get; set; }
     public int? LateDayThresholdMinutes { get; set; }
     public decimal? LateDailyRate { get; set; }
@@ -28,6 +31,9 @@ public class VehicleSurchargePolicyResponse
     public decimal UnitPrice { get; set; }
     public int? IncludedKm { get; set; }
     public string? AllowanceScope { get; set; }
+    public decimal? LateGraceHours { get; set; }
+    public decimal? LateDayThresholdHours { get; set; }
+    // Giữ để client cũ vẫn đọc được (quy đổi từ giờ ra phút).
     public int? LateGraceMinutes { get; set; }
     public int? LateDayThresholdMinutes { get; set; }
     public decimal? LateDailyRate { get; set; }

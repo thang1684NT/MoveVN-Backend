@@ -855,12 +855,19 @@ public class AdminPostManagementService : IAdminPostManagementService
         policy.UnitPrice = request.UnitPrice;
         policy.IncludedKm = request.IncludedKm;
         policy.AllowanceScope = string.IsNullOrWhiteSpace(request.AllowanceScope) ? null : request.AllowanceScope.Trim();
-        policy.LateGraceMinutes = request.LateGraceMinutes;
-        policy.LateDayThresholdMinutes = request.LateDayThresholdMinutes;
+        policy.LateGraceHours = ResolveHours(request.LateGraceHours, request.LateGraceMinutes);
+        policy.LateDayThresholdHours = ResolveHours(request.LateDayThresholdHours, request.LateDayThresholdMinutes);
         policy.LateDailyRate = request.LateDailyRate;
         policy.MaxAmount = request.MaxAmount;
         policy.IsActive = request.IsActive;
         policy.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private static decimal? ResolveHours(decimal? hours, int? minutes)
+    {
+        if (hours.HasValue) return hours.Value;
+        if (minutes.HasValue) return Math.Round(minutes.Value / 60m, 2);
+        return null;
     }
 
     private static void ValidateSurchargePolicies(IEnumerable<VehicleSurchargePolicyRequest> requests)
@@ -892,8 +899,9 @@ public class AdminPostManagementService : IAdminPostManagementService
                 throw new AppException(ErrorCode.VALIDATION_ERROR, ["Số km bao gồm không hợp lệ."]);
             if (!string.IsNullOrWhiteSpace(request.AllowanceScope) && !allowedAllowanceScopes.Contains(request.AllowanceScope.Trim()))
                 throw new AppException(ErrorCode.VALIDATION_ERROR, ["Phạm vi km bao gồm không hợp lệ."]);
-            if (request.LateGraceMinutes is < 0 || request.LateDayThresholdMinutes is < 0)
-                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Mốc thời gian phí trễ không hợp lệ."]);
+            if (ResolveHours(request.LateGraceHours, request.LateGraceMinutes) is < 0
+                || ResolveHours(request.LateDayThresholdHours, request.LateDayThresholdMinutes) is < 0)
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Mốc thời gian phí trễ (giờ) không hợp lệ."]);
             if (request.LateDailyRate is <= 0 || request.MaxAmount is <= 0)
                 throw new AppException(ErrorCode.VALIDATION_ERROR, ["Giới hạn số tiền phụ phí không hợp lệ."]);
         }

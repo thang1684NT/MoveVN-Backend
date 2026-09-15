@@ -688,13 +688,13 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric")
                         .HasColumnName("late_daily_rate");
 
-                    b.Property<int?>("LateDayThresholdMinutes")
-                        .HasColumnType("integer")
-                        .HasColumnName("late_day_threshold_minutes");
+                    b.Property<decimal?>("LateDayThresholdHours")
+                        .HasColumnType("numeric")
+                        .HasColumnName("late_day_threshold_hours");
 
-                    b.Property<int?>("LateGraceMinutes")
-                        .HasColumnType("integer")
-                        .HasColumnName("late_grace_minutes");
+                    b.Property<decimal?>("LateGraceHours")
+                        .HasColumnType("numeric")
+                        .HasColumnName("late_grace_hours");
 
                     b.Property<decimal?>("MaxAmount")
                         .HasColumnType("numeric")
@@ -3371,13 +3371,13 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric")
                         .HasColumnName("late_daily_rate");
 
-                    b.Property<int?>("LateDayThresholdMinutes")
-                        .HasColumnType("integer")
-                        .HasColumnName("late_day_threshold_minutes");
+                    b.Property<decimal?>("LateDayThresholdHours")
+                        .HasColumnType("numeric")
+                        .HasColumnName("late_day_threshold_hours");
 
-                    b.Property<int?>("LateGraceMinutes")
-                        .HasColumnType("integer")
-                        .HasColumnName("late_grace_minutes");
+                    b.Property<decimal?>("LateGraceHours")
+                        .HasColumnType("numeric")
+                        .HasColumnName("late_grace_hours");
 
                     b.Property<decimal?>("MaxAmount")
                         .HasColumnType("numeric")

@@ -337,7 +337,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         return query.OrderBy(policy => policy.Id).ToListAsync(cancellationToken);
     }
 
-    public Task<List<VehicleSurchargePolicyResponse>> GetVehicleSurchargePolicyResponsesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default)
+    public async Task<List<VehicleSurchargePolicyResponse>> GetVehicleSurchargePolicyResponsesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default)
     {
         var query = _context.VehicleSurchargePolicies.AsNoTracking().Where(policy => policy.VehicleId == vehicleId);
         if (!includeInactive)
@@ -345,28 +345,33 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             query = query.Where(policy => policy.IsActive);
         }
 
-        return query
+        // Map in-memory: tránh lỗi dịch Math.Round/decimal sang SQL (Npgsql),
+        // vốn làm API chi tiết xe 500 sau khi đổi phút -> giờ.
+        var policies = await query
             .OrderBy(policy => policy.Id)
-            .Select(policy => new VehicleSurchargePolicyResponse
-            {
-                Id = policy.Id,
-                VehicleId = policy.VehicleId,
-                FeeType = policy.FeeType,
-                Name = policy.Name,
-                Description = policy.Description,
-                CalculationMethod = policy.CalculationMethod,
-                UnitPrice = policy.UnitPrice,
-                IncludedKm = policy.IncludedKm,
-                AllowanceScope = policy.AllowanceScope,
-                LateGraceMinutes = policy.LateGraceMinutes,
-                LateDayThresholdMinutes = policy.LateDayThresholdMinutes,
-                LateDailyRate = policy.LateDailyRate,
-                MaxAmount = policy.MaxAmount,
-                IsActive = policy.IsActive,
-                CreatedAt = policy.CreatedAt,
-                UpdatedAt = policy.UpdatedAt,
-            })
             .ToListAsync(cancellationToken);
+
+        return policies.Select(policy => new VehicleSurchargePolicyResponse
+        {
+            Id = policy.Id,
+            VehicleId = policy.VehicleId,
+            FeeType = policy.FeeType,
+            Name = policy.Name,
+            Description = policy.Description,
+            CalculationMethod = policy.CalculationMethod,
+            UnitPrice = policy.UnitPrice,
+            IncludedKm = policy.IncludedKm,
+            AllowanceScope = policy.AllowanceScope,
+            LateGraceHours = policy.LateGraceHours,
+            LateDayThresholdHours = policy.LateDayThresholdHours,
+            LateGraceMinutes = policy.LateGraceHours.HasValue ? (int?)Math.Round(policy.LateGraceHours.Value * 60) : null,
+            LateDayThresholdMinutes = policy.LateDayThresholdHours.HasValue ? (int?)Math.Round(policy.LateDayThresholdHours.Value * 60) : null,
+            LateDailyRate = policy.LateDailyRate,
+            MaxAmount = policy.MaxAmount,
+            IsActive = policy.IsActive,
+            CreatedAt = policy.CreatedAt,
+            UpdatedAt = policy.UpdatedAt,
+        }).ToList();
     }
 
     public Task<List<VehicleDocument>> GetVehicleDocumentsAsync(long vehicleId, bool includeDeleted = false, CancellationToken cancellationToken = default)

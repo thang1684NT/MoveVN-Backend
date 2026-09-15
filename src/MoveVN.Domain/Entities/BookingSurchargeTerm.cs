@@ -13,8 +13,8 @@ public class BookingSurchargeTerm
     public decimal UnitPrice { get; set; }
     public int? IncludedKm { get; set; }
     public string? AllowanceScope { get; set; }
-    public int? LateGraceMinutes { get; set; }
-    public int? LateDayThresholdMinutes { get; set; }
+    public decimal? LateGraceHours { get; set; }
+    public decimal? LateDayThresholdHours { get; set; }
     public decimal? LateDailyRate { get; set; }
     public decimal? MaxAmount { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
