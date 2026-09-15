@@ -116,6 +116,7 @@ public class PublicVehicleService : IPublicVehicleService
         var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, cancellationToken);
 
         var images = await _repository.GetVehicleImageResponsesAsync(vehicle.Id, cancellationToken);
+        var surchargePolicies = await _repository.GetVehicleSurchargePolicyResponsesAsync(vehicle.Id, includeInactive: false, cancellationToken: cancellationToken);
         var feeRule = await _repository.GetActivePlatformFeeRuleAsync(vehicle.OwnerId, DateTime.UtcNow, cancellationToken);
 
         return new VehicleResponse
@@ -154,6 +155,7 @@ public class PublicVehicleService : IPublicVehicleService
             FeaturedImage = images.FirstOrDefault(i => i.IsPrimary)?.ImageUrl,
             Images = images,
             Features = features,
+            SurchargePolicies = surchargePolicies,
 PlatformFeeType = feeRule?.FeeType,
             PlatformFeeValue = feeRule?.FeeValue,
             PlatformFeeMinFee = feeRule?.MinFee,
