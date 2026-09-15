@@ -31,6 +31,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
     public IQueryable<Area> Areas => _context.Area.AsQueryable();
     public IQueryable<PricingRegion> PricingRegions => _context.PricingRegion.AsQueryable();
     public IQueryable<VehiclePricing> VehiclePricings => _context.VehiclePricing.AsQueryable();
+    public IQueryable<VehicleSurchargePolicy> VehicleSurchargePolicies => _context.VehicleSurchargePolicies.AsQueryable();
     public IQueryable<VehicleModelPricing> VehicleModelPricings => _context.VehicleModelPricing.AsQueryable();
     public IQueryable<PricingRule> PricingRules => _context.PricingRules.AsQueryable();
     public IQueryable<PlatformFeeRule> PlatformFeeRules => _context.PlatformFeeRules.AsQueryable();
@@ -324,6 +325,49 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .Where(fm => fm.VehicleId == vehicleId)
             .Select(fm => new VehicleFeatureResponse { Id = fm.Feature!.Id, Name = fm.Feature.Name })
             .ToListAsync(cancellationToken);
+
+    public Task<List<VehicleSurchargePolicy>> GetVehicleSurchargePoliciesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default)
+    {
+        var query = _context.VehicleSurchargePolicies.Where(policy => policy.VehicleId == vehicleId);
+        if (!includeInactive)
+        {
+            query = query.Where(policy => policy.IsActive);
+        }
+
+        return query.OrderBy(policy => policy.Id).ToListAsync(cancellationToken);
+    }
+
+    public Task<List<VehicleSurchargePolicyResponse>> GetVehicleSurchargePolicyResponsesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default)
+    {
+        var query = _context.VehicleSurchargePolicies.AsNoTracking().Where(policy => policy.VehicleId == vehicleId);
+        if (!includeInactive)
+        {
+            query = query.Where(policy => policy.IsActive);
+        }
+
+        return query
+            .OrderBy(policy => policy.Id)
+            .Select(policy => new VehicleSurchargePolicyResponse
+            {
+                Id = policy.Id,
+                VehicleId = policy.VehicleId,
+                FeeType = policy.FeeType,
+                Name = policy.Name,
+                Description = policy.Description,
+                CalculationMethod = policy.CalculationMethod,
+                UnitPrice = policy.UnitPrice,
+                IncludedKm = policy.IncludedKm,
+                AllowanceScope = policy.AllowanceScope,
+                LateGraceMinutes = policy.LateGraceMinutes,
+                LateDayThresholdMinutes = policy.LateDayThresholdMinutes,
+                LateDailyRate = policy.LateDailyRate,
+                MaxAmount = policy.MaxAmount,
+                IsActive = policy.IsActive,
+                CreatedAt = policy.CreatedAt,
+                UpdatedAt = policy.UpdatedAt,
+            })
+            .ToListAsync(cancellationToken);
+    }
 
     public Task<List<VehicleDocument>> GetVehicleDocumentsAsync(long vehicleId, bool includeDeleted = false, CancellationToken cancellationToken = default)
         => _context.VehicleDocuments

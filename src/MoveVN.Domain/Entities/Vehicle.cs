@@ -41,5 +41,6 @@ public class Vehicle
     public VehiclePricing? Pricing { get; set; }
     public User? Owner { get; set; }
     public ICollection<VehicleFeatureMapping> FeatureMappings { get; set; } = [];
+    public ICollection<VehicleSurchargePolicy> SurchargePolicies { get; set; } = [];
 }
 

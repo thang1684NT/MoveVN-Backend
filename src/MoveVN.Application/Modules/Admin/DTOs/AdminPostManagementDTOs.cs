@@ -33,6 +33,7 @@ public sealed class CreateAdminVehicleRequest
     public int? FeaturedImageIndex { get; set; }
     public string? DocumentFileUrl { get; set; }
     public bool UseOcr { get; set; }
+    public List<VehicleSurchargePolicyRequest> SurchargePolicies { get; set; } = [];
 }
 
 public sealed class UpdateAdminVehicleRequest
@@ -62,6 +63,7 @@ public sealed class UpdateAdminVehicleRequest
     public List<int> FeatureIds { get; set; } = [];
     public string? DocumentFileUrl { get; set; }
     public bool UseOcr { get; set; }
+    public List<VehicleSurchargePolicyRequest> SurchargePolicies { get; set; } = [];
 }
 
 public sealed class AdminVehicleOcrPreviewRequest

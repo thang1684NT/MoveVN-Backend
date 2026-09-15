@@ -25,6 +25,7 @@ public interface IVehicleCatalogRepository
     IQueryable<Area> Areas { get; }
     IQueryable<PricingRegion> PricingRegions { get; }
     IQueryable<VehiclePricing> VehiclePricings { get; }
+    IQueryable<VehicleSurchargePolicy> VehicleSurchargePolicies { get; }
     IQueryable<VehicleModelPricing> VehicleModelPricings { get; }
     IQueryable<PricingRule> PricingRules { get; }
     IQueryable<PlatformFeeRule> PlatformFeeRules { get; }
@@ -61,6 +62,8 @@ public interface IVehicleCatalogRepository
     Task<PagedResult<VehicleListItemResponse>> GetOwnerVehiclesAsync(long ownerId, string? type, string? keyword, string? sortBy, int page, int pageSize, int? brandId, int? modelId, string? status, string? fuelType, string? seatCount, string? transmission, string? bodyType, string? bikeType, string? engineCapacity, CancellationToken cancellationToken = default);
     Task<List<VehicleImageResponse>> GetVehicleImageResponsesAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, CancellationToken cancellationToken = default);
+    Task<List<VehicleSurchargePolicy>> GetVehicleSurchargePoliciesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default);
+    Task<List<VehicleSurchargePolicyResponse>> GetVehicleSurchargePolicyResponsesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default);
     Task<List<VehicleDocument>> GetVehicleDocumentsAsync(long vehicleId, bool includeDeleted = false, CancellationToken cancellationToken = default);
     Task<List<VehicleDocument>> GetCurrentVehicleDocumentsAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<List<VehicleFeatureMapping>> GetVehicleFeatureMappingsAsync(long vehicleId, CancellationToken cancellationToken = default);
