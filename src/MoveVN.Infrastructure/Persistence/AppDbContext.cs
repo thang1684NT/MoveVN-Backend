@@ -23,13 +23,11 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<Booking> Bookings => Set<Booking>();
     public DbSet<BookingPricingDetail> BookingPricingDetails => Set<BookingPricingDetail>();
     public DbSet<BookingStatusHistory> BookingStatusHistory => Set<BookingStatusHistory>();
-    public DbSet<CarDetail> CarDetail => Set<CarDetail>();
     public DbSet<CashbackRule> CashbackRules => Set<CashbackRule>();
     public DbSet<CheckInOutImage> CheckInOutImages => Set<CheckInOutImage>();
     public DbSet<Contract> Contracts => Set<Contract>();
     public DbSet<CustomerProfile> CustomerProfiles => Set<CustomerProfile>();
     public DbSet<CustomerDriverLicense> CustomerDriverLicenses => Set<CustomerDriverLicense>();
-    public DbSet<DemandForecast> DemandForecasts => Set<DemandForecast>();
     public DbSet<Dispute> Disputes => Set<Dispute>();
     public DbSet<DisputeEvidenceSubmission> DisputeEvidenceSubmissions => Set<DisputeEvidenceSubmission>();
     public DbSet<DriverLicenseClass> DriverLicenseClasses => Set<DriverLicenseClass>();
@@ -38,8 +36,6 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<FeatureFlag> FeatureFlags => Set<FeatureFlag>();
     public DbSet<FavoriteVehicle> FavoriteVehicles => Set<FavoriteVehicle>();
     public DbSet<InspectionReport> InspectionReports => Set<InspectionReport>();
-    public DbSet<MLPredictionLog> MLPredictionLogs => Set<MLPredictionLog>();
-    public DbSet<MotorbikeDetail> MotorbikeDetail => Set<MotorbikeDetail>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
     public DbSet<OtpCode> OtpCodes => Set<OtpCode>();
@@ -127,8 +123,6 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<WithdrawalRequest>();
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
-        builder.Entity<CarDetail>().HasKey(entity => entity.VehicleId);
-        builder.Entity<MotorbikeDetail>().HasKey(entity => entity.VehicleId);
         builder.Entity<DriverLicenseClass>().HasIndex(entity => entity.Code).IsUnique();
         builder.Entity<VehicleBrand>().HasIndex(entity => new { entity.Name, entity.VehicleType }).IsUnique();
         builder.Entity<DriverLicenseClassCompatibility>().HasKey(entity => new { entity.LicenseClassId, entity.AllowedRequiredLicenseClassId });
@@ -227,16 +221,6 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasOne<DriverLicenseClass>()
             .WithMany()
             .HasForeignKey(entity => entity.RequiredLicenseClassId)
-            .OnDelete(DeleteBehavior.Restrict);
-        builder.Entity<CarDetail>()
-            .HasOne<VehicleModelVariant>()
-            .WithMany()
-            .HasForeignKey(entity => entity.ModelVariantId)
-            .OnDelete(DeleteBehavior.Restrict);
-        builder.Entity<MotorbikeDetail>()
-            .HasOne<VehicleModelVariant>()
-            .WithMany()
-            .HasForeignKey(entity => entity.ModelVariantId)
             .OnDelete(DeleteBehavior.Restrict);
         builder.Entity<CustomerProfile>().HasIndex(entity => entity.NationalIdHash);
         builder.Entity<CustomerDriverLicense>().HasIndex(entity => new { entity.UserId, entity.VehicleType }).IsUnique();

@@ -557,26 +557,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("BookingStatusHistory");
                 });
 
-            modelBuilder.Entity("MoveVN.Domain.Entities.CarDetail", b =>
-                {
-                    b.Property<long>("VehicleId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint")
-                        .HasColumnName("vehicle_id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("VehicleId"));
-
-                    b.Property<int?>("ModelVariantId")
-                        .HasColumnType("integer")
-                        .HasColumnName("model_variant_id");
-
-                    b.HasKey("VehicleId");
-
-                    b.HasIndex("ModelVariantId");
-
-                    b.ToTable("CarDetail");
-                });
-
             modelBuilder.Entity("MoveVN.Domain.Entities.CashbackRule", b =>
                 {
                     b.Property<int>("Id")
@@ -859,47 +839,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasIndex("NationalIdHash");
 
                     b.ToTable("CustomerProfiles");
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.DemandForecast", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint")
-                        .HasColumnName("id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("District")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("district");
-
-                    b.Property<DateOnly>("ForecastDate")
-                        .HasColumnType("date")
-                        .HasColumnName("forecast_date");
-
-                    b.Property<string>("ModelVersion")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("model_version");
-
-                    b.Property<int>("PredictedDemand")
-                        .HasColumnType("integer")
-                        .HasColumnName("predicted_demand");
-
-                    b.Property<string>("VehicleType")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("vehicle_type");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("DemandForecasts");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Dispute", b =>
@@ -1390,66 +1329,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("InspectionReports");
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.MLPredictionLog", b =>
-                {
-                    b.Property<long>("Id")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint")
-                        .HasColumnName("id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
-
-                    b.Property<long>("BookingId")
-                        .HasColumnType("bigint")
-                        .HasColumnName("booking_id");
-
-                    b.Property<DateTime>("CreatedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("created_at");
-
-                    b.Property<string>("FeatureSnapshot")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("feature_snapshot");
-
-                    b.Property<string>("ModelVersion")
-                        .IsRequired()
-                        .HasColumnType("text")
-                        .HasColumnName("model_version");
-
-                    b.Property<decimal>("RiskScore")
-                        .HasColumnType("numeric")
-                        .HasColumnName("risk_score");
-
-                    b.Property<string>("TopRiskFactors")
-                        .HasColumnType("text")
-                        .HasColumnName("top_risk_factors");
-
-                    b.HasKey("Id");
-
-                    b.ToTable("MLPredictionLogs");
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.MotorbikeDetail", b =>
-                {
-                    b.Property<long>("VehicleId")
-                        .ValueGeneratedOnAdd()
-                        .HasColumnType("bigint")
-                        .HasColumnName("vehicle_id");
-
-                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("VehicleId"));
-
-                    b.Property<int?>("ModelVariantId")
-                        .HasColumnType("integer")
-                        .HasColumnName("model_variant_id");
-
-                    b.HasKey("VehicleId");
-
-                    b.HasIndex("ModelVariantId");
-
-                    b.ToTable("MotorbikeDetail");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Notification", b =>
@@ -3776,14 +3655,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Navigation("Booking");
                 });
 
-            modelBuilder.Entity("MoveVN.Domain.Entities.CarDetail", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.VehicleModelVariant", null)
-                        .WithMany()
-                        .HasForeignKey("ModelVariantId")
-                        .OnDelete(DeleteBehavior.Restrict);
-                });
-
             modelBuilder.Entity("MoveVN.Domain.Entities.CustomerDriverLicense", b =>
                 {
                     b.HasOne("MoveVN.Domain.Entities.User", null)
@@ -3827,14 +3698,6 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasForeignKey("VehicleId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
-                });
-
-            modelBuilder.Entity("MoveVN.Domain.Entities.MotorbikeDetail", b =>
-                {
-                    b.HasOne("MoveVN.Domain.Entities.VehicleModelVariant", null)
-                        .WithMany()
-                        .HasForeignKey("ModelVariantId")
-                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.OwnerApplication", b =>
