@@ -28,6 +28,12 @@ public class BookingRepository : IBookingRepository
             .Where(p => p.VehicleId == vehicleId && p.IsActive)
             .ToListAsync(cancellationToken);
 
+    public async Task<List<BookingSurchargeTerm>> GetSurchargeTermsAsync(long bookingId, CancellationToken cancellationToken = default)
+        => await _context.BookingSurchargeTerms
+            .Where(t => t.BookingId == bookingId)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
     public Task<List<BookingPricingDetail>> GetPricingDetailsAsync(long bookingId, CancellationToken cancellationToken = default)
         => _context.BookingPricingDetails.AsNoTracking()
             .Where(x => x.BookingId == bookingId)

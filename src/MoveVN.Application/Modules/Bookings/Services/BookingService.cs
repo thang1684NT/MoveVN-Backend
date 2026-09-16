@@ -1139,6 +1139,7 @@ public class BookingService : IBookingService
     {
         var history = await _repo.GetStatusHistoryAsync(b.Id, cancellationToken);
         var pricingDetails = await _repo.GetPricingDetailsAsync(b.Id, cancellationToken);
+        var surchargeTerms = await _repo.GetSurchargeTermsAsync(b.Id, cancellationToken);
         var vehicle = await _repo.GetVehicleByIdAsync(b.VehicleId, cancellationToken);
         var risk = await CalculateBookingRiskAsync(
             b.CustomerId,
@@ -1212,6 +1213,23 @@ public class BookingService : IBookingService
                 FinalMultiplier = detail.FinalMultiplier,
                 FinalDailyPrice = detail.FinalDailyPrice,
                 AppliedRuleNames = JsonSerializer.Deserialize<List<string>>(detail.AppliedRuleNames) ?? [],
+            }).ToList(),
+            SurchargeTerms = surchargeTerms.Select(term => new BookingSurchargeTermResponse
+            {
+                Id = term.Id,
+                FeeType = term.FeeType,
+                Name = term.Name,
+                Description = term.Description,
+                CalculationMethod = term.CalculationMethod,
+                UnitPrice = term.UnitPrice,
+                IncludedKm = term.IncludedKm,
+                AllowanceScope = term.AllowanceScope,
+                LateGraceHours = term.LateGraceHours,
+                LateDayThresholdHours = term.LateDayThresholdHours,
+                LateDailyRate = term.LateDailyRate,
+                MaxAmount = term.MaxAmount,
+                CreatedAt = term.CreatedAt,
+                VehicleSurchargePolicyId = term.VehicleSurchargePolicyId,
             }).ToList(),
         };
     }
