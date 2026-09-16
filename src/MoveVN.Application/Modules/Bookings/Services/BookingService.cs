@@ -288,6 +288,9 @@ public class BookingService : IBookingService
 
         await _repo.AddAsync(booking, cancellationToken);
         await _repo.SaveChangesAsync(cancellationToken);
+
+        await SnapshotSurchargeTermsAsync(booking, vehicle, cancellationToken);
+
         await _dynamicPricingService.InvalidateAsync(
             booking.VehicleId,
             vehicle.AreaId,
@@ -1010,6 +1013,36 @@ public class BookingService : IBookingService
     {
         var now = DateTime.UtcNow;
         return $"BK{now:yyyyMMdd}{Random.Shared.Next(1000, 9999)}";
+    }
+
+    private async Task SnapshotSurchargeTermsAsync(Booking booking, Vehicle vehicle, CancellationToken cancellationToken)
+    {
+        var policies = await _repo.GetActiveSurchargePoliciesAsync(vehicle.Id, cancellationToken);
+        if (policies.Count == 0)
+            return;
+
+        var now = DateTime.UtcNow;
+        var terms = policies.Select(policy => new BookingSurchargeTerm
+        {
+            BookingId = booking.Id,
+            VehicleId = booking.VehicleId,
+            VehicleSurchargePolicyId = policy.Id,
+            FeeType = policy.FeeType,
+            Name = policy.Name,
+            Description = policy.Description,
+            CalculationMethod = policy.CalculationMethod,
+            UnitPrice = policy.UnitPrice,
+            IncludedKm = policy.IncludedKm,
+            AllowanceScope = policy.AllowanceScope,
+            LateGraceHours = policy.LateGraceHours,
+            LateDayThresholdHours = policy.LateDayThresholdHours,
+            LateDailyRate = policy.LateDailyRate,
+            MaxAmount = policy.MaxAmount,
+            CreatedAt = now,
+        }).ToList();
+
+        await _repo.AddSurchargeTermsAsync(terms, cancellationToken);
+        await _repo.SaveChangesAsync(cancellationToken);
     }
 
     private async Task<BookingRiskResult> CalculateBookingRiskAsync(
