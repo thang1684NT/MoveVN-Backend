@@ -91,6 +91,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IVehicleRegistrationVerificationService, VehicleRegistrationVerificationService>();
         services.AddScoped<IDriverLicenseVerificationClient, DriverLicenseVerificationClient>();
         services.AddScoped<INationalIdVerificationClient, NationalIdVerificationClient>();
+        services.AddScoped<IAiVehicleSearchClient, AiVehicleSearchClient>();
         services.AddScoped<IDynamicPricingSuggestionClient, DynamicPricingSuggestionClient>();
         services.AddScoped<IVehicleVerificationLogQueryService, VehicleVerificationLogQueryService>();
         services.AddScoped<IVehicleVerificationLogService, VehicleVerificationLogService>();

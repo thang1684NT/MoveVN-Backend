@@ -68,6 +68,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<VehicleDocument> VehicleDocuments => Set<VehicleDocument>();
     public DbSet<VehicleFeature> VehicleFeature => Set<VehicleFeature>();
     public DbSet<VehicleFeatureMapping> VehicleFeatureMapping => Set<VehicleFeatureMapping>();
+    public DbSet<VehicleEmbedding> VehicleEmbeddings => Set<VehicleEmbedding>();
     public DbSet<VehicleImage> VehicleImages => Set<VehicleImage>();
     public DbSet<VehicleModel> VehicleModel => Set<VehicleModel>();
     public DbSet<VehicleModelVariant> VehicleModelVariant => Set<VehicleModelVariant>();
@@ -241,6 +242,17 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<VehiclePricing>().HasIndex(p => p.VehicleId).IsUnique();
         builder.Entity<Vehicle>().Property(entity => entity.DepositPercent).HasDefaultValue(0);
         builder.Entity<Vehicle>().HasIndex(entity => new { entity.OwnerId, entity.Status, entity.VehicleType });
+        builder.Entity<VehicleEmbedding>().ToTable("vehicle_embeddings");
+        builder.Entity<VehicleEmbedding>().HasIndex(entity => new { entity.VehicleId, entity.EmbeddingModel }).IsUnique();
+        builder.Entity<VehicleEmbedding>().HasIndex(entity => entity.VehicleId);
+        builder.Entity<VehicleEmbedding>().Property(entity => entity.Embedding).HasColumnType("vector(768)");
+        builder.Entity<VehicleEmbedding>().Property(entity => entity.CreatedAt).HasDefaultValueSql("NOW()");
+        builder.Entity<VehicleEmbedding>().Property(entity => entity.UpdatedAt).HasDefaultValueSql("NOW()");
+        builder.Entity<VehicleEmbedding>()
+            .HasOne(entity => entity.Vehicle)
+            .WithMany()
+            .HasForeignKey(entity => entity.VehicleId)
+            .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Dispute>().Property(entity => entity.PlatformSettledAmount).HasDefaultValue(0);
         builder.Entity<Dispute>().Property(entity => entity.SettlementMethod).HasDefaultValue("ExternalOnly");
         builder.Entity<Dispute>().Property(entity => entity.UpdatedAt).IsConcurrencyToken();
