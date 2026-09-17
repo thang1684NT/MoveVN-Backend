@@ -701,6 +701,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("license_number");
 
+                    b.Property<DateTime?>("LastSubmittedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_submitted_at");
+
                     b.Property<decimal?>("OcrConfidence")
                         .HasPrecision(15, 2)
                         .HasColumnType("numeric(15,2)")
