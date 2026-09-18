@@ -1,0 +1,152 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
+using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Models;
+using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Contracts.DTOs;
+using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Domain.Entities;
+
+namespace MoveVN.Api.Controllers;
+
+[Authorize]
+[Route("api/contracts")]
+public class ContractsController : BaseApiController
+{
+    private readonly IContractService _contractService;
+    private readonly IBookingRepository _bookingRepository;
+    private readonly ICurrentUserContext _currentUser;
+
+    public ContractsController(
+        IContractService contractService,
+        IBookingRepository bookingRepository,
+        ICurrentUserContext currentUser)
+    {
+        _contractService = contractService;
+        _bookingRepository = bookingRepository;
+        _currentUser = currentUser;
+    }
+
+    [Authorize(Roles = "Owner,Staff,Admin")]
+    [HttpPost]
+    public async Task<ActionResult<ApiResponse<Contract>>> Create(
+        CreateContractRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+
+        if (!User.IsInRole("Staff") && !User.IsInRole("Admin"))
+        {
+            var booking = await _bookingRepository.GetByIdAsync(request.BookingId, cancellationToken);
+            if (booking is null || booking.OwnerId != userId)
+                throw new ValidationException(["Chỉ chủ xe của booking hoặc nhân viên quản lý được tạo hợp đồng."]);
+        }
+
+        var result = await _contractService.CreateAsync(request.BookingId, userId, cancellationToken);
+        return Success(result, "Tạo hợp đồng thành công.");
+    }
+
+    [Authorize(Roles = "Owner,Staff,Admin")]
+    [HttpPost("{id:long}/send-for-signing")]
+    public async Task<ActionResult<ApiResponse<object>>> SendForSigning(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        await _contractService.SendForSigningAsync(id, userId, cancellationToken);
+        return Success<object>(null, "Hợp đồng đã được gửi để ký.");
+    }
+
+    [Authorize(Roles = "Owner,Staff,Admin")]
+    [HttpPost("{id:long}/extend")]
+    public async Task<ActionResult<ApiResponse<Contract>>> Extend(
+        long id,
+        ExtendContractRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+
+        if (!User.IsInRole("Staff") && !User.IsInRole("Admin"))
+        {
+            var contract = await _contractService.GetByIdAsync(id, cancellationToken);
+            if (contract is null || contract.OwnerId != userId)
+                throw new ValidationException(["Chỉ chủ xe của booking hoặc nhân viên quản lý được gia hạn hợp đồng."]);
+        }
+
+        var result = await _contractService.CreateExtensionAsync(id, request.AdditionalDays, userId, cancellationToken);
+        return Success(result, "Đã gia hạn hợp đồng. Phiên bản mới cần hai bên ký lại.");
+    }
+
+    [HttpPost("{id:long}/request-view-otp")]
+    public async Task<ActionResult<ApiResponse<object>>> RequestViewOtp(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        await _contractService.SendViewOtpAsync(id, userId, ipAddress, cancellationToken);
+        return Success<object>(null, "OTP xem hợp đồng đã được gửi đến email của bạn.");
+    }
+
+    [HttpPost("{id:long}/verify-view-otp")]
+    public async Task<ActionResult<ApiResponse<ContractContentDto>>> VerifyViewOtp(
+        long id,
+        ConfirmContractOtpRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var content = await _contractService.VerifyViewOtpAsync(id, userId, request.Otp, cancellationToken);
+        return Success(content, "Xác minh thành công.");
+    }
+
+    [HttpPost("{id:long}/request-sign-otp")]
+    public async Task<ActionResult<ApiResponse<object>>> RequestSignOtp(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var ipAddress = HttpContext.Connection.RemoteIpAddress?.ToString();
+        await _contractService.SendSignOtpAsync(id, userId, ipAddress, cancellationToken);
+        return Success<object>(null, "OTP ký hợp đồng đã được gửi đến email của bạn.");
+    }
+
+    [HttpPost("{id:long}/verify-sign-otp")]
+    public async Task<ActionResult<ApiResponse<object>>> VerifySignOtp(
+        long id,
+        ConfirmContractOtpRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        await _contractService.VerifySignOtpAsync(id, userId, request.Otp, cancellationToken);
+        return Success<object>(null, "Ký hợp đồng thành công.");
+    }
+
+    [HttpGet("by-booking/{bookingId:long}")]
+    public async Task<ActionResult<ApiResponse<List<Contract>>>> GetByBooking(
+        long bookingId,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+
+        if (!User.IsInRole("Staff") && !User.IsInRole("Admin"))
+        {
+            var booking = await _bookingRepository.GetByIdAsync(bookingId, cancellationToken);
+            if (booking is null || (booking.OwnerId != userId && booking.CustomerId != userId))
+                throw new ValidationException(["Bạn không có quyền xem hợp đồng của booking này."]);
+        }
+
+        var result = await _contractService.GetByBookingAsync(bookingId, cancellationToken);
+        return Success(result);
+    }
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpGet("{id:long}")]
+    public async Task<ActionResult<ApiResponse<ContractContentDto>>> GetContent(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var result = await _contractService.GetContentAsync(id, cancellationToken);
+        return Success(result);
+    }
+}

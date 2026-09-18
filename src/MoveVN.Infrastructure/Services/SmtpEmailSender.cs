@@ -186,7 +186,7 @@ public class SmtpEmailSender : IEmailSender
         using var message = new MailMessage
         {
             From = new MailAddress(fromEmail, fromName),
-            Subject = $"MoveVN OTP - {purpose}",
+            Subject = $"MoveVN OTP - {OtpPurposeLabels.GetLabel(purpose)}",
             Body = BuildOtpEmailBody(otp, purpose),
             IsBodyHtml = true
         };
@@ -277,7 +277,7 @@ public class SmtpEmailSender : IEmailSender
         return $$"""
         <div style="font-family:Arial,sans-serif;line-height:1.5;color:#111827">
             <h2>MoveVN verification code</h2>
-            <p>Your OTP for <strong>{{WebUtility.HtmlEncode(purpose)}}</strong> is:</p>
+            <p>Your OTP for <strong>{{WebUtility.HtmlEncode(OtpPurposeLabels.GetLabel(purpose))}}</strong> is:</p>
             <p style="font-size:28px;font-weight:700;letter-spacing:4px">{{WebUtility.HtmlEncode(otp)}}</p>
             <p>This code is valid for 10 minutes. If it expires, request a new OTP.</p>
         </div>

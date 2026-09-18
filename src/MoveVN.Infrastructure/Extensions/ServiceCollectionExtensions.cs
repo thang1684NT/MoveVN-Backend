@@ -28,6 +28,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
+using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Infrastructure.Persistence.Repositories.Contracts;
 
 namespace MoveVN.Infrastructure.Extensions;
 
@@ -101,6 +103,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<INationalIdVerificationLogService, NationalIdVerificationLogService>();
         services.AddScoped<IGoongPlaceService, GoongPlaceService>();
         services.AddScoped<IBookingRepository, BookingRepository>();
+        services.AddScoped<IContractRepository, ContractRepository>();
         services.AddScoped<ISupportTicketRepository, SupportTicketRepository>();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<IWalletRepository, WalletRepository>();

@@ -166,6 +166,26 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .WithMany()
             .HasForeignKey(entity => entity.VehicleSurchargePolicyId)
             .OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<Contract>().ToTable("Contracts");
+        builder.Entity<Contract>().HasIndex(entity => new { entity.ContractNumber, entity.Version }).IsUnique();
+        builder.Entity<Contract>().HasIndex(entity => new { entity.BookingId, entity.Id });
+        builder.Entity<Contract>().HasIndex(entity => new { entity.BookingId, entity.Status });
+        builder.Entity<Contract>().Property(entity => entity.DataSnapshotJson).HasColumnType("text");
+        builder.Entity<Contract>()
+            .HasOne<Booking>()
+            .WithMany()
+            .HasForeignKey(entity => entity.BookingId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<Contract>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(entity => entity.OwnerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<Contract>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(entity => entity.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.Entity<BookingSurcharge>().ToTable("booking_surcharges");
         builder.Entity<BookingSurcharge>().HasIndex(entity => entity.BookingId);
         builder.Entity<BookingSurcharge>().HasIndex(entity => new { entity.BookingId, entity.Status });
