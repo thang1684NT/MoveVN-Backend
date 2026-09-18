@@ -3,6 +3,8 @@ using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Encryption;
+using MoveVN.Application.Common.Security;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
@@ -18,7 +20,6 @@ namespace MoveVN.Application.Modules.DriverLicenses.Services;
 public class DriverLicenseService : IDriverLicenseService
 {
     private const string VerificationType = "DriverLicense";
-    private static readonly TimeSpan VerifiedUpdateCooldown = TimeSpan.FromDays(3);
 
     private readonly ICurrentUserContext _currentUserContext;
     private readonly IUserRepository _userRepository;
@@ -32,6 +33,7 @@ public class DriverLicenseService : IDriverLicenseService
     private readonly IUnitOfWork _unitOfWork;
     private readonly ILogger<DriverLicenseService> _logger;
     private readonly INotificationService _notificationService;
+    private readonly IEncryptionService _encryption;
 
     public DriverLicenseService(
         ICurrentUserContext currentUserContext,
@@ -45,7 +47,8 @@ public class DriverLicenseService : IDriverLicenseService
         ICloudinaryService cloudinaryService,
         IUnitOfWork unitOfWork,
         ILogger<DriverLicenseService> logger,
-        INotificationService notificationService)
+        INotificationService notificationService,
+        IEncryptionService encryption)
     {
         _currentUserContext = currentUserContext;
         _userRepository = userRepository;
@@ -59,6 +62,7 @@ public class DriverLicenseService : IDriverLicenseService
         _unitOfWork = unitOfWork;
         _logger = logger;
         _notificationService = notificationService;
+        _encryption = encryption;
     }
 
     public async Task<DriverLicenseStatusResponse> GetCurrentAsync(CancellationToken cancellationToken = default)
@@ -67,7 +71,16 @@ public class DriverLicenseService : IDriverLicenseService
         var profile = await _userRepository.GetCustomerProfileByUserIdAsync(userId, cancellationToken);
         var latest = await _verificationRepository.GetLatestByUserIdAsync(userId, cancellationToken);
         var licenses = await _customerDriverLicenseRepository.GetByUserIdAsync(userId, cancellationToken);
-        var licenseDtos = licenses.Select(ToDto).ToList();
+        var licenseDtos = new List<CustomerDriverLicenseDto>();
+        foreach (var license in licenses)
+        {
+            var dto = ToDto(license);
+            var cooldown = await BuildLicenseCooldownAsync(userId, license, cancellationToken);
+            dto.IsAllowedToUpdate = cooldown.IsAllowed;
+            dto.NextAllowedSubmitAt = cooldown.NextAllowedSubmitAt;
+            dto.RemainingCooldownSeconds = cooldown.RemainingCooldownSeconds;
+            licenseDtos.Add(dto);
+        }
         var verifiedVehicleTypes = licenseDtos
             .Select(x => x.VehicleType)
             .Distinct(StringComparer.OrdinalIgnoreCase)
@@ -78,14 +91,31 @@ public class DriverLicenseService : IDriverLicenseService
         {
             Verified = verifiedVehicleTypes.Count > 0 || profile?.DriverLicenseVerified == true,
             Status = latest?.Status ?? (verifiedVehicleTypes.Count > 0 || profile?.DriverLicenseVerified == true ? "Verified" : "None"),
-            DriverLicenseNumber = latestLicense?.LicenseNumber,
+            DriverLicenseNumber = DocumentMask.Mask(_encryption.Decrypt(latestLicense?.LicenseNumber)),
             LicenseClass = latestLicense?.LicenseClass,
             VerifiedVehicleTypes = verifiedVehicleTypes,
             Licenses = licenseDtos,
             VerifiedAt = latestLicense?.VerifiedAt,
-            CanUpdateAfter = latestLicense?.VerifiedAt.Add(VerifiedUpdateCooldown),
+            CanUpdateAfter = latestLicense is null
+                ? null
+                : (latestLicense.LastSubmittedAt ?? latestLicense.VerifiedAt)
+                    .AddDays(DriverLicenseCooldown.DRIVER_LICENSE_COOLDOWN_DAYS),
             LatestRequest = latest is null ? null : ToDto(latest)
         };
+    }
+
+    private async Task<DriverLicenseCooldown.CooldownEvaluation> BuildLicenseCooldownAsync(
+        long userId,
+        CustomerDriverLicense license,
+        CancellationToken cancellationToken)
+    {
+        var pending = await _verificationRepository.GetPendingByUserIdAsync(userId, license.VehicleType, cancellationToken);
+        var latestRequest = await _verificationRepository.GetLatestByUserIdAndVehicleTypeAsync(userId, license.VehicleType, cancellationToken);
+        return DriverLicenseCooldown.Evaluate(
+            license.LastSubmittedAt,
+            latestRequest?.Status,
+            pending is not null,
+            DateTime.UtcNow);
     }
 
     public async Task<DriverLicenseSubmitResponse> SubmitAsync(Stream image, string fileName, string requestedVehicleType, CancellationToken cancellationToken = default)
@@ -117,11 +147,17 @@ public class DriverLicenseService : IDriverLicenseService
             .Distinct(StringComparer.OrdinalIgnoreCase)
             .ToList();
         var currentLicense = await _customerDriverLicenseRepository.GetByUserIdAndVehicleTypeAsync(userId, requestedVehicleType, cancellationToken);
-        if (currentLicense is not null
-            && currentLicense.VerifiedAt.Add(VerifiedUpdateCooldown) > DateTime.UtcNow)
+        var latestRequest = await _verificationRepository.GetLatestByUserIdAndVehicleTypeAsync(userId, requestedVehicleType, cancellationToken);
+        var evaluation = DriverLicenseCooldown.Evaluate(
+            currentLicense?.LastSubmittedAt,
+            latestRequest?.Status,
+            pending is not null,
+            DateTime.UtcNow);
+        if (!evaluation.IsAllowed && evaluation.NextAllowedSubmitAt is not null)
         {
+            var remaining = evaluation.RemainingCooldownSeconds ?? 0;
             throw new AppException(ErrorCode.DRIVER_LICENSE_UPDATE_TOO_SOON, [
-                $"GPLX chỉ có thể cập nhật lại sau ngày {currentLicense.VerifiedAt.Add(VerifiedUpdateCooldown):yyyy-MM-dd HH:mm:ss} UTC."
+                $"GPLX chỉ có thể cập nhật lại sau {DriverLicenseCooldown.FormatRemaining(remaining)} (sau ngày {evaluation.NextAllowedSubmitAt:yyyy-MM-dd HH:mm:ss} UTC)."
             ]);
         }
 
@@ -201,6 +237,12 @@ public class DriverLicenseService : IDriverLicenseService
             };
         }
 
+        if (currentLicense is not null)
+        {
+            currentLicense.LastSubmittedAt = DateTime.UtcNow;
+            _customerDriverLicenseRepository.Update(currentLicense);
+        }
+
         var request = new VerificationRequest
         {
             UserId = userId,
@@ -208,7 +250,7 @@ public class DriverLicenseService : IDriverLicenseService
             RequestedVehicleType = requestedVehicleType,
             Status = "Processing",
             ExternalProvider = "AI_VERIFICATION",
-            ExternalResultJson = aiResult.RawResponse,
+            ExternalResultJson = FieldProtector.ToStoredJson(_encryption, aiResult.RawResponse),
             Confidence = aiResult.OcrConfidence,
             ProcessedAt = DateTime.UtcNow,
             DecisionReason = aiResult.Message,
@@ -299,7 +341,7 @@ public class DriverLicenseService : IDriverLicenseService
 
         var profile = await _userRepository.GetCustomerProfileByUserIdAsync(request.UserId, cancellationToken)
             ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
-        var result = ParseResult(request.ExternalResultJson);
+        var result = ParseResult(_encryption.Decrypt(request.ExternalResultJson));
         var hasManualOverride = HasManualOverride(approveRequest);
         var canManualOverride = CanManualOverrideOcr(result);
 
@@ -326,7 +368,8 @@ public class DriverLicenseService : IDriverLicenseService
             : "Nhân viên đã duyệt xác minh GPLX.";
         if (hasManualOverride)
         {
-            request.ExternalResultJson = JsonSerializer.Serialize(result, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+            request.ExternalResultJson = FieldProtector.ToStoredJson(_encryption,
+                JsonSerializer.Serialize(result, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase }));
         }
 
         _verificationRepository.Update(request);
@@ -428,24 +471,26 @@ public class DriverLicenseService : IDriverLicenseService
             {
                 UserId = request.UserId,
                 VehicleType = requestedVehicleType,
-                LicenseNumber = result.Extracted.DriverLicenseNumber,
+                LicenseNumber = _encryption.Encrypt(result.Extracted.DriverLicenseNumber),
                 LicenseClass = result.Extracted.LicenseClass,
                 FrontImageUrl = request.FrontImageUrl,
                 FrontImagePublicId = request.FrontImagePublicId,
                 VerificationRequestId = request.Id,
                 OcrConfidence = result.OcrConfidence,
-                VerifiedAt = DateTime.UtcNow
+                VerifiedAt = DateTime.UtcNow,
+                LastSubmittedAt = request.CreatedAt
             }, cancellationToken);
         }
         else
         {
-            existing.LicenseNumber = result.Extracted.DriverLicenseNumber;
+            existing.LicenseNumber = _encryption.Encrypt(result.Extracted.DriverLicenseNumber);
             existing.LicenseClass = result.Extracted.LicenseClass;
             existing.FrontImageUrl = request.FrontImageUrl;
             existing.FrontImagePublicId = request.FrontImagePublicId;
             existing.VerificationRequestId = request.Id;
             existing.OcrConfidence = result.OcrConfidence;
             existing.VerifiedAt = DateTime.UtcNow;
+            existing.LastSubmittedAt ??= request.CreatedAt;
             existing.UpdatedAt = DateTime.UtcNow;
             _customerDriverLicenseRepository.Update(existing);
         }
@@ -572,7 +617,7 @@ public class DriverLicenseService : IDriverLicenseService
         }
     }
 
-    private static DriverLicenseVerificationRequestDto ToDto(VerificationRequest request)
+    private DriverLicenseVerificationRequestDto ToDto(VerificationRequest request)
     {
         return new DriverLicenseVerificationRequestDto
         {
@@ -583,7 +628,7 @@ public class DriverLicenseService : IDriverLicenseService
             FrontImageUrl = request.FrontImageUrl,
             RequestedVehicleType = request.RequestedVehicleType,
             ExternalProvider = request.ExternalProvider,
-            ExternalResultJson = request.ExternalResultJson,
+            ExternalResultJson = FieldProtector.FromStoredJson(_encryption, request.ExternalResultJson),
             Confidence = request.Confidence,
             DecisionReason = request.DecisionReason,
             ProcessedAt = request.ProcessedAt,
@@ -594,18 +639,19 @@ public class DriverLicenseService : IDriverLicenseService
         };
     }
 
-    private static CustomerDriverLicenseDto ToDto(CustomerDriverLicense license)
+    private CustomerDriverLicenseDto ToDto(CustomerDriverLicense license)
     {
         return new CustomerDriverLicenseDto
         {
             VehicleType = license.VehicleType,
-            DriverLicenseNumber = license.LicenseNumber,
+            DriverLicenseNumber = DocumentMask.Mask(_encryption.Decrypt(license.LicenseNumber)),
             LicenseClass = license.LicenseClass,
             FrontImageUrl = license.FrontImageUrl,
             VerificationRequestId = license.VerificationRequestId,
             OcrConfidence = license.OcrConfidence,
             VerifiedAt = license.VerifiedAt,
-            CanUpdateAfter = license.VerifiedAt.Add(VerifiedUpdateCooldown)
+            CanUpdateAfter = (license.LastSubmittedAt ?? license.VerifiedAt)
+                .AddDays(DriverLicenseCooldown.DRIVER_LICENSE_COOLDOWN_DAYS)
         };
     }
 
