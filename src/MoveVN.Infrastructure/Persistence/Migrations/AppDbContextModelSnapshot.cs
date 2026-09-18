@@ -924,6 +924,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("license_number");
 
+                    b.Property<DateTime?>("LastSubmittedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("last_submitted_at");
+
                     b.Property<decimal?>("OcrConfidence")
                         .HasPrecision(15, 2)
                         .HasColumnType("numeric(15,2)")
@@ -2665,6 +2669,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("external_id");
 
+                    b.Property<int>("FailedPinAttempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("failed_pin_attempts");
+
                     b.Property<string>("FullName")
                         .IsRequired()
                         .HasColumnType("text")
@@ -2677,6 +2685,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<bool>("IsOnline")
                         .HasColumnType("boolean")
                         .HasColumnName("is_online");
+
+                    b.Property<bool>("IsPinSet")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_pin_set");
 
                     b.Property<DateTime?>("LastLoginAt")
                         .HasColumnType("timestamp with time zone")
@@ -2693,6 +2705,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<string>("Phone")
                         .HasColumnType("text")
                         .HasColumnName("phone");
+
+                    b.Property<DateTime?>("PinLockoutEnd")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("pin_lockout_end");
+
+                    b.Property<string>("SecurityPinHash")
+                        .HasColumnType("text")
+                        .HasColumnName("security_pin_hash");
 
                     b.Property<string>("Status")
                         .IsRequired()

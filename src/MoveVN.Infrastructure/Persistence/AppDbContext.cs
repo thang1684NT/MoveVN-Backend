@@ -17,6 +17,12 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     }
 
     public DbSet<Area> Area => Set<Area>();
+    public DbSet<AiProvider> AiProviders => Set<AiProvider>();
+    public DbSet<AiProviderKey> AiProviderKeys => Set<AiProviderKey>();
+    public DbSet<AiModel> AiModels => Set<AiModel>();
+    public DbSet<AiTask> AiTasks => Set<AiTask>();
+    public DbSet<AiTaskConfig> AiTaskConfigs => Set<AiTaskConfig>();
+    public DbSet<AiPromptTemplate> AiPromptTemplates => Set<AiPromptTemplate>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<CmsPage> CmsPages => Set<CmsPage>();
     public DbSet<BlockedDate> BlockedDates => Set<BlockedDate>();
@@ -68,6 +74,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<VehicleDocument> VehicleDocuments => Set<VehicleDocument>();
     public DbSet<VehicleFeature> VehicleFeature => Set<VehicleFeature>();
     public DbSet<VehicleFeatureMapping> VehicleFeatureMapping => Set<VehicleFeatureMapping>();
+    public DbSet<VehicleEmbedding> VehicleEmbeddings => Set<VehicleEmbedding>();
     public DbSet<VehicleImage> VehicleImages => Set<VehicleImage>();
     public DbSet<VehicleModel> VehicleModel => Set<VehicleModel>();
     public DbSet<VehicleModelVariant> VehicleModelVariant => Set<VehicleModelVariant>();
@@ -85,6 +92,38 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         base.OnModelCreating(builder);
 
         builder.Entity<Wallet>();
+        builder.Entity<AiProvider>().ToTable("ai_providers");
+        builder.Entity<AiProvider>().HasIndex(entity => entity.Code).IsUnique();
+        builder.Entity<AiProvider>().Property(entity => entity.Code).HasMaxLength(50);
+        builder.Entity<AiProvider>().Property(entity => entity.Name).HasMaxLength(100);
+        builder.Entity<AiProviderKey>().ToTable("ai_provider_keys");
+        builder.Entity<AiProviderKey>().HasIndex(entity => new { entity.ProviderId, entity.Name }).IsUnique();
+        builder.Entity<AiProviderKey>().Property(entity => entity.Name).HasMaxLength(100);
+        builder.Entity<AiProviderKey>().HasOne(entity => entity.Provider).WithMany().HasForeignKey(entity => entity.ProviderId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<AiModel>().ToTable("ai_models");
+        builder.Entity<AiModel>().HasIndex(entity => new { entity.ProviderId, entity.ModelCode }).IsUnique();
+        builder.Entity<AiModel>().Property(entity => entity.ModelCode).HasMaxLength(150);
+        builder.Entity<AiModel>().Property(entity => entity.DisplayName).HasMaxLength(150);
+        builder.Entity<AiModel>().Property(entity => entity.ModelType).HasMaxLength(50);
+        builder.Entity<AiModel>().HasOne(entity => entity.Provider).WithMany().HasForeignKey(entity => entity.ProviderId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<AiTask>().ToTable("ai_tasks");
+        builder.Entity<AiTask>().HasIndex(entity => entity.Code).IsUnique();
+        builder.Entity<AiTask>().Property(entity => entity.Code).HasMaxLength(80);
+        builder.Entity<AiTask>().Property(entity => entity.Name).HasMaxLength(150);
+        builder.Entity<AiTask>().Property(entity => entity.TaskType).HasMaxLength(50);
+        builder.Entity<AiPromptTemplate>().ToTable("ai_prompt_templates");
+        builder.Entity<AiPromptTemplate>().HasIndex(entity => new { entity.TaskId, entity.Name, entity.Version }).IsUnique();
+        builder.Entity<AiPromptTemplate>().HasOne(entity => entity.Task).WithMany().HasForeignKey(entity => entity.TaskId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<AiTaskConfig>().ToTable("ai_task_configs");
+        builder.Entity<AiTaskConfig>().HasIndex(entity => new { entity.TaskId, entity.IsActive, entity.Priority });
+        builder.Entity<AiTaskConfig>().Property(entity => entity.Temperature).HasPrecision(5, 2);
+        builder.Entity<AiTaskConfig>().Property(entity => entity.TopP).HasPrecision(5, 2);
+        builder.Entity<AiTaskConfig>().Property(entity => entity.ResponseFormat).HasMaxLength(50);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.Task).WithMany().HasForeignKey(entity => entity.TaskId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.Provider).WithMany().HasForeignKey(entity => entity.ProviderId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.Model).WithMany().HasForeignKey(entity => entity.ModelId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.ProviderKey).WithMany().HasForeignKey(entity => entity.ProviderKeyId).OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.PromptTemplate).WithMany().HasForeignKey(entity => entity.PromptTemplateId).OnDelete(DeleteBehavior.SetNull);
         builder.Entity<WalletTransaction>().HasIndex(entity => entity.IdempotencyKey).IsUnique();
         builder.Entity<Notification>()
             .HasIndex(entity => new { entity.UserId, entity.DeduplicationKey })
@@ -241,6 +280,17 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<VehiclePricing>().HasIndex(p => p.VehicleId).IsUnique();
         builder.Entity<Vehicle>().Property(entity => entity.DepositPercent).HasDefaultValue(0);
         builder.Entity<Vehicle>().HasIndex(entity => new { entity.OwnerId, entity.Status, entity.VehicleType });
+        builder.Entity<VehicleEmbedding>().ToTable("vehicle_embeddings");
+        builder.Entity<VehicleEmbedding>().HasIndex(entity => new { entity.VehicleId, entity.EmbeddingModel }).IsUnique();
+        builder.Entity<VehicleEmbedding>().HasIndex(entity => entity.VehicleId);
+        builder.Entity<VehicleEmbedding>().Property(entity => entity.Embedding).HasColumnType("vector(768)");
+        builder.Entity<VehicleEmbedding>().Property(entity => entity.CreatedAt).HasDefaultValueSql("NOW()");
+        builder.Entity<VehicleEmbedding>().Property(entity => entity.UpdatedAt).HasDefaultValueSql("NOW()");
+        builder.Entity<VehicleEmbedding>()
+            .HasOne(entity => entity.Vehicle)
+            .WithMany()
+            .HasForeignKey(entity => entity.VehicleId)
+            .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Dispute>().Property(entity => entity.PlatformSettledAmount).HasDefaultValue(0);
         builder.Entity<Dispute>().Property(entity => entity.SettlementMethod).HasDefaultValue("ExternalOnly");
         builder.Entity<Dispute>().Property(entity => entity.UpdatedAt).IsConcurrencyToken();
