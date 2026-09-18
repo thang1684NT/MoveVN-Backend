@@ -47,6 +47,9 @@ public class AiVehicleSearchRequest
     [JsonPropertyName("filters")]
     public AiVehicleSearchFilters Filters { get; set; } = new();
 
+    [JsonPropertyName("parsed")]
+    public AiParsedVehicleQuery? Parsed { get; set; }
+
     [JsonPropertyName("limit")]
     public int Limit { get; set; } = 10;
 }

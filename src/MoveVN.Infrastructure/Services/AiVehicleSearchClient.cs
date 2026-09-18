@@ -28,6 +28,16 @@ public class AiVehicleSearchClient : IAiVehicleSearchClient
         _logger = logger;
     }
 
+    public Task<AiParsedVehicleQuery> ParseVehicleQueryAsync(
+        string query,
+        CancellationToken cancellationToken = default)
+    {
+        return PostAsync<object, AiParsedVehicleQuery>(
+            "/ai/query/parse",
+            new { query },
+            cancellationToken);
+    }
+
     public Task<AiVehicleSearchResponse> SearchVehiclesAsync(
         AiVehicleSearchRequest request,
         CancellationToken cancellationToken = default)

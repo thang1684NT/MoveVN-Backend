@@ -101,6 +101,30 @@ public class PublicVehiclesController : BaseApiController
         return Success(result);
     }
 
+    [HttpPost("ai-filter-search")]
+    public async Task<ActionResult<ApiResponse<PublicVehicleAiSearchResponse>>> AiFilterSearch(
+        PublicVehicleAiSearchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Query))
+        {
+            return BadRequest(ApiResponse<PublicVehicleAiSearchResponse>.Failed("INVALID_QUERY", "Query is required."));
+        }
+
+        request.Page = Math.Max(1, request.Page);
+        request.PageSize = Math.Clamp(request.PageSize, 1, 50);
+
+        if (request.CurrentFilters.StartDate.HasValue
+            && request.CurrentFilters.EndDate.HasValue
+            && request.CurrentFilters.StartDate >= request.CurrentFilters.EndDate)
+        {
+            return BadRequest(ApiResponse<PublicVehicleAiSearchResponse>.Failed("INVALID_DATE_RANGE", "Start date must be before end date."));
+        }
+
+        var result = await _publicVehicleService.SearchWithAiAsync(request, cancellationToken);
+        return Success(result);
+    }
+
     [HttpPost("smart-search")]
     public async Task<ActionResult<ApiResponse<AiVehicleSearchResponse>>> SmartSearch(
         SmartVehicleSearchRequest request,

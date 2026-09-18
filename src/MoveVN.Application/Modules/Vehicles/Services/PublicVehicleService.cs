@@ -9,6 +9,7 @@ using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
+using System.Text.Json;
 
 namespace MoveVN.Application.Modules.Vehicles.Services;
 
@@ -17,17 +18,20 @@ public class PublicVehicleService : IPublicVehicleService
     private readonly IVehicleCatalogRepository _repository;
     private readonly IUserRepository _userRepository;
     private readonly IDynamicPricingService _dynamicPricingService;
+    private readonly IAiVehicleSearchClient _aiVehicleSearchClient;
     private readonly ILogger<PublicVehicleService> _logger;
 
     public PublicVehicleService(
         IVehicleCatalogRepository repository,
         IUserRepository userRepository,
         IDynamicPricingService dynamicPricingService,
+        IAiVehicleSearchClient aiVehicleSearchClient,
         ILogger<PublicVehicleService> logger)
     {
         _repository = repository;
         _userRepository = userRepository;
         _dynamicPricingService = dynamicPricingService;
+        _aiVehicleSearchClient = aiVehicleSearchClient;
         _logger = logger;
     }
 
@@ -189,10 +193,314 @@ PlatformFeeType = feeRule?.FeeType,
         }
     }
 
+    public async Task<PublicVehicleAiSearchResponse> SearchWithAiAsync(
+        PublicVehicleAiSearchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var page = Math.Max(1, request.Page);
+        var pageSize = Math.Clamp(request.PageSize, 1, 50);
+        var current = request.CurrentFilters ?? new PublicVehicleAiSearchFilters();
+
+        var parsed = await _aiVehicleSearchClient.ParseVehicleQueryAsync(
+            request.Query.Trim(),
+            cancellationToken);
+        var applied = MergeAiFilters(current, parsed.Filters);
+
+        var candidateIds = new List<long>();
+        var aiSearchSucceeded = false;
+        var aiMatched = false;
+        string? fallbackReason = null;
+        try
+        {
+            var semanticQuery = string.IsNullOrWhiteSpace(parsed.SemanticQuery)
+                ? request.Query
+                : parsed.SemanticQuery;
+            var aiCandidates = await _aiVehicleSearchClient.SearchVehiclesAsync(
+                new MoveVN.Application.Modules.Ai.DTOs.AiVehicleSearchRequest
+                {
+                    Query = semanticQuery,
+                    Limit = 50,
+                    Parsed = parsed,
+                    Filters = new MoveVN.Application.Modules.Ai.DTOs.AiVehicleSearchFilters
+                    {
+                        Province = applied.Province,
+                        District = applied.District,
+                        FromDate = applied.StartDate,
+                        ToDate = applied.EndDate,
+                        CustomerLat = applied.CustomerLat,
+                        CustomerLng = applied.CustomerLng,
+                        RadiusKm = applied.RadiusKm
+                    }
+                },
+                cancellationToken);
+            candidateIds = aiCandidates.Items.Select(item => item.VehicleId).Distinct().ToList();
+            aiSearchSucceeded = true;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "AI vector candidate search failed; falling back to public filter search.");
+            fallbackReason = "AI search failed; showing public filter results.";
+        }
+
+        var fetchPage = candidateIds.Count > 0 ? 1 : page;
+        var fetchPageSize = candidateIds.Count > 0 ? 500 : pageSize;
+        var result = await GetAvailableVehiclesAsync(
+            applied.Type,
+            keyword: null,
+            request.SortBy,
+            fetchPage,
+            fetchPageSize,
+            applied.BrandId,
+            applied.ModelId,
+            applied.FuelType,
+            applied.SeatCount,
+            applied.Transmission,
+            applied.BodyType,
+            applied.BikeType,
+            engineCapacity: null,
+            applied.PriceFrom,
+            applied.PriceTo,
+            applied.FeatureIds,
+            applied.StartDate,
+            applied.EndDate,
+            applied.BrandIds,
+            applied.Transmissions,
+            applied.FuelTypes,
+            applied.BodyTypes,
+            applied.BikeTypes,
+            applied.AreaId,
+            applied.Province,
+            applied.District,
+            applied.CustomerLat,
+            applied.CustomerLng,
+            applied.RadiusKm,
+            cancellationToken);
+
+        if (candidateIds.Count > 0)
+        {
+            var rank = candidateIds
+                .Select((id, index) => new { id, index })
+                .ToDictionary(item => item.id, item => item.index);
+            var ordered = result.Items
+                .Where(item => rank.ContainsKey(item.Id))
+                .OrderBy(item => rank[item.Id])
+                .ToList();
+
+            if (ordered.Count > 0)
+            {
+                aiMatched = true;
+                result = new PagedResult<VehicleListItemResponse>
+                {
+                    Items = ordered.Skip((page - 1) * pageSize).Take(pageSize).ToList(),
+                    TotalCount = ordered.Count,
+                    Page = page,
+                    PageSize = pageSize
+                };
+            }
+            else
+            {
+                fallbackReason = "No AI candidates matched the public vehicle filters.";
+                _logger.LogInformation(
+                    "AI vector candidates did not match public vehicle filters; returning public filter results. CandidateCount={CandidateCount}",
+                    candidateIds.Count);
+            }
+        }
+        else if (aiSearchSucceeded)
+        {
+            fallbackReason = "AI search returned no candidates.";
+        }
+
+        return new PublicVehicleAiSearchResponse
+        {
+            AppliedFilters = applied,
+            SemanticQuery = parsed.SemanticQuery,
+            ParsedFilters = parsed.Filters.ToDictionary(
+                item => item.Key,
+                item => JsonElementToObject(item.Value)),
+            AiMatched = aiMatched,
+            AiCandidateCount = candidateIds.Count,
+            FallbackReason = fallbackReason,
+            Result = result
+        };
+    }
+
     private static DateTime AsUtc(DateTime value) => value.Kind switch
     {
         DateTimeKind.Utc => value,
         DateTimeKind.Local => value.ToUniversalTime(),
         _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
     };
+
+    private static PublicVehicleAiSearchFilters MergeAiFilters(
+        PublicVehicleAiSearchFilters current,
+        Dictionary<string, JsonElement> parsed)
+    {
+        var parsedProvince = NormalizeProvince(GetString(parsed, "province") ?? GetString(parsed, "pickup_city"));
+        var hasParsedProvince = !string.IsNullOrWhiteSpace(parsedProvince);
+        var hasParsedDistrict = parsed.ContainsKey("district");
+        var parsedDistrict = GetString(parsed, "district");
+        var hasParsedLocation = hasParsedProvince || hasParsedDistrict;
+
+        var applied = new PublicVehicleAiSearchFilters
+        {
+            Type = NormalizeVehicleType(GetString(parsed, "vehicle_type")) ?? current.Type,
+            BrandId = current.BrandId,
+            ModelId = current.ModelId,
+            FuelType = NormalizeFuelType(GetString(parsed, "fuel_type")) ?? current.FuelType,
+            SeatCount = GetInt(parsed, "seats_min")?.ToString() ?? current.SeatCount,
+            Transmission = NormalizeTransmission(GetString(parsed, "transmission")) ?? current.Transmission,
+            BodyType = current.BodyType,
+            BikeType = current.BikeType,
+            PriceFrom = GetDecimal(parsed, "price_min") ?? GetDecimal(parsed, "price_from") ?? current.PriceFrom,
+            PriceTo = GetDecimal(parsed, "price_max") ?? GetDecimal(parsed, "price_to") ?? current.PriceTo,
+            FeatureIds = current.FeatureIds,
+            StartDate = MergeDate(current.StartDate, GetString(parsed, "start_date")),
+            EndDate = MergeDate(current.EndDate, GetString(parsed, "end_date")),
+            BrandIds = current.BrandIds,
+            Transmissions = current.Transmissions,
+            FuelTypes = current.FuelTypes,
+            BodyTypes = current.BodyTypes,
+            BikeTypes = current.BikeTypes,
+            AreaId = hasParsedLocation ? null : current.AreaId,
+            Province = parsedProvince ?? current.Province,
+            District = hasParsedDistrict ? parsedDistrict : hasParsedProvince ? null : current.District,
+            CustomerLat = hasParsedLocation ? null : current.CustomerLat,
+            CustomerLng = hasParsedLocation ? null : current.CustomerLng,
+            RadiusKm = hasParsedLocation ? null : current.RadiusKm
+        };
+
+        return applied;
+    }
+
+    private static DateTime? MergeDate(DateTime? current, string? parsedDate)
+    {
+        if (string.IsNullOrWhiteSpace(parsedDate))
+            return current;
+        if (!DateTime.TryParse(parsedDate, out var parsed))
+            return current;
+
+        var time = current?.TimeOfDay ?? new TimeSpan(8, 0, 0);
+        return DateTime.SpecifyKind(parsed.Date.Add(time), DateTimeKind.Utc);
+    }
+
+    private static string? GetString(Dictionary<string, JsonElement> parsed, string key)
+    {
+        if (!parsed.TryGetValue(key, out var value))
+            return null;
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number => value.ToString(),
+            _ => null
+        };
+    }
+
+    private static int? GetInt(Dictionary<string, JsonElement> parsed, string key)
+    {
+        if (!parsed.TryGetValue(key, out var value))
+            return null;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
+            return number;
+        return int.TryParse(GetString(parsed, key), out var parsedNumber) ? parsedNumber : null;
+    }
+
+    private static decimal? GetDecimal(Dictionary<string, JsonElement> parsed, string key)
+    {
+        if (!parsed.TryGetValue(key, out var value))
+            return null;
+        if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number))
+            return number;
+        return decimal.TryParse(GetString(parsed, key), out var parsedNumber) ? parsedNumber : null;
+    }
+
+    private static string? NormalizeVehicleType(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        return value.Equals("car", StringComparison.OrdinalIgnoreCase) || value.Contains("ô tô", StringComparison.OrdinalIgnoreCase)
+            ? "Car"
+            : value.Equals("motorbike", StringComparison.OrdinalIgnoreCase) || value.Contains("xe máy", StringComparison.OrdinalIgnoreCase)
+                ? "Motorbike"
+                : null;
+    }
+
+    private static string? NormalizeTransmission(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        if (value.Contains("auto", StringComparison.OrdinalIgnoreCase) || value.Contains("tự động", StringComparison.OrdinalIgnoreCase))
+            return "Automatic";
+        if (value.Contains("manual", StringComparison.OrdinalIgnoreCase) || value.Contains("sàn", StringComparison.OrdinalIgnoreCase))
+            return "Manual";
+        return value;
+    }
+
+    private static string? NormalizeFuelType(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+        if (value.Contains("xăng", StringComparison.OrdinalIgnoreCase) || value.Contains("gas", StringComparison.OrdinalIgnoreCase))
+            return "Gasoline";
+        if (value.Contains("dầu", StringComparison.OrdinalIgnoreCase) || value.Contains("diesel", StringComparison.OrdinalIgnoreCase))
+            return "Diesel";
+        if (value.Contains("điện", StringComparison.OrdinalIgnoreCase) || value.Contains("electric", StringComparison.OrdinalIgnoreCase))
+            return "Electric";
+        if (value.Contains("hybrid", StringComparison.OrdinalIgnoreCase))
+            return "Hybrid";
+        return value;
+    }
+
+    private static string? NormalizeProvince(string? value)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+            return null;
+
+        var normalized = value.Trim();
+        var ascii = RemoveVietnameseTone(normalized).ToLowerInvariant();
+        ascii = ascii.Replace(".", string.Empty).Replace("-", " ");
+        ascii = string.Join(' ', ascii.Split(' ', StringSplitOptions.RemoveEmptyEntries));
+
+        if (ascii.Contains("sai gon") || ascii.Contains("saigon") || ascii.Contains("hcm") || ascii.Contains("ho chi minh"))
+            return "Thành phố Hồ Chí Minh";
+        if (ascii.Contains("da nang") || ascii.Contains("danang"))
+            return "Thành phố Đà Nẵng";
+        if (ascii.Contains("ha noi") || ascii.Contains("hanoi"))
+            return "Thành phố Hà Nội";
+        if (ascii.Contains("hai phong") || ascii.Contains("haiphong"))
+            return "Thành phố Hải Phòng";
+        if (ascii.Contains("hue") || ascii.Contains("thua thien hue"))
+            return "Thành phố Huế";
+        if (ascii.Contains("can tho") || ascii.Contains("cantho"))
+            return "Thành phố Cần Thơ";
+
+        return normalized;
+    }
+
+    private static string RemoveVietnameseTone(string value)
+    {
+        var normalized = value.Normalize(System.Text.NormalizationForm.FormD);
+        var builder = new System.Text.StringBuilder(normalized.Length);
+        foreach (var character in normalized)
+        {
+            var category = System.Globalization.CharUnicodeInfo.GetUnicodeCategory(character);
+            if (category != System.Globalization.UnicodeCategory.NonSpacingMark)
+                builder.Append(character);
+        }
+
+        return builder.ToString().Normalize(System.Text.NormalizationForm.FormC);
+    }
+
+    private static object? JsonElementToObject(JsonElement value)
+    {
+        return value.ValueKind switch
+        {
+            JsonValueKind.String => value.GetString(),
+            JsonValueKind.Number when value.TryGetInt64(out var number) => number,
+            JsonValueKind.Number when value.TryGetDecimal(out var decimalNumber) => decimalNumber,
+            JsonValueKind.True => true,
+            JsonValueKind.False => false,
+            JsonValueKind.Null => null,
+            _ => value.ToString()
+        };
+    }
 }

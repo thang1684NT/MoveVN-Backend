@@ -4,6 +4,10 @@ namespace MoveVN.Application.Common.Interfaces;
 
 public interface IAiVehicleSearchClient
 {
+    Task<AiParsedVehicleQuery> ParseVehicleQueryAsync(
+        string query,
+        CancellationToken cancellationToken = default);
+
     Task<AiVehicleSearchResponse> SearchVehiclesAsync(
         AiVehicleSearchRequest request,
         CancellationToken cancellationToken = default);
