@@ -12,3 +12,4 @@ TestResults/
 *.log
 *-err.log
 api*.log
+**/.tmp-build/

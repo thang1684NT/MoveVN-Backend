@@ -136,6 +136,27 @@ public class AiModelTestRequest
 
     [JsonPropertyName("prompt")]
     public string? Prompt { get; set; }
+
+    [JsonPropertyName("temperature")]
+    public double? Temperature { get; set; }
+
+    [JsonPropertyName("top_p")]
+    public double? TopP { get; set; }
+
+    [JsonPropertyName("top_k")]
+    public int? TopK { get; set; }
+
+    [JsonPropertyName("max_tokens")]
+    public int? MaxTokens { get; set; }
+
+    [JsonPropertyName("stop_sequences")]
+    public string? StopSequences { get; set; }
+
+    [JsonPropertyName("api_key")]
+    public string? ApiKey { get; set; }
+
+    [JsonPropertyName("base_url")]
+    public string? BaseUrl { get; set; }
 }
 
 public class AiModelTestResponse
@@ -169,6 +190,195 @@ public class AiHealthResponse
 
     [JsonPropertyName("version")]
     public string Version { get; set; } = string.Empty;
+}
+
+public class AiProviderDto
+{
+    public long Id { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? BaseUrl { get; set; }
+    public bool IsEnabled { get; set; }
+}
+
+public class UpsertAiProviderRequest
+{
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? BaseUrl { get; set; }
+    public bool IsEnabled { get; set; } = true;
+}
+
+public class AiProviderKeyDto
+{
+    public long Id { get; set; }
+    public long ProviderId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public bool HasKey { get; set; }
+    public bool IsActive { get; set; }
+    public int Priority { get; set; }
+    public int? DailyLimit { get; set; }
+    public int? MonthlyLimit { get; set; }
+    public string? LastTestStatus { get; set; }
+    public string? LastTestMessage { get; set; }
+    public DateTime? LastTestedAt { get; set; }
+}
+
+public class UpsertAiProviderKeyRequest
+{
+    public long ProviderId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string? ApiKey { get; set; }
+    public bool IsActive { get; set; } = true;
+    public int Priority { get; set; } = 100;
+    public int? DailyLimit { get; set; }
+    public int? MonthlyLimit { get; set; }
+}
+
+public class AiModelDto
+{
+    public long Id { get; set; }
+    public long ProviderId { get; set; }
+    public string ModelCode { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string ModelType { get; set; } = string.Empty;
+    public int? ContextWindow { get; set; }
+    public int? MaxOutputTokens { get; set; }
+    public bool SupportsJson { get; set; }
+    public bool SupportsStreaming { get; set; }
+    public bool SupportsTools { get; set; }
+    public bool IsEnabled { get; set; }
+}
+
+public class UpsertAiModelRequest
+{
+    public long ProviderId { get; set; }
+    public string ModelCode { get; set; } = string.Empty;
+    public string DisplayName { get; set; } = string.Empty;
+    public string ModelType { get; set; } = "chat";
+    public int? ContextWindow { get; set; }
+    public int? MaxOutputTokens { get; set; }
+    public bool SupportsJson { get; set; }
+    public bool SupportsStreaming { get; set; }
+    public bool SupportsTools { get; set; }
+    public bool IsEnabled { get; set; } = true;
+}
+
+public class AiTaskDto
+{
+    public long Id { get; set; }
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string TaskType { get; set; } = string.Empty;
+    public bool IsEnabled { get; set; }
+}
+
+public class UpsertAiTaskRequest
+{
+    public string Code { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string TaskType { get; set; } = "chat";
+    public bool IsEnabled { get; set; } = true;
+}
+
+public class AiPromptTemplateDto
+{
+    public long Id { get; set; }
+    public long TaskId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int Version { get; set; }
+    public string? SystemPrompt { get; set; }
+    public string? UserPromptTemplate { get; set; }
+    public string? OutputSchema { get; set; }
+    public bool IsActive { get; set; }
+}
+
+public class UpsertAiPromptTemplateRequest
+{
+    public long TaskId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public int Version { get; set; } = 1;
+    public string? SystemPrompt { get; set; }
+    public string? UserPromptTemplate { get; set; }
+    public string? OutputSchema { get; set; }
+    public bool IsActive { get; set; } = true;
+}
+
+public class AiTaskConfigDto
+{
+    public long Id { get; set; }
+    public long TaskId { get; set; }
+    public long ProviderId { get; set; }
+    public long ModelId { get; set; }
+    public long? ProviderKeyId { get; set; }
+    public long? PromptTemplateId { get; set; }
+    public decimal Temperature { get; set; }
+    public decimal TopP { get; set; }
+    public int? TopK { get; set; }
+    public int? MaxTokens { get; set; }
+    public string? StopSequences { get; set; }
+    public string ResponseFormat { get; set; } = string.Empty;
+    public bool IsActive { get; set; }
+    public int Priority { get; set; }
+    public int FallbackOrder { get; set; }
+    public int TimeoutSeconds { get; set; }
+}
+
+public class UpsertAiTaskConfigRequest
+{
+    public long TaskId { get; set; }
+    public long ProviderId { get; set; }
+    public long ModelId { get; set; }
+    public long? ProviderKeyId { get; set; }
+    public long? PromptTemplateId { get; set; }
+    public decimal Temperature { get; set; }
+    public decimal TopP { get; set; } = 1;
+    public int? TopK { get; set; }
+    public int? MaxTokens { get; set; }
+    public string? StopSequences { get; set; }
+    public string ResponseFormat { get; set; } = "json_object";
+    public bool IsActive { get; set; } = true;
+    public int Priority { get; set; } = 100;
+    public int FallbackOrder { get; set; } = 1;
+    public int TimeoutSeconds { get; set; } = 30;
+}
+
+public class AiSystemConfigResponse
+{
+    public List<AiProviderDto> Providers { get; set; } = [];
+    public List<AiProviderKeyDto> ProviderKeys { get; set; } = [];
+    public List<AiModelDto> Models { get; set; } = [];
+    public List<AiTaskDto> Tasks { get; set; } = [];
+    public List<AiPromptTemplateDto> PromptTemplates { get; set; } = [];
+    public List<AiTaskConfigDto> TaskConfigs { get; set; } = [];
+}
+
+public class AiRuntimeTaskConfigResponse
+{
+    public long TaskConfigId { get; set; }
+    public string TaskCode { get; set; } = string.Empty;
+    public string TaskType { get; set; } = string.Empty;
+    public string Provider { get; set; } = string.Empty;
+    public string? BaseUrl { get; set; }
+    public string Model { get; set; } = string.Empty;
+    public long? ProviderKeyId { get; set; }
+    public string? ProviderKeyName { get; set; }
+    public bool ProviderKeyAutoSelected { get; set; }
+    public string? ApiKey { get; set; }
+    public decimal Temperature { get; set; }
+    public decimal TopP { get; set; }
+    public int? TopK { get; set; }
+    public int? MaxTokens { get; set; }
+    public string? StopSequences { get; set; }
+    public string ResponseFormat { get; set; } = string.Empty;
+    public int Priority { get; set; }
+    public int FallbackOrder { get; set; }
+    public int TimeoutSeconds { get; set; }
+    public string? SystemPrompt { get; set; }
+    public string? UserPromptTemplate { get; set; }
+    public string? OutputSchema { get; set; }
 }
 
 public class AiVehicleReindexResponse
