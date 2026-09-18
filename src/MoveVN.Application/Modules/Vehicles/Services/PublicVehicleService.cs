@@ -219,7 +219,7 @@ PlatformFeeType = feeRule?.FeeType,
                 new MoveVN.Application.Modules.Ai.DTOs.AiVehicleSearchRequest
                 {
                     Query = semanticQuery,
-                    Limit = 50,
+                    Limit = 20,
                     Parsed = parsed,
                     Filters = new MoveVN.Application.Modules.Ai.DTOs.AiVehicleSearchFilters
                     {
