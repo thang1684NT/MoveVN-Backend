@@ -9,6 +9,7 @@ public interface IVehicleService
     Task<VehicleResponse> GetByIdAsync(long id, long ownerId, CancellationToken cancellationToken = default);
     Task<VehicleResponse> CreateAsync(long ownerId, CreateVehicleRequest request, CancellationToken cancellationToken = default);
     Task<string> UploadImageAsync(long ownerId, Stream fileStream, string fileName, CancellationToken cancellationToken = default);
+    Task<VehicleDocumentPreviewResponse> PreviewDocumentAsync(long ownerId, Stream fileStream, string fileName, string vehicleType, int brandId, int modelId, string licensePlate, CancellationToken cancellationToken = default);
     Task<VehicleResponse> UploadDocumentAsync(long id, long ownerId, Stream fileStream, string fileName, CancellationToken cancellationToken = default);
     Task<VehicleResponse> UpdateAsync(long id, long ownerId, UpdateVehicleRequest request, CancellationToken cancellationToken = default);
     Task ToggleStatusAsync(long id, long ownerId, CancellationToken cancellationToken = default);
