@@ -26,4 +26,5 @@ public class CreateVehicleRequest
     public List<string> ImageUrls { get; set; } = [];
     public int? FeaturedImageIndex { get; set; }
     public string? DocumentFileUrl { get; set; }
+    public List<VehicleSurchargePolicyRequest> SurchargePolicies { get; set; } = [];
 }

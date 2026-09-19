@@ -18,20 +18,17 @@ public class AdminPostManagementService : IAdminPostManagementService
 {
     private readonly IVehicleCatalogRepository _repository;
     private readonly IPricingCalculatorService _pricingCalculator;
-    private readonly ICloudinaryService _cloudinaryService;
     private readonly IVehicleRegistrationVerificationService _vehicleRegistrationVerificationService;
     private readonly IVehicleVerificationLogService _vehicleVerificationLogService;
 
     public AdminPostManagementService(
         IVehicleCatalogRepository repository,
         IPricingCalculatorService pricingCalculator,
-        ICloudinaryService cloudinaryService,
         IVehicleRegistrationVerificationService vehicleRegistrationVerificationService,
         IVehicleVerificationLogService vehicleVerificationLogService)
     {
         _repository = repository;
         _pricingCalculator = pricingCalculator;
-        _cloudinaryService = cloudinaryService;
         _vehicleRegistrationVerificationService = vehicleRegistrationVerificationService;
         _vehicleVerificationLogService = vehicleVerificationLogService;
     }
@@ -139,25 +136,19 @@ public class AdminPostManagementService : IAdminPostManagementService
         if (request.CavetImage is null || request.CavetImage.Content.Length == 0)
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Vui lòng tải lên ảnh cavet xe."]);
 
-        var fileUrl = await _cloudinaryService.UploadAsync(
-            new MemoryStream(request.CavetImage.Content),
-            request.CavetImage.FileName,
-            "movevn/temp/vehicle-ocr",
-            cancellationToken);
-
         var verifyRequest = new VehicleRegistrationVerificationRequest
         {
             ExpectedVehicleType = NormalizeVehicleType(request.VehicleType),
             ExpectedLicensePlate = request.ExpectedLicensePlate,
             ExpectedBrand = request.ExpectedBrand,
-            ExpectedModel = request.ExpectedModel,
-            FileUrl = fileUrl.Url
+            ExpectedModel = request.ExpectedModel
         };
 
         VehicleRegistrationVerificationResult result;
         try
         {
-            result = await _vehicleRegistrationVerificationService.VerifyAsync(verifyRequest, cancellationToken);
+            using var stream = new MemoryStream(request.CavetImage.Content);
+            result = await _vehicleRegistrationVerificationService.VerifyFileAsync(verifyRequest, stream, request.CavetImage.FileName, cancellationToken);
         }
         catch (Exception ex)
         {
@@ -264,6 +255,8 @@ public class AdminPostManagementService : IAdminPostManagementService
 
         _repository.Add(vehicle);
         await _repository.SaveChangesAsync(cancellationToken);
+
+        await SyncSurchargePoliciesAsync(vehicle.Id, request.SurchargePolicies, cancellationToken);
 
         if (request.FeatureIds.Count != 0)
         {
@@ -553,6 +546,8 @@ public class AdminPostManagementService : IAdminPostManagementService
         }
         await _repository.SaveChangesAsync(cancellationToken);
 
+        await SyncSurchargePoliciesAsync(vehicle.Id, request.SurchargePolicies, cancellationToken);
+
         var pricing = await _repository.GetVehiclePricingByVehicleIdAsync(vehicle.Id, cancellationToken);
         if (pricing is not null)
         {
@@ -652,6 +647,7 @@ public class AdminPostManagementService : IAdminPostManagementService
 
         var images = await _repository.GetVehicleImageResponsesAsync(vehicle.Id, cancellationToken);
         var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, cancellationToken);
+        var surchargePolicies = await _repository.GetVehicleSurchargePolicyResponsesAsync(vehicle.Id, includeInactive: true, cancellationToken: cancellationToken);
         var documentEntities = await _repository.GetVehicleDocumentsAsync(vehicle.Id, includeDeleted: false, cancellationToken);
         var documents = documentEntities.Select(doc => new VehicleDocumentResponse
         {
@@ -713,6 +709,7 @@ public class AdminPostManagementService : IAdminPostManagementService
             FeaturedImage = images.FirstOrDefault(i => i.IsPrimary)?.ImageUrl,
             Images = images,
             Features = features,
+            SurchargePolicies = surchargePolicies,
             Documents = documents,
             CreatedAt = vehicle.CreatedAt,
         };
@@ -805,6 +802,100 @@ public class AdminPostManagementService : IAdminPostManagementService
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Phần trăm tiền cọc phải từ 20 đến 50%."]);
         if (securityRequiresDeposit && securityDepositAmount <= 0)
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Số tiền thế chấp phải lớn hơn 0."]);
+    }
+
+    private async Task SyncSurchargePoliciesAsync(long vehicleId, List<VehicleSurchargePolicyRequest> requests, CancellationToken cancellationToken)
+    {
+        ValidateSurchargePolicies(requests);
+
+        var existing = await _repository.GetVehicleSurchargePoliciesAsync(vehicleId, includeInactive: true, cancellationToken: cancellationToken);
+        var existingById = existing.ToDictionary(policy => policy.Id);
+        var requestedIds = requests.Where(request => request.Id.HasValue).Select(request => request.Id!.Value).ToHashSet();
+
+        foreach (var policy in existing)
+        {
+            if (!requestedIds.Contains(policy.Id))
+            {
+                policy.IsActive = false;
+                policy.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+
+        foreach (var request in requests)
+        {
+            if (request.Id.HasValue && existingById.TryGetValue(request.Id.Value, out var policy))
+            {
+                ApplySurchargePolicy(policy, request);
+                continue;
+            }
+
+            var newPolicy = new VehicleSurchargePolicy { VehicleId = vehicleId };
+            ApplySurchargePolicy(newPolicy, request);
+            _repository.Add(newPolicy);
+        }
+
+        await _repository.SaveChangesAsync(cancellationToken);
+    }
+
+    private static void ApplySurchargePolicy(VehicleSurchargePolicy policy, VehicleSurchargePolicyRequest request)
+    {
+        policy.FeeType = request.FeeType.Trim();
+        policy.Name = request.Name.Trim();
+        policy.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        policy.CalculationMethod = request.CalculationMethod.Trim();
+        policy.UnitPrice = request.UnitPrice;
+        policy.IncludedKm = request.IncludedKm;
+        policy.AllowanceScope = string.IsNullOrWhiteSpace(request.AllowanceScope) ? null : request.AllowanceScope.Trim();
+        policy.LateGraceHours = ResolveHours(request.LateGraceHours, request.LateGraceMinutes);
+        policy.LateDayThresholdHours = ResolveHours(request.LateDayThresholdHours, request.LateDayThresholdMinutes);
+        policy.LateDailyRate = request.LateDailyRate;
+        policy.MaxAmount = request.MaxAmount;
+        policy.IsActive = request.IsActive;
+        policy.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private static decimal? ResolveHours(decimal? hours, int? minutes)
+    {
+        if (hours.HasValue) return hours.Value;
+        if (minutes.HasValue) return Math.Round(minutes.Value / 60m, 2);
+        return null;
+    }
+
+    private static void ValidateSurchargePolicies(IEnumerable<VehicleSurchargePolicyRequest> requests)
+    {
+        var allowedFeeTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ExcessMileage", "LateReturn", "Cleaning", "Deodorization", "Custom"
+        };
+        var allowedCalculationMethods = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "PerKm", "PerHour", "PerDay", "Fixed"
+        };
+        var allowedAllowanceScopes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "PerBooking", "PerDay"
+        };
+
+        foreach (var request in requests)
+        {
+            if (!allowedFeeTypes.Contains(request.FeeType.Trim()))
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Loại phụ phí không hợp lệ."]);
+            if (string.IsNullOrWhiteSpace(request.Name))
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Tên phụ phí là bắt buộc."]);
+            if (!allowedCalculationMethods.Contains(request.CalculationMethod.Trim()))
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Cách tính phụ phí không hợp lệ."]);
+            if (request.UnitPrice <= 0)
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Giá phụ phí phải lớn hơn 0."]);
+            if (request.IncludedKm is < 0)
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Số km bao gồm không hợp lệ."]);
+            if (!string.IsNullOrWhiteSpace(request.AllowanceScope) && !allowedAllowanceScopes.Contains(request.AllowanceScope.Trim()))
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Phạm vi km bao gồm không hợp lệ."]);
+            if (ResolveHours(request.LateGraceHours, request.LateGraceMinutes) is < 0
+                || ResolveHours(request.LateDayThresholdHours, request.LateDayThresholdMinutes) is < 0)
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Mốc thời gian phí trễ (giờ) không hợp lệ."]);
+            if (request.LateDailyRate is <= 0 || request.MaxAmount is <= 0)
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Giới hạn số tiền phụ phí không hợp lệ."]);
+        }
     }
 
     private static string NormalizeVehicleType(string value)

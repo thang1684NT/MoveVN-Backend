@@ -20,6 +20,20 @@ public class BookingRepository : IBookingRepository
     public async Task AddAsync(Booking booking, CancellationToken cancellationToken = default)
         => await _context.Bookings.AddAsync(booking, cancellationToken);
 
+    public async Task AddSurchargeTermsAsync(IEnumerable<BookingSurchargeTerm> terms, CancellationToken cancellationToken = default)
+        => await _context.BookingSurchargeTerms.AddRangeAsync(terms, cancellationToken);
+
+    public async Task<List<VehicleSurchargePolicy>> GetActiveSurchargePoliciesAsync(long vehicleId, CancellationToken cancellationToken = default)
+        => await _context.VehicleSurchargePolicies
+            .Where(p => p.VehicleId == vehicleId && p.IsActive)
+            .ToListAsync(cancellationToken);
+
+    public async Task<List<BookingSurchargeTerm>> GetSurchargeTermsAsync(long bookingId, CancellationToken cancellationToken = default)
+        => await _context.BookingSurchargeTerms
+            .Where(t => t.BookingId == bookingId)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
     public Task<List<BookingPricingDetail>> GetPricingDetailsAsync(long bookingId, CancellationToken cancellationToken = default)
         => _context.BookingPricingDetails.AsNoTracking()
             .Where(x => x.BookingId == bookingId)

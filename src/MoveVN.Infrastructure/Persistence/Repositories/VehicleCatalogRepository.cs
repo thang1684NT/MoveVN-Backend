@@ -31,6 +31,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
     public IQueryable<Area> Areas => _context.Area.AsQueryable();
     public IQueryable<PricingRegion> PricingRegions => _context.PricingRegion.AsQueryable();
     public IQueryable<VehiclePricing> VehiclePricings => _context.VehiclePricing.AsQueryable();
+    public IQueryable<VehicleSurchargePolicy> VehicleSurchargePolicies => _context.VehicleSurchargePolicies.AsQueryable();
     public IQueryable<VehicleModelPricing> VehicleModelPricings => _context.VehicleModelPricing.AsQueryable();
     public IQueryable<PricingRule> PricingRules => _context.PricingRules.AsQueryable();
     public IQueryable<PlatformFeeRule> PlatformFeeRules => _context.PlatformFeeRules.AsQueryable();
@@ -158,6 +159,32 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .AsNoTracking()
             .FirstOrDefaultAsync(v => v.Id == id, cancellationToken);
 
+    public Task<List<Vehicle>> GetVehiclesWithDetailsByIdsAsync(IEnumerable<long> ids, CancellationToken cancellationToken = default)
+        => _context.Vehicles
+            .Where(v => ids.Contains(v.Id))
+            .Include(v => v.Brand)
+            .Include(v => v.Model)
+            .Include(v => v.Variant)
+            .Include(v => v.Area)
+                .ThenInclude(a => a.PricingRegion)
+            .Include(v => v.Pricing)
+            .Include(v => v.Owner)
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+    public async Task<Dictionary<long, List<DateTime>>> GetBookingEndDatesByVehicleIdsAsync(IEnumerable<long> ids, DateTime lastDayEnd, CancellationToken cancellationToken = default)
+    {
+        var rows = await _context.Bookings.AsNoTracking()
+            .Where(b => ids.Contains(b.VehicleId)
+                && b.Status != "Cancelled" && b.Status != "Rejected"
+                && b.EndDate <= lastDayEnd)
+            .Select(b => new { b.VehicleId, b.EndDate })
+            .ToListAsync(cancellationToken);
+        return rows
+            .GroupBy(r => r.VehicleId)
+            .ToDictionary(g => g.Key, g => g.Select(r => r.EndDate).ToList());
+    }
+
     public Task<Vehicle?> GetVehicleByIdAndOwnerIdAsync(long id, long ownerId, CancellationToken cancellationToken = default)
         => _context.Vehicles.FirstOrDefaultAsync(x => x.Id == id && x.OwnerId == ownerId, cancellationToken);
 
@@ -275,6 +302,10 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 SecurityDepositAmount = v.SecurityDepositAmount,
                 AreaName = v.AreaId.HasValue ? _context.Area.Where(a => a.Id == v.AreaId.Value).Select(a => a.Province + " - " + a.District).FirstOrDefault() : null,
                 PricingMode = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.PricingMode).FirstOrDefault(),
+                FixedPricePerDay = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.FixedPricePerDay).FirstOrDefault(),
+                AutoMinPrice = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.AutoMinPrice).FirstOrDefault(),
+                AutoMaxPrice = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.AutoMaxPrice).FirstOrDefault(),
+                CurrentPricePerDay = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => (decimal?)p.CurrentPricePerDay).FirstOrDefault(),
                 Status = v.Status,
                 FeaturedImage = _context.VehicleImages.Where(img => img.VehicleId == v.Id && img.IsPrimary).Select(img => img.ImageUrl).FirstOrDefault(),
                 CreatedAt = v.CreatedAt
@@ -294,6 +325,54 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .Where(fm => fm.VehicleId == vehicleId)
             .Select(fm => new VehicleFeatureResponse { Id = fm.Feature!.Id, Name = fm.Feature.Name })
             .ToListAsync(cancellationToken);
+
+    public Task<List<VehicleSurchargePolicy>> GetVehicleSurchargePoliciesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default)
+    {
+        var query = _context.VehicleSurchargePolicies.Where(policy => policy.VehicleId == vehicleId);
+        if (!includeInactive)
+        {
+            query = query.Where(policy => policy.IsActive);
+        }
+
+        return query.OrderBy(policy => policy.Id).ToListAsync(cancellationToken);
+    }
+
+    public async Task<List<VehicleSurchargePolicyResponse>> GetVehicleSurchargePolicyResponsesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default)
+    {
+        var query = _context.VehicleSurchargePolicies.AsNoTracking().Where(policy => policy.VehicleId == vehicleId);
+        if (!includeInactive)
+        {
+            query = query.Where(policy => policy.IsActive);
+        }
+
+        // Map in-memory: tránh lỗi dịch Math.Round/decimal sang SQL (Npgsql),
+        // vốn làm API chi tiết xe 500 sau khi đổi phút -> giờ.
+        var policies = await query
+            .OrderBy(policy => policy.Id)
+            .ToListAsync(cancellationToken);
+
+        return policies.Select(policy => new VehicleSurchargePolicyResponse
+        {
+            Id = policy.Id,
+            VehicleId = policy.VehicleId,
+            FeeType = policy.FeeType,
+            Name = policy.Name,
+            Description = policy.Description,
+            CalculationMethod = policy.CalculationMethod,
+            UnitPrice = policy.UnitPrice,
+            IncludedKm = policy.IncludedKm,
+            AllowanceScope = policy.AllowanceScope,
+            LateGraceHours = policy.LateGraceHours,
+            LateDayThresholdHours = policy.LateDayThresholdHours,
+            LateGraceMinutes = policy.LateGraceHours.HasValue ? (int?)Math.Round(policy.LateGraceHours.Value * 60) : null,
+            LateDayThresholdMinutes = policy.LateDayThresholdHours.HasValue ? (int?)Math.Round(policy.LateDayThresholdHours.Value * 60) : null,
+            LateDailyRate = policy.LateDailyRate,
+            MaxAmount = policy.MaxAmount,
+            IsActive = policy.IsActive,
+            CreatedAt = policy.CreatedAt,
+            UpdatedAt = policy.UpdatedAt,
+        }).ToList();
+    }
 
     public Task<List<VehicleDocument>> GetVehicleDocumentsAsync(long vehicleId, bool includeDeleted = false, CancellationToken cancellationToken = default)
         => _context.VehicleDocuments

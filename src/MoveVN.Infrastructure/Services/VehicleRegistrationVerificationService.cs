@@ -1,3 +1,4 @@
+using System.Net.Http.Headers;
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
@@ -26,6 +27,23 @@ public class VehicleRegistrationVerificationService : IVehicleRegistrationVerifi
         VehicleRegistrationVerificationRequest request,
         CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(request.FileUrl))
+            throw new ArgumentException("Vehicle document URL is required.", nameof(request));
+
+        using var downloadClient = _httpClientFactory.CreateClient();
+        using var download = await downloadClient.GetAsync(request.FileUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+        download.EnsureSuccessStatusCode();
+        await using var fileStream = await download.Content.ReadAsStreamAsync(cancellationToken);
+        var fileName = Path.GetFileName(new Uri(request.FileUrl).AbsolutePath);
+        return await VerifyFileAsync(request, fileStream, string.IsNullOrWhiteSpace(fileName) ? "vehicle-registration.jpg" : fileName, cancellationToken);
+    }
+
+    public async Task<VehicleRegistrationVerificationResult> VerifyFileAsync(
+        VehicleRegistrationVerificationRequest request,
+        Stream fileStream,
+        string fileName,
+        CancellationToken cancellationToken = default)
+    {
         var baseUrl = _configuration["AI_VERIFICATION_BASE_URL"] ?? "http://127.0.0.1:8001";
         var apiKey = _configuration["AI_VERIFICATION_API_KEY"]
             ?? throw new InvalidOperationException("AI_VERIFICATION_API_KEY is not configured.");
@@ -35,16 +53,23 @@ public class VehicleRegistrationVerificationService : IVehicleRegistrationVerifi
         httpClient.Timeout = TimeSpan.FromSeconds(timeoutSeconds);
         httpClient.DefaultRequestHeaders.Add("X-API-Key", apiKey);
 
-        var payload = JsonSerializer.Serialize(new
-        {
-            expectedVehicleType = request.ExpectedVehicleType,
-            expectedLicensePlate = request.ExpectedLicensePlate,
-            expectedBrand = request.ExpectedBrand,
-            expectedModel = request.ExpectedModel,
-            fileUrl = request.FileUrl
-        });
+        using var content = new MultipartFormDataContent();
+        content.Add(new StringContent(request.ExpectedVehicleType, Encoding.UTF8), "expectedVehicleType");
+        if (request.ExpectedLicensePlate is not null)
+            content.Add(new StringContent(request.ExpectedLicensePlate, Encoding.UTF8), "expectedLicensePlate");
+        if (request.ExpectedBrand is not null)
+            content.Add(new StringContent(request.ExpectedBrand, Encoding.UTF8), "expectedBrand");
+        if (request.ExpectedModel is not null)
+            content.Add(new StringContent(request.ExpectedModel, Encoding.UTF8), "expectedModel");
 
-        using var content = new StringContent(payload, Encoding.UTF8, "application/json");
+        var imageContent = new StreamContent(fileStream);
+        imageContent.Headers.ContentType = new MediaTypeHeaderValue(Path.GetExtension(fileName).ToLowerInvariant() switch
+        {
+            ".png" => "image/png",
+            ".webp" => "image/webp",
+            _ => "image/jpeg"
+        });
+        content.Add(imageContent, "file", fileName);
         using var response = await httpClient.PostAsync($"{baseUrl.TrimEnd('/')}/verify/vehicle-registration", content, cancellationToken);
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 

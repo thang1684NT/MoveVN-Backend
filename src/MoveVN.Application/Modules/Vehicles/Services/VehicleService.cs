@@ -74,6 +74,7 @@ public class VehicleService : IVehicleService
 
         var images = await _repository.GetVehicleImageResponsesAsync(vehicle.Id, cancellationToken);
         var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, cancellationToken);
+        var surchargePolicies = await _repository.GetVehicleSurchargePolicyResponsesAsync(vehicle.Id, includeInactive: true, cancellationToken: cancellationToken);
         var documentEntities = await _repository.GetVehicleDocumentsAsync(vehicle.Id, includeDeleted: false, cancellationToken);
         var documents = documentEntities.Select(ToVehicleDocumentResponse).ToList();
 
@@ -116,6 +117,7 @@ public class VehicleService : IVehicleService
             FeaturedImage = images.FirstOrDefault(i => i.IsPrimary)?.ImageUrl,
             Images = images,
             Features = features,
+            SurchargePolicies = surchargePolicies,
             Documents = documents,
             CreatedAt = vehicle.CreatedAt,
         };
@@ -124,9 +126,7 @@ public class VehicleService : IVehicleService
     public async Task<VehicleResponse> CreateAsync(long ownerId, CreateVehicleRequest request, CancellationToken cancellationToken = default)
     {
         if (!string.IsNullOrWhiteSpace(request.DocumentFileUrl))
-        {
-            await EnsureDocumentUploadAllowedAsync(ownerId, cancellationToken);
-        }
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_FILE_REQUIRED);
 
         var brand = await _repository.GetVehicleBrandByIdAsync(request.BrandId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_BRAND_NOT_FOUND);
@@ -192,6 +192,8 @@ public class VehicleService : IVehicleService
         _repository.Add(vehicle);
         await _repository.SaveChangesAsync(cancellationToken);
 
+        await SyncSurchargePoliciesAsync(vehicle.Id, request.SurchargePolicies, cancellationToken);
+
         if (request.FeatureIds.Count != 0)
         {
             foreach (var featureId in request.FeatureIds)
@@ -214,20 +216,6 @@ public class VehicleService : IVehicleService
                 });
             }
             await _repository.SaveChangesAsync(cancellationToken);
-        }
-
-        if (!string.IsNullOrWhiteSpace(request.DocumentFileUrl))
-        {
-            var document = new VehicleDocument
-            {
-                VehicleId = vehicle.Id,
-                DocType = "Registration",
-                FileUrl = request.DocumentFileUrl,
-                IsCurrent = true
-            };
-            _repository.Add(document);
-            await _repository.SaveChangesAsync(cancellationToken);
-            await VerifyVehicleDocumentAsync(vehicle, brand.Name, model.Name, document, cancellationToken);
         }
 
         _repository.Add(new VehiclePricing
@@ -257,6 +245,40 @@ public class VehicleService : IVehicleService
         return upload.Url;
     }
 
+    public async Task<VehicleDocumentPreviewResponse> PreviewDocumentAsync(
+        long ownerId, Stream fileStream, string fileName, string vehicleType, int brandId, int modelId, string licensePlate,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureDocumentUploadAllowedAsync(ownerId, cancellationToken);
+        var brand = await _repository.GetVehicleBrandByIdAsync(brandId, cancellationToken)
+            ?? throw new AppException(ErrorCode.VEHICLE_BRAND_NOT_FOUND);
+        var model = await _repository.GetVehicleModelByIdAsync(modelId, cancellationToken)
+            ?? throw new AppException(ErrorCode.VEHICLE_MODEL_NOT_FOUND);
+        if (!brand.IsActive || !model.IsActive)
+            throw new AppException(ErrorCode.VEHICLE_MODEL_INACTIVE);
+        if (NormalizeVehicleType(brand.VehicleType) != NormalizeVehicleType(vehicleType))
+            throw new AppException(ErrorCode.VEHICLE_MODEL_NOT_FOUND);
+
+        var result = await _vehicleRegistrationVerificationService.VerifyFileAsync(new VehicleRegistrationVerificationRequest
+        {
+            ExpectedVehicleType = NormalizeVehicleType(vehicleType),
+            ExpectedLicensePlate = licensePlate,
+            ExpectedBrand = brand.Name,
+            ExpectedModel = model.Name
+        }, fileStream, fileName, cancellationToken);
+
+        if (result.Recommendation is "Reject" or "NeedMoreInfo")
+            await _uploadAttemptLimiter.RegisterFailureAsync(ownerId, cancellationToken);
+        else if (result.Recommendation is "Pass" or "ManualReview")
+            await _uploadAttemptLimiter.RegisterAcceptedAsync(ownerId, cancellationToken);
+
+        return new VehicleDocumentPreviewResponse
+        {
+            Recommendation = result.Recommendation,
+            Message = result.Message
+        };
+    }
+
     public async Task<VehicleResponse> UploadDocumentAsync(long id, long ownerId, Stream fileStream, string fileName, CancellationToken cancellationToken = default)
     {
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
@@ -277,16 +299,66 @@ public class VehicleService : IVehicleService
         var model = await _repository.GetVehicleModelByIdAsync(vehicle.ModelId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_MODEL_NOT_FOUND);
 
-        foreach (var existing in existingCurrentDocuments)
+        using var buffer = new MemoryStream();
+        await fileStream.CopyToAsync(buffer, cancellationToken);
+        var fileBytes = buffer.ToArray();
+        var verificationRequest = new VehicleRegistrationVerificationRequest
         {
-            existing.IsCurrent = false;
+            ExpectedVehicleType = NormalizeVehicleType(vehicle.VehicleType),
+            ExpectedLicensePlate = vehicle.LicensePlate,
+            ExpectedBrand = brand.Name,
+            ExpectedModel = model.Name
+        };
+
+        VehicleRegistrationVerificationResult verificationResult;
+        try
+        {
+            using var verificationStream = new MemoryStream(fileBytes);
+            verificationResult = await _vehicleRegistrationVerificationService.VerifyFileAsync(
+                verificationRequest, verificationStream, fileName, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            await _vehicleVerificationLogService.LogAsync(new VehicleVerificationLogEntry
+            {
+                VehicleId = vehicle.Id,
+                OwnerId = ownerId,
+                Request = verificationRequest,
+                ErrorMessage = ex.Message
+            }, cancellationToken);
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_VERIFICATION_FAILED);
         }
 
+        if (verificationResult.Recommendation is not ("Pass" or "ManualReview"))
+        {
+            if (verificationResult.Recommendation is "Reject" or "NeedMoreInfo")
+                await _uploadAttemptLimiter.RegisterFailureAsync(ownerId, cancellationToken);
+
+            await _vehicleVerificationLogService.LogAsync(new VehicleVerificationLogEntry
+            {
+                VehicleId = vehicle.Id,
+                OwnerId = ownerId,
+                Request = verificationRequest,
+                Response = verificationResult,
+                Recommendation = verificationResult.Recommendation,
+                Flags = verificationResult.Flags,
+                OcrConfidence = verificationResult.OcrConfidence,
+                Message = verificationResult.Message
+            }, cancellationToken);
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_NOT_ACCEPTED,
+                string.IsNullOrWhiteSpace(verificationResult.Message) ? null : [verificationResult.Message],
+                new { verificationResult.Recommendation, verificationResult.Flags });
+        }
+
+        using var cloudStream = new MemoryStream(fileBytes);
         var upload = await _cloudinaryService.UploadAsync(
-            fileStream,
+            cloudStream,
             fileName,
             $"movevn/private/vehicles/{ownerId}/{vehicle.Id}/registration",
             cancellationToken);
+
+        foreach (var existing in existingCurrentDocuments)
+            existing.IsCurrent = false;
 
         var document = new VehicleDocument
         {
@@ -295,21 +367,35 @@ public class VehicleService : IVehicleService
             FileUrl = upload.Url,
             FilePublicId = upload.PublicId,
             IsCurrent = true,
-            VerificationStatus = VehicleDocumentVerificationStatus.Pending,
             CreatedAt = DateTime.UtcNow
         };
 
+        ApplyVerificationResult(vehicle, document, verificationResult);
         _repository.Add(document);
         await _repository.SaveChangesAsync(cancellationToken);
 
-        await VerifyVehicleDocumentAsync(vehicle, brand.Name, model.Name, document, cancellationToken);
+        await _uploadAttemptLimiter.RegisterAcceptedAsync(ownerId, cancellationToken);
+
+        await _vehicleVerificationLogService.LogAsync(new VehicleVerificationLogEntry
+        {
+            VehicleId = vehicle.Id,
+            VehicleDocumentId = document.Id,
+            OwnerId = ownerId,
+            Request = verificationRequest,
+            Response = verificationResult,
+            Recommendation = verificationResult.Recommendation,
+            Flags = verificationResult.Flags,
+            OcrConfidence = verificationResult.OcrConfidence,
+            Message = verificationResult.Message,
+            FilePublicId = document.FilePublicId
+        }, cancellationToken);
 
         if (document.VerificationStatus == VehicleDocumentVerificationStatus.Verified)
         {
             await DeleteReplacedDocumentsAsync(vehicle.Id, document.Id, cancellationToken);
+            await _repository.SaveChangesAsync(cancellationToken);
         }
 
-        await _repository.SaveChangesAsync(cancellationToken);
         return await GetByIdAsync(vehicle.Id, ownerId, cancellationToken);
     }
 
@@ -342,6 +428,8 @@ public class VehicleService : IVehicleService
         await _repository.SaveChangesAsync(cancellationToken);
         if (vehicle.AreaId.HasValue)
             await _regionalPriceSync.SyncAreaAsync(vehicle.AreaId.Value, cancellationToken);
+
+        await SyncSurchargePoliciesAsync(vehicle.Id, request.SurchargePolicies, cancellationToken);
 
         await ValidateFeaturesAsync(request.FeatureIds, vehicle.VehicleType, cancellationToken);
         var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
@@ -415,76 +503,6 @@ public class VehicleService : IVehicleService
 
         _repository.Remove(vehicle);
         await _repository.SaveChangesAsync(cancellationToken);
-    }
-
-    private async Task VerifyVehicleDocumentAsync(
-        Vehicle vehicle,
-        string brandName,
-        string modelName,
-        VehicleDocument document,
-        CancellationToken cancellationToken)
-    {
-        var request = new VehicleRegistrationVerificationRequest
-        {
-            ExpectedVehicleType = NormalizeVehicleType(vehicle.VehicleType),
-            ExpectedLicensePlate = vehicle.LicensePlate,
-            ExpectedBrand = brandName,
-            ExpectedModel = modelName,
-            FileUrl = document.FileUrl
-        };
-
-        VehicleRegistrationVerificationResult result;
-        try
-        {
-            result = await _vehicleRegistrationVerificationService.VerifyAsync(request, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            document.Verified = false;
-            document.VerificationStatus = VehicleDocumentVerificationStatus.Failed;
-            document.VerificationProvider = "AI_VERIFICATION";
-            document.ProcessedAt = DateTime.UtcNow;
-            document.DecisionReason = ex.Message;
-            await _repository.SaveChangesAsync(cancellationToken);
-
-            await _vehicleVerificationLogService.LogAsync(new VehicleVerificationLogEntry
-            {
-                VehicleId = vehicle.Id,
-                VehicleDocumentId = document.Id,
-                OwnerId = vehicle.OwnerId,
-                Request = request,
-                ErrorMessage = ex.Message,
-                FilePublicId = document.FilePublicId
-            }, cancellationToken);
-
-            return;
-        }
-
-        ApplyVerificationResult(vehicle, document, result);
-        await _repository.SaveChangesAsync(cancellationToken);
-
-        if (result.Recommendation is "Reject" or "NeedMoreInfo")
-        {
-            await _uploadAttemptLimiter.RegisterFailureAsync(vehicle.OwnerId, cancellationToken);
-        }
-        else if (result.Recommendation is "Pass" or "ManualReview")
-        {
-            await _uploadAttemptLimiter.RegisterAcceptedAsync(vehicle.OwnerId, cancellationToken);
-        }
-
-        await _vehicleVerificationLogService.LogAsync(new VehicleVerificationLogEntry
-        {
-            VehicleId = vehicle.Id,
-            VehicleDocumentId = document.Id,
-            OwnerId = vehicle.OwnerId,
-            Request = request,
-            Response = result,
-            Recommendation = result.Recommendation,
-            Flags = result.Flags,
-            OcrConfidence = result.OcrConfidence,
-            Message = result.Message,
-            FilePublicId = document.FilePublicId
-        }, cancellationToken);
     }
 
     private static void ApplyVerificationResult(
@@ -635,6 +653,100 @@ public class VehicleService : IVehicleService
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Phần trăm tiền cọc phải từ 20 đến 50%."]);
         if (securityRequiresDeposit && securityDepositAmount <= 0)
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Số tiền thế chấp phải lớn hơn 0."]);
+    }
+
+    private async Task SyncSurchargePoliciesAsync(long vehicleId, List<VehicleSurchargePolicyRequest> requests, CancellationToken cancellationToken)
+    {
+        ValidateSurchargePolicies(requests);
+
+        var existing = await _repository.GetVehicleSurchargePoliciesAsync(vehicleId, includeInactive: true, cancellationToken: cancellationToken);
+        var existingById = existing.ToDictionary(policy => policy.Id);
+        var requestedIds = requests.Where(request => request.Id.HasValue).Select(request => request.Id!.Value).ToHashSet();
+
+        foreach (var policy in existing)
+        {
+            if (!requestedIds.Contains(policy.Id))
+            {
+                policy.IsActive = false;
+                policy.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+
+        foreach (var request in requests)
+        {
+            if (request.Id.HasValue && existingById.TryGetValue(request.Id.Value, out var policy))
+            {
+                ApplySurchargePolicy(policy, request);
+                continue;
+            }
+
+            var newPolicy = new VehicleSurchargePolicy { VehicleId = vehicleId };
+            ApplySurchargePolicy(newPolicy, request);
+            _repository.Add(newPolicy);
+        }
+
+        await _repository.SaveChangesAsync(cancellationToken);
+    }
+
+    private static void ApplySurchargePolicy(VehicleSurchargePolicy policy, VehicleSurchargePolicyRequest request)
+    {
+        policy.FeeType = request.FeeType.Trim();
+        policy.Name = request.Name.Trim();
+        policy.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        policy.CalculationMethod = request.CalculationMethod.Trim();
+        policy.UnitPrice = request.UnitPrice;
+        policy.IncludedKm = request.IncludedKm;
+        policy.AllowanceScope = string.IsNullOrWhiteSpace(request.AllowanceScope) ? null : request.AllowanceScope.Trim();
+        policy.LateGraceHours = ResolveHours(request.LateGraceHours, request.LateGraceMinutes);
+        policy.LateDayThresholdHours = ResolveHours(request.LateDayThresholdHours, request.LateDayThresholdMinutes);
+        policy.LateDailyRate = request.LateDailyRate;
+        policy.MaxAmount = request.MaxAmount;
+        policy.IsActive = request.IsActive;
+        policy.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private static decimal? ResolveHours(decimal? hours, int? minutes)
+    {
+        if (hours.HasValue) return hours.Value;
+        if (minutes.HasValue) return Math.Round(minutes.Value / 60m, 2);
+        return null;
+    }
+
+    private static void ValidateSurchargePolicies(IEnumerable<VehicleSurchargePolicyRequest> requests)
+    {
+        var allowedFeeTypes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "ExcessMileage", "LateReturn", "Cleaning", "Deodorization", "Custom"
+        };
+        var allowedCalculationMethods = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "PerKm", "PerHour", "PerDay", "Fixed"
+        };
+        var allowedAllowanceScopes = new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+        {
+            "PerBooking", "PerDay"
+        };
+
+        foreach (var request in requests)
+        {
+            if (!allowedFeeTypes.Contains(request.FeeType.Trim()))
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Loại phụ phí không hợp lệ."]);
+            if (string.IsNullOrWhiteSpace(request.Name))
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Tên phụ phí là bắt buộc."]);
+            if (!allowedCalculationMethods.Contains(request.CalculationMethod.Trim()))
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Cách tính phụ phí không hợp lệ."]);
+            if (request.UnitPrice <= 0)
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Giá phụ phí phải lớn hơn 0."]);
+            if (request.IncludedKm is < 0)
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Số km bao gồm không hợp lệ."]);
+            if (!string.IsNullOrWhiteSpace(request.AllowanceScope) && !allowedAllowanceScopes.Contains(request.AllowanceScope.Trim()))
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Phạm vi km bao gồm không hợp lệ."]);
+            if (ResolveHours(request.LateGraceHours, request.LateGraceMinutes) is < 0
+                || ResolveHours(request.LateDayThresholdHours, request.LateDayThresholdMinutes) is < 0)
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Mốc thời gian phí trễ (giờ) không hợp lệ."]);
+            if (request.LateDailyRate is <= 0 || request.MaxAmount is <= 0)
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Giới hạn số tiền phụ phí không hợp lệ."]);
+        }
     }
 
     private static string NormalizeVehicleType(string value)

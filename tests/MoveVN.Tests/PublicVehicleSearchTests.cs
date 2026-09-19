@@ -1,5 +1,8 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
+using MoveVN.Application.Common.Interfaces;
+using MoveVN.Application.Modules.Ai.DTOs;
 using MoveVN.Application.Modules.DynamicPricing.DTOs;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.Vehicles.Services;
@@ -31,7 +34,9 @@ public class PublicVehicleSearchTests
         var service = new PublicVehicleService(
             new VehicleCatalogRepository(context),
             userRepository: null!,
-            pricing);
+            dynamicPricingService: pricing,
+            aiVehicleSearchClient: new FakeAiVehicleSearchClient(),
+            NullLogger<PublicVehicleService>.Instance);
         var start = new DateTime(2026, 9, 15, 8, 0, 0, DateTimeKind.Unspecified);
         var end = start.AddDays(1);
 
@@ -78,7 +83,9 @@ public class PublicVehicleSearchTests
         var service = new PublicVehicleService(
             new VehicleCatalogRepository(context),
             userRepository: null!,
-            pricing);
+            dynamicPricingService: pricing,
+            aiVehicleSearchClient: new FakeAiVehicleSearchClient(),
+            NullLogger<PublicVehicleService>.Instance);
 
         var result = await service.GetAvailableVehiclesAsync(
             type: null,
@@ -124,7 +131,9 @@ public class PublicVehicleSearchTests
         var service = new PublicVehicleService(
             new VehicleCatalogRepository(context),
             userRepository: null!,
-            pricing);
+            dynamicPricingService: pricing,
+            aiVehicleSearchClient: new FakeAiVehicleSearchClient(),
+            NullLogger<PublicVehicleService>.Instance);
 
         var result = await service.GetAvailableVehiclesAsync(
             type: null,
@@ -194,7 +203,24 @@ public class PublicVehicleSearchTests
             QuotedVehicleIds.Add(vehicleId);
             StartDateTime = startDateTime;
             EndDateTime = endDateTime;
-            return Task.FromResult(new PricingQuoteResponse
+            return Task.FromResult(CreateQuote(vehicleId, startDateTime, endDateTime));
+        }
+
+        public Task<IReadOnlyDictionary<long, PricingQuoteResponse>> CreateQuotesBulkAsync(
+            IReadOnlyCollection<long> vehicleIds,
+            DateTime startDateTime,
+            DateTime endDateTime,
+            CancellationToken cancellationToken = default)
+        {
+            QuotedVehicleIds.AddRange(vehicleIds);
+            StartDateTime = startDateTime;
+            EndDateTime = endDateTime;
+            return Task.FromResult<IReadOnlyDictionary<long, PricingQuoteResponse>>(
+                vehicleIds.ToDictionary(id => id, id => CreateQuote(id, startDateTime, endDateTime)));
+        }
+
+        private static PricingQuoteResponse CreateQuote(long vehicleId, DateTime startDateTime, DateTime endDateTime)
+            => new()
             {
                 VehicleId = vehicleId,
                 StartDateTime = startDateTime,
@@ -202,8 +228,7 @@ public class PublicVehicleSearchTests
                 TotalDynamicPrice = 500_000m,
                 RentalDays = 1,
                 AverageDailyPrice = 500_000m,
-            });
-        }
+            };
 
         public Task<PricingQuoteResponse?> GetQuoteAsync(string quoteId, CancellationToken cancellationToken = default)
             => Task.FromResult<PricingQuoteResponse?>(null);
@@ -216,5 +241,26 @@ public class PublicVehicleSearchTests
             DateTime endDateTime,
             CancellationToken cancellationToken = default)
             => Task.CompletedTask;
+    }
+
+    private sealed class FakeAiVehicleSearchClient : IAiVehicleSearchClient
+    {
+        public Task<AiParsedVehicleQuery> ParseVehicleQueryAsync(string query, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<AiVehicleSearchResponse> SearchVehiclesAsync(AiVehicleSearchRequest request, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<AiModelTestResponse> TestModelAsync(AiModelTestRequest request, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<AiVehicleReindexResponse> ReindexVehicleAsync(long vehicleId, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<AiVehicleBatchReindexResponse> ReindexVehiclesAsync(AiVehicleBatchReindexRequest request, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<AiHealthResponse> GetHealthAsync(CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
     }
 }
