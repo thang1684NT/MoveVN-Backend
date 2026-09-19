@@ -8,6 +8,10 @@ public sealed class ErrorCode
     public string Message { get; }
     public HttpStatusCode HttpCode { get; }
 
+    public static readonly ErrorCode VEHICLE_DOCUMENT_NOT_ACCEPTED = new("VEHICLE_9012", "Cà vẹt xe chưa đạt yêu cầu. Vui lòng kiểm tra và gửi lại.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode VEHICLE_DOCUMENT_VERIFICATION_FAILED = new("VEHICLE_9013", "Không thể xác thực cà vẹt xe lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
+    public static readonly ErrorCode VEHICLE_DOCUMENT_FILE_REQUIRED = new("VEHICLE_9014", "Hãy gửi ảnh cà vẹt qua API tải giấy tờ xe.", HttpStatusCode.BadRequest);
+
     private ErrorCode(string code, string message, HttpStatusCode httpCode)
     {
         Code = code;

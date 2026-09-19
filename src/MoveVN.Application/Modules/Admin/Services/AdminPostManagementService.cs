@@ -18,20 +18,17 @@ public class AdminPostManagementService : IAdminPostManagementService
 {
     private readonly IVehicleCatalogRepository _repository;
     private readonly IPricingCalculatorService _pricingCalculator;
-    private readonly ICloudinaryService _cloudinaryService;
     private readonly IVehicleRegistrationVerificationService _vehicleRegistrationVerificationService;
     private readonly IVehicleVerificationLogService _vehicleVerificationLogService;
 
     public AdminPostManagementService(
         IVehicleCatalogRepository repository,
         IPricingCalculatorService pricingCalculator,
-        ICloudinaryService cloudinaryService,
         IVehicleRegistrationVerificationService vehicleRegistrationVerificationService,
         IVehicleVerificationLogService vehicleVerificationLogService)
     {
         _repository = repository;
         _pricingCalculator = pricingCalculator;
-        _cloudinaryService = cloudinaryService;
         _vehicleRegistrationVerificationService = vehicleRegistrationVerificationService;
         _vehicleVerificationLogService = vehicleVerificationLogService;
     }
@@ -139,25 +136,19 @@ public class AdminPostManagementService : IAdminPostManagementService
         if (request.CavetImage is null || request.CavetImage.Content.Length == 0)
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Vui lòng tải lên ảnh cavet xe."]);
 
-        var fileUrl = await _cloudinaryService.UploadAsync(
-            new MemoryStream(request.CavetImage.Content),
-            request.CavetImage.FileName,
-            "movevn/temp/vehicle-ocr",
-            cancellationToken);
-
         var verifyRequest = new VehicleRegistrationVerificationRequest
         {
             ExpectedVehicleType = NormalizeVehicleType(request.VehicleType),
             ExpectedLicensePlate = request.ExpectedLicensePlate,
             ExpectedBrand = request.ExpectedBrand,
-            ExpectedModel = request.ExpectedModel,
-            FileUrl = fileUrl.Url
+            ExpectedModel = request.ExpectedModel
         };
 
         VehicleRegistrationVerificationResult result;
         try
         {
-            result = await _vehicleRegistrationVerificationService.VerifyAsync(verifyRequest, cancellationToken);
+            using var stream = new MemoryStream(request.CavetImage.Content);
+            result = await _vehicleRegistrationVerificationService.VerifyFileAsync(verifyRequest, stream, request.CavetImage.FileName, cancellationToken);
         }
         catch (Exception ex)
         {

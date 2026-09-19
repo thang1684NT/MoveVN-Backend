@@ -147,6 +147,34 @@ public class VehiclesController : BaseApiController
         return Success(result);
     }
 
+    [HttpPost("documents/preview")]
+    public async Task<ActionResult<ApiResponse<VehicleDocumentPreviewResponse>>> PreviewDocument(
+        [FromForm] IFormFile file,
+        [FromForm] string vehicleType,
+        [FromForm] int brandId,
+        [FromForm] int modelId,
+        [FromForm] string licensePlate,
+        CancellationToken cancellationToken = default)
+    {
+        if (file is null || file.Length == 0)
+            return BadRequest(ApiResponse<VehicleDocumentPreviewResponse>.Failed("VEHICLE_9003", "Vehicle document file is required."));
+
+        var allowedExtensions = new[] { ".jpg", ".jpeg", ".png", ".webp" };
+        if (!allowedExtensions.Contains(Path.GetExtension(file.FileName).ToLowerInvariant()))
+            return BadRequest(ApiResponse<VehicleDocumentPreviewResponse>.Failed("VEHICLE_9003", "Only JPG, PNG, or WebP vehicle document images are allowed."));
+
+        const int maxSize = 10 * 1024 * 1024;
+        if (file.Length > maxSize)
+            return BadRequest(ApiResponse<VehicleDocumentPreviewResponse>.Failed("VEHICLE_9003", "Vehicle document image must be under 10MB."));
+
+        if (string.IsNullOrWhiteSpace(vehicleType) || string.IsNullOrWhiteSpace(licensePlate))
+            return BadRequest(ApiResponse<VehicleDocumentPreviewResponse>.Failed("VEHICLE_9003", "Vehicle type and license plate are required."));
+
+        await using var stream = file.OpenReadStream();
+        var result = await _vehicleService.PreviewDocumentAsync(_currentUser.UserId!.Value, stream, file.FileName, vehicleType, brandId, modelId, licensePlate, cancellationToken);
+        return Success(result);
+    }
+
     [HttpPut("{id}")]
     public async Task<ActionResult<ApiResponse<VehicleResponse>>> Update(long id, [FromBody] UpdateVehicleRequest request, CancellationToken cancellationToken = default)
     {
