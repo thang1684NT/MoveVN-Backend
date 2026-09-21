@@ -1,6 +1,9 @@
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
+using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.VehiclePricings.DTOs;
+using MoveVN.Application.Modules.VehiclePricings.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Services;
 using MoveVN.Domain.Entities;
@@ -11,6 +14,99 @@ namespace MoveVN.Tests;
 
 public class VehicleDocumentUploadTests
 {
+    [Theory]
+    [InlineData("Pass", "Verified")]
+    [InlineData("ManualReview", "ManualReview")]
+    public async Task Complete_uses_preview_receipt_without_second_ai_call(string recommendation, string status)
+    {
+        await using var fixture = new Fixture(recommendation);
+        var preview = await fixture.PreviewAsync();
+
+        var response = await fixture.CompleteAsync(preview.VerificationId!);
+
+        Assert.Equal(1, fixture.Ai.CallCount);
+        Assert.Equal(1, fixture.Cloud.UploadCount);
+        Assert.Equal(1, fixture.Receipts.ConsumeCount);
+        Assert.Equal(status, Assert.Single(response.Documents).VerificationStatus);
+        Assert.Equal(2, fixture.Context.Vehicles.Count());
+        Assert.Equal(recommendation, Assert.Single(fixture.Logs.Entries).Recommendation);
+    }
+
+    [Fact]
+    public async Task Complete_rejects_swapped_file_without_using_receipt()
+    {
+        await using var fixture = new Fixture("Pass");
+        var preview = await fixture.PreviewAsync();
+
+        var exception = await Assert.ThrowsAsync<AppException>(() => fixture.CompleteAsync(preview.VerificationId!, [4, 5, 6]));
+
+        Assert.Equal("VEHICLE_9015", exception.ErrorCode.Code);
+        Assert.Equal(0, fixture.Cloud.UploadCount);
+        Assert.Equal(0, fixture.Receipts.ConsumeCount);
+        Assert.Single(fixture.Context.Vehicles);
+        Assert.Empty(fixture.Context.VehicleDocuments);
+    }
+
+    [Fact]
+    public async Task Complete_rejects_changed_vehicle_data_and_wrong_owner()
+    {
+        await using var fixture = new Fixture("Pass");
+        var preview = await fixture.PreviewAsync();
+        var request = Fixture.CreateRequest();
+        request.LicensePlate = "59X1-99999";
+
+        var changed = await Assert.ThrowsAsync<AppException>(() => fixture.CompleteAsync(preview.VerificationId!, request: request));
+        var wrongOwner = await Assert.ThrowsAsync<AppException>(() => fixture.CompleteAsync(preview.VerificationId!, ownerId: 21));
+
+        Assert.Equal("VEHICLE_9015", changed.ErrorCode.Code);
+        Assert.Equal("VEHICLE_9015", wrongOwner.ErrorCode.Code);
+        Assert.Equal(0, fixture.Cloud.UploadCount);
+        Assert.Equal(0, fixture.Receipts.ConsumeCount);
+        Assert.Single(fixture.Context.Vehicles);
+    }
+
+    [Fact]
+    public async Task Complete_receipt_is_single_use()
+    {
+        await using var fixture = new Fixture("Pass");
+        var preview = await fixture.PreviewAsync();
+        await fixture.CompleteAsync(preview.VerificationId!);
+
+        var exception = await Assert.ThrowsAsync<AppException>(() => fixture.CompleteAsync(preview.VerificationId!));
+
+        Assert.Equal("VEHICLE_9015", exception.ErrorCode.Code);
+        Assert.Equal(1, fixture.Cloud.UploadCount);
+        Assert.Equal(1, fixture.Ai.CallCount);
+        Assert.Equal(2, fixture.Context.Vehicles.Count());
+    }
+
+    [Fact]
+    public async Task Complete_transaction_failure_cleans_up_cloud_file_without_creating_vehicle()
+    {
+        await using var fixture = new Fixture("Pass");
+        var preview = await fixture.PreviewAsync();
+        fixture.UnitOfWork.Failure = new InvalidOperationException("Database unavailable");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.CompleteAsync(preview.VerificationId!));
+
+        Assert.Equal(1, fixture.Cloud.UploadCount);
+        Assert.Equal("cloud-public-id", Assert.Single(fixture.Cloud.DeletedPublicIds));
+        Assert.Single(fixture.Context.Vehicles);
+        Assert.Empty(fixture.Context.VehicleDocuments);
+    }
+
+    [Fact]
+    public async Task Preview_fails_closed_when_receipt_store_is_unavailable()
+    {
+        await using var fixture = new Fixture("Pass");
+        fixture.Receipts.Failure = new HttpRequestException("Redis unavailable");
+
+        var exception = await Assert.ThrowsAsync<AppException>(fixture.PreviewAsync);
+
+        Assert.Equal("VEHICLE_9016", exception.ErrorCode.Code);
+        Assert.Equal(0, fixture.Cloud.UploadCount);
+    }
+
     [Theory]
     [InlineData("Pass", "Verified")]
     [InlineData("ManualReview", "ManualReview")]
@@ -63,6 +159,23 @@ public class VehicleDocumentUploadTests
         Assert.Equal(0, fixture.Cloud.UploadCount);
         Assert.Empty(fixture.Context.VehicleDocuments);
         Assert.Equal("AI unavailable", Assert.Single(fixture.Logs.Entries).ErrorMessage);
+    }
+
+    [Fact]
+    public async Task Technical_ocr_failure_is_reported_without_penalizing_owner()
+    {
+        await using var fixture = new Fixture("NeedMoreInfo");
+        fixture.Ai.Flags = ["OCR_PROCESSING_FAILED"];
+
+        var preview = await fixture.Service.PreviewDocumentAsync(20,
+            new MemoryStream([1, 2, 3]), "cavet.png", "Motorbike", 1, 2, "59X1-12345");
+        var exception = await Assert.ThrowsAsync<AppException>(fixture.UploadAsync);
+
+        Assert.Contains("OCR_PROCESSING_FAILED", preview.Flags);
+        Assert.Equal("VEHICLE_9012", exception.ErrorCode.Code);
+        Assert.Equal(0, fixture.Limiter.FailureCount);
+        Assert.Equal(0, fixture.Cloud.UploadCount);
+        Assert.Empty(fixture.Context.VehicleDocuments);
     }
 
     [Fact]
@@ -153,6 +266,8 @@ public class VehicleDocumentUploadTests
         public FakeAi Ai { get; }
         public FakeLogs Logs { get; } = new();
         public FakeLimiter Limiter { get; } = new();
+        public FakeReceiptStore Receipts { get; } = new();
+        public FakeUnitOfWork UnitOfWork { get; }
         public VehicleService Service { get; }
 
         public Fixture(string recommendation)
@@ -174,9 +289,30 @@ public class VehicleDocumentUploadTests
             Context.SaveChanges();
 
             Ai = new FakeAi(recommendation, Cloud);
-            Service = new VehicleService(new VehicleCatalogRepository(Context), null!, Cloud, Ai,
-                Logs, Limiter, null!);
+            UnitOfWork = new FakeUnitOfWork(Context);
+            Service = new VehicleService(new VehicleCatalogRepository(Context), new FakePricing(), Cloud, Ai,
+                Logs, Limiter, null!, Receipts, UnitOfWork);
         }
+
+        public static CreateVehicleRequest CreateRequest() => new()
+        {
+            BrandId = 1,
+            ModelId = 2,
+            VehicleType = "Motorbike",
+            LicensePlate = "59X1-12345",
+            Year = 2025,
+            DepositPercent = 20,
+            PricingMode = "Fixed",
+            PricePerDay = 100_000,
+            FixedPricePerDay = 100_000,
+            Address = "Test address"
+        };
+
+        public Task<VehicleDocumentPreviewResponse> PreviewAsync()
+            => Service.PreviewDocumentAsync(20, new MemoryStream([1, 2, 3]), "cavet.png", "Motorbike", 1, 2, "59X1-12345");
+
+        public Task<VehicleResponse> CompleteAsync(string verificationId, byte[]? file = null, CreateVehicleRequest? request = null, long ownerId = 20)
+            => Service.CreateVerifiedAsync(ownerId, request ?? CreateRequest(), new MemoryStream(file ?? [1, 2, 3]), "cavet.png", verificationId);
 
         public Task<VehicleResponse> UploadAsync()
             => Service.UploadDocumentAsync(10, 20, new MemoryStream([1, 2, 3]), "cavet.png");
@@ -187,6 +323,8 @@ public class VehicleDocumentUploadTests
     private sealed class FakeAi(string recommendation, FakeCloudinary cloud) : IVehicleRegistrationVerificationService
     {
         public Exception? Failure { get; set; }
+        public List<string> Flags { get; set; } = [];
+        public int CallCount { get; private set; }
 
         public Task<VehicleRegistrationVerificationResult> VerifyAsync(VehicleRegistrationVerificationRequest request, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
@@ -194,6 +332,7 @@ public class VehicleDocumentUploadTests
         public async Task<VehicleRegistrationVerificationResult> VerifyFileAsync(VehicleRegistrationVerificationRequest request,
             Stream fileStream, string fileName, CancellationToken cancellationToken = default)
         {
+            CallCount++;
             Assert.Equal(0, cloud.UploadCount);
             Assert.Equal("Motorbike", request.ExpectedVehicleType);
             Assert.Equal("Honda", request.ExpectedBrand);
@@ -207,9 +346,63 @@ public class VehicleDocumentUploadTests
                 Recommendation = recommendation,
                 Valid = recommendation == "Pass",
                 Message = "AI decision",
+                Flags = Flags,
                 Extracted = new VehicleRegistrationExtractedResult { LicensePlate = "59X1-12345" }
             };
         }
+    }
+
+    private sealed class FakeReceiptStore : IVehicleDocumentVerificationReceiptStore
+    {
+        private readonly Dictionary<string, VehicleDocumentVerificationReceipt> _receipts = [];
+        public Exception? Failure { get; set; }
+        public int ConsumeCount { get; private set; }
+
+        public Task<string> CreateAsync(VehicleDocumentVerificationReceipt receipt, CancellationToken cancellationToken = default)
+        {
+            if (Failure is not null) throw Failure;
+            var id = Guid.NewGuid().ToString("N");
+            receipt.ExpiresAt = DateTime.UtcNow.AddMinutes(10);
+            _receipts[id] = receipt;
+            return Task.FromResult(id);
+        }
+
+        public Task<VehicleDocumentVerificationReceipt?> GetAsync(string verificationId, CancellationToken cancellationToken = default)
+        {
+            if (Failure is not null) throw Failure;
+            return Task.FromResult(_receipts.GetValueOrDefault(verificationId));
+        }
+
+        public Task<VehicleDocumentVerificationReceipt?> ConsumeAsync(string verificationId, CancellationToken cancellationToken = default)
+        {
+            ConsumeCount++;
+            var receipt = _receipts.GetValueOrDefault(verificationId);
+            _receipts.Remove(verificationId);
+            return Task.FromResult(receipt);
+        }
+    }
+
+    private sealed class FakeUnitOfWork(AppDbContext context) : IUnitOfWork
+    {
+        public Exception? Failure { get; set; }
+        public void Dispose() { }
+        public IGenericRepository<T> Repository<T>() where T : MoveVN.Domain.Common.BaseEntity => throw new NotImplementedException();
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => context.SaveChangesAsync(cancellationToken);
+        public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken = default)
+        {
+            if (Failure is not null) throw Failure;
+            await operation(cancellationToken);
+        }
+    }
+
+    private sealed class FakePricing : IPricingCalculatorService
+    {
+        public Task<PricingSuggestionResponse> GetSuggestionAsync(int modelId, int areaId, DateOnly? date = null, decimal? vacantRate = null, CancellationToken cancellationToken = default, bool includeDynamic = false)
+            => throw new NotImplementedException();
+        public Task ValidatePricingAsync(Vehicle vehicle, UpdateVehiclePricingRequest request, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+        public Task<decimal> CalculateCurrentPriceAsync(Vehicle vehicle, UpdateVehiclePricingRequest request, DateOnly date, CancellationToken cancellationToken = default)
+            => Task.FromResult(request.FixedPricePerDay ?? 100_000m);
     }
 
     private sealed class FakeCloudinary : ICloudinaryService

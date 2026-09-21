@@ -11,6 +11,8 @@ public sealed class ErrorCode
     public static readonly ErrorCode VEHICLE_DOCUMENT_NOT_ACCEPTED = new("VEHICLE_9012", "Cà vẹt xe chưa đạt yêu cầu. Vui lòng kiểm tra và gửi lại.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode VEHICLE_DOCUMENT_VERIFICATION_FAILED = new("VEHICLE_9013", "Không thể xác thực cà vẹt xe lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
     public static readonly ErrorCode VEHICLE_DOCUMENT_FILE_REQUIRED = new("VEHICLE_9014", "Hãy gửi ảnh cà vẹt qua API tải giấy tờ xe.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode VEHICLE_DOCUMENT_VERIFICATION_EXPIRED = new("VEHICLE_9015", "Phiên xác thực cà vẹt đã hết hạn hoặc không khớp. Vui lòng xác thực lại.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode VEHICLE_DOCUMENT_RECEIPT_UNAVAILABLE = new("VEHICLE_9016", "Không thể lưu phiên xác thực cà vẹt lúc này. Vui lòng thử lại.", HttpStatusCode.ServiceUnavailable);
 
     private ErrorCode(string code, string message, HttpStatusCode httpCode)
     {

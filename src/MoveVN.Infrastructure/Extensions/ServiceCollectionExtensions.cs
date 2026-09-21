@@ -88,6 +88,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IDynamicPricingCache, UpstashDynamicPricingCache>();
         services.AddSingleton<IDriverLicenseUploadAttemptLimiter, RedisDriverLicenseUploadAttemptLimiter>();
         services.AddSingleton<IVehicleDocumentUploadAttemptLimiter, RedisVehicleDocumentUploadAttemptLimiter>();
+        services.AddSingleton<IVehicleDocumentVerificationReceiptStore, RedisVehicleDocumentVerificationReceiptStore>();
         services.AddScoped<IFptAiService, FptAiService>();
         services.AddScoped<IPresenceService, RedisPresenceService>();
         services.AddScoped<IVehicleRegistrationVerificationService, VehicleRegistrationVerificationService>();
