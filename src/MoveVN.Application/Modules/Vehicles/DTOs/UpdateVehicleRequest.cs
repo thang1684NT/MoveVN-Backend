@@ -15,5 +15,7 @@ public class UpdateVehicleRequest
     public bool SecurityRequiresDeposit { get; set; }
     public decimal SecurityDepositAmount { get; set; }
     public List<int> FeatureIds { get; set; } = [];
+    public List<string>? ImageUrls { get; set; }
+    public int? FeaturedImageIndex { get; set; }
     public List<VehicleSurchargePolicyRequest> SurchargePolicies { get; set; } = [];
 }

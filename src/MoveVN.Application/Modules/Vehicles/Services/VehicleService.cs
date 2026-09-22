@@ -550,13 +550,34 @@ public class VehicleService : IVehicleService
         var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
         var requestedFeatureIds = request.FeatureIds.Distinct().OrderBy(id => id).ToList();
         var existingFeatureIds = existingMappings.Select(mapping => mapping.FeatureId).Distinct().OrderBy(id => id).ToList();
+        var requestedImageUrls = request.ImageUrls?
+            .Where(url => !string.IsNullOrWhiteSpace(url))
+            .Select(url => url.Trim())
+            .ToList();
+        List<VehicleImage> existingImages = request.ImageUrls is null
+            ? []
+            : await _repository.VehicleImages
+                .Where(image => image.VehicleId == vehicle.Id)
+                .OrderBy(image => image.SortOrder)
+                .ThenBy(image => image.Id)
+                .ToListAsync(cancellationToken);
+        var requestedPrimaryImageIndex = requestedImageUrls is { Count: > 0 }
+            ? request.FeaturedImageIndex is int featuredIndex && featuredIndex >= 0 && featuredIndex < requestedImageUrls.Count
+                ? featuredIndex
+                : 0
+            : -1;
+        var existingPrimaryImageIndex = existingImages.FindIndex(image => image.IsPrimary);
+        var imagesChanged = requestedImageUrls is not null
+            && (!existingImages.Select(image => image.ImageUrl).SequenceEqual(requestedImageUrls, StringComparer.Ordinal)
+                || existingPrimaryImageIndex != requestedPrimaryImageIndex);
         var requiresReview = vehicle.Year != request.Year
             || !SameText(vehicle.Description, request.Description)
             || !SameText(vehicle.Address, request.Address)
             || vehicle.AreaId != request.AreaId
             || vehicle.Latitude != request.Latitude
             || vehicle.Longitude != request.Longitude
-            || !existingFeatureIds.SequenceEqual(requestedFeatureIds);
+            || !existingFeatureIds.SequenceEqual(requestedFeatureIds)
+            || imagesChanged;
 
         vehicle.Year = request.Year;
         vehicle.OdometerKm = request.OdometerKm;
@@ -601,6 +622,25 @@ public class VehicleService : IVehicleService
         foreach (var featureId in requestedFeatureIds)
         {
             _repository.Add(new VehicleFeatureMapping { VehicleId = vehicle.Id, FeatureId = featureId });
+        }
+
+        if (imagesChanged && requestedImageUrls is not null)
+        {
+            foreach (var image in existingImages)
+            {
+                _repository.Remove(image);
+            }
+
+            for (var index = 0; index < requestedImageUrls.Count; index++)
+            {
+                _repository.Add(new VehicleImage
+                {
+                    VehicleId = vehicle.Id,
+                    ImageUrl = requestedImageUrls[index],
+                    IsPrimary = index == requestedPrimaryImageIndex,
+                    SortOrder = (byte)index
+                });
+            }
         }
         await _repository.SaveChangesAsync(cancellationToken);
 

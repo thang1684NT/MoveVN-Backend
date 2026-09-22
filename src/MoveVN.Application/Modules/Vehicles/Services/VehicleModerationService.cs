@@ -339,12 +339,20 @@ public class VehicleModerationService : IVehicleModerationService
             throw new AppException(ErrorCode.VEHICLE_DOCUMENT_NOT_VERIFIED);
         }
 
-        vehicle.Status = VehicleStatus.Approved;
-        vehicle.ApprovedAt = DateTime.UtcNow;
-        vehicle.ApprovedBy = _currentUserContext.UserId;
-        vehicle.RejectionReason = null;
-        await _repository.SaveChangesAsync(cancellationToken);
-        _embeddingScheduler.Enqueue(vehicle.Id);
+        var isNewApprovalCycle = vehicle.Status != VehicleStatus.Approved || !vehicle.ApprovedAt.HasValue;
+        if (isNewApprovalCycle)
+        {
+            vehicle.Status = VehicleStatus.Approved;
+            vehicle.ApprovedAt = DateTime.UtcNow;
+            vehicle.ApprovedBy = _currentUserContext.UserId;
+            vehicle.RejectionReason = null;
+            await _repository.SaveChangesAsync(cancellationToken);
+            _embeddingScheduler.Enqueue(vehicle.Id);
+        }
+
+        var approvalTimestamp = vehicle.ApprovedAt
+            ?? throw new InvalidOperationException("Approved vehicle is missing its approval timestamp.");
+        var approvalDeduplicationKey = $"vehicle:{vehicle.Id}:listing:{VehicleStatus.Approved}:{approvalTimestamp.Ticks}";
         await NotifyOwnerAsync(
             vehicle,
             null,
@@ -352,7 +360,8 @@ public class VehicleModerationService : IVehicleModerationService
             "Xe đã được duyệt đăng",
             $"Xe {vehicle.LicensePlate} đã được duyệt đăng và có thể hiển thị trên hệ thống.",
             "Both",
-            cancellationToken);
+            cancellationToken,
+            deduplicationKey: approvalDeduplicationKey);
     }
 
     public async Task RejectListingAsync(long vehicleId, string reason, CancellationToken cancellationToken = default)
@@ -383,7 +392,8 @@ public class VehicleModerationService : IVehicleModerationService
         string body,
         string channel,
         CancellationToken cancellationToken,
-        string? reason = null)
+        string? reason = null,
+        string? deduplicationKey = null)
     {
         var status = action switch
         {
@@ -411,9 +421,9 @@ public class VehicleModerationService : IVehicleModerationService
                 action
             }),
             Channel = channel,
-            DeduplicationKey = documentId.HasValue
+            DeduplicationKey = deduplicationKey ?? (documentId.HasValue
                 ? $"vehicle:{vehicle.Id}:document:{documentId.Value}:{status}"
-                : $"vehicle:{vehicle.Id}:listing:{status}"
+                : $"vehicle:{vehicle.Id}:listing:{status}")
         }, cancellationToken);
     }
 

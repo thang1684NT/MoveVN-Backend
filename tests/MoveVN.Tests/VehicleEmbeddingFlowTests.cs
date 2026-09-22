@@ -53,8 +53,46 @@ public class VehicleEmbeddingFlowTests
         Assert.Equal(20, notification.UserId);
         Assert.Equal("VehicleListingModeration", notification.Type);
         Assert.Equal("Both", notification.Channel);
-        Assert.Equal("vehicle:10:listing:Approved", notification.DeduplicationKey);
+        Assert.StartsWith("vehicle:10:listing:Approved:", notification.DeduplicationKey);
         Assert.Contains("/owner/vehicles/10", notification.DataJson);
+    }
+
+    [Fact]
+    public async Task Reapproving_after_owner_changes_creates_a_new_notification_cycle()
+    {
+        await using var context = CreateContext();
+        context.Vehicles.Add(new Vehicle
+        {
+            Id = 10,
+            OwnerId = 20,
+            BrandId = 1,
+            ModelId = 2,
+            VehicleType = "Motorbike",
+            LicensePlate = "59X1-12345",
+            Status = VehicleStatus.Pending
+        });
+        await context.SaveChangesAsync();
+        var notifications = new RecordingNotificationService();
+        var scheduler = new RecordingScheduler();
+        var service = new VehicleModerationService(
+            new VehicleCatalogRepository(context), null!, null!, null!, null!, new CurrentUser(99),
+            scheduler, notifications);
+
+        await service.ApproveListingAsync(10, allowOverride: true);
+        await service.ApproveListingAsync(10, allowOverride: true);
+        var vehicle = await context.Vehicles.SingleAsync(item => item.Id == 10);
+        vehicle.Status = VehicleStatus.Pending;
+        vehicle.ApprovedAt = null;
+        vehicle.ApprovedBy = null;
+        await context.SaveChangesAsync();
+        await service.ApproveListingAsync(10, allowOverride: true);
+
+        Assert.Equal(3, notifications.Requests.Count);
+        Assert.Equal(notifications.Requests[0].DeduplicationKey, notifications.Requests[1].DeduplicationKey);
+        Assert.NotEqual(notifications.Requests[1].DeduplicationKey, notifications.Requests[2].DeduplicationKey);
+        Assert.All(notifications.Requests,
+            request => Assert.StartsWith("vehicle:10:listing:Approved:", request.DeduplicationKey));
+        Assert.Equal([10, 10], scheduler.VehicleIds);
     }
 
     [Fact]
@@ -149,6 +187,69 @@ public class VehicleEmbeddingFlowTests
 
         Assert.Equal(VehicleStatus.Approved, result.Status);
         Assert.Equal([result.Id], scheduler.VehicleIds);
+    }
+
+    [Fact]
+    public async Task Admin_update_reindexes_approved_search_content_without_overwriting_document_decision()
+    {
+        await using var context = CreateContext();
+        context.VehicleBrand.Add(new VehicleBrand { Id = 1, Name = "Honda", VehicleType = "Motorbike" });
+        context.VehicleModel.Add(new VehicleModel { Id = 2, BrandId = 1, Name = "Winner X" });
+        context.Vehicles.Add(new Vehicle
+        {
+            Id = 10,
+            OwnerId = 20,
+            BrandId = 1,
+            ModelId = 2,
+            VehicleType = "Motorbike",
+            Year = 2025,
+            LicensePlate = "59X1-12345",
+            Address = "Test address",
+            Description = "Old description",
+            Status = VehicleStatus.Approved
+        });
+        context.VehicleDocuments.Add(new VehicleDocument
+        {
+            Id = 30,
+            VehicleId = 10,
+            DocType = "Registration",
+            FileUrl = "https://example.test/registration.jpg",
+            IsCurrent = true,
+            Verified = false,
+            VerificationStatus = MoveVN.Domain.Enums.VehicleDocumentVerificationStatus.ManualReview,
+            VerificationProvider = "AI_VERIFICATION"
+        });
+        await context.SaveChangesAsync();
+        var scheduler = new RecordingScheduler();
+        var service = new AdminPostManagementService(
+            new VehicleCatalogRepository(context), new FakePricing(), null!, null!, scheduler);
+        var request = new UpdateAdminVehicleRequest
+        {
+            BrandId = 1,
+            ModelId = 2,
+            VehicleType = "Motorbike",
+            Year = 2025,
+            LicensePlate = "59X1-12345",
+            Address = "Test address",
+            Description = "New description",
+            DepositPercent = 20,
+            PricingMode = "Fixed",
+            FixedPricePerDay = 100_000,
+            FeatureIds = [],
+            SurchargePolicies = []
+        };
+
+        await service.UpdateVehicleAsync(10, request);
+
+        Assert.Equal([10], scheduler.VehicleIds);
+        var document = await context.VehicleDocuments.SingleAsync(item => item.Id == 30);
+        Assert.False(document.Verified);
+        Assert.Equal(MoveVN.Domain.Enums.VehicleDocumentVerificationStatus.ManualReview, document.VerificationStatus);
+        Assert.Equal("AI_VERIFICATION", document.VerificationProvider);
+
+        request.DepositPercent = 30;
+        await service.UpdateVehicleAsync(10, request);
+        Assert.Equal([10], scheduler.VehicleIds);
     }
 
     [Fact]

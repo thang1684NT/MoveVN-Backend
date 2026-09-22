@@ -282,6 +282,64 @@ public class VehicleDocumentUploadTests
     }
 
     [Fact]
+    public async Task Updating_images_replaces_them_and_moves_approved_vehicle_back_to_pending()
+    {
+        await using var fixture = new Fixture("Pass");
+        var vehicle = await fixture.Context.Vehicles.SingleAsync();
+        vehicle.Status = VehicleStatus.Approved;
+        vehicle.ApprovedAt = DateTime.UtcNow;
+        vehicle.ApprovedBy = 99;
+        fixture.Context.VehicleImages.AddRange(
+            new VehicleImage { VehicleId = 10, ImageUrl = "https://example.com/old-1.jpg", IsPrimary = true, SortOrder = 0 },
+            new VehicleImage { VehicleId = 10, ImageUrl = "https://example.com/old-2.jpg", SortOrder = 1 });
+        await fixture.Context.SaveChangesAsync();
+        var request = Fixture.CreateUpdateRequest();
+        request.ImageUrls = ["https://example.com/new-1.jpg", "https://example.com/new-2.jpg"];
+        request.FeaturedImageIndex = 1;
+
+        var response = await fixture.Service.UpdateAsync(10, 20, request);
+
+        Assert.Equal(VehicleStatus.Pending, response.Status);
+        Assert.Null(vehicle.ApprovedAt);
+        Assert.Null(vehicle.ApprovedBy);
+        var images = await fixture.Context.VehicleImages.OrderBy(image => image.SortOrder).ToListAsync();
+        Assert.Collection(images,
+            image =>
+            {
+                Assert.Equal("https://example.com/new-1.jpg", image.ImageUrl);
+                Assert.False(image.IsPrimary);
+            },
+            image =>
+            {
+                Assert.Equal("https://example.com/new-2.jpg", image.ImageUrl);
+                Assert.True(image.IsPrimary);
+            });
+    }
+
+    [Fact]
+    public async Task Omitting_images_from_update_keeps_existing_images()
+    {
+        await using var fixture = new Fixture("Pass");
+        var vehicle = await fixture.Context.Vehicles.SingleAsync();
+        vehicle.Status = VehicleStatus.Approved;
+        fixture.Context.VehicleImages.Add(new VehicleImage
+        {
+            VehicleId = 10,
+            ImageUrl = "https://example.com/current.jpg",
+            IsPrimary = true,
+            SortOrder = 0
+        });
+        await fixture.Context.SaveChangesAsync();
+
+        var response = await fixture.Service.UpdateAsync(10, 20, Fixture.CreateUpdateRequest());
+
+        Assert.Equal(VehicleStatus.Approved, response.Status);
+        var image = await fixture.Context.VehicleImages.SingleAsync();
+        Assert.Equal("https://example.com/current.jpg", image.ImageUrl);
+        Assert.True(image.IsPrimary);
+    }
+
+    [Fact]
     public async Task Owner_cannot_change_vehicle_license_plate()
     {
         await using var fixture = new Fixture("Pass");
