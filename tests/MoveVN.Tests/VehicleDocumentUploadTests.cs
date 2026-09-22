@@ -247,6 +247,76 @@ public class VehicleDocumentUploadTests
     }
 
     [Fact]
+    public async Task Updating_customer_facing_fields_moves_approved_vehicle_back_to_pending()
+    {
+        await using var fixture = new Fixture("Pass");
+        var vehicle = await fixture.Context.Vehicles.SingleAsync();
+        vehicle.Status = VehicleStatus.Approved;
+        vehicle.ApprovedAt = DateTime.UtcNow;
+        vehicle.ApprovedBy = 99;
+        await fixture.Context.SaveChangesAsync();
+
+        var response = await fixture.Service.UpdateAsync(10, 20, Fixture.CreateUpdateRequest(description: "Mô tả mới"));
+
+        Assert.Equal(VehicleStatus.Pending, response.Status);
+        Assert.Null(vehicle.ApprovedAt);
+        Assert.Null(vehicle.ApprovedBy);
+    }
+
+    [Fact]
+    public async Task Updating_operational_fields_keeps_approved_vehicle_approved()
+    {
+        await using var fixture = new Fixture("Pass");
+        var vehicle = await fixture.Context.Vehicles.SingleAsync();
+        vehicle.Status = VehicleStatus.Approved;
+        await fixture.Context.SaveChangesAsync();
+
+        var request = Fixture.CreateUpdateRequest();
+        request.DepositPercent = 30;
+        request.SecurityRequiresDeposit = true;
+        request.SecurityDepositAmount = 2_000_000;
+        var response = await fixture.Service.UpdateAsync(10, 20, request);
+
+        Assert.Equal(VehicleStatus.Approved, response.Status);
+        Assert.Equal(30, response.DepositPercent);
+    }
+
+    [Fact]
+    public async Task Owner_cannot_change_vehicle_license_plate()
+    {
+        await using var fixture = new Fixture("Pass");
+        var request = Fixture.CreateUpdateRequest();
+        request.LicensePlate = "59X1-99999";
+
+        var exception = await Assert.ThrowsAsync<AppException>(() => fixture.Service.UpdateAsync(10, 20, request));
+
+        Assert.Equal("VEHICLE_9017", exception.ErrorCode.Code);
+        Assert.Equal("59X1-12345", (await fixture.Context.Vehicles.SingleAsync()).LicensePlate);
+    }
+
+    [Fact]
+    public async Task Owner_cannot_replace_verified_vehicle_document()
+    {
+        await using var fixture = new Fixture("Pass");
+        fixture.Context.VehicleDocuments.Add(new VehicleDocument
+        {
+            VehicleId = 10,
+            DocType = "Registration",
+            FileUrl = "https://example.com/verified.png",
+            IsCurrent = true,
+            Verified = true,
+            VerificationStatus = MoveVN.Domain.Enums.VehicleDocumentVerificationStatus.Verified
+        });
+        await fixture.Context.SaveChangesAsync();
+
+        var exception = await Assert.ThrowsAsync<AppException>(fixture.UploadAsync);
+
+        Assert.Equal("VEHICLE_9018", exception.ErrorCode.Code);
+        Assert.Equal(0, fixture.Ai.CallCount);
+        Assert.Equal(0, fixture.Cloud.UploadCount);
+    }
+
+    [Fact]
     public async Task Create_vehicle_rejects_legacy_document_url()
     {
         await using var fixture = new Fixture("Pass");
@@ -283,7 +353,9 @@ public class VehicleDocumentUploadTests
                 BrandId = 1,
                 ModelId = 2,
                 VehicleType = "Motorbike",
+                Year = 2025,
                 LicensePlate = "59X1-12345",
+                Address = "Test address",
                 Status = VehicleStatus.Pending
             });
             Context.SaveChanges();
@@ -306,6 +378,19 @@ public class VehicleDocumentUploadTests
             PricePerDay = 100_000,
             FixedPricePerDay = 100_000,
             Address = "Test address"
+        };
+
+        public static UpdateVehicleRequest CreateUpdateRequest(string? description = null) => new()
+        {
+            Year = 2025,
+            LicensePlate = "59X1-12345",
+            Description = description,
+            Address = "Test address",
+            DepositPercent = 20,
+            SecurityRequiresDeposit = false,
+            SecurityDepositAmount = 0,
+            FeatureIds = [],
+            SurchargePolicies = []
         };
 
         public Task<VehicleDocumentPreviewResponse> PreviewAsync()

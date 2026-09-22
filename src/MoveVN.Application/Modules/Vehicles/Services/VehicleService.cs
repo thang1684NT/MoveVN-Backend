@@ -417,9 +417,16 @@ public class VehicleService : IVehicleService
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
 
+        var existingCurrentDocuments = await _repository.GetCurrentVehicleDocumentsAsync(vehicle.Id, cancellationToken);
+        if (vehicle.Status is VehicleStatus.Approved or VehicleStatus.Hidden
+            || existingCurrentDocuments.Any(document =>
+                document.VerificationStatus == VehicleDocumentVerificationStatus.Verified))
+        {
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_IMMUTABLE);
+        }
+
         await EnsureDocumentUploadAllowedAsync(ownerId, cancellationToken);
 
-        var existingCurrentDocuments = await _repository.GetCurrentVehicleDocumentsAsync(vehicle.Id, cancellationToken);
         if (existingCurrentDocuments.Any(document =>
                 document.VerificationStatus is VehicleDocumentVerificationStatus.Pending
                     or VehicleDocumentVerificationStatus.ManualReview))
@@ -537,8 +544,21 @@ public class VehicleService : IVehicleService
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
 
+        if (!string.Equals(vehicle.LicensePlate.Trim(), request.LicensePlate?.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw new AppException(ErrorCode.VEHICLE_IDENTITY_IMMUTABLE);
+
+        var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
+        var requestedFeatureIds = request.FeatureIds.Distinct().OrderBy(id => id).ToList();
+        var existingFeatureIds = existingMappings.Select(mapping => mapping.FeatureId).Distinct().OrderBy(id => id).ToList();
+        var requiresReview = vehicle.Year != request.Year
+            || !SameText(vehicle.Description, request.Description)
+            || !SameText(vehicle.Address, request.Address)
+            || vehicle.AreaId != request.AreaId
+            || vehicle.Latitude != request.Latitude
+            || vehicle.Longitude != request.Longitude
+            || !existingFeatureIds.SequenceEqual(requestedFeatureIds);
+
         vehicle.Year = request.Year;
-        vehicle.LicensePlate = request.LicensePlate;
         vehicle.OdometerKm = request.OdometerKm;
         vehicle.Description = request.Description;
         vehicle.Address = request.Address;
@@ -549,6 +569,14 @@ public class VehicleService : IVehicleService
         vehicle.DepositPercent = request.DepositPercent;
         vehicle.SecurityRequiresDeposit = request.SecurityRequiresDeposit;
         vehicle.SecurityDepositAmount = request.SecurityRequiresDeposit ? request.SecurityDepositAmount : 0;
+
+        if (requiresReview && vehicle.Status != VehicleStatus.Pending)
+        {
+            vehicle.Status = VehicleStatus.Pending;
+            vehicle.ApprovedAt = null;
+            vehicle.ApprovedBy = null;
+            vehicle.RejectionReason = null;
+        }
 
         if (request.AreaId.HasValue)
         {
@@ -565,13 +593,12 @@ public class VehicleService : IVehicleService
         await SyncSurchargePoliciesAsync(vehicle.Id, request.SurchargePolicies, cancellationToken);
 
         await ValidateFeaturesAsync(request.FeatureIds, vehicle.VehicleType, cancellationToken);
-        var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
         foreach (var mapping in existingMappings)
         {
             _repository.Remove(mapping);
         }
 
-        foreach (var featureId in request.FeatureIds)
+        foreach (var featureId in requestedFeatureIds)
         {
             _repository.Add(new VehicleFeatureMapping { VehicleId = vehicle.Id, FeatureId = featureId });
         }
@@ -596,6 +623,9 @@ public class VehicleService : IVehicleService
 
         return await GetByIdAsync(vehicle.Id, ownerId, cancellationToken);
     }
+
+    private static bool SameText(string? left, string? right)
+        => string.Equals(left?.Trim() ?? string.Empty, right?.Trim() ?? string.Empty, StringComparison.Ordinal);
 
     public async Task ToggleStatusAsync(long id, long ownerId, CancellationToken cancellationToken = default)
     {

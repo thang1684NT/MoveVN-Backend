@@ -20,17 +20,20 @@ public class AdminPostManagementService : IAdminPostManagementService
     private readonly IPricingCalculatorService _pricingCalculator;
     private readonly IVehicleRegistrationVerificationService _vehicleRegistrationVerificationService;
     private readonly IVehicleVerificationLogService _vehicleVerificationLogService;
+    private readonly IVehicleEmbeddingScheduler _embeddingScheduler;
 
     public AdminPostManagementService(
         IVehicleCatalogRepository repository,
         IPricingCalculatorService pricingCalculator,
         IVehicleRegistrationVerificationService vehicleRegistrationVerificationService,
-        IVehicleVerificationLogService vehicleVerificationLogService)
+        IVehicleVerificationLogService vehicleVerificationLogService,
+        IVehicleEmbeddingScheduler embeddingScheduler)
     {
         _repository = repository;
         _pricingCalculator = pricingCalculator;
         _vehicleRegistrationVerificationService = vehicleRegistrationVerificationService;
         _vehicleVerificationLogService = vehicleVerificationLogService;
+        _embeddingScheduler = embeddingScheduler;
     }
 
     public async Task<AdminPostStatsResponse> GetPostStatsAsync(CancellationToken cancellationToken = default)
@@ -326,6 +329,8 @@ public class AdminPostManagementService : IAdminPostManagementService
             LastUpdatedAt = DateTime.UtcNow
         });
         await _repository.SaveChangesAsync(cancellationToken);
+
+        _embeddingScheduler.Enqueue(vehicle.Id);
 
         return await GetVehicleResponseAsync(vehicle, cancellationToken);
     }
