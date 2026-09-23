@@ -260,6 +260,11 @@ public class PublicVehicleSearchTests
         public Task<AiVehicleBatchReindexResponse> ReindexVehiclesAsync(AiVehicleBatchReindexRequest request, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
 
+        public Task<AiVehicleDescriptionSuggestionResponse> GenerateVehicleDescriptionAsync(
+            AiVehicleDescriptionSuggestionRequest request,
+            CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
         public Task<AiHealthResponse> GetHealthAsync(CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
     }

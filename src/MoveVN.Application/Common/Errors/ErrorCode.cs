@@ -15,6 +15,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode VEHICLE_DOCUMENT_RECEIPT_UNAVAILABLE = new("VEHICLE_9016", "Không thể lưu phiên xác thực cà vẹt lúc này. Vui lòng thử lại.", HttpStatusCode.ServiceUnavailable);
     public static readonly ErrorCode VEHICLE_IDENTITY_IMMUTABLE = new("VEHICLE_9017", "Không thể thay đổi thông tin định danh của xe sau khi tạo.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode VEHICLE_DOCUMENT_IMMUTABLE = new("VEHICLE_9018", "Không thể thay đổi cà vẹt đã xác thực hoặc cà vẹt của xe đã được duyệt.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode VEHICLE_DESCRIPTION_GENERATION_FAILED = new("VEHICLE_9019", "Không thể tạo gợi ý mô tả xe lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
 
     private ErrorCode(string code, string message, HttpStatusCode httpCode)
     {

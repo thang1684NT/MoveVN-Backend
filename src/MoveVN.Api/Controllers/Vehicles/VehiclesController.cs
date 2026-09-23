@@ -148,6 +148,15 @@ public class VehiclesController : BaseApiController
         return Success(result);
     }
 
+    [HttpPost("description-suggestion")]
+    public async Task<ActionResult<ApiResponse<VehicleDescriptionSuggestionResponse>>> GenerateDescriptionSuggestion(
+        [FromBody] VehicleDescriptionSuggestionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _vehicleService.GenerateDescriptionSuggestionAsync(request, cancellationToken);
+        return Success(result);
+    }
+
     [HttpPost("complete")]
     public async Task<ActionResult<ApiResponse<VehicleResponse>>> Complete(
         [FromForm] string vehicle,

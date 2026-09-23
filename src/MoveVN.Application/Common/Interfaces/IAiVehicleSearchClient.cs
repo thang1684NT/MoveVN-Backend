@@ -24,5 +24,9 @@ public interface IAiVehicleSearchClient
         AiVehicleBatchReindexRequest request,
         CancellationToken cancellationToken = default);
 
+    Task<AiVehicleDescriptionSuggestionResponse> GenerateVehicleDescriptionAsync(
+        AiVehicleDescriptionSuggestionRequest request,
+        CancellationToken cancellationToken = default);
+
     Task<AiHealthResponse> GetHealthAsync(CancellationToken cancellationToken = default);
 }

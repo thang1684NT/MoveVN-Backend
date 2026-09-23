@@ -5,6 +5,7 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.Ai.DTOs;
 using MoveVN.Application.Modules.VehiclePricings.DTOs;
 using MoveVN.Application.Modules.VehiclePricings.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
@@ -26,6 +27,7 @@ public class VehicleService : IVehicleService
     private readonly IVehicleDocumentVerificationReceiptStore _receiptStore;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IRegionalPriceSyncService _regionalPriceSync;
+    private readonly IAiVehicleSearchClient _aiVehicleSearchClient;
 
     public VehicleService(
         IVehicleCatalogRepository repository,
@@ -36,7 +38,8 @@ public class VehicleService : IVehicleService
         IVehicleDocumentUploadAttemptLimiter uploadAttemptLimiter,
         IRegionalPriceSyncService regionalPriceSync,
         IVehicleDocumentVerificationReceiptStore receiptStore,
-        IUnitOfWork unitOfWork)
+        IUnitOfWork unitOfWork,
+        IAiVehicleSearchClient aiVehicleSearchClient)
     {
         _repository = repository;
         _pricingCalculator = pricingCalculator;
@@ -47,6 +50,7 @@ public class VehicleService : IVehicleService
         _regionalPriceSync = regionalPriceSync;
         _receiptStore = receiptStore;
         _unitOfWork = unitOfWork;
+        _aiVehicleSearchClient = aiVehicleSearchClient;
     }
 
     public async Task<PagedResult<VehicleListItemResponse>> GetMyVehiclesAsync(
@@ -239,6 +243,89 @@ public class VehicleService : IVehicleService
         await _repository.SaveChangesAsync(cancellationToken);
 
         return await GetByIdAsync(vehicle.Id, ownerId, cancellationToken);
+    }
+
+    public async Task<VehicleDescriptionSuggestionResponse> GenerateDescriptionSuggestionAsync(
+        VehicleDescriptionSuggestionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var brand = await _repository.GetVehicleBrandByIdAsync(request.BrandId, cancellationToken)
+            ?? throw new AppException(ErrorCode.VEHICLE_BRAND_NOT_FOUND);
+        var model = await _repository.GetVehicleModelByIdAsync(request.ModelId, cancellationToken)
+            ?? throw new AppException(ErrorCode.VEHICLE_MODEL_NOT_FOUND);
+
+        if (!brand.IsActive || !model.IsActive || model.BrandId != brand.Id
+            || NormalizeVehicleType(brand.VehicleType) != NormalizeVehicleType(request.VehicleType))
+            throw new AppException(ErrorCode.VEHICLE_MODEL_NOT_FOUND);
+
+        VehicleModelVariant? variant = null;
+        if (request.VariantId.HasValue)
+        {
+            variant = await _repository.GetVehicleModelVariantByIdAsync(request.VariantId.Value, cancellationToken)
+                ?? throw new AppException(ErrorCode.VEHICLE_MODEL_VARIANT_NOT_FOUND);
+            if (!variant.IsActive || variant.ModelId != model.Id
+                || NormalizeVehicleType(variant.VehicleType) != NormalizeVehicleType(request.VehicleType))
+                throw new AppException(ErrorCode.VEHICLE_MODEL_VARIANT_NOT_FOUND);
+        }
+
+        Area? area = null;
+        if (request.AreaId.HasValue)
+        {
+            area = await _repository.GetAreaByIdAsync(request.AreaId.Value, cancellationToken)
+                ?? throw new AppException(ErrorCode.AREA_NOT_FOUND);
+            if (!area.IsActive)
+                throw new AppException(ErrorCode.AREA_NOT_FOUND);
+        }
+
+        var featureIds = (request.FeatureIds ?? []).Distinct().ToList();
+        await ValidateFeaturesAsync(featureIds, request.VehicleType, cancellationToken);
+        var featureNames = await _repository.VehicleFeatures
+            .AsNoTracking()
+            .Where(feature => featureIds.Contains(feature.Id))
+            .OrderBy(feature => feature.Name)
+            .Select(feature => feature.Name)
+            .ToListAsync(cancellationToken);
+
+        try
+        {
+            var result = await _aiVehicleSearchClient.GenerateVehicleDescriptionAsync(
+                new AiVehicleDescriptionSuggestionRequest
+                {
+                    BrandName = brand.Name,
+                    ModelName = model.Name,
+                    VariantName = variant?.Name,
+                    VehicleType = NormalizeVehicleType(request.VehicleType),
+                    Year = request.Year,
+                    OdometerKm = request.OdometerKm,
+                    SeatCount = variant?.SeatCount,
+                    Transmission = variant?.Transmission,
+                    FuelType = variant?.FuelType,
+                    BodyType = variant?.BodyType,
+                    BikeType = variant?.BikeType,
+                    EngineCapacity = variant?.EngineCapacity,
+                    Features = featureNames,
+                    Address = request.Address?.Trim(),
+                    AreaName = area is null ? null : $"{area.Province} - {area.District}",
+                    ExistingDescription = request.ExistingDescription?.Trim()
+                },
+                cancellationToken);
+
+            if (string.IsNullOrWhiteSpace(result.Description))
+                throw new InvalidOperationException("AI service returned an empty vehicle description.");
+
+            return new VehicleDescriptionSuggestionResponse
+            {
+                Description = result.Description.Trim()
+            };
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new AppException(ErrorCode.VEHICLE_DESCRIPTION_GENERATION_FAILED);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            throw new AppException(ErrorCode.VEHICLE_DESCRIPTION_GENERATION_FAILED);
+        }
     }
 
     public async Task<VehicleResponse> CreateVerifiedAsync(

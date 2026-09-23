@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.Ai.DTOs;
 using MoveVN.Application.Modules.VehiclePricings.DTOs;
 using MoveVN.Application.Modules.VehiclePricings.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
@@ -387,6 +388,61 @@ public class VehicleDocumentUploadTests
         Assert.Single(fixture.Context.Vehicles);
     }
 
+    [Fact]
+    public async Task Description_suggestion_resolves_catalog_data_before_calling_ai()
+    {
+        await using var fixture = new Fixture("Pass");
+        fixture.Context.VehicleModelVariant.Add(new VehicleModelVariant
+        {
+            Id = 3,
+            ModelId = 2,
+            Name = "ABS",
+            VehicleType = "Motorbike",
+            BikeType = "Sport",
+            EngineCapacity = "150cc"
+        });
+        fixture.Context.VehicleFeature.Add(new VehicleFeature
+        {
+            Id = 4,
+            Name = "Phanh ABS",
+            VehicleType = "Motorbike"
+        });
+        fixture.Context.Area.Add(new Area
+        {
+            Id = 5,
+            Province = "TP.HCM",
+            District = "Quận 7",
+            PricingRegionId = 1
+        });
+        await fixture.Context.SaveChangesAsync();
+
+        var result = await fixture.Service.GenerateDescriptionSuggestionAsync(
+            new VehicleDescriptionSuggestionRequest
+            {
+                BrandId = 1,
+                ModelId = 2,
+                VariantId = 3,
+                VehicleType = "Motorbike",
+                Year = 2025,
+                OdometerKm = 5_000,
+                Address = "504 Nguyễn Văn Linh",
+                AreaId = 5,
+                FeatureIds = [4],
+                ExistingDescription = "Mô tả cũ"
+            });
+
+        Assert.Equal("Mô tả xe do AI gợi ý.", result.Description);
+        var aiRequest = Assert.IsType<AiVehicleDescriptionSuggestionRequest>(fixture.DescriptionAi.LastRequest);
+        Assert.Equal("Honda", aiRequest.BrandName);
+        Assert.Equal("Winner X", aiRequest.ModelName);
+        Assert.Equal("ABS", aiRequest.VariantName);
+        Assert.Equal("Sport", aiRequest.BikeType);
+        Assert.Equal("150cc", aiRequest.EngineCapacity);
+        Assert.Equal(["Phanh ABS"], aiRequest.Features);
+        Assert.Equal("TP.HCM - Quận 7", aiRequest.AreaName);
+        Assert.Equal("Mô tả cũ", aiRequest.ExistingDescription);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         public AppDbContext Context { get; }
@@ -395,6 +451,7 @@ public class VehicleDocumentUploadTests
         public FakeLogs Logs { get; } = new();
         public FakeLimiter Limiter { get; } = new();
         public FakeReceiptStore Receipts { get; } = new();
+        public FakeDescriptionAiClient DescriptionAi { get; } = new();
         public FakeUnitOfWork UnitOfWork { get; }
         public VehicleService Service { get; }
 
@@ -421,7 +478,7 @@ public class VehicleDocumentUploadTests
             Ai = new FakeAi(recommendation, Cloud);
             UnitOfWork = new FakeUnitOfWork(Context);
             Service = new VehicleService(new VehicleCatalogRepository(Context), new FakePricing(), Cloud, Ai,
-                Logs, Limiter, null!, Receipts, UnitOfWork);
+                Logs, Limiter, null!, Receipts, UnitOfWork, DescriptionAi);
         }
 
         public static CreateVehicleRequest CreateRequest() => new()
@@ -493,6 +550,35 @@ public class VehicleDocumentUploadTests
                 Extracted = new VehicleRegistrationExtractedResult { LicensePlate = "59X1-12345" }
             };
         }
+    }
+
+    private sealed class FakeDescriptionAiClient : IAiVehicleSearchClient
+    {
+        public AiVehicleDescriptionSuggestionRequest? LastRequest { get; private set; }
+
+        public Task<AiVehicleDescriptionSuggestionResponse> GenerateVehicleDescriptionAsync(
+            AiVehicleDescriptionSuggestionRequest request,
+            CancellationToken cancellationToken = default)
+        {
+            LastRequest = request;
+            return Task.FromResult(new AiVehicleDescriptionSuggestionResponse
+            {
+                Description = "Mô tả xe do AI gợi ý."
+            });
+        }
+
+        public Task<AiParsedVehicleQuery> ParseVehicleQueryAsync(string query, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+        public Task<AiVehicleSearchResponse> SearchVehiclesAsync(AiVehicleSearchRequest request, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+        public Task<AiModelTestResponse> TestModelAsync(AiModelTestRequest request, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+        public Task<AiVehicleReindexResponse> ReindexVehicleAsync(long vehicleId, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+        public Task<AiVehicleBatchReindexResponse> ReindexVehiclesAsync(AiVehicleBatchReindexRequest request, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+        public Task<AiHealthResponse> GetHealthAsync(CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
     }
 
     private sealed class FakeReceiptStore : IVehicleDocumentVerificationReceiptStore
