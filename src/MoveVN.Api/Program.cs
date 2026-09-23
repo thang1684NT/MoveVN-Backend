@@ -57,6 +57,8 @@ builder.Services.AddHangfireServer(options =>
     options.WorkerCount = 2;
 });
 builder.Services.AddScoped<BookingAutoCancelJob>();
+builder.Services.AddScoped<VehicleEmbeddingJob>();
+builder.Services.AddScoped<IVehicleEmbeddingScheduler, HangfireVehicleEmbeddingScheduler>();
 
 builder.Services.AddFluentValidationAutoValidation(config => config.DisableDataAnnotationsValidation = true);
 builder.Services.AddFluentValidationClientsideAdapters();

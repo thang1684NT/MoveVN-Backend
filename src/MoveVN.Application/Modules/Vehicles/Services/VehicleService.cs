@@ -1,9 +1,11 @@
 using Microsoft.EntityFrameworkCore;
+using System.Security.Cryptography;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.Ai.DTOs;
 using MoveVN.Application.Modules.VehiclePricings.DTOs;
 using MoveVN.Application.Modules.VehiclePricings.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
@@ -22,7 +24,10 @@ public class VehicleService : IVehicleService
     private readonly IVehicleRegistrationVerificationService _vehicleRegistrationVerificationService;
     private readonly IVehicleVerificationLogService _vehicleVerificationLogService;
     private readonly IVehicleDocumentUploadAttemptLimiter _uploadAttemptLimiter;
+    private readonly IVehicleDocumentVerificationReceiptStore _receiptStore;
+    private readonly IUnitOfWork _unitOfWork;
     private readonly IRegionalPriceSyncService _regionalPriceSync;
+    private readonly IAiVehicleSearchClient _aiVehicleSearchClient;
 
     public VehicleService(
         IVehicleCatalogRepository repository,
@@ -31,7 +36,10 @@ public class VehicleService : IVehicleService
         IVehicleRegistrationVerificationService vehicleRegistrationVerificationService,
         IVehicleVerificationLogService vehicleVerificationLogService,
         IVehicleDocumentUploadAttemptLimiter uploadAttemptLimiter,
-        IRegionalPriceSyncService regionalPriceSync)
+        IRegionalPriceSyncService regionalPriceSync,
+        IVehicleDocumentVerificationReceiptStore receiptStore,
+        IUnitOfWork unitOfWork,
+        IAiVehicleSearchClient aiVehicleSearchClient)
     {
         _repository = repository;
         _pricingCalculator = pricingCalculator;
@@ -40,6 +48,9 @@ public class VehicleService : IVehicleService
         _vehicleVerificationLogService = vehicleVerificationLogService;
         _uploadAttemptLimiter = uploadAttemptLimiter;
         _regionalPriceSync = regionalPriceSync;
+        _receiptStore = receiptStore;
+        _unitOfWork = unitOfWork;
+        _aiVehicleSearchClient = aiVehicleSearchClient;
     }
 
     public async Task<PagedResult<VehicleListItemResponse>> GetMyVehiclesAsync(
@@ -234,6 +245,183 @@ public class VehicleService : IVehicleService
         return await GetByIdAsync(vehicle.Id, ownerId, cancellationToken);
     }
 
+    public async Task<VehicleDescriptionSuggestionResponse> GenerateDescriptionSuggestionAsync(
+        VehicleDescriptionSuggestionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var brand = await _repository.GetVehicleBrandByIdAsync(request.BrandId, cancellationToken)
+            ?? throw new AppException(ErrorCode.VEHICLE_BRAND_NOT_FOUND);
+        var model = await _repository.GetVehicleModelByIdAsync(request.ModelId, cancellationToken)
+            ?? throw new AppException(ErrorCode.VEHICLE_MODEL_NOT_FOUND);
+
+        if (!brand.IsActive || !model.IsActive || model.BrandId != brand.Id
+            || NormalizeVehicleType(brand.VehicleType) != NormalizeVehicleType(request.VehicleType))
+            throw new AppException(ErrorCode.VEHICLE_MODEL_NOT_FOUND);
+
+        VehicleModelVariant? variant = null;
+        if (request.VariantId.HasValue)
+        {
+            variant = await _repository.GetVehicleModelVariantByIdAsync(request.VariantId.Value, cancellationToken)
+                ?? throw new AppException(ErrorCode.VEHICLE_MODEL_VARIANT_NOT_FOUND);
+            if (!variant.IsActive || variant.ModelId != model.Id
+                || NormalizeVehicleType(variant.VehicleType) != NormalizeVehicleType(request.VehicleType))
+                throw new AppException(ErrorCode.VEHICLE_MODEL_VARIANT_NOT_FOUND);
+        }
+
+        Area? area = null;
+        if (request.AreaId.HasValue)
+        {
+            area = await _repository.GetAreaByIdAsync(request.AreaId.Value, cancellationToken)
+                ?? throw new AppException(ErrorCode.AREA_NOT_FOUND);
+            if (!area.IsActive)
+                throw new AppException(ErrorCode.AREA_NOT_FOUND);
+        }
+
+        var featureIds = (request.FeatureIds ?? []).Distinct().ToList();
+        await ValidateFeaturesAsync(featureIds, request.VehicleType, cancellationToken);
+        var featureNames = await _repository.VehicleFeatures
+            .AsNoTracking()
+            .Where(feature => featureIds.Contains(feature.Id))
+            .OrderBy(feature => feature.Name)
+            .Select(feature => feature.Name)
+            .ToListAsync(cancellationToken);
+
+        try
+        {
+            var result = await _aiVehicleSearchClient.GenerateVehicleDescriptionAsync(
+                new AiVehicleDescriptionSuggestionRequest
+                {
+                    BrandName = brand.Name,
+                    ModelName = model.Name,
+                    VariantName = variant?.Name,
+                    VehicleType = NormalizeVehicleType(request.VehicleType),
+                    Year = request.Year,
+                    OdometerKm = request.OdometerKm,
+                    SeatCount = variant?.SeatCount,
+                    Transmission = variant?.Transmission,
+                    FuelType = variant?.FuelType,
+                    BodyType = variant?.BodyType,
+                    BikeType = variant?.BikeType,
+                    EngineCapacity = variant?.EngineCapacity,
+                    Features = featureNames,
+                    Address = request.Address?.Trim(),
+                    AreaName = area is null ? null : $"{area.Province} - {area.District}",
+                    ExistingDescription = request.ExistingDescription?.Trim()
+                },
+                cancellationToken);
+
+            if (string.IsNullOrWhiteSpace(result.Description))
+                throw new InvalidOperationException("AI service returned an empty vehicle description.");
+
+            return new VehicleDescriptionSuggestionResponse
+            {
+                Description = result.Description.Trim()
+            };
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new AppException(ErrorCode.VEHICLE_DESCRIPTION_GENERATION_FAILED);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            throw new AppException(ErrorCode.VEHICLE_DESCRIPTION_GENERATION_FAILED);
+        }
+    }
+
+    public async Task<VehicleResponse> CreateVerifiedAsync(
+        long ownerId, CreateVehicleRequest request, Stream documentStream, string documentFileName, string verificationId,
+        CancellationToken cancellationToken = default)
+    {
+        await EnsureDocumentUploadAllowedAsync(ownerId, cancellationToken);
+        using var buffer = new MemoryStream();
+        await documentStream.CopyToAsync(buffer, cancellationToken);
+        var fileBytes = buffer.ToArray();
+        var fileHash = Convert.ToHexString(SHA256.HashData(fileBytes));
+
+        VehicleDocumentVerificationReceipt? receipt;
+        try
+        {
+            receipt = await _receiptStore.GetAsync(verificationId, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_RECEIPT_UNAVAILABLE);
+        }
+
+        if (!ReceiptMatches(receipt, ownerId, request, fileHash))
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_VERIFICATION_EXPIRED);
+
+        try
+        {
+            receipt = await _receiptStore.ConsumeAsync(verificationId, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_RECEIPT_UNAVAILABLE);
+        }
+
+        if (!ReceiptMatches(receipt, ownerId, request, fileHash))
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_VERIFICATION_EXPIRED);
+
+        using var cloudStream = new MemoryStream(fileBytes);
+        var upload = await _cloudinaryService.UploadAsync(
+            cloudStream, documentFileName,
+            $"movevn/private/vehicles/{ownerId}/registration",
+            cancellationToken);
+
+        long vehicleId = 0;
+        VehicleDocument? document = null;
+        try
+        {
+            await _unitOfWork.ExecuteInTransactionAsync(async transactionToken =>
+            {
+                var created = await CreateAsync(ownerId, request, transactionToken);
+                vehicleId = created.Id;
+                var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(vehicleId, ownerId, transactionToken)
+                    ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
+                document = new VehicleDocument
+                {
+                    VehicleId = vehicleId,
+                    DocType = "Registration",
+                    FileUrl = upload.Url,
+                    FilePublicId = upload.PublicId,
+                    IsCurrent = true,
+                    CreatedAt = DateTime.UtcNow
+                };
+                ApplyVerificationResult(vehicle, document, receipt!.Result);
+                _repository.Add(document);
+                await _repository.SaveChangesAsync(transactionToken);
+            }, cancellationToken);
+        }
+        catch
+        {
+            try
+            {
+                await _cloudinaryService.DeleteAsync(upload.PublicId, CancellationToken.None);
+            }
+            catch
+            {
+                // Preserve the original transaction failure if Cloudinary cleanup also fails.
+            }
+            throw;
+        }
+
+        await _vehicleVerificationLogService.LogAsync(new VehicleVerificationLogEntry
+        {
+            VehicleId = vehicleId,
+            VehicleDocumentId = document!.Id,
+            OwnerId = ownerId,
+            Recommendation = receipt!.Result.Recommendation,
+            Response = receipt.Result,
+            Flags = receipt.Result.Flags,
+            OcrConfidence = receipt.Result.OcrConfidence,
+            Message = receipt.Result.Message,
+            FilePublicId = upload.PublicId
+        }, cancellationToken);
+
+        return await GetByIdAsync(vehicleId, ownerId, cancellationToken);
+    }
+
     public async Task<string> UploadImageAsync(long ownerId, Stream fileStream, string fileName, CancellationToken cancellationToken = default)
     {
         var upload = await _cloudinaryService.UploadAsync(
@@ -259,15 +447,44 @@ public class VehicleService : IVehicleService
         if (NormalizeVehicleType(brand.VehicleType) != NormalizeVehicleType(vehicleType))
             throw new AppException(ErrorCode.VEHICLE_MODEL_NOT_FOUND);
 
+        using var buffer = new MemoryStream();
+        await fileStream.CopyToAsync(buffer, cancellationToken);
+        var fileBytes = buffer.ToArray();
+        using var verificationStream = new MemoryStream(fileBytes);
         var result = await _vehicleRegistrationVerificationService.VerifyFileAsync(new VehicleRegistrationVerificationRequest
         {
             ExpectedVehicleType = NormalizeVehicleType(vehicleType),
             ExpectedLicensePlate = licensePlate,
             ExpectedBrand = brand.Name,
             ExpectedModel = model.Name
-        }, fileStream, fileName, cancellationToken);
+        }, verificationStream, fileName, cancellationToken);
 
-        if (result.Recommendation is "Reject" or "NeedMoreInfo")
+        string? verificationId = null;
+        DateTime? expiresAt = null;
+        if (result.Recommendation is "Pass" or "ManualReview")
+        {
+            var receipt = new VehicleDocumentVerificationReceipt
+            {
+                OwnerId = ownerId,
+                FileHash = Convert.ToHexString(SHA256.HashData(fileBytes)),
+                VehicleType = NormalizeVehicleType(vehicleType),
+                BrandId = brandId,
+                ModelId = modelId,
+                LicensePlate = NormalizeLicensePlate(licensePlate),
+                Result = result
+            };
+            try
+            {
+                verificationId = await _receiptStore.CreateAsync(receipt, cancellationToken);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                throw new AppException(ErrorCode.VEHICLE_DOCUMENT_RECEIPT_UNAVAILABLE);
+            }
+            expiresAt = receipt.ExpiresAt;
+        }
+
+        if (result.Recommendation is ("Reject" or "NeedMoreInfo") && !IsTechnicalVerificationFailure(result))
             await _uploadAttemptLimiter.RegisterFailureAsync(ownerId, cancellationToken);
         else if (result.Recommendation is "Pass" or "ManualReview")
             await _uploadAttemptLimiter.RegisterAcceptedAsync(ownerId, cancellationToken);
@@ -275,7 +492,10 @@ public class VehicleService : IVehicleService
         return new VehicleDocumentPreviewResponse
         {
             Recommendation = result.Recommendation,
-            Message = result.Message
+            Message = result.Message,
+            Flags = result.Flags,
+            VerificationId = verificationId,
+            ExpiresAt = expiresAt
         };
     }
 
@@ -284,9 +504,16 @@ public class VehicleService : IVehicleService
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
 
+        var existingCurrentDocuments = await _repository.GetCurrentVehicleDocumentsAsync(vehicle.Id, cancellationToken);
+        if (vehicle.Status is VehicleStatus.Approved or VehicleStatus.Hidden
+            || existingCurrentDocuments.Any(document =>
+                document.VerificationStatus == VehicleDocumentVerificationStatus.Verified))
+        {
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_IMMUTABLE);
+        }
+
         await EnsureDocumentUploadAllowedAsync(ownerId, cancellationToken);
 
-        var existingCurrentDocuments = await _repository.GetCurrentVehicleDocumentsAsync(vehicle.Id, cancellationToken);
         if (existingCurrentDocuments.Any(document =>
                 document.VerificationStatus is VehicleDocumentVerificationStatus.Pending
                     or VehicleDocumentVerificationStatus.ManualReview))
@@ -331,7 +558,7 @@ public class VehicleService : IVehicleService
 
         if (verificationResult.Recommendation is not ("Pass" or "ManualReview"))
         {
-            if (verificationResult.Recommendation is "Reject" or "NeedMoreInfo")
+            if (verificationResult.Recommendation is ("Reject" or "NeedMoreInfo") && !IsTechnicalVerificationFailure(verificationResult))
                 await _uploadAttemptLimiter.RegisterFailureAsync(ownerId, cancellationToken);
 
             await _vehicleVerificationLogService.LogAsync(new VehicleVerificationLogEntry
@@ -404,8 +631,42 @@ public class VehicleService : IVehicleService
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
 
+        if (!string.Equals(vehicle.LicensePlate.Trim(), request.LicensePlate?.Trim(), StringComparison.OrdinalIgnoreCase))
+            throw new AppException(ErrorCode.VEHICLE_IDENTITY_IMMUTABLE);
+
+        var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
+        var requestedFeatureIds = request.FeatureIds.Distinct().OrderBy(id => id).ToList();
+        var existingFeatureIds = existingMappings.Select(mapping => mapping.FeatureId).Distinct().OrderBy(id => id).ToList();
+        var requestedImageUrls = request.ImageUrls?
+            .Where(url => !string.IsNullOrWhiteSpace(url))
+            .Select(url => url.Trim())
+            .ToList();
+        List<VehicleImage> existingImages = request.ImageUrls is null
+            ? []
+            : await _repository.VehicleImages
+                .Where(image => image.VehicleId == vehicle.Id)
+                .OrderBy(image => image.SortOrder)
+                .ThenBy(image => image.Id)
+                .ToListAsync(cancellationToken);
+        var requestedPrimaryImageIndex = requestedImageUrls is { Count: > 0 }
+            ? request.FeaturedImageIndex is int featuredIndex && featuredIndex >= 0 && featuredIndex < requestedImageUrls.Count
+                ? featuredIndex
+                : 0
+            : -1;
+        var existingPrimaryImageIndex = existingImages.FindIndex(image => image.IsPrimary);
+        var imagesChanged = requestedImageUrls is not null
+            && (!existingImages.Select(image => image.ImageUrl).SequenceEqual(requestedImageUrls, StringComparer.Ordinal)
+                || existingPrimaryImageIndex != requestedPrimaryImageIndex);
+        var requiresReview = vehicle.Year != request.Year
+            || !SameText(vehicle.Description, request.Description)
+            || !SameText(vehicle.Address, request.Address)
+            || vehicle.AreaId != request.AreaId
+            || vehicle.Latitude != request.Latitude
+            || vehicle.Longitude != request.Longitude
+            || !existingFeatureIds.SequenceEqual(requestedFeatureIds)
+            || imagesChanged;
+
         vehicle.Year = request.Year;
-        vehicle.LicensePlate = request.LicensePlate;
         vehicle.OdometerKm = request.OdometerKm;
         vehicle.Description = request.Description;
         vehicle.Address = request.Address;
@@ -416,6 +677,14 @@ public class VehicleService : IVehicleService
         vehicle.DepositPercent = request.DepositPercent;
         vehicle.SecurityRequiresDeposit = request.SecurityRequiresDeposit;
         vehicle.SecurityDepositAmount = request.SecurityRequiresDeposit ? request.SecurityDepositAmount : 0;
+
+        if (requiresReview && vehicle.Status != VehicleStatus.Pending)
+        {
+            vehicle.Status = VehicleStatus.Pending;
+            vehicle.ApprovedAt = null;
+            vehicle.ApprovedBy = null;
+            vehicle.RejectionReason = null;
+        }
 
         if (request.AreaId.HasValue)
         {
@@ -432,15 +701,33 @@ public class VehicleService : IVehicleService
         await SyncSurchargePoliciesAsync(vehicle.Id, request.SurchargePolicies, cancellationToken);
 
         await ValidateFeaturesAsync(request.FeatureIds, vehicle.VehicleType, cancellationToken);
-        var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
         foreach (var mapping in existingMappings)
         {
             _repository.Remove(mapping);
         }
 
-        foreach (var featureId in request.FeatureIds)
+        foreach (var featureId in requestedFeatureIds)
         {
             _repository.Add(new VehicleFeatureMapping { VehicleId = vehicle.Id, FeatureId = featureId });
+        }
+
+        if (imagesChanged && requestedImageUrls is not null)
+        {
+            foreach (var image in existingImages)
+            {
+                _repository.Remove(image);
+            }
+
+            for (var index = 0; index < requestedImageUrls.Count; index++)
+            {
+                _repository.Add(new VehicleImage
+                {
+                    VehicleId = vehicle.Id,
+                    ImageUrl = requestedImageUrls[index],
+                    IsPrimary = index == requestedPrimaryImageIndex,
+                    SortOrder = (byte)index
+                });
+            }
         }
         await _repository.SaveChangesAsync(cancellationToken);
 
@@ -463,6 +750,9 @@ public class VehicleService : IVehicleService
 
         return await GetByIdAsync(vehicle.Id, ownerId, cancellationToken);
     }
+
+    private static bool SameText(string? left, string? right)
+        => string.Equals(left?.Trim() ?? string.Empty, right?.Trim() ?? string.Empty, StringComparison.Ordinal);
 
     public async Task ToggleStatusAsync(long id, long ownerId, CancellationToken cancellationToken = default)
     {
@@ -554,6 +844,23 @@ public class VehicleService : IVehicleService
             ? null
             : string.Join(", ", result.Flags);
     }
+
+    private static bool IsTechnicalVerificationFailure(VehicleRegistrationVerificationResult result)
+        => result.Flags.Any(flag => flag is "OCR_ENGINE_UNAVAILABLE" or "OCR_PROCESSING_FAILED");
+
+    private static bool ReceiptMatches(VehicleDocumentVerificationReceipt? receipt, long ownerId, CreateVehicleRequest request, string fileHash)
+        => receipt is not null
+            && receipt.ExpiresAt > DateTime.UtcNow
+            && receipt.OwnerId == ownerId
+            && receipt.FileHash == fileHash
+            && receipt.VehicleType == NormalizeVehicleType(request.VehicleType)
+            && receipt.BrandId == request.BrandId
+            && receipt.ModelId == request.ModelId
+            && receipt.LicensePlate == NormalizeLicensePlate(request.LicensePlate)
+            && receipt.Result.Recommendation is "Pass" or "ManualReview";
+
+    private static string NormalizeLicensePlate(string value)
+        => new(value.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
 
     private async Task EnsureDocumentUploadAllowedAsync(long ownerId, CancellationToken cancellationToken)
     {

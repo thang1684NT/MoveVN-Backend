@@ -1,6 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using System.Text.Json;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.VehiclePricings.DTOs;
@@ -147,9 +148,48 @@ public class VehiclesController : BaseApiController
         return Success(result);
     }
 
+    [HttpPost("description-suggestion")]
+    public async Task<ActionResult<ApiResponse<VehicleDescriptionSuggestionResponse>>> GenerateDescriptionSuggestion(
+        [FromBody] VehicleDescriptionSuggestionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _vehicleService.GenerateDescriptionSuggestionAsync(request, cancellationToken);
+        return Success(result);
+    }
+
+    [HttpPost("complete")]
+    public async Task<ActionResult<ApiResponse<VehicleResponse>>> Complete(
+        [FromForm] string vehicle,
+        [FromForm] string verificationId,
+        IFormFile file,
+        CancellationToken cancellationToken = default)
+    {
+        if (file is null || file.Length == 0 || file.Length > 10 * 1024 * 1024
+            || !new[] { ".jpg", ".jpeg", ".png", ".webp" }.Contains(Path.GetExtension(file.FileName).ToLowerInvariant()))
+            return BadRequest(ApiResponse<VehicleResponse>.Failed("VEHICLE_9003", "A JPG, PNG or WebP vehicle document image under 10MB is required."));
+
+        CreateVehicleRequest? request;
+        try
+        {
+            request = JsonSerializer.Deserialize<CreateVehicleRequest>(vehicle, new JsonSerializerOptions(JsonSerializerDefaults.Web));
+        }
+        catch (JsonException)
+        {
+            return BadRequest(ApiResponse<VehicleResponse>.Failed("422", "Vehicle information is invalid."));
+        }
+
+        if (request is null || string.IsNullOrWhiteSpace(verificationId))
+            return BadRequest(ApiResponse<VehicleResponse>.Failed("422", "Vehicle information and verification ID are required."));
+
+        await using var stream = file.OpenReadStream();
+        var result = await _vehicleService.CreateVerifiedAsync(
+            _currentUser.UserId!.Value, request, stream, file.FileName, verificationId, cancellationToken);
+        return Success(result);
+    }
+
     [HttpPost("documents/preview")]
     public async Task<ActionResult<ApiResponse<VehicleDocumentPreviewResponse>>> PreviewDocument(
-        [FromForm] IFormFile file,
+        IFormFile file,
         [FromForm] string vehicleType,
         [FromForm] int brandId,
         [FromForm] int modelId,

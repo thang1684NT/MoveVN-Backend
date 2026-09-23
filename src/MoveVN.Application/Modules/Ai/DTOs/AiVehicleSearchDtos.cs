@@ -399,6 +399,63 @@ public class AiVehicleReindexResponse
     public string Message { get; set; } = string.Empty;
 }
 
+public sealed class AiVehicleDescriptionSuggestionRequest
+{
+    [JsonPropertyName("brand_name")]
+    public string BrandName { get; set; } = string.Empty;
+
+    [JsonPropertyName("model_name")]
+    public string ModelName { get; set; } = string.Empty;
+
+    [JsonPropertyName("variant_name")]
+    public string? VariantName { get; set; }
+
+    [JsonPropertyName("vehicle_type")]
+    public string VehicleType { get; set; } = string.Empty;
+
+    [JsonPropertyName("year")]
+    public short Year { get; set; }
+
+    [JsonPropertyName("odometer_km")]
+    public int? OdometerKm { get; set; }
+
+    [JsonPropertyName("seat_count")]
+    public byte? SeatCount { get; set; }
+
+    [JsonPropertyName("transmission")]
+    public string? Transmission { get; set; }
+
+    [JsonPropertyName("fuel_type")]
+    public string? FuelType { get; set; }
+
+    [JsonPropertyName("body_type")]
+    public string? BodyType { get; set; }
+
+    [JsonPropertyName("bike_type")]
+    public string? BikeType { get; set; }
+
+    [JsonPropertyName("engine_capacity")]
+    public string? EngineCapacity { get; set; }
+
+    [JsonPropertyName("features")]
+    public List<string> Features { get; set; } = [];
+
+    [JsonPropertyName("address")]
+    public string? Address { get; set; }
+
+    [JsonPropertyName("area_name")]
+    public string? AreaName { get; set; }
+
+    [JsonPropertyName("existing_description")]
+    public string? ExistingDescription { get; set; }
+}
+
+public sealed class AiVehicleDescriptionSuggestionResponse
+{
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+}
+
 public class AiVehicleBatchReindexRequest
 {
     [JsonPropertyName("vehicle_ids")]

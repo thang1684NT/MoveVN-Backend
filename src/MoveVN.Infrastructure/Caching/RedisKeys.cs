@@ -34,6 +34,7 @@ public static class RedisKeys
     public static string VehicleDocumentUploadConsecutiveFailures(long ownerId) => $"vehicle_document:upload:fail:consecutive:{ownerId}";
     public static string VehicleDocumentUploadDailyFailures(long ownerId, string dateKey) => $"vehicle_document:upload:fail:daily:{ownerId}:{dateKey}";
     public static string VehicleDocumentUploadLock(long ownerId) => $"vehicle_document:upload:lock:{ownerId}";
+    public static string VehicleDocumentVerificationReceipt(string verificationId) => $"vehicle_document:verification:{verificationId}";
 
     public const string PresenceList = "presence:list";
     public const string PricingRules = "pricing_rules";

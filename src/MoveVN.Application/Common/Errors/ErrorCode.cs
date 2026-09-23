@@ -11,6 +11,11 @@ public sealed class ErrorCode
     public static readonly ErrorCode VEHICLE_DOCUMENT_NOT_ACCEPTED = new("VEHICLE_9012", "Cà vẹt xe chưa đạt yêu cầu. Vui lòng kiểm tra và gửi lại.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode VEHICLE_DOCUMENT_VERIFICATION_FAILED = new("VEHICLE_9013", "Không thể xác thực cà vẹt xe lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
     public static readonly ErrorCode VEHICLE_DOCUMENT_FILE_REQUIRED = new("VEHICLE_9014", "Hãy gửi ảnh cà vẹt qua API tải giấy tờ xe.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode VEHICLE_DOCUMENT_VERIFICATION_EXPIRED = new("VEHICLE_9015", "Phiên xác thực cà vẹt đã hết hạn hoặc không khớp. Vui lòng xác thực lại.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode VEHICLE_DOCUMENT_RECEIPT_UNAVAILABLE = new("VEHICLE_9016", "Không thể lưu phiên xác thực cà vẹt lúc này. Vui lòng thử lại.", HttpStatusCode.ServiceUnavailable);
+    public static readonly ErrorCode VEHICLE_IDENTITY_IMMUTABLE = new("VEHICLE_9017", "Không thể thay đổi thông tin định danh của xe sau khi tạo.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode VEHICLE_DOCUMENT_IMMUTABLE = new("VEHICLE_9018", "Không thể thay đổi cà vẹt đã xác thực hoặc cà vẹt của xe đã được duyệt.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode VEHICLE_DESCRIPTION_GENERATION_FAILED = new("VEHICLE_9019", "Không thể tạo gợi ý mô tả xe lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
 
     private ErrorCode(string code, string message, HttpStatusCode httpCode)
     {
