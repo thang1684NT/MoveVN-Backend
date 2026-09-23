@@ -9,6 +9,7 @@ public static class ContractStatus
     public const string Completed = "Completed";
     public const string Cancelled = "Cancelled";
     public const string Terminated = "Terminated";
+    public const string Superseded = "Superseded";
 }
 
 public static class ContractSignStatus
@@ -35,6 +36,13 @@ public class Contract
     public string SignMethod { get; set; } = "OTP";
     public long? CreatedBy { get; set; }
     public string DataSnapshotJson { get; set; } = string.Empty;
+    public string? OwnerSignedByIp { get; set; }
+    public string? CustomerSignedByIp { get; set; }
+    public long? CancelledBy { get; set; }
+    public string? CancelReason { get; set; }
+    public DateTime? CancelledAt { get; set; }
+    public long? CompletedBy { get; set; }
+    public DateTime? CompletedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

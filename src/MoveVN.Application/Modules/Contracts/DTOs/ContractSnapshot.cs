@@ -7,6 +7,7 @@ public class ContractContentDto
     public long Id { get; set; }
     public long BookingId { get; set; }
     public string ContractNumber { get; set; } = string.Empty;
+    public string VerificationCode { get; set; } = string.Empty;
     public string Version { get; set; } = string.Empty;
     public string Status { get; set; } = string.Empty;
     public string SignMethod { get; set; } = string.Empty;
@@ -19,6 +20,11 @@ public class ContractContentDto
     public long? CreatedBy { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? SentAt { get; set; }
+    public long? CancelledBy { get; set; }
+    public string? CancelReason { get; set; }
+    public DateTime? CancelledAt { get; set; }
+    public long? CompletedBy { get; set; }
+    public DateTime? CompletedAt { get; set; }
     public ContractSnapshot? Data { get; set; }
 }
 
@@ -29,6 +35,8 @@ public class ContractSnapshotSource
     public User? Owner { get; set; }
     public User? Customer { get; set; }
     public CustomerProfile? CustomerProfile { get; set; }
+    public CustomerProfile? OwnerProfile { get; set; }
+    public CustomerDriverLicense? CustomerLicense { get; set; }
     public List<BookingSurchargeTerm> SurchargeTerms { get; set; } = [];
     public List<BookingPricingDetail> PricingDetails { get; set; } = [];
 }
@@ -56,7 +64,10 @@ public class ContractPartyInfo
     public string? Phone { get; set; }
     public string? Email { get; set; }
     public string? NationalId { get; set; }
+    public string? NationalIdMasked { get; set; }
     public string? Address { get; set; }
+    public string? DriverLicenseClass { get; set; }
+    public string? DriverLicenseNumber { get; set; }
 }
 
 public class ContractVehicleInfo

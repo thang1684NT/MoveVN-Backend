@@ -15,6 +15,9 @@ public class ContractRepository : IContractRepository
     }
 
     public async Task<Contract?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
+        => await _context.Contracts.FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
+
+    public async Task<Contract?> GetByIdAsNoTrackingAsync(long id, CancellationToken cancellationToken = default)
         => await _context.Contracts.AsNoTracking().FirstOrDefaultAsync(c => c.Id == id, cancellationToken);
 
     public async Task<List<Contract>> GetByBookingAsync(long bookingId, CancellationToken cancellationToken = default)
@@ -36,6 +39,20 @@ public class ContractRepository : IContractRepository
                 || c.Status == ContractStatus.Overdue
                 || c.Status == ContractStatus.Active), cancellationToken);
 
+    public async Task<bool> HasActiveContractAsync(long bookingId, CancellationToken cancellationToken = default)
+        => await _context.Contracts.AnyAsync(c => c.BookingId == bookingId
+            && c.Status == ContractStatus.Active, cancellationToken);
+
+    public async Task<List<Contract>> GetActiveByBookingAsync(long bookingId, CancellationToken cancellationToken = default)
+        => await _context.Contracts
+            .Where(c => c.BookingId == bookingId
+                && (c.Status == ContractStatus.Draft
+                    || c.Status == ContractStatus.PendingSigning
+                    || c.Status == ContractStatus.Overdue
+                    || c.Status == ContractStatus.Active))
+            .OrderBy(c => c.Id)
+            .ToListAsync(cancellationToken);
+
     public async Task<ContractSnapshotSource> GetSnapshotSourceAsync(long bookingId, CancellationToken cancellationToken = default)
     {
         var booking = await _context.Bookings.AsNoTracking()
@@ -55,6 +72,14 @@ public class ContractRepository : IContractRepository
             .FirstOrDefaultAsync(u => u.Id == booking.CustomerId, cancellationToken);
         var customerProfile = await _context.CustomerProfiles.AsNoTracking()
             .FirstOrDefaultAsync(p => p.UserId == booking.CustomerId, cancellationToken);
+        var ownerProfile = await _context.CustomerProfiles.AsNoTracking()
+            .FirstOrDefaultAsync(p => p.UserId == booking.OwnerId, cancellationToken);
+        CustomerDriverLicense? customerLicense = null;
+        if (vehicle is not null)
+        {
+            customerLicense = await _context.CustomerDriverLicenses.AsNoTracking()
+                .FirstOrDefaultAsync(x => x.UserId == booking.CustomerId && x.VehicleType == vehicle.VehicleType, cancellationToken);
+        }
         var surchargeTerms = await _context.BookingSurchargeTerms.AsNoTracking()
             .Where(t => t.BookingId == bookingId)
             .ToListAsync(cancellationToken);
@@ -70,6 +95,8 @@ public class ContractRepository : IContractRepository
             Owner = owner,
             Customer = customer,
             CustomerProfile = customerProfile,
+            OwnerProfile = ownerProfile,
+            CustomerLicense = customerLicense,
             SurchargeTerms = surchargeTerms,
             PricingDetails = pricingDetails,
         };

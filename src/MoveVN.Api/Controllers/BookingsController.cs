@@ -36,7 +36,8 @@ public class BookingsController : BaseApiController
         long id,
         CancellationToken cancellationToken)
     {
-        var result = await _bookingService.GetByIdAsync(id, cancellationToken);
+        var userId = _currentUser.UserId!.Value;
+        var result = await _bookingService.GetByIdAsync(id, userId, IsStaffOrAdmin(), cancellationToken);
         return Success(result);
     }
 
@@ -161,6 +162,18 @@ public class BookingsController : BaseApiController
         return Success(result, "Đã xác nhận nhận xe.");
     }
 
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpPost("{id:long}/check-in/confirm/override")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> StaffConfirmCheckIn(
+        long id,
+        StaffCheckInRequest request,
+        CancellationToken cancellationToken)
+    {
+        var staffId = _currentUser.UserId!.Value;
+        var result = await _bookingService.StaffConfirmCheckInAsync(id, staffId, request.Reason, cancellationToken);
+        return Success(result, "Nhân viên đã xác nhận check-in.");
+    }
+
     [Authorize(Roles = "Customer")]
     [HttpPost("{id:long}/check-out/confirm")]
     public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmCheckOut(long id, CancellationToken cancellationToken)
@@ -178,6 +191,16 @@ public class BookingsController : BaseApiController
         var userId = _currentUser.UserId!.Value;
         var result = await _bookingService.GetInspectionReportsAsync(id, userId, IsStaffOrAdmin(), cancellationToken);
         return Success(result);
+    }
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpGet("all")]
+    public async Task<IActionResult> GetAllBookings(
+        [FromQuery] BookingListRequest request,
+        CancellationToken cancellationToken)
+    {
+        var (items, totalCount) = await _bookingService.GetAllBookingsAsync(request, cancellationToken);
+        return Ok(ApiResponse<object>.Succeeded(new { items, totalCount, page = request.Page, pageSize = request.PageSize }));
     }
 
     [Authorize(Roles = "Owner")]
@@ -223,6 +246,18 @@ public class BookingsController : BaseApiController
         var customerId = _currentUser.UserId!.Value;
         var result = await _bookingService.CancelByCustomerAsync(id, customerId, request, cancellationToken);
         return Success(result, "Đã hủy booking và xử lý tiền cọc theo chính sách.");
+    }
+
+    [Authorize(Roles = "Owner")]
+    [HttpPost("{id:long}/owner-cancel")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> CancelByOwner(
+        long id,
+        CancelBookingRequest request,
+        CancellationToken cancellationToken)
+    {
+        var ownerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.CancelByOwnerAsync(id, ownerId, request, cancellationToken);
+        return Success(result, "Đã hủy booking và hoàn 100% tiền cọc cho khách hàng.");
     }
 
     [Authorize(Roles = "Customer")]

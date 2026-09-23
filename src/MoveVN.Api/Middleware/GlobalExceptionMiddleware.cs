@@ -45,7 +45,7 @@ public class GlobalExceptionMiddleware
             ValidationException validationException => new ApiResponse<object>
             {
                 Status = false,
-                Code = "422",
+                Code = "400",
                 Message = validationException.Message,
                 Errors = validationException.Errors
             },
@@ -54,6 +54,12 @@ public class GlobalExceptionMiddleware
                 Status = false,
                 Code = "404",
                 Message = exception.Message
+            },
+            PayoutOutcomeUnknownException payoutOutcomeUnknown => new ApiResponse<object>
+            {
+                Status = false,
+                Code = "PAYOUT_REF_UNPERSISTED",
+                Message = $"Payout {payoutOutcomeUnknown.PayoutId} có thể đã được tạo nhưng hệ thống chưa lưu được mã giao dịch. Yêu cầu #{payoutOutcomeUnknown.WithdrawalId} đã bị khóa để xác minh thủ công."
             },
             _ => new ApiResponse<object>
             {
@@ -69,6 +75,7 @@ public class GlobalExceptionMiddleware
             AppException appException => (int)appException.ErrorCode.HttpCode,
             ValidationException => (int)HttpStatusCode.BadRequest,
             NotFoundException => (int)HttpStatusCode.NotFound,
+            PayoutOutcomeUnknownException => (int)HttpStatusCode.Conflict,
             _ => (int)HttpStatusCode.InternalServerError
         };
 

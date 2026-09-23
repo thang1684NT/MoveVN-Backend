@@ -1262,6 +1262,26 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("booking_id");
 
+                    b.Property<string>("CancelReason")
+                        .HasColumnType("text")
+                        .HasColumnName("cancel_reason");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancelled_at");
+
+                    b.Property<long?>("CancelledBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("cancelled_by");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<long?>("CompletedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("completed_by");
+
                     b.Property<string>("ContractNumber")
                         .IsRequired()
                         .HasColumnType("text")
@@ -1288,6 +1308,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("customer_signed_at");
 
+                    b.Property<string>("CustomerSignedByIp")
+                        .HasColumnType("text")
+                        .HasColumnName("customer_signed_by_ip");
+
                     b.Property<string>("DataSnapshotJson")
                         .IsRequired()
                         .HasColumnType("text")
@@ -1305,6 +1329,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("OwnerSignedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("owner_signed_at");
+
+                    b.Property<string>("OwnerSignedByIp")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_signed_by_ip");
 
                     b.Property<DateTime?>("SentAt")
                         .HasColumnType("timestamp with time zone")
@@ -1432,6 +1460,22 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("address");
 
+                    b.Property<string>("BankAccountHolderName")
+                        .HasColumnType("text")
+                        .HasColumnName("bank_account_holder_name");
+
+                    b.Property<string>("BankAccountNumber")
+                        .HasColumnType("text")
+                        .HasColumnName("bank_account_number");
+
+                    b.Property<string>("BankBin")
+                        .HasColumnType("text")
+                        .HasColumnName("bank_bin");
+
+                    b.Property<string>("BankName")
+                        .HasColumnType("text")
+                        .HasColumnName("bank_name");
+
                     b.Property<DateOnly?>("DateOfBirth")
                         .HasColumnType("date")
                         .HasColumnName("date_of_birth");
@@ -1463,6 +1507,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<long>("UserId")
                         .HasColumnType("bigint")
                         .HasColumnName("user_id");
+
+                    b.Property<string>("VerifiedFullName")
+                        .HasColumnType("text")
+                        .HasColumnName("verified_full_name");
 
                     b.HasKey("Id");
 
@@ -2094,6 +2142,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("email");
+
+                    b.Property<long?>("EntityId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("entity_id");
 
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone")
@@ -4111,6 +4163,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("user_id");
 
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
                     b.HasKey("Id");
 
                     b.ToTable("Wallets");
@@ -4237,11 +4294,20 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("user_id");
 
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
                     b.Property<long>("WalletTransactionId")
                         .HasColumnType("bigint")
                         .HasColumnName("wallet_transaction_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasFilter("status IN ('Pending','Approved')");
 
                     b.ToTable("WithdrawalRequests");
                 });

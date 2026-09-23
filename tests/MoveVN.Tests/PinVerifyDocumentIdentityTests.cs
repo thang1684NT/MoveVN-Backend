@@ -128,7 +128,7 @@ public class PinVerifyDocumentIdentityTests
         public OtpPurpose? LastPurpose { get; private set; }
         public string ExpectedOtp { get; set; } = "123456";
 
-        public Task CreateOtpAsync(string email, OtpPurpose purpose, long? userId, string? ipAddress, CancellationToken cancellationToken = default)
+        public Task CreateOtpAsync(string email, OtpPurpose purpose, long? userId, string? ipAddress, CancellationToken cancellationToken = default, long? entityId = null)
         {
             CreatedCount++;
             LastEmail = email;
@@ -136,7 +136,7 @@ public class PinVerifyDocumentIdentityTests
             return Task.CompletedTask;
         }
 
-        public Task VerifyOtpAsync(string email, string otp, OtpPurpose purpose, CancellationToken cancellationToken = default)
+        public Task VerifyOtpAsync(string email, string otp, OtpPurpose purpose, CancellationToken cancellationToken = default, long? entityId = null)
         {
             if (purpose != OtpPurpose.SetupPin || otp != ExpectedOtp)
             {

@@ -2,6 +2,8 @@ using System.Text.Json;
 using Hangfire;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
@@ -55,6 +57,8 @@ public class BookingAutoCancelJob
 
             await AutoCancelExpiredPendingBookingsAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoCancelExpiredApprovedBookingsAsync(scope.ServiceProvider, cancellationToken);
+            await AutoCancelOverdueBookingsAsync(scope.ServiceProvider, systemConfig, cancellationToken);
+            await AutoReleaseCompletedEscrowAsync(scope.ServiceProvider, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -72,49 +76,60 @@ public class BookingAutoCancelJob
         var bookingRepository = serviceProvider.GetRequiredService<IBookingRepository>();
         var notificationService = serviceProvider.GetRequiredService<INotificationService>();
         var auditLogRepository = serviceProvider.GetRequiredService<IAuditLogRepository>();
+        var contractService = serviceProvider.GetRequiredService<IContractService>();
+        var disputeRepository = serviceProvider.GetRequiredService<IDisputeRepository>();
         var now = DateTime.UtcNow;
         var expiredBookings = (await bookingRepository.GetExpiredApprovedAsync(now, cancellationToken))
             .Take(GetBatchSize())
             .ToList();
 
+        if (expiredBookings.Count == 0) return;
+
         foreach (var booking in expiredBookings)
         {
             const string reason = "Khach hang khong thanh toan tien coc dung han. He thong tu dong huy booking.";
-            booking.Status = "Cancelled";
-            booking.CancelReason = reason;
-            booking.CancelledAt = now;
-            booking.UpdatedAt = now;
-            booking.CancellationSource = "PaymentTimeout";
-            bookingRepository.Update(booking);
-            await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
+            var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
+            if (reloaded is null || reloaded.Status != "Approved")
+                continue;
+
+            await disputeRepository.ExecuteInTransactionAsync(async ct =>
             {
-                BookingId = booking.Id,
-                FromStatus = "Approved",
-                ToStatus = "Cancelled",
-                Note = reason,
-                CreatedAt = now
-            }, cancellationToken);
-            await auditLogRepository.AddAsync(new AuditLog
-            {
-                ActorId = null,
-                ActorRole = "System",
-                Action = "BookingAutoCancelled",
-                EntityType = nameof(Booking),
-                EntityId = booking.Id,
-                OldValue = JsonSerializer.Serialize(new { Status = "Approved" }),
-                NewValue = JsonSerializer.Serialize(new
+                await contractService.CancelLiveForBookingAsync(reloaded.Id, reason, null, ct);
+                reloaded.Status = "Cancelled";
+                reloaded.CancelReason = reason;
+                reloaded.CancelledAt = now;
+                reloaded.UpdatedAt = now;
+                reloaded.CancellationSource = "PaymentTimeout";
+                bookingRepository.Update(reloaded);
+                await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
                 {
-                    booking.Status,
-                    booking.CancelReason,
-                    booking.CancellationSource,
-                    booking.CancelledAt
-                }),
-                CreatedAt = now
+                    BookingId = reloaded.Id,
+                    FromStatus = "Approved",
+                    ToStatus = "Cancelled",
+                    Note = reason,
+                    CreatedAt = now
+                }, ct);
+                await auditLogRepository.AddAsync(new AuditLog
+                {
+                    ActorId = null,
+                    ActorRole = "System",
+                    Action = "BookingAutoCancelled",
+                    EntityType = nameof(Booking),
+                    EntityId = reloaded.Id,
+                    OldValue = JsonSerializer.Serialize(new { Status = "Approved" }),
+                    NewValue = JsonSerializer.Serialize(new
+                    {
+                        reloaded.Status,
+                        reloaded.CancelReason,
+                        reloaded.CancellationSource,
+                        reloaded.CancelledAt
+                    }),
+                    CreatedAt = now
+                }, ct);
+                await bookingRepository.SaveChangesAsync(ct);
             }, cancellationToken);
         }
 
-        if (expiredBookings.Count == 0) return;
-        await bookingRepository.SaveChangesAsync(cancellationToken);
         foreach (var booking in expiredBookings)
         {
             await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.CustomerId, "customer", cancellationToken);
@@ -149,18 +164,22 @@ public class BookingAutoCancelJob
 
         foreach (var booking in expiredBookings)
         {
-            var previousStatus = booking.Status;
+            var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
+            if (reloaded is null || reloaded.Status != "Pending")
+                continue;
+
+            var previousStatus = reloaded.Status;
             var reason = $"Chủ xe không phản hồi trong {pendingTimeout.TotalHours:0} giờ. Hệ thống tự động từ chối booking.";
 
-            booking.Status = "Rejected";
-            booking.CancelReason = reason;
-            booking.CancelledAt = now;
-            booking.UpdatedAt = now;
+            reloaded.Status = "Rejected";
+            reloaded.CancelReason = reason;
+            reloaded.CancelledAt = now;
+            reloaded.UpdatedAt = now;
 
-            bookingRepository.Update(booking);
+            bookingRepository.Update(reloaded);
             await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
             {
-                BookingId = booking.Id,
+                BookingId = reloaded.Id,
                 FromStatus = previousStatus,
                 ToStatus = "Rejected",
                 ChangedBy = null,
@@ -173,13 +192,13 @@ public class BookingAutoCancelJob
                 ActorRole = "System",
                 Action = "BookingAutoRejected",
                 EntityType = nameof(Booking),
-                EntityId = booking.Id,
+                EntityId = reloaded.Id,
                 OldValue = JsonSerializer.Serialize(new { Status = previousStatus }),
                 NewValue = JsonSerializer.Serialize(new
                 {
-                    booking.Status,
-                    booking.CancelReason,
-                    booking.CancelledAt
+                    reloaded.Status,
+                    reloaded.CancelReason,
+                    reloaded.CancelledAt
                 }),
                 CreatedAt = now
             }, cancellationToken);
@@ -198,6 +217,112 @@ public class BookingAutoCancelJob
         }
 
         _logger.LogInformation("Auto-rejected {Count} pending booking(s) without an owner response.", expiredBookings.Count);
+    }
+
+    private async Task AutoCancelOverdueBookingsAsync(
+        IServiceProvider serviceProvider,
+        ISystemConfigService systemConfig,
+        CancellationToken cancellationToken)
+    {
+        var bookingRepository = serviceProvider.GetRequiredService<IBookingRepository>();
+        var notificationService = serviceProvider.GetRequiredService<INotificationService>();
+        var auditLogRepository = serviceProvider.GetRequiredService<IAuditLogRepository>();
+        var contractService = serviceProvider.GetRequiredService<IContractService>();
+        var walletService = serviceProvider.GetRequiredService<IBookingWalletService>();
+        var disputeRepository = serviceProvider.GetRequiredService<IDisputeRepository>();
+
+        var now = DateTime.UtcNow;
+        var overdueHours = await systemConfig.GetIntAsync(SystemConfigKeys.OverdueCancelHours, 24, cancellationToken);
+        var threshold = now.Subtract(TimeSpan.FromHours(Math.Max(1, overdueHours)));
+        var batchSize = GetBatchSize();
+
+        var overdueBookings = (await bookingRepository.GetOverdueDepositPaidAsync(threshold, cancellationToken))
+            .Take(batchSize)
+            .ToList();
+
+        if (overdueBookings.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var booking in overdueBookings)
+        {
+            var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
+            if (reloaded is null || reloaded.Status != "DepositPaid")
+                continue;
+            if (await disputeRepository.HasOpenDisputeForBookingAsync(reloaded.Id, cancellationToken))
+                continue;
+
+            var paidDeposit = await walletService.GetPaidDepositAmountAsync(reloaded.Id, cancellationToken);
+            var quote = walletService.BuildCancellationQuote(reloaded, paidDeposit, now);
+            var reason = $"Khách không thực hiện nhận xe sau hơn {overdueHours:0} giờ. Hệ thống tự động hủy booking quá hạn.";
+
+            await disputeRepository.ExecuteInTransactionAsync(async ct =>
+            {
+                await walletService.ApplyCancellationWalletSettlementAsync(reloaded, quote, now, ct);
+                await contractService.CancelLiveForBookingAsync(reloaded.Id, reason, null, ct);
+
+                var previousStatus = reloaded.Status;
+                reloaded.Status = "Cancelled";
+                reloaded.CancelReason = reason;
+                reloaded.CancelledAt = now;
+                reloaded.UpdatedAt = now;
+                reloaded.CancellationSource = "OverdueNoShow";
+                if (!quote.HasPaidDeposit)
+                    reloaded.CancellationPolicyTier = "UnpaidFree";
+                bookingRepository.Update(reloaded);
+
+                await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
+                {
+                    BookingId = reloaded.Id,
+                    FromStatus = previousStatus,
+                    ToStatus = "Cancelled",
+                    ChangedBy = null,
+                    Note = $"{reason} Hoàn cọc: {quote.RefundAmount:N0}đ; khấu trừ: {quote.ForfeitedAmount:N0}đ.",
+                    CreatedAt = now
+                }, ct);
+
+                await auditLogRepository.AddAsync(new AuditLog
+                {
+                    ActorId = null,
+                    ActorRole = "System",
+                    Action = "BookingAutoCancelled",
+                    EntityType = nameof(Booking),
+                    EntityId = reloaded.Id,
+                    OldValue = JsonSerializer.Serialize(new { Status = previousStatus }),
+                    NewValue = JsonSerializer.Serialize(new
+                    {
+                        reloaded.Status,
+                        reloaded.CancelReason,
+                        reloaded.CancellationSource,
+                        reloaded.CancelledAt
+                    }),
+                    CreatedAt = now
+                }, ct);
+
+                await bookingRepository.SaveChangesAsync(ct);
+            }, cancellationToken);
+        }
+
+        foreach (var booking in overdueBookings)
+        {
+            if (await disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
+                continue;
+
+            await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.CustomerId, "customer", cancellationToken);
+            if (booking.OwnerId != booking.CustomerId)
+                await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.OwnerId, "owner", cancellationToken);
+        }
+
+        _logger.LogInformation("Auto-cancelled {Count} overdue deposit-paid booking(s) after pickup deadline.", overdueBookings.Count);
+    }
+
+    private async Task AutoReleaseCompletedEscrowAsync(IServiceProvider serviceProvider, CancellationToken cancellationToken)
+    {
+        var bookingService = serviceProvider.GetRequiredService<IBookingService>();
+        var releasedCount = await bookingService.AutoReleaseCompletedEscrowAsync(DefaultBatchSize, cancellationToken);
+        if (releasedCount > 0)
+            _logger.LogInformation("Released escrow for {Count} completed booking(s) after the 48h dispute window.", releasedCount);
     }
 
     private async Task NotifyBookingAutoRejectedAsync(

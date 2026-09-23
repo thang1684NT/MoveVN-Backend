@@ -129,6 +129,11 @@ public class CancelBookingRequest
     public string? Reason { get; set; }
 }
 
+public class StaffCheckInRequest
+{
+    public string Reason { get; set; } = string.Empty;
+}
+
 public class BookingCancellationQuote
 {
     public long BookingId { get; set; }

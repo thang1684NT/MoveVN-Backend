@@ -14,3 +14,8 @@ public class ExtendContractRequest
 {
     public int AdditionalDays { get; set; }
 }
+
+public class CancelContractRequest
+{
+    public string Reason { get; set; } = string.Empty;
+}

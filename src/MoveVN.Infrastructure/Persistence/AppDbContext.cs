@@ -221,7 +221,12 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .WithMany()
             .HasForeignKey(entity => entity.VehicleId)
             .OnDelete(DeleteBehavior.Cascade);
-        builder.Entity<WithdrawalRequest>();
+        builder.Entity<Wallet>().Property(w => w.Version).IsConcurrencyToken();
+        builder.Entity<WithdrawalRequest>().Property(w => w.Version).IsConcurrencyToken();
+        builder.Entity<WithdrawalRequest>()
+            .HasIndex(w => w.UserId)
+            .IsUnique()
+            .HasFilter("status IN ('Pending','Approved')");
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
         builder.Entity<DriverLicenseClass>().HasIndex(entity => entity.Code).IsUnique();

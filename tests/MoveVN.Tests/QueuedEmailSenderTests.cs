@@ -50,7 +50,7 @@ public class QueuedEmailSenderTests
         var emailLog = await dbContext.EmailLogs.SingleAsync();
 
         emailLog.EmailType.Should().Be("Otp");
-        emailLog.Subject.Should().Be("MoveVN OTP - Register");
+        emailLog.Subject.Should().Be("MoveVN OTP - đăng ký tài khoản");
         emailLog.PayloadJson.Should().Contain("123456");
         emailLog.Status.Should().Be("Pending");
     }

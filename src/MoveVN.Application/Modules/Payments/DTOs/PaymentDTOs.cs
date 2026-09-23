@@ -22,3 +22,10 @@ public record PaymentStatusResponse(
     bool IsConfirmed,
     string Message
 );
+
+public record WalletDepositPaymentResponse(
+    long BookingId,
+    long PaymentId,
+    decimal Amount,
+    string Status
+);
