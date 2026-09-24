@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
@@ -35,6 +36,7 @@ public class ContractService : IContractService
     private readonly IEmailSender _emailSender;
     private readonly IContractPdfGenerator _pdfGenerator;
     private readonly INotificationService _notificationService;
+    private readonly IContractViewGrantService _contractViewGrantService;
     private readonly string _frontendUrl;
 
     public ContractService(
@@ -49,6 +51,7 @@ public class ContractService : IContractService
         IEmailSender emailSender,
         IContractPdfGenerator pdfGenerator,
         INotificationService notificationService,
+        IContractViewGrantService contractViewGrantService,
         IConfiguration? configuration = null)
     {
         _contractRepository = contractRepository;
@@ -62,6 +65,7 @@ public class ContractService : IContractService
         _emailSender = emailSender;
         _pdfGenerator = pdfGenerator;
         _notificationService = notificationService;
+        _contractViewGrantService = contractViewGrantService;
         _frontendUrl = (configuration?["FRONTEND_URL"] ?? "http://localhost:5173").TrimEnd('/');
     }
 
@@ -599,7 +603,29 @@ public class ContractService : IContractService
         await _otpService.VerifyOtpAsync(email, otp, OtpPurpose.ContractView, cancellationToken, contractId);
         await _contractRepository.SaveChangesAsync(cancellationToken);
 
+        // Sau khi xác minh OTP thành công, cấp phiếu xem để không phải nhập OTP lại
+        // trong phiên đăng nhập (hết hạn theo GrantTtl, Redis không khả dụng thì thôi).
+        await _contractViewGrantService.GrantAsync(userId, contractId, cancellationToken);
+
         return BuildContent(contract);
+    }
+
+    public async Task<ContractContentDto> GetContentWithGrantAsync(long contractId, long userId, CancellationToken cancellationToken = default)
+    {
+        var (contract, _) = await EnsurePartyAsync(contractId, userId, cancellationToken);
+
+        if (!await _contractViewGrantService.HasAsync(userId, contractId, cancellationToken))
+            throw new AppException(ErrorCode.FORBIDDEN);
+
+        return BuildContent(contract);
+    }
+
+    public async Task EnsureViewGrantedAsync(long contractId, long userId, CancellationToken cancellationToken = default)
+    {
+        var (_, _) = await EnsurePartyAsync(contractId, userId, cancellationToken);
+
+        if (!await _contractViewGrantService.HasAsync(userId, contractId, cancellationToken))
+            throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     public async Task SendSignOtpAsync(long contractId, long userId, string? ipAddress, CancellationToken cancellationToken = default)

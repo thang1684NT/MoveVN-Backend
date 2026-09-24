@@ -118,6 +118,20 @@ public class ContractServiceTests
             => Task.CompletedTask;
     }
 
+    private sealed class FakeContractViewGrantService : IContractViewGrantService
+    {
+        private readonly HashSet<(long UserId, long ContractId)> _grants = [];
+
+        public Task GrantAsync(long userId, long contractId, CancellationToken cancellationToken = default)
+        {
+            _grants.Add((userId, contractId));
+            return Task.CompletedTask;
+        }
+
+        public Task<bool> HasAsync(long userId, long contractId, CancellationToken cancellationToken = default)
+            => Task.FromResult(_grants.Contains((userId, contractId)));
+    }
+
     private static (AppDbContext Context, ContractService Service, FakeOtpService Otp, FakeEmailSender Email, FakeNotificationService Notifications) CreateService(string bookingStatus = "Approved")
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -142,7 +156,8 @@ public class ContractServiceTests
             otp,
             email,
             new FakePdfGenerator(),
-            notifications);
+            notifications,
+            new FakeContractViewGrantService());
 
         return (context, service, otp, email, notifications);
     }
@@ -324,6 +339,33 @@ public class ContractServiceTests
         await service.SendViewOtpAsync(contract.Id, OwnerId, "1.2.3.4");
 
         otp.EntityIds.Should().BeEquivalentTo([contract.Id]);
+    }
+
+    [Fact]
+    public async Task VerifyViewOtp_IssuesGrant_ForSubsequentViewWithoutOtp()
+    {
+        var (_, service, _, _, _) = CreateService();
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+
+        var act = async () => await service.GetContentWithGrantAsync(contract.Id, OwnerId);
+        await act.Should().ThrowAsync<AppException>();
+
+        await service.VerifyViewOtpAsync(contract.Id, OwnerId, "123456");
+
+        var content = await service.GetContentWithGrantAsync(contract.Id, OwnerId);
+        content.ContractNumber.Should().NotBeNullOrWhiteSpace();
+    }
+
+    [Fact]
+    public async Task VerifyViewOtp_GrantNotSharedWithOtherParty()
+    {
+        var (_, service, _, _, _) = CreateService();
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+
+        await service.VerifyViewOtpAsync(contract.Id, OwnerId, "123456");
+
+        var act = async () => await service.GetContentWithGrantAsync(contract.Id, CustomerId);
+        await act.Should().ThrowAsync<AppException>();
     }
 
     [Fact]

@@ -47,6 +47,10 @@ public class BookingServiceStaffCheckInTests
             => throw new NotSupportedException();
         public Task<ContractContentDto> VerifyViewOtpAsync(long contractId, long userId, string otp, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+        public Task<ContractContentDto> GetContentWithGrantAsync(long contractId, long userId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task EnsureViewGrantedAsync(long contractId, long userId, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
         public Task SendSignOtpAsync(long contractId, long userId, string? ipAddress, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task VerifySignOtpAsync(long contractId, long userId, string otp, string? ipAddress = null, CancellationToken cancellationToken = default)

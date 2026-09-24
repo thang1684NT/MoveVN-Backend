@@ -136,6 +136,17 @@ public class ContractsController : BaseApiController
         return Success(content, "Xác minh thành công.");
     }
 
+    // Xem hợp đồng nhờ phiếu đã cấp sau verify-view-otp trước đó (không phải nhập OTP lại).
+    [HttpPost("{id:long}/view")]
+    public async Task<ActionResult<ApiResponse<ContractContentDto>>> ViewContent(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var content = await _contractService.GetContentWithGrantAsync(id, userId, cancellationToken);
+        return Success(content);
+    }
+
     [HttpPost("{id:long}/request-sign-otp")]
     public async Task<ActionResult<ApiResponse<object>>> RequestSignOtp(
         long id,
@@ -209,6 +220,20 @@ public class ContractsController : BaseApiController
     {
         var userId = _currentUser.UserId!.Value;
         await _contractService.VerifyViewOtpAsync(id, userId, request.Otp, cancellationToken);
+
+        var pdf = await _contractService.ExportPdfAsync(id, cancellationToken);
+        var contract = await _contractService.GetByIdAsync(id, cancellationToken);
+        return File(pdf, "application/pdf", $"hop-dong-{contract!.ContractNumber}-v{contract.Version}.pdf");
+    }
+
+    // Tải PDF hợp đồng nhờ phiếu xem (đã verify OTP trong phiên trước đó).
+    [HttpPost("{id:long}/pdf/grant")]
+    public async Task<ActionResult> DownloadPdfByGrant(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        await _contractService.EnsureViewGrantedAsync(id, userId, cancellationToken);
 
         var pdf = await _contractService.ExportPdfAsync(id, cancellationToken);
         var contract = await _contractService.GetByIdAsync(id, cancellationToken);

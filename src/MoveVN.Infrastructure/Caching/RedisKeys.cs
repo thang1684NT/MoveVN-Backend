@@ -23,6 +23,7 @@ public static class RedisKeys
     public static string Search(string queryHash) => $"search:{queryHash}";
     public static string PopularVehicles(string city) => $"popular:vehicles:{city.ToLowerInvariant()}";
     public static string Config(string key) => $"config:{key}";
+    public static string ContractViewGrant(long userId, long contractId) => $"contract_view:grant:{userId}:{contractId}";
 
     public static string OwnerApplicationSubmitLock(long userId) => $"owner_application:submit_lock:{userId}";
     public static string VerificationSubmitLock(long userId, string type) => $"verification:submit_lock:{userId}:{type}";

@@ -82,6 +82,7 @@ public static class ServiceCollectionExtensions
             client.Timeout = TimeSpan.FromSeconds(3);
         });
         services.AddSingleton<ITokenSessionService, RedisTokenSessionService>();
+        services.AddSingleton<IContractViewGrantService, RedisContractViewGrantService>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddScoped<DbInitializer>();
 
