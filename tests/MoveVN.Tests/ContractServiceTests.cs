@@ -11,6 +11,9 @@ using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.Contracts.Services;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
+using MoveVN.Application.Modules.Payments.Interfaces;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
 using MoveVN.Infrastructure.Persistence;
@@ -89,6 +92,32 @@ public class ContractServiceTests
             => Task.FromResult(new BroadcastNotificationResponse());
     }
 
+    private sealed class FakeSystemConfigService : ISystemConfigService
+    {
+        public int ExtTopupHours { get; set; } = 24;
+
+        public Task<IReadOnlyList<SystemConfigResponse>> GetAllAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<SystemConfigResponse>>([]);
+        public Task<IReadOnlyList<SystemConfigResponse>> UpdateAsync(UpdateSystemConfigRequest request, long? updatedBy, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<SystemConfigResponse>>([]);
+        public Task<string> GetStringAsync(string key, string fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(fallback);
+        public Task<int> GetIntAsync(string key, int fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(key == SystemConfigKeys.ExtTopupPayWindowHours ? ExtTopupHours : fallback);
+        public Task<decimal> GetDecimalAsync(string key, decimal fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(fallback);
+        public Task<bool> GetBoolAsync(string key, bool fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(fallback);
+    }
+
+    private sealed class FakeRedisLockService : IRedisLockService
+    {
+        public Task<RedisLock?> AcquireLockAsync(string lockKey, TimeSpan expiry, CancellationToken cancellationToken = default)
+            => Task.FromResult<RedisLock?>(new RedisLock(lockKey, Guid.NewGuid().ToString("N"), DateTime.UtcNow));
+        public Task ReleaseLockAsync(RedisLock lockObj, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+    }
+
     private static (AppDbContext Context, ContractService Service, FakeOtpService Otp, FakeEmailSender Email, FakeNotificationService Notifications) CreateService(string bookingStatus = "Approved")
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -101,9 +130,15 @@ public class ContractServiceTests
         var otp = new FakeOtpService();
         var email = new FakeEmailSender();
         var notifications = new FakeNotificationService();
+        var config = new FakeSystemConfigService();
         var service = new ContractService(
             new ContractRepository(context),
             new BookingRepository(context),
+            new WalletRepository(context),
+            new PaymentRepository(context),
+            new UnitOfWork(context),
+            config,
+            new FakeRedisLockService(),
             otp,
             email,
             new FakePdfGenerator(),
@@ -362,7 +397,7 @@ public class ContractServiceTests
         extension.Status.Should().Be(ContractStatus.PendingSigning);
         extension.SentAt.Should().NotBeNull();
         extension.OwnerSignStatus.Should().Be(ContractSignStatus.Unsigned);
-        email.NotificationCount.Should().Be(2);
+        email.NotificationCount.Should().Be(3); // 2 bên được email "gửi ký" + 1 email cọc bổ sung (bắt buộc PayOS vì ví không đủ / chưa có ví)
 
         var snapshot = Snapshot(extension)!;
         snapshot.Schedule.EndDate.Should().Be(new DateTime(2026, 10, 5, 18, 0, 0));
@@ -380,6 +415,13 @@ public class ContractServiceTests
         booking.BasePrice.Should().Be(2_500_000m);
         booking.TotalAmount.Should().Be(2_625_000m);
 
+        // Cọc mới theo 20% của tổng tiền gia hạn; khách không có ví nên chuyển sang PayOS pending + deadline.
+        booking.DepositAmount.Should().Be(525_000m);
+        booking.PaymentDueAt.Should().NotBeNull();
+        var topUpPayment = await context.Payments.AsNoTracking().FirstAsync(p => p.BookingId == BookingId && p.Type == "BookingDepositTopUp");
+        topUpPayment.Status.Should().Be("Pending");
+        topUpPayment.Amount.Should().Be(525_000m);
+
         var pricing = await context.BookingPricingDetails.AsNoTracking()
             .Where(p => p.BookingId == BookingId)
             .OrderBy(p => p.RentalDate)
@@ -387,6 +429,95 @@ public class ContractServiceTests
         pricing.Should().HaveCount(5);
         pricing.Last().RentalDate.Should().Be(new DateOnly(2026, 10, 5));
         pricing.Last().FinalDailyPrice.Should().Be(500_000m);
+    }
+
+    [Fact]
+    public async Task Extension_TopUp_CollectedFromWallet_WhenBalanceEnough()
+    {
+        var (context, service, _, _, _) = CreateService();
+        context.Wallets.Add(new Wallet { Id = 1, UserId = CustomerId, Balance = 1_000_000m, TotalEarned = 0, TotalSpent = 0 });
+        await context.SaveChangesAsync();
+
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+        contract.Status = ContractStatus.Active;
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var extension = await service.CreateExtensionAsync(contract.Id, 2, OwnerId);
+
+        var wallet = await context.Wallets.AsNoTracking().FirstAsync(w => w.UserId == CustomerId);
+        wallet.Balance.Should().Be(1_000_000m - 525_000m);
+        wallet.TotalSpent.Should().Be(525_000m);
+
+        var booking = await context.Bookings.AsNoTracking().FirstAsync(b => b.Id == BookingId);
+        booking.DepositAmount.Should().Be(525_000m);
+        booking.EscrowAmount.Should().Be(525_000m);
+        booking.PaymentDueAt.Should().BeNull();
+
+        var topUpPayment = await context.Payments.AsNoTracking().FirstAsync(p => p.BookingId == BookingId && p.Type == "BookingDepositTopUp");
+        topUpPayment.Status.Should().Be("Paid");
+        topUpPayment.Amount.Should().Be(525_000m);
+
+        var walletTx = await context.WalletTransactions.AsNoTracking()
+            .FirstAsync(t => t.WalletId == wallet.Id && t.Type == "BookingPayment");
+        walletTx.Amount.Should().Be(-525_000m);
+        walletTx.BalanceAfter.Should().Be(475_000m);
+        _ = extension;
+    }
+
+    [Fact]
+    public async Task CancelPendingExtension_RevertsBooking_AndRestoresPreviousContract()
+    {
+        var (context, service, _, _, _) = CreateService();
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+        contract.Status = ContractStatus.Active;
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        var extension = await service.CreateExtensionAsync(contract.Id, 3, OwnerId);
+        context.ChangeTracker.Clear();
+
+        var cancelled = await service.CancelPendingExtensionAsync(extension.Id, "Het han thanh toan");
+
+        cancelled.Should().BeTrue();
+
+        var cancelledContract = await service.GetByIdAsync(extension.Id);
+        cancelledContract!.Status.Should().Be(ContractStatus.Cancelled);
+
+        var previous = await context.Contracts.AsNoTracking().FirstAsync(c => c.Id == contract.Id);
+        previous.Status.Should().Be(ContractStatus.Active);
+
+        var booking = await context.Bookings.AsNoTracking().FirstAsync(b => b.Id == BookingId);
+        booking.EndDate.Should().Be(new DateTime(2026, 10, 3, 18, 0, 0));
+        booking.TotalDays.Should().Be(3);
+        booking.BasePrice.Should().Be(1_500_000m);
+        booking.TotalAmount.Should().Be(1_575_000m);
+        booking.DepositAmount.Should().Be(300_000m);
+        booking.PaymentDueAt.Should().BeNull();
+
+        var topUpPayment = await context.Payments.AsNoTracking().FirstAsync(p => p.BookingId == BookingId && p.Type == "BookingDepositTopUp");
+        topUpPayment.Status.Should().Be("Cancelled");
+
+        var pricing = await context.BookingPricingDetails.AsNoTracking()
+            .Where(p => p.BookingId == BookingId)
+            .ToListAsync();
+        pricing.Should().HaveCount(3);
+    }
+
+    [Fact]
+    public async Task CancelPendingExtension_ReturnsFalse_ForNonExtensionContract()
+    {
+        var (context, service, _, _, _) = CreateService();
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+        contract.Status = ContractStatus.Active;
+        await context.SaveChangesAsync();
+        context.ChangeTracker.Clear();
+
+        // Trạng thái Active không phải PendingSigning → không thuộc phạm vi hủy yêu cầu gia hạn.
+        var result = await service.CancelPendingExtensionAsync(contract.Id, "reason");
+
+        result.Should().BeFalse();
+        (await context.Contracts.AsNoTracking().FirstAsync(c => c.Id == contract.Id)).Status.Should().Be(ContractStatus.Active);
     }
 
     [Fact]

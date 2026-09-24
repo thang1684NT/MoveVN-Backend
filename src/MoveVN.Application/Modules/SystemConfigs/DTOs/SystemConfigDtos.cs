@@ -16,6 +16,7 @@ public static class SystemConfigKeys
     public const string ContractLifecycleEnabled = "contract_lifecycle_enabled";
     public const string ContractLifecycleScanMinutes = "contract_lifecycle_scan_minutes";
     public const string ContractSignReminderHours = "contract_sign_reminder_hours";
+    public const string ExtTopupPayWindowHours = "ext_topup_pay_window_hours";
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
@@ -32,7 +33,8 @@ public static class SystemConfigKeys
         new(NotificationEmailEnabled, "Notification", "Gui email notification", "bool", "true", "Bat/tat email di kem notification he thong."),
         new(RiskThreshold, "Risk", "Nguong risk score", "decimal", "70", "Nguong diem rui ro de danh dau booking can theo doi.", 0, 100),
         new(PlatformFeePercent, "Finance", "Phi nen tang mac dinh (%)", "decimal", "10", "Ty le phi nen tang mac dinh khi khong co quy tac phi phu hop.", 0, 100),
-        new(DepositRatePercent, "Finance", "Ty le coc mac dinh (%)", "decimal", "20", "Ty le tien coc mac dinh khi xe khong co ty le coc rieng.", 0, 100)
+        new(DepositRatePercent, "Finance", "Ty le coc mac dinh (%)", "decimal", "20", "Ty le tien coc mac dinh khi xe khong co ty le coc rieng.", 0, 100),
+        new(ExtTopupPayWindowHours, "Finance", "TG thanh toan coc bo sung (gio)", "int", "24", "So gio khach duoc thanh toan coc bo sung bang PayOS sau khi gia han; qua han se huy gia han.")
     ];
 }
 

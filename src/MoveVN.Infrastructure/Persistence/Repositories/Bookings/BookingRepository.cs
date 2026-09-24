@@ -52,6 +52,18 @@ public class BookingRepository : IBookingRepository
     public async Task AddPricingDetailsAsync(IEnumerable<BookingPricingDetail> details, CancellationToken cancellationToken = default)
         => await _context.BookingPricingDetails.AddRangeAsync(details, cancellationToken);
 
+    public async Task<int> RemovePricingDetailsAfterAsync(long bookingId, DateOnly afterDate, CancellationToken cancellationToken = default)
+    {
+        var toDelete = await _context.BookingPricingDetails
+            .Where(x => x.BookingId == bookingId && x.RentalDate > afterDate)
+            .ToListAsync(cancellationToken);
+        if (toDelete.Count == 0)
+            return 0;
+
+        _context.BookingPricingDetails.RemoveRange(toDelete);
+        return toDelete.Count;
+    }
+
     public void Update(Booking booking)
         => _context.Bookings.Update(booking);
 

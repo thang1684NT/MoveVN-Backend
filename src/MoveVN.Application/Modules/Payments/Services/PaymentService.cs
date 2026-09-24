@@ -17,6 +17,8 @@ namespace MoveVN.Application.Modules.Payments.Services;
 
 public class PaymentService : IPaymentService
 {
+    public const string BookingDepositTopUpType = "BookingDepositTopUp";
+
     private readonly IPaymentRepository _paymentRepo;
     private readonly IWalletRepository _walletRepo;
     private readonly IBookingRepository _bookingRepo;
@@ -175,6 +177,160 @@ public class PaymentService : IPaymentService
         );
     }
 
+    public async Task<CreatePaymentLinkResponse> CreateBookingTopUpLinkAsync(long bookingId, long customerId, string? returnUrl = null, CancellationToken cancellationToken = default)
+    {
+        var pendingPayments = (await _paymentRepo.FindAsync(
+            p => p.BookingId == bookingId
+                 && p.Type == BookingDepositTopUpType
+                 && p.Status == PaymentStatus.Pending,
+            cancellationToken))
+            .OrderByDescending(p => p.CreatedAt)
+            .ToList();
+
+        var pendingPayment = pendingPayments.FirstOrDefault();
+        if (pendingPayment is null)
+            throw new ValidationException(new[] { "Booking không có khoản cọc bổ sung nào đang chờ thanh toán." });
+
+        if (pendingPayment.PayerId != customerId)
+            throw new ValidationException(new[] { "Bạn không có quyền thanh toán cọc bổ sung cho booking này." });
+
+        var booking = await _bookingRepo.GetByIdAsync(bookingId, cancellationToken)
+            ?? throw new NotFoundException("Booking không tồn tại.");
+
+        var now = DateTime.UtcNow;
+        if (booking.PaymentDueAt.HasValue && booking.PaymentDueAt <= now)
+            throw new ValidationException(new[] { "Đã hết hạn thanh toán cọc bổ sung. Yêu cầu gia hạn đã bị hủy, vui lòng thực hiện lại." });
+
+        var amount = pendingPayment.Amount;
+        long orderCode = 0;
+
+        if (pendingPayment.OrderCode.HasValue)
+        {
+            orderCode = pendingPayment.OrderCode.Value;
+            try
+            {
+                var payOsInfo = await _payOsService.GetPaymentLinkInfoAsync(orderCode);
+                if (string.Equals(payOsInfo.Status, "PAID", StringComparison.OrdinalIgnoreCase))
+                {
+                    await HandlePaymentConfirmedAsync(new WebhookPaymentData(
+                        orderCode,
+                        payOsInfo.AmountPaid,
+                        "",
+                        pendingPayment.GatewayTransactionId ?? ""
+                    ), cancellationToken);
+                    return new CreatePaymentLinkResponse(
+                        CheckoutUrl: string.Empty,
+                        QrCode: string.Empty,
+                        OrderCode: orderCode,
+                        PaymentLinkId: pendingPayment.GatewayTransactionId ?? string.Empty
+                    );
+                }
+
+                if (string.Equals(payOsInfo.Status, "PENDING", StringComparison.OrdinalIgnoreCase))
+                {
+                    await _payOsService.CancelPaymentLinkAsync(orderCode, "User requested new link");
+                    pendingPayment.Status = PaymentStatus.Cancelled;
+                    _paymentRepo.Update(pendingPayment);
+                    await _unitOfWork.SaveChangesAsync(cancellationToken);
+                    orderCode = 0;
+                }
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "Failed to get or cancel existing top-up payment link");
+            }
+        }
+
+        var payment = orderCode > 0
+            ? pendingPayment
+            : new Payment
+            {
+                BookingId = booking.Id,
+                PayerId = customerId,
+                Type = BookingDepositTopUpType,
+                Amount = amount,
+                Gateway = "PayOS",
+                Status = PaymentStatus.Pending,
+                IdempotencyKey = $"payos_topup_ext_{booking.Id}_{Guid.NewGuid():N}",
+                Note = $"Chờ thanh toán cọc bổ sung khi gia hạn hợp đồng booking {booking.BookingCode}"
+            };
+
+        if (orderCode <= 0)
+        {
+            orderCode = long.Parse($"{bookingId}{DateTime.UtcNow:yyMMddHHmmss}{Random.Shared.Next(10, 99)}");
+            payment.OrderCode = orderCode;
+        }
+
+        if (payment.Id == 0)
+        {
+            await _paymentRepo.AddAsync(payment, cancellationToken);
+            await _unitOfWork.SaveChangesAsync(cancellationToken);
+        }
+
+        if (string.IsNullOrWhiteSpace(returnUrl) || returnUrl.Contains("/account/wallet"))
+        {
+            returnUrl = string.IsNullOrWhiteSpace(returnUrl)
+                ? $"http://localhost:5173/booking/{bookingId}"
+                : returnUrl.Replace("/account/wallet", $"/booking/{bookingId}");
+        }
+
+        var result = await _payOsService.CreatePaymentLinkAsync(new CreatePaymentLinkInput
+        {
+            OrderCode = orderCode,
+            Amount = (int)amount,
+            Description = $"Coc bo sung Gia han {booking.BookingCode}",
+            Items = new List<PaymentItemInput>
+            {
+                new PaymentItemInput("Cọc bổ sung khi gia hạn hợp đồng", 1, (int)amount)
+            },
+            ExpireAfterMinutes = 30,
+            ReturnUrl = returnUrl,
+            CancelUrl = returnUrl
+        });
+
+        payment.GatewayTransactionId = result.PaymentLinkId;
+        _paymentRepo.Update(payment);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        return new CreatePaymentLinkResponse(
+            CheckoutUrl: result.CheckoutUrl,
+            QrCode: result.QrCode,
+            OrderCode: result.OrderCode,
+            PaymentLinkId: result.PaymentLinkId
+        );
+    }
+
+    public async Task<BookingTopUpPendingResponse?> GetPendingTopUpAsync(long bookingId, long userId, CancellationToken cancellationToken = default)
+    {
+        var pendingPayments = (await _paymentRepo.FindAsync(
+            p => p.BookingId == bookingId
+                 && p.Type == BookingDepositTopUpType
+                 && p.Status == PaymentStatus.Pending,
+            cancellationToken))
+            .OrderByDescending(p => p.CreatedAt)
+            .ToList();
+
+        var pending = pendingPayments.FirstOrDefault();
+        var booking = await _bookingRepo.GetByIdAsync(bookingId, cancellationToken);
+        if (booking is null)
+            throw new NotFoundException("Booking không tồn tại.");
+
+        if (pending is null)
+            return null;
+
+        if (booking.CustomerId != userId && booking.OwnerId != userId)
+            throw new ValidationException(new[] { "Bạn không có quyền xem thông tin thanh toán của booking này." });
+
+        return new BookingTopUpPendingResponse
+        {
+            BookingId = booking.Id,
+            Amount = pending.Amount,
+            DueAt = booking.PaymentDueAt,
+            PayerId = pending.PayerId,
+            BookingStatus = booking.Status,
+        };
+    }
+
     public async Task HandlePaymentConfirmedAsync(WebhookPaymentData data, CancellationToken cancellationToken = default)
     {
         var lockHandle = await _lockService.AcquireLockAsync($"payment_webhook:{data.OrderCode}", TimeSpan.FromSeconds(30), cancellationToken);
@@ -183,6 +339,8 @@ public class PaymentService : IPaymentService
             _logger.LogWarning("Webhook for OrderCode {OrderCode} is already being processed.", data.OrderCode);
             return;
         }
+
+        RedisLock? vehicleLock = null;
 
         try
         {
@@ -221,6 +379,17 @@ public class PaymentService : IPaymentService
                 }
 
                 booking = await _bookingRepo.GetByIdAsync(payment.BookingId.Value, cancellationToken);
+                if (booking is not null)
+                {
+                    // Serialize deposits for one vehicle. The first successful deposit cancels
+                    // competing Approved bookings before another webhook can settle them.
+                    vehicleLock = await _lockService.AcquireLockAsync($"booking:deposit:{booking.VehicleId}", TimeSpan.FromSeconds(30), cancellationToken);
+                    if (vehicleLock is null)
+                    {
+                        _logger.LogWarning("Deposit for booking {BookingId} is waiting for another payment on vehicle {VehicleId}.", booking.Id, booking.VehicleId);
+                        return;
+                    }
+                }
             }
 
             // 1. Ensure the customer wallet exists before changing payment state.
@@ -275,10 +444,83 @@ public class PaymentService : IPaymentService
             // The rest is for Booking payments
             if (booking == null) return;
 
-            // The money was already collected by PayOS. If the booking is no longer eligible
-            // (deadline passed, start date passed, or booking moved past Approved), we must NOT
-            // swallow the funds: keep the top-up on the customer's wallet as a refund and leave
-            // the booking untouched, instead of marking the sale Failed with no recovery path.
+            // Khách thanh toán phần cọc bổ sung khi gia hạn hợp đồng qua PayOS.
+            // Tiền đã được PayOS thu (topUpTx trên đây đã nạp vào ví khách trước); nhánh này
+            // trừ lại ví và giữ thêm vào escrow — tổng tiền trong ví không đổi (net zero).
+            if (payment.Type == BookingDepositTopUpType)
+            {
+                if (booking.EscrowStatus != "Held" || booking.EscrowSettledAt.HasValue)
+                {
+                    payment.Note = "Tiền đã nhận qua PayOS nhưng escrow của booking đã đóng; số tiền đã hoàn vào ví khách.";
+                    _paymentRepo.Update(payment);
+                    _walletRepo.Update(customerWallet);
+                    await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+                    await _notificationService.CreateAsync(new CreateNotificationRequest
+                    {
+                        UserId = payment.PayerId,
+                        Type = "Payment",
+                        Title = "Hoàn tiền cọc bổ sung vào ví",
+                        Body = $"Booking {booking.BookingCode} không còn giữ cọc; {data.Amount:N0}đ đã được hoàn vào ví của bạn.",
+                        DataJson = "{}",
+                        Channel = "InApp",
+                        DeduplicationKey = $"payment:topuprefund:{payment.Id}:{payment.PayerId}"
+                    }, cancellationToken);
+                    return;
+                }
+
+                var depositTx = new WalletTransaction
+                {
+                    WalletId = customerWallet.Id,
+                    Type = WalletTransactionType.BookingPayment,
+                    Amount = -data.Amount,
+                    BalanceAfter = customerWallet.Balance - data.Amount,
+                    ReferenceId = booking.Id,
+                    IdempotencyKey = $"bookingpayment_{payment.Id}",
+                    Note = $"Thanh toán cọc bổ sung khi gia hạn booking {booking.BookingCode}"
+                };
+                await _walletRepo.AddTransactionAsync(depositTx, cancellationToken);
+                customerWallet.Balance -= data.Amount;
+                customerWallet.TotalSpent += data.Amount;
+                _walletRepo.Update(customerWallet);
+
+                booking.EscrowAmount += data.Amount;
+                booking.PaymentDueAt = null;
+                booking.UpdatedAt = DateTime.UtcNow;
+                _bookingRepo.Update(booking);
+                await _bookingRepo.AddStatusHistoryAsync(new BookingStatusHistory
+                {
+                    BookingId = booking.Id,
+                    FromStatus = booking.Status,
+                    ToStatus = booking.Status,
+                    ChangedBy = payment.PayerId,
+                    Note = $"Thanh toán cọc bổ sung {data.Amount:N0}đ khi gia hạn hợp đồng (PayOS).",
+                    CreatedAt = DateTime.UtcNow
+                }, cancellationToken);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+                await NotifyUserAsync(
+                    booking.OwnerId,
+                    booking,
+                    "Khách đã thanh toán cọc bổ sung",
+                    $"{booking.BookingCode}: Khách đã thanh toán {data.Amount:N0}đ cọc bổ sung khi gia hạn hợp đồng.",
+                    "owner",
+                    $"/booking/{booking.Id}",
+                    "ContractExtensionTopUp",
+                    cancellationToken);
+
+                await NotifyUserAsync(
+                    booking.CustomerId,
+                    booking,
+                    "Thanh toán cọc bổ sung thành công",
+                    $"{booking.BookingCode}: Bạn đã thanh toán {data.Amount:N0}đ cọc bổ sung thành công.",
+                    "customer",
+                    $"/booking/{booking.Id}",
+                    "ContractExtensionTopUp",
+                    cancellationToken);
+                return;
+            }
+
             var now = DateTime.UtcNow;
             if (booking.Status != "Approved"
                 || booking.StartDate <= now
@@ -353,6 +595,8 @@ public class PaymentService : IPaymentService
         }
         finally
         {
+            if (vehicleLock is not null)
+                await _lockService.ReleaseLockAsync(vehicleLock, cancellationToken);
             await _lockService.ReleaseLockAsync(lockHandle, cancellationToken);
         }
     }
@@ -435,6 +679,7 @@ public class PaymentService : IPaymentService
         if (lockHandle == null)
             throw new ValidationException(new[] { "Giao dịch cọc đang được xử lý, vui lòng thử lại." });
 
+        RedisLock? vehicleLock = null;
         try
         {
             var booking = await _bookingRepo.GetByIdAsync(bookingId, ct)
@@ -448,6 +693,10 @@ public class PaymentService : IPaymentService
                 throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
             if (booking.StartDate <= now)
                 throw new ValidationException(new[] { "Đã đến giờ nhận xe, không thể thanh toán cọc." });
+
+            vehicleLock = await _lockService.AcquireLockAsync($"booking:deposit:{booking.VehicleId}", TimeSpan.FromSeconds(30), ct);
+            if (vehicleLock is null)
+                throw new ValidationException(new[] { "Xe đang được xử lý thanh toán cọc cho một booking khác, vui lòng thử lại." });
 
             Payment? createdPayment = null;
             decimal depositAmount = booking.DepositAmount;
@@ -562,6 +811,8 @@ public class PaymentService : IPaymentService
         }
         finally
         {
+            if (vehicleLock is not null)
+                await _lockService.ReleaseLockAsync(vehicleLock, ct);
             await _lockService.ReleaseLockAsync(lockHandle, ct);
         }
     }

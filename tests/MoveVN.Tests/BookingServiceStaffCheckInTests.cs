@@ -39,6 +39,8 @@ public class BookingServiceStaffCheckInTests
             => throw new NotSupportedException();
         public Task<Contract> CreateExtensionAsync(long previousContractId, int additionalDays, long createdBy, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+        public Task<bool> CancelPendingExtensionAsync(long contractId, string? reason, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
         public Task SendForSigningAsync(long contractId, long senderId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task SendViewOtpAsync(long contractId, long userId, string? ipAddress, CancellationToken cancellationToken = default)

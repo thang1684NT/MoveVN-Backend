@@ -6,9 +6,11 @@ using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
+using MoveVN.Application.Modules.Payments.Interfaces;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Domain.Enums;
 
 namespace MoveVN.Api.Services;
 
@@ -57,6 +59,7 @@ public class BookingAutoCancelJob
 
             await AutoCancelExpiredPendingBookingsAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoCancelExpiredApprovedBookingsAsync(scope.ServiceProvider, cancellationToken);
+            await AutoCancelExpiredExtensionTopUpsAsync(scope.ServiceProvider, cancellationToken);
             await AutoCancelOverdueBookingsAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoReleaseCompletedEscrowAsync(scope.ServiceProvider, cancellationToken);
         }
@@ -217,6 +220,50 @@ public class BookingAutoCancelJob
         }
 
         _logger.LogInformation("Auto-rejected {Count} pending booking(s) without an owner response.", expiredBookings.Count);
+    }
+
+    private async Task AutoCancelExpiredExtensionTopUpsAsync(IServiceProvider serviceProvider, CancellationToken cancellationToken)
+    {
+        var paymentRepository = serviceProvider.GetRequiredService<IPaymentRepository>();
+        var bookingRepository = serviceProvider.GetRequiredService<IBookingRepository>();
+        var contractService = serviceProvider.GetRequiredService<IContractService>();
+
+        var now = DateTime.UtcNow;
+        var pendingTopUps = await paymentRepository.FindAsync(
+            p => p.Type == "BookingDepositTopUp" && p.Status == PaymentStatus.Pending,
+            cancellationToken);
+
+        var expiredByBooking = pendingTopUps
+            .Where(p => p.BookingId.HasValue)
+            .GroupBy(p => p.BookingId!.Value)
+            .Take(GetBatchSize());
+
+        var cancelled = 0;
+        foreach (var group in expiredByBooking)
+        {
+            var bookingId = group.Key;
+            var booking = await bookingRepository.GetByIdAsync(bookingId, cancellationToken);
+            if (booking is null || !booking.PaymentDueAt.HasValue || booking.PaymentDueAt > now)
+                continue;
+
+            var contracts = await contractService.GetByBookingAsync(bookingId, cancellationToken);
+            var pendingExtension = contracts
+                .Where(c => c.Status == ContractStatus.PendingSigning)
+                .OrderByDescending(c => c.Version)
+                .FirstOrDefault();
+            if (pendingExtension is null)
+                continue;
+
+            var handled = await contractService.CancelPendingExtensionAsync(
+                pendingExtension.Id,
+                "Qua han thanh toan coc bo sung khi gia han. He thong tu dong huy yeu cau gia han.",
+                cancellationToken);
+            if (handled)
+                cancelled++;
+        }
+
+        if (cancelled > 0)
+            _logger.LogInformation("Auto-cancelled {Count} pending extension(s) after top-up payment deadline.", cancelled);
     }
 
     private async Task AutoCancelOverdueBookingsAsync(

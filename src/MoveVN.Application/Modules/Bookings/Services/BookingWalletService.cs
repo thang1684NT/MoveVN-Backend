@@ -45,7 +45,7 @@ public class BookingWalletService : IBookingWalletService
     {
         var payments = await _paymentRepo.FindAsync(
             payment => payment.BookingId == bookingId
-                && payment.Type == "BookingDeposit"
+                && (payment.Type == "BookingDeposit" || payment.Type == "BookingDepositTopUp")
                 && payment.Status == PaymentStatus.Paid,
             ct);
 
@@ -284,9 +284,16 @@ public class BookingWalletService : IBookingWalletService
                 && p.Type == "BookingDeposit"
                 && p.Status == PaymentStatus.Paid,
             ct);
-        foreach (var payment in paidPayments)
+        // Phân bổ khoản hoàn theo thứ tự payment. Không gán toàn bộ số tiền hoàn cho từng
+        // payment vì webhook/retry có thể để lại nhiều payment Paid cho cùng booking.
+        var refundRemaining = settlement.RefundAmount;
+        foreach (var payment in paidPayments.OrderBy(p => p.PaidAt ?? p.CreatedAt).ThenBy(p => p.Id))
         {
-            payment.RefundedAmount = Math.Min(settlement.RefundAmount, payment.Amount);
+            var alreadyRefunded = payment.RefundedAmount;
+            var refundableForPayment = Math.Max(payment.Amount - alreadyRefunded, 0m);
+            var refundForPayment = Math.Min(refundRemaining, refundableForPayment);
+            payment.RefundedAmount = alreadyRefunded + refundForPayment;
+            refundRemaining -= refundForPayment;
             payment.RefundedAt = payment.RefundedAmount > 0m ? cancelledAt : null;
             if (payment.RefundedAmount == payment.Amount)
                 payment.Status = PaymentStatus.Refunded;
@@ -347,31 +354,9 @@ public class BookingWalletService : IBookingWalletService
 
     private async Task RecordLateReturnPenaltyAsync(Booking booking, decimal lateReturnFee, DateTime settledAt, CancellationToken ct)
     {
-        var customerWallet = (await _walletRepo.FindAsync(w => w.UserId == booking.CustomerId, ct)).FirstOrDefault();
-        if (customerWallet is null)
-        {
-            customerWallet = new Wallet { UserId = booking.CustomerId };
-            await _walletRepo.AddAsync(customerWallet, ct);
-            await _bookingRepo.SaveChangesAsync(ct);
-        }
-
-        customerWallet.UpdatedAt = settledAt;
-        _walletRepo.Update(customerWallet);
-        await _walletRepo.AddTransactionAsync(new WalletTransaction
-        {
-            WalletId = customerWallet.Id,
-            Type = WalletTransactionType.Penalty,
-            Amount = lateReturnFee,
-            BalanceAfter = customerWallet.Balance,
-            ReferenceId = booking.Id,
-            IdempotencyKey = $"booking_late_return_penalty_{booking.Id}",
-            Note = $"Phạt trả xe trễ booking {booking.BookingCode}: {lateReturnFee:N0}đ (trừ từ phần thanh toán cho chủ xe)",
-            Status = "Completed",
-            CreatedAt = settledAt,
-        }, ct);
-
-        // Phần tiền phạt không được "bốc hơi": ghi nhận là doanh thu phạt cho nền tảng
-        // (được giữ lại từ tiền cọc/escrow, không phải tiền owner).
+        // Phí này được giữ lại từ escrow, không phải bị trừ từ số dư ví khách. Vì vậy không
+        // tạo WalletTransaction trên ví khách (Amount dương nhưng BalanceAfter không đổi sẽ
+        // làm sai sổ cái); dấu vết quyết toán nằm tại booking/escrow và giao dịch doanh thu bên dưới.
         var penaltyRevenueKey = $"booking_late_return_revenue_{booking.Id}";
         if (!await _walletRepo.TransactionExistsAsync(penaltyRevenueKey, ct))
         {
@@ -476,8 +461,9 @@ public class BookingWalletService : IBookingWalletService
             return 0m;
         }
 
+        var escrowAmount = booking.EscrowAmount > 0m ? booking.EscrowAmount : booking.DepositAmount;
         var refundAmount = DisputeDepositCalculator.GetAvailableAmount(
-            booking.DepositAmount,
+            escrowAmount,
             booking.PlatformFee,
             completedDisputePayouts,
             completedDepositRefunds);
