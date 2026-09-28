@@ -9,18 +9,22 @@ public interface IBookingWalletService
 
     BookingCancellationQuote BuildCancellationQuote(Booking booking, decimal paidDeposit, DateTime now);
 
+    BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now);
+
     Task ReleaseCompletedEscrowAsync(
         Booking booking,
         decimal completedDisputePayouts,
         decimal completedDepositRefunds,
         DateTime settledAt,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        decimal lateReturnFee = 0m);
 
     Task ApplyCancellationWalletSettlementAsync(
         Booking booking,
         BookingCancellationQuote quote,
         DateTime cancelledAt,
-        CancellationToken ct = default);
+        CancellationToken ct = default,
+        string cancellationSource = "Customer");
 
     Task<decimal> CreditPlatformFeeToAdminAsync(
         Booking booking,
@@ -37,4 +41,6 @@ public interface IBookingWalletService
         decimal completedDepositRefunds,
         DateTime completedAt,
         CancellationToken ct = default);
+
+    Task<decimal> CreditDisputePayoutAsync(Booking booking, Dispute dispute, DateTime completedAt, CancellationToken ct = default);
 }

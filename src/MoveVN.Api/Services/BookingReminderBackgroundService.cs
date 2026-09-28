@@ -82,7 +82,7 @@ public class BookingReminderBackgroundService : BackgroundService
 
         var bookings = await dbContext.Bookings
             .AsNoTracking()
-            .Where(booking => (booking.Status == "DepositPaid" || booking.Status == "Confirmed")
+            .Where(booking => booking.Status == "DepositPaid"
                 && booking.StartDate >= now
                 && booking.StartDate <= windowEnd)
             .OrderBy(booking => booking.StartDate)

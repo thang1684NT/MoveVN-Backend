@@ -14,7 +14,7 @@ public sealed class DynamicPricingService : IDynamicPricingService
     private static readonly TimeSpan DemandTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan DailyPriceTtl = TimeSpan.FromMinutes(2);
     private static readonly TimeSpan QuoteTtl = TimeSpan.FromMinutes(10);
-    private static readonly string[] OccupyingStatuses = ["Pending", "Approved", "DepositPaid", "Confirmed", "InProgress"];
+    private static readonly string[] OccupyingStatuses = ["Pending", "Approved", "DepositPaid", "InProgress"];
 
     private readonly IVehicleCatalogRepository _repository;
     private readonly IDynamicPricingCache _cache;

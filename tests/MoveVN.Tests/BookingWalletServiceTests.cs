@@ -1,0 +1,244 @@
+using FluentAssertions;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging.Abstractions;
+using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.Admin.DTOs;
+using MoveVN.Application.Modules.Owner.DTOs;
+using MoveVN.Application.Modules.Bookings.DTOs;
+using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
+using MoveVN.Application.Modules.Disputes.Interfaces;
+using MoveVN.Application.Modules.Payments.Interfaces;
+using MoveVN.Domain.Entities;
+using MoveVN.Domain.Enums;
+using MoveVN.Infrastructure.Persistence;
+using MoveVN.Infrastructure.Persistence.Repositories;
+using MoveVN.Infrastructure.Persistence.Repositories.Bookings;
+using MoveVN.Infrastructure.Persistence.Repositories.Disputes;
+using Xunit;
+
+namespace MoveVN.Tests;
+
+public class BookingWalletServiceTests
+{
+    private const long CustomerId = 601;
+    private const long OwnerId = 602;
+
+    private sealed class ThrowingUserRepository : IUserRepository
+    {
+        public Task<User?> GetByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OwnerProfile?> GetOwnerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<User?> GetByIdTrackedAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ExistsByEmailAsync(string email, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ExistsByPhoneAsync(string phone, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddAsync(User user, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddCustomerProfileAsync(CustomerProfile profile, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddOwnerProfileAsync(OwnerProfile profile, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddStaffProfileAsync(StaffProfile profile, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<StaffProfile?> GetStaffProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void Update(User user) => throw new NotImplementedException();
+        public Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<CustomerProfile?> GetByNationalIdHashAsync(string hash, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void UpdateCustomerProfile(CustomerProfile profile) => throw new NotImplementedException();
+        public void UpdateOwnerProfile(OwnerProfile profile) => throw new NotImplementedException();
+        public Task AddOwnerApplicationAsync(OwnerApplication application, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OwnerApplication?> GetLatestOwnerApplicationByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> HasActiveOwnerApplicationAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void UpdateOwnerApplication(OwnerApplication application) => throw new NotImplementedException();
+        public Task AddVerificationRequestAsync(VerificationRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void UpdateVerificationRequest(VerificationRequest request) => throw new NotImplementedException();
+        public Task<VerificationRequest?> GetVerificationRequestByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<VerificationRequest?> GetLatestNationalIdVerificationByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<VerificationRequest>> GetVerificationRequestsByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(List<NationalIdVerificationListItem> Items, int TotalCount)> GetNationalIdVerificationsPagedAsync(string? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<NationalIdVerificationDetailDto?> GetNationalIdVerificationDetailAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(List<AdminUserListItem> Items, int TotalCount)> GetAdminUserListAsync(string? keyword, string? sortBy, string? role, string? status, bool? isOnline, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OwnerApplication?> GetOwnerApplicationByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<StaffOwnerApplicationQueryResult>> GetOwnerApplicationsByFilterAsync(string? status, string? keyword, DateTime? fromDate, DateTime? toDate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OwnerApplicationCurrentData?> GetOwnerApplicationCurrentDataAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<User>> GetUsersByRoleAsync(IEnumerable<string> roles, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<User>> GetAllActiveUsersAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<User>> GetUsersByIdsAsync(IEnumerable<long> ids, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    }
+
+    private sealed class ThrowingPayOsService : IPayOsService
+    {
+        public Task<PayoutResult> CreatePayoutAsync(CreatePayoutInput input) => throw new NotImplementedException();
+        public Task<PaymentLinkResult> CreatePaymentLinkAsync(CreatePaymentLinkInput input) => throw new NotImplementedException();
+        public Task<PaymentLinkInfo> GetPaymentLinkInfoAsync(long orderCode) => throw new NotImplementedException();
+        public Task CancelPaymentLinkAsync(long orderCode, string reason) => throw new NotImplementedException();
+        public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotImplementedException();
+        public Task<decimal> GetPayoutBalanceAsync() => throw new NotImplementedException();
+        public bool VerifyWebhookSignature(string rawBody, string signature) => throw new NotImplementedException();
+    }
+
+    private static AppDbContext CreateContext(string dbName)
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(dbName)
+            .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning))
+            .Options;
+        return new AppDbContext(options);
+    }
+
+    private static (BookingWalletService Service, AppDbContext Ctx) CreateService(string dbName)
+    {
+        var ctx = CreateContext(dbName);
+        var service = new BookingWalletService(
+            new WalletRepository(ctx),
+            new PaymentRepository(ctx),
+            new DisputeRepository(ctx),
+            new ThrowingUserRepository(),
+            new ThrowingPayOsService(),
+            new BookingRepository(ctx),
+            NullLogger<BookingWalletService>.Instance);
+        return (service, ctx);
+    }
+
+    private static async Task<Booking> SeedDepositPaidBookingAsync(AppDbContext ctx, DateTime startDate)
+    {
+        ctx.Users.AddRange(
+            new User { Id = CustomerId, Email = "customer@test.com", FullName = "Customer" },
+            new User { Id = OwnerId, Email = "owner@test.com", FullName = "Owner" });
+        await ctx.SaveChangesAsync();
+
+        await ctx.Wallets.AddAsync(new Wallet { UserId = CustomerId, Balance = 100_000m });
+        await ctx.SaveChangesAsync();
+
+        var booking = new Booking
+        {
+            BookingCode = "BK-OVERDUE-001",
+            CustomerId = CustomerId,
+            OwnerId = OwnerId,
+            StartDate = startDate,
+            EndDate = startDate.AddDays(5),
+            TotalDays = 5,
+            DepositAmount = 500_000m,
+            EscrowAmount = 500_000m,
+            EscrowStatus = "Held",
+            Status = "DepositPaid",
+            PlatformFee = 50_000m,
+            CreatedAt = startDate.AddDays(-10),
+            UpdatedAt = startDate.AddDays(-10),
+        };
+        ctx.Bookings.Add(booking);
+        await ctx.SaveChangesAsync();
+
+        ctx.Payments.Add(new Payment
+        {
+            BookingId = booking.Id,
+            PayerId = CustomerId,
+            Type = "BookingDeposit",
+            Amount = 500_000m,
+            Gateway = "PayOS",
+            Status = PaymentStatus.Paid,
+            IdempotencyKey = Guid.NewGuid().ToString(),
+            CreatedAt = startDate.AddDays(-9),
+        });
+        await ctx.SaveChangesAsync();
+
+        return booking;
+    }
+
+    [Fact]
+    public void BuildContractOverdueQuote_WhenStartDatePassed_ReturnsFullRefund()
+    {
+        var (service, _) = CreateService("wallet-overdue-quote");
+        var now = DateTime.UtcNow;
+        var booking = new Booking { Id = 1, StartDate = now.AddDays(-1) };
+
+        var quote = service.BuildContractOverdueQuote(booking, 500_000m, now);
+
+        quote.RefundPercent.Should().Be(100);
+        quote.RefundAmount.Should().Be(500_000m);
+        quote.ForfeitedAmount.Should().Be(0m);
+        quote.CanCancel.Should().BeTrue();
+        quote.HasPaidDeposit.Should().BeTrue();
+    }
+
+    [Fact]
+    public void BuildContractOverdueQuote_WhenNoDepositPaid_HasNoRefund()
+    {
+        var (service, _) = CreateService("wallet-overdue-quote-unpaid");
+        var now = DateTime.UtcNow;
+        var booking = new Booking { Id = 2, StartDate = now.AddDays(-1) };
+
+        var quote = service.BuildContractOverdueQuote(booking, 0m, now);
+
+        quote.HasPaidDeposit.Should().BeFalse();
+        quote.RefundPercent.Should().Be(100);
+        quote.RefundAmount.Should().Be(0m);
+        quote.ForfeitedAmount.Should().Be(0m);
+    }
+
+    [Fact]
+    public void BuildCancellationQuote_AtOrAfterStartDate_ReturnsZeroPercent_SoOverduePathMustNotReuseIt()
+    {
+        // Guard documenting the old bug: at overdue time now >= StartDate, so the
+        // day-based policy always yields 0% refund — the overdue path must branch.
+        var (service, _) = CreateService("wallet-policy-zero-guard");
+        var now = DateTime.UtcNow;
+        var booking = new Booking { Id = 3, Status = "DepositPaid", StartDate = now.AddMinutes(-5) };
+
+        var quote = service.BuildCancellationQuote(booking, 500_000m, now);
+
+        quote.CanCancel.Should().BeFalse();
+        quote.RefundPercent.Should().Be(0);
+        quote.RefundAmount.Should().Be(0m);
+        quote.ForfeitedAmount.Should().Be(500_000m);
+    }
+
+    [Fact]
+    public async Task ApplyCancellationWalletSettlementAsync_WithContractOverdueQuote_CreditsFullDepositAndRefundsPayment()
+    {
+        var (service, ctx) = CreateService("wallet-overdue-settle");
+        var now = DateTime.UtcNow;
+        var booking = await SeedDepositPaidBookingAsync(ctx, now.AddDays(-1));
+        var quote = service.BuildContractOverdueQuote(booking, 500_000m, now);
+
+        await service.ApplyCancellationWalletSettlementAsync(booking, quote, now, default, "ContractOverdue");
+        await ctx.SaveChangesAsync();
+
+        var customerWallet = ctx.Wallets.Single(w => w.UserId == CustomerId);
+        customerWallet.Balance.Should().Be(600_000m);
+        customerWallet.TotalSpent.Should().Be(0m);
+
+        var refundTx = ctx.WalletTransactions.Single(t => t.Type == WalletTransactionType.Refund);
+        refundTx.Amount.Should().Be(500_000m);
+        refundTx.IdempotencyKey.Should().Be($"booking_cancellation_refund_{booking.Id}");
+
+        ctx.WalletTransactions.Should().NotContain(t => t.Type == "BookingEarning");
+        ctx.WalletTransactions.Should().NotContain(t => t.Type == WalletTransactionType.PlatformFeeRevenue);
+
+        var payment = ctx.Payments.Single();
+        payment.RefundedAmount.Should().Be(500_000m);
+        payment.Status.Should().Be(PaymentStatus.Refunded);
+
+        booking.CancellationRefundAmount.Should().Be(500_000m);
+        booking.CancellationForfeitedAmount.Should().Be(0m);
+        booking.CancellationOwnerCompensation.Should().Be(0m);
+        booking.CancellationPlatformFee.Should().Be(0m);
+        booking.EscrowStatus.Should().Be("Refunded");
+        booking.CancellationSource.Should().Be("ContractOverdue");
+    }
+
+    [Fact]
+    public async Task ApplyCancellationWalletSettlementAsync_WithOverdueQuote_IsIdempotent()
+    {
+        var (service, ctx) = CreateService("wallet-overdue-idem");
+        var now = DateTime.UtcNow;
+        var booking = await SeedDepositPaidBookingAsync(ctx, now.AddDays(-1));
+        var quote = service.BuildContractOverdueQuote(booking, 500_000m, now);
+
+        await service.ApplyCancellationWalletSettlementAsync(booking, quote, now, default, "ContractOverdue");
+        await ctx.SaveChangesAsync();
+        await service.ApplyCancellationWalletSettlementAsync(booking, quote, now, default, "ContractOverdue");
+        await ctx.SaveChangesAsync();
+
+        var customerWallet = ctx.Wallets.Single(w => w.UserId == CustomerId);
+        customerWallet.Balance.Should().Be(600_000m);
+        ctx.WalletTransactions.Count(t => t.Type == WalletTransactionType.Refund).Should().Be(1);
+    }
+}

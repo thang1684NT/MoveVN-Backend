@@ -74,7 +74,7 @@ public class AdminDashboardController : BaseApiController
         var totalBookings = await bookingQuery.CountAsync(ct);
         var pendingBookings = await bookingQuery.CountAsync(b => b.Status == "Pending", ct);
         var activeBookings = await bookingQuery.CountAsync(
-            b => b.Status == "Approved" || b.Status == "DepositPaid" || b.Status == "Confirmed" || b.Status == "InProgress",
+            b => b.Status == "Approved" || b.Status == "DepositPaid" || b.Status == "InProgress",
             ct);
 
         var totalRevenue = await completedBookingQuery

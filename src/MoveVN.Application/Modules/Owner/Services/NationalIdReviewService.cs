@@ -71,7 +71,9 @@ public class NationalIdReviewService : INationalIdReviewService
 
         // === Check duplicate CCCD before approving ===
         var nationalId = _encryption.Decrypt(customerProfile.NationalId);
-        if (string.IsNullOrWhiteSpace(nationalId) && !string.IsNullOrWhiteSpace(request.ExternalResultJson))
+        var verifiedFullName = customerProfile.VerifiedFullName;
+        if ((string.IsNullOrWhiteSpace(nationalId) || string.IsNullOrWhiteSpace(verifiedFullName))
+            && !string.IsNullOrWhiteSpace(request.ExternalResultJson))
         {
             try
             {
@@ -82,10 +84,19 @@ public class NationalIdReviewService : INationalIdReviewService
                 }
 
                 using var doc = JsonDocument.Parse(rawJson);
-                if (doc.RootElement.TryGetProperty("extracted", out var extracted)
-                    && extracted.TryGetProperty("nationalIdNumber", out var idProp))
+                if (doc.RootElement.TryGetProperty("extracted", out var extracted))
                 {
-                    nationalId = idProp.GetString();
+                    if (string.IsNullOrWhiteSpace(nationalId)
+                        && extracted.TryGetProperty("nationalIdNumber", out var idProp))
+                    {
+                        nationalId = idProp.GetString();
+                    }
+
+                    if (string.IsNullOrWhiteSpace(verifiedFullName)
+                        && extracted.TryGetProperty("fullName", out var nameProp))
+                    {
+                        verifiedFullName = nameProp.GetString();
+                    }
                 }
             }
             catch { /* ignore parse errors */ }
@@ -106,6 +117,11 @@ public class NationalIdReviewService : INationalIdReviewService
             customerProfile.NationalId = _encryption.Encrypt(nationalId);
             customerProfile.NationalIdHash ??= hash;
             customerProfile.NationalIdMasked ??= MaskNationalId(nationalId);
+        }
+
+        if (!string.IsNullOrWhiteSpace(verifiedFullName))
+        {
+            customerProfile.VerifiedFullName = verifiedFullName.Trim();
         }
 
         request.Status = "Verified";

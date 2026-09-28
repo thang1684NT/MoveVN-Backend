@@ -37,7 +37,6 @@ public class OwnerDashboardController : BaseApiController
         var activeCount = await bookings.CountAsync(
             booking => booking.Status == "Approved"
                 || booking.Status == "DepositPaid"
-                || booking.Status == "Confirmed"
                 || booking.Status == "InProgress",
             cancellationToken);
         var totalRevenue = await completedBookings

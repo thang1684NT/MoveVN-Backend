@@ -17,7 +17,7 @@ namespace MoveVN.Infrastructure.Services;
 public class OtpService : IOtpService
 {
     private const int MaxOtpAttempts = 5;
-    private const int MaxResendPerDay = 5;
+    private const int MaxResendPerDay = 15;
     private const string HttpClientName = "UpstashRedis";
 
     private readonly IOtpCodeRepository _otpCodeRepository;
@@ -40,7 +40,7 @@ public class OtpService : IOtpService
         _configuration = configuration;
     }
 
-    public async Task CreateOtpAsync(string email, OtpPurpose purpose, long? userId, string? ipAddress, CancellationToken cancellationToken = default)
+    public async Task CreateOtpAsync(string email, OtpPurpose purpose, long? userId, string? ipAddress, CancellationToken cancellationToken = default, long? entityId = null)
     {
         if (IsRedisConfigured())
         {
@@ -66,6 +66,7 @@ public class OtpService : IOtpService
         {
             UserId = userId,
             Email = email.Trim().ToLowerInvariant(),
+            EntityId = entityId,
             OtpCodeHash = _passwordHasherService.Hash(otp),
             Purpose = purpose.ToString(),
             IpAddress = ipAddress,
@@ -74,11 +75,14 @@ public class OtpService : IOtpService
         }, cancellationToken);
 
         await _emailSender.SendOtpAsync(email, otp, purpose.ToString(), cancellationToken);
+
+        // Đảm bảo mã OTP được lưu ngay, không phụ thuộc caller có gọi SaveChanges hay không.
+        await _otpCodeRepository.SaveChangesAsync(cancellationToken);
     }
 
-    public async Task VerifyOtpAsync(string email, string otp, OtpPurpose purpose, CancellationToken cancellationToken = default)
+    public async Task VerifyOtpAsync(string email, string otp, OtpPurpose purpose, CancellationToken cancellationToken = default, long? entityId = null)
     {
-        var otpCode = await _otpCodeRepository.GetLatestAsync(email, purpose, cancellationToken)
+        var otpCode = await _otpCodeRepository.GetLatestAsync(email, purpose, cancellationToken, entityId)
             ?? throw new AppException(ErrorCode.OTP_FAIL);
 
         if (otpCode.IsUsed)
@@ -95,12 +99,15 @@ public class OtpService : IOtpService
         {
             otpCode.Attempts++;
             _otpCodeRepository.Update(otpCode);
+            // Persist số lần thử ngay để không thể bypass giới hạn OTP_LOCKED bằng cách thử lại.
+            await _otpCodeRepository.SaveChangesAsync(cancellationToken);
             throw new AppException(ErrorCode.OTP_FAIL);
         }
 
         otpCode.IsUsed = true;
         otpCode.UsedAt = DateTime.UtcNow;
         _otpCodeRepository.Update(otpCode);
+        await _otpCodeRepository.SaveChangesAsync(cancellationToken);
     }
 
     public async Task<int> GetResendCountAsync(string email, CancellationToken cancellationToken = default)

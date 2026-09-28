@@ -6,6 +6,7 @@ using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.DriverLicenses.Interfaces;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Disputes.Services;
@@ -41,6 +42,8 @@ public class BookingService : IBookingService
     private readonly ILogger<BookingService> _logger;
     private readonly ISystemConfigService _systemConfigService;
     private readonly IDynamicPricingService _dynamicPricingService;
+    private readonly IContractService _contractService;
+    private readonly IAuditLogRepository _auditLogRepository;
 
     private static readonly (int MinDays, int MaxDays, decimal DiscountPercent)[] RentalDiscountTiers =
     {
@@ -65,7 +68,9 @@ public class BookingService : IBookingService
         IPromotionRepository promoRepo,
         ISystemConfigService systemConfigService,
         ILogger<BookingService> logger,
-        IDynamicPricingService dynamicPricingService)
+        IDynamicPricingService dynamicPricingService,
+        IContractService contractService,
+        IAuditLogRepository auditLogRepository)
     {
         _repo = repo;
         _emailSender = emailSender;
@@ -82,6 +87,8 @@ public class BookingService : IBookingService
         _systemConfigService = systemConfigService;
         _logger = logger;
         _dynamicPricingService = dynamicPricingService;
+        _contractService = contractService;
+        _auditLogRepository = auditLogRepository;
     }
 
     public async Task<BookingResponse> CreateAsync(CreateBookingRequest request, long customerId, CancellationToken cancellationToken = default)
@@ -123,6 +130,8 @@ public class BookingService : IBookingService
                     throw new ValidationException(new[] { "Hạng bằng lái của bạn không phù hợp với loại xe này." });
             }
         }
+
+        var (deliveryDistanceKm, deliveryFee) = await ResolveDeliveryAsync(vehicle, request, cancellationToken);
 
         // Redis lock to prevent double booking race condition
         var @lock = await _redisLockService.AcquireLockAsync(
@@ -226,6 +235,20 @@ public class BookingService : IBookingService
             promo.UsageCount++;
             _promoRepo.Update(promo);
         }
+
+        // Phi giao xe tan noi (neu co) cong vao tong sau khi tru khuyen mai.
+        if (deliveryFee > 0m)
+        {
+            totalAmount += deliveryFee;
+            depositAmount = Math.Round(totalAmount * effectiveDepositPercent / 100, 0);
+        }
+
+        if (totalAmount <= 0m)
+            throw new ValidationException(new[] { "Tổng giá trị đơn hàng không hợp lệ." });
+
+        if (depositAmount <= 0m)
+            throw new ValidationException(new[] { "Số tiền đặt cọc không hợp lệ." });
+
         var createdAt = DateTime.UtcNow;
         var risk = await CalculateBookingRiskAsync(
             customerId,
@@ -253,6 +276,12 @@ public class BookingService : IBookingService
             TotalAmount = totalAmount,
             PickupAddress = request.PickupAddress,
             ReturnAddress = request.ReturnAddress ?? request.PickupAddress,
+            PickupLatitude = request.PickupLatitude,
+            PickupLongitude = request.PickupLongitude,
+            ReturnLatitude = request.ReturnLatitude,
+            ReturnLongitude = request.ReturnLongitude,
+            DeliveryDistanceKm = deliveryDistanceKm,
+            DeliveryFee = deliveryFee,
             CustomerNote = request.CustomerNote,
             Status = "Pending",
             RiskScore = risk.Score,
@@ -357,10 +386,15 @@ public class BookingService : IBookingService
         }
     }
 
-    public async Task<BookingResponse> GetByIdAsync(long bookingId, CancellationToken cancellationToken = default)
+    public async Task<BookingResponse> GetByIdAsync(long bookingId, long userId, bool isStaffOrAdmin, CancellationToken cancellationToken = default)
     {
         var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
             ?? throw new NotFoundException("Booking không tồn tại.");
+        if (!isStaffOrAdmin && booking.CustomerId != userId && booking.OwnerId != userId)
+        {
+            throw new AppException(ErrorCode.FORBIDDEN);
+        }
+
         return await MapAsync(booking, cancellationToken);
     }
 
@@ -376,6 +410,12 @@ public class BookingService : IBookingService
         return await _repo.GetByOwnerPagedAsync(ownerId, request, cancellationToken);
     }
 
+    public async Task<(List<BookingResponse> Items, int TotalCount)> GetAllBookingsAsync(BookingListRequest request, CancellationToken cancellationToken = default)
+    {
+        NormalizeListRequest(request);
+        return await _repo.GetAllPagedAsync(request, cancellationToken);
+    }
+
     private static void NormalizeListRequest(BookingListRequest request)
     {
         request.Page = Math.Max(request.Page, 1);
@@ -385,39 +425,62 @@ public class BookingService : IBookingService
             throw new ValidationException(["Ngày bắt đầu bộ lọc không được sau ngày kết thúc."]);
     }
 
-    public async Task<BookingResponse> ApproveAsync(long bookingId, long ownerId, CancellationToken cancellationToken = default)
+        public async Task<BookingResponse> ApproveAsync(long bookingId, long ownerId, CancellationToken cancellationToken = default)
     {
         var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
-            ?? throw new NotFoundException("Booking không tồn tại.");
+            ?? throw new NotFoundException("Booking khong ton tai.");
 
         if (booking.OwnerId != ownerId)
-            throw new ValidationException(new[] { "Bạn không có quyền xử lý booking này." });
+            throw new ValidationException(new[] { "Ban khong co quyen xu ly booking nay." });
 
         if (booking.Status != "Pending")
-            throw new ValidationException(new[] { "Booking không ở trạng thái chờ duyệt." });
+            throw new ValidationException(new[] { "Booking khong o trang thai cho duyet." });
 
         if (booking.StartDate <= DateTime.UtcNow)
-            throw new ValidationException(["Đã đến giờ nhận xe, booking không thể được duyệt."]);
+            throw new ValidationException(new[] { "Da den gio nhan xe, booking khong the duoc duyet." });
 
-        var hasOverlap = await _repo.HasOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken);
-        if (hasOverlap)
-            throw new ValidationException(new[] { "Xe đã có người đặt trong khoảng thời gian này, không thể duyệt." });
+        // Redis lock theo vehicle: chong race "2 owner duyet 2 booking trung lich cung luc".
+        // Approve phai de Approved LEN booking kia du 2 buoc (re-check overlap + set status)
+        // trong 1 critical section. Y het pattern create/cancel. Email + notify de NGOAI lock.
+        var lockHandle = await _redisLockService.AcquireLockAsync(
+            $"booking:approve:{booking.VehicleId}",
+            TimeSpan.FromSeconds(30),
+            cancellationToken);
 
-        var oldStatus = booking.Status;
-        booking.Status = "Approved";
-        booking.PaymentDueAt = new[] { DateTime.UtcNow.Add(DepositPaymentWindow), booking.StartDate }.Min();
-        booking.UpdatedAt = DateTime.UtcNow;
-        _repo.Update(booking);
+        if (lockHandle is null)
+            throw new AppException(ErrorCode.REDIS_LOCK_FAILED);
 
-        await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+        try
         {
-            BookingId = booking.Id,
-            FromStatus = oldStatus,
-            ToStatus = "Approved",
-            ChangedBy = ownerId,
-        }, cancellationToken);
+            var hasOverlap = await _repo.HasOverlapAsync(
+                booking.VehicleId,
+                booking.StartDate,
+                booking.EndDate,
+                booking.Id,
+                cancellationToken);
+            if (hasOverlap)
+                throw new ValidationException(new[] { "Xe da co nguoi dat trong khoang thoi gian nay, khong the duyet." });
 
-        await _repo.SaveChangesAsync(cancellationToken);
+            var oldStatus = booking.Status;
+            booking.Status = "Approved";
+            booking.PaymentDueAt = new[] { DateTime.UtcNow.Add(DepositPaymentWindow), booking.StartDate }.Min();
+            booking.UpdatedAt = DateTime.UtcNow;
+            _repo.Update(booking);
+
+            await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+            {
+                BookingId = booking.Id,
+                FromStatus = oldStatus,
+                ToStatus = "Approved",
+                ChangedBy = ownerId,
+            }, cancellationToken);
+
+            await _repo.SaveChangesAsync(cancellationToken);
+        }
+        finally
+        {
+            await _redisLockService.ReleaseLockAsync(lockHandle, cancellationToken);
+        }
 
         try
         {
@@ -432,8 +495,7 @@ public class BookingService : IBookingService
                     booking.BookingCode,
                     vehicleName,
                     booking.DepositAmount,
-                    cancellationToken
-                );
+                    cancellationToken);
             }
         }
         catch
@@ -455,8 +517,7 @@ public class BookingService : IBookingService
 
         return await MapAsync(booking, cancellationToken);
     }
-
-    public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, RejectBookingRequest request, CancellationToken cancellationToken = default)
+public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, RejectBookingRequest request, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(request.Reason))
             throw new ValidationException(new[] { "Vui lòng nhập lý do từ chối." });
@@ -551,6 +612,8 @@ public class BookingService : IBookingService
             {
                 await _walletService.ApplyCancellationWalletSettlementAsync(booking, quote, now, ct);
 
+                await _contractService.CancelLiveForBookingAsync(booking.Id, reason, customerId, ct);
+
                 booking.Status = "Cancelled";
                 booking.CancelledBy = customerId;
                 booking.CancelReason = reason;
@@ -609,6 +672,127 @@ public class BookingService : IBookingService
         }
     }
 
+    public async Task<BookingResponse> CancelByOwnerAsync(long bookingId, long ownerId, CancelBookingRequest request, CancellationToken cancellationToken = default)
+    {
+        var lockHandle = await _redisLockService.AcquireLockAsync(
+            $"booking:cancel:{bookingId}",
+            TimeSpan.FromSeconds(30),
+            cancellationToken);
+
+        if (lockHandle is null)
+            throw new AppException(ErrorCode.REDIS_LOCK_FAILED);
+
+        try
+        {
+            var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
+                ?? throw new NotFoundException("Booking không tồn tại.");
+
+            if (booking.OwnerId != ownerId)
+                throw new ValidationException(["Bạn không có quyền hủy booking này."]);
+
+            if (booking.Status != "Approved" && booking.Status != "DepositPaid")
+                throw new ValidationException(["Booking không ở trạng thái có thể hủy bởi chủ xe."]);
+
+            var now = DateTime.UtcNow;
+            if (booking.StartDate <= now)
+                throw new ValidationException(["Đã đến giờ nhận xe, không thể hủy booking; vui lòng xử lý theo biên bản check-in/check-out hoặc liên hệ bộ phận hỗ trợ."]);
+
+            var previousStatus = booking.Status;
+            var reason = string.IsNullOrWhiteSpace(request.Reason)
+                ? "Chủ xe hủy booking."
+                : request.Reason.Trim();
+            var paidDeposit = await _walletService.GetPaidDepositAmountAsync(booking.Id, cancellationToken);
+            var quote = _walletService.BuildCancellationQuote(booking, paidDeposit, now);
+
+            await _disputeRepository.ExecuteInTransactionAsync(async ct =>
+            {
+                // Chủ xe hủy => hoàn toàn bộ tiền cọc cho khách, không giữ lại khoản nào.
+                var fullRefundQuote = new BookingCancellationQuote
+                {
+                    BookingId = booking.Id,
+                    CanCancel = true,
+                    HasPaidDeposit = quote.HasPaidDeposit,
+                    PaidDepositAmount = quote.PaidDepositAmount,
+                    RefundPercent = 100,
+                    RefundAmount = quote.PaidDepositAmount,
+                    ForfeitedAmount = 0m,
+                    HoursBeforePickup = Math.Max((booking.StartDate - now).TotalHours, 0),
+                    PolicyMessage = "Chủ xe hủy booking: hoàn 100% tiền cọc cho khách hàng."
+                };
+                await _walletService.ApplyCancellationWalletSettlementAsync(booking, fullRefundQuote, now, ct, "Owner");
+
+                await _contractService.CancelLiveForBookingAsync(booking.Id, reason, ownerId, ct);
+
+                booking.Status = "Cancelled";
+                booking.CancelledBy = ownerId;
+                booking.CancelReason = reason;
+                booking.CancelledAt = now;
+                booking.UpdatedAt = now;
+                booking.CancellationSource = "Owner";
+                booking.CancellationPolicyTier = "OwnerCancelFullRefund";
+                _repo.Update(booking);
+
+                await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+                {
+                    BookingId = booking.Id,
+                    FromStatus = previousStatus,
+                    ToStatus = "Cancelled",
+                    ChangedBy = ownerId,
+                    Note = $"{reason} {fullRefundQuote.PolicyMessage} Hoàn cọc: {fullRefundQuote.RefundAmount:N0}đ.",
+                    CreatedAt = now,
+                }, ct);
+
+                await _auditLogRepository.AddAsync(new AuditLog
+                {
+                    ActorId = ownerId,
+                    ActorRole = "Owner",
+                    Action = "BookingOwnerCancelled",
+                    EntityType = nameof(Booking),
+                    EntityId = booking.Id,
+                    OldValue = JsonSerializer.Serialize(new { Status = previousStatus }),
+                    NewValue = JsonSerializer.Serialize(new
+                    {
+                        booking.Status,
+                        booking.CancelReason,
+                        booking.CancellationSource,
+                        booking.CancellationRefundAmount,
+                        booking.CancelledAt
+                    }),
+                    CreatedAt = now
+                }, ct);
+
+                await _repo.SaveChangesAsync(ct);
+            }, cancellationToken);
+            await InvalidatePricingForBookingAsync(booking, cancellationToken);
+
+            await NotifyUserAsync(
+                booking.CustomerId,
+                booking,
+                "Chủ xe đã hủy booking",
+                $"{booking.BookingCode}: Chủ xe đã hủy. Toàn bộ tiền cọc {quote.PaidDepositAmount:N0}đ sẽ được hoàn vào ví của bạn.",
+                "customer",
+                $"/customer/bookings/{booking.Id}",
+                "BookingCancelledByOwner",
+                cancellationToken);
+
+            await NotifyUserAsync(
+                booking.OwnerId,
+                booking,
+                "Đã hủy booking",
+                $"{booking.BookingCode}: Bạn đã hủy booking. Toàn bộ tiền cọc đã hoàn cho khách hàng.",
+                "owner",
+                $"/owner/bookings/{booking.Id}",
+                "BookingOwnerCancelled",
+                cancellationToken);
+
+            return await MapAsync(booking, cancellationToken);
+        }
+        finally
+        {
+            await _redisLockService.ReleaseLockAsync(lockHandle, cancellationToken);
+        }
+    }
+
     public async Task<BookingResponse> CompleteAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
     {
         var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
@@ -617,24 +801,33 @@ public class BookingService : IBookingService
         if (booking.CustomerId != customerId)
             throw new ValidationException(new[] { "Bạn không có quyền xác nhận hoàn tất booking này." });
 
-        if (booking.Status != "DepositPaid" && booking.Status != "Confirmed" && booking.Status != "InProgress")
-            throw new ValidationException(new[] { "Booking chưa thể hoàn tất." });
+        if (booking.Status != "InProgress")
+            throw new ValidationException(new[] { "Chỉ có thể hoàn tất booking đang trong chuyến đi." });
+
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể hoàn tất booking." });
+
+        if (!await _repo.HasInspectionReportAsync(booking.Id, "CheckOut", cancellationToken))
+            throw new ValidationException(new[] { "Cần có biên bản check-out đã được lập trước khi hoàn tất booking." });
 
         var oldStatus = booking.Status;
-        booking.Status = "Completed";
-        booking.UpdatedAt = DateTime.UtcNow;
-        _repo.Update(booking);
-
-        await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+        await _disputeRepository.ExecuteInTransactionAsync(async ct =>
         {
-            BookingId = booking.Id,
-            FromStatus = oldStatus,
-            ToStatus = "Completed",
-            ChangedBy = customerId,
-            Note = "Khách hàng xác nhận đã hoàn tất chuyến đi",
-        }, cancellationToken);
+            booking.Status = "Completed";
+            booking.UpdatedAt = DateTime.UtcNow;
+            _repo.Update(booking);
 
-        await _repo.SaveChangesAsync(cancellationToken);
+            await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+            {
+                BookingId = booking.Id,
+                FromStatus = oldStatus,
+                ToStatus = "Completed",
+                ChangedBy = customerId,
+                Note = "Khách hàng xác nhận đã hoàn tất chuyến đi",
+            }, ct);
+
+            await _repo.SaveChangesAsync(ct);
+        }, cancellationToken);
         return await MapAsync(booking, cancellationToken);
     }
 
@@ -646,8 +839,8 @@ public class BookingService : IBookingService
         if (booking.OwnerId != ownerId)
             throw new ValidationException(new[] { "Ban khong co quyen hoan thanh booking nay." });
 
-        if (booking.Status != "DepositPaid" && booking.Status != "InProgress" && booking.Status != "Completed")
-            throw new ValidationException(new[] { "Chi co the hoan thanh booking da thanh toan coc, dang trong chuyen hoac da duoc khach xac nhan." });
+        if (booking.Status != "InProgress" && booking.Status != "Completed")
+            throw new ValidationException(new[] { "Chi co the hoan thanh booking dang trong chuyen hoac da duoc xac nhan." });
 
         if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
             throw new ValidationException(new[] { "Booking đang có tranh chấp. Khoản tiền cọc được giữ đến khi tranh chấp kết thúc." });
@@ -655,33 +848,40 @@ public class BookingService : IBookingService
         var disputePayout = await _disputeRepository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
         var refundedDeposit = await _disputeRepository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
         var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
-        if (checkOut is not null
-            && DateTime.UtcNow < checkOut.CreatedAt.AddHours(48)
-            && disputePayout <= 0m
-            && refundedDeposit <= 0m)
+        if (checkOut is null)
+            throw new ValidationException(new[] { "Cần có biên bản check-out trước khi quyết toán booking." });
+
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể hoàn tất và giải ngân tiền cọc." });
+
+        if (DateTime.UtcNow < checkOut.CreatedAt.AddHours(48))
         {
             throw new ValidationException(new[] { "Khoản tiền đang được giữ trong 48 giờ sau check-out để khách có thể mở tranh chấp." });
         }
-        if (booking.Status != "Completed")
-        {
-            var oldStatus = booking.Status;
-            booking.Status = "Completed";
-            booking.UpdatedAt = DateTime.UtcNow;
-            _repo.Update(booking);
 
-            await _repo.AddStatusHistoryAsync(new BookingStatusHistory
-            {
-                BookingId = booking.Id,
-                FromStatus = oldStatus,
-                ToStatus = "Completed",
-                ChangedBy = ownerId,
-                Note = "Chu xe xac nhan hoan thanh chuyen di",
-            }, cancellationToken);
-        }
+        var lateReturnFee = await CalculateLateReturnFeeAsync(booking.Id, cancellationToken);
 
         await _disputeRepository.ExecuteInTransactionAsync(async ct =>
         {
-            await _walletService.ReleaseCompletedEscrowAsync(booking, disputePayout, refundedDeposit, DateTime.UtcNow, ct);
+            if (booking.Status != "Completed")
+            {
+                var oldStatus = booking.Status;
+                booking.Status = "Completed";
+                booking.UpdatedAt = DateTime.UtcNow;
+                _repo.Update(booking);
+
+                await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+                {
+                    BookingId = booking.Id,
+                    FromStatus = oldStatus,
+                    ToStatus = "Completed",
+                    ChangedBy = ownerId,
+                    Note = "Chu xe xac nhan hoan thanh chuyen di",
+                }, ct);
+            }
+
+            await _walletService.ReleaseCompletedEscrowAsync(booking, disputePayout, refundedDeposit, DateTime.UtcNow, ct, lateReturnFee);
+            await _contractService.CompleteLiveForBookingAsync(bookingId, ownerId, ct);
             await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
 
@@ -708,6 +908,47 @@ public class BookingService : IBookingService
         return await MapAsync(booking, cancellationToken);
     }
 
+    public async Task<int> AutoReleaseCompletedEscrowAsync(int batchSize, CancellationToken cancellationToken = default)
+    {
+        var now = DateTime.UtcNow;
+        var candidates = await _repo.GetCompletedWithHeldEscrowAsync(batchSize, cancellationToken);
+        var releasedCount = 0;
+
+        foreach (var candidate in candidates)
+        {
+            var booking = await _repo.GetByIdAsync(candidate.Id, cancellationToken);
+            if (booking is null || booking.Status != "Completed" || booking.EscrowStatus != "Held" || now < booking.StartDate)
+                continue;
+
+            if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
+                continue;
+
+            var disputePayout = await _disputeRepository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
+            var refundedDeposit = await _disputeRepository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
+            var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
+            if (checkOut is null || now < checkOut.CreatedAt.AddHours(48))
+            {
+                continue;
+            }
+
+            var lateReturnFee = await CalculateLateReturnFeeAsync(booking.Id, cancellationToken);
+
+            await _disputeRepository.ExecuteInTransactionAsync(async ct =>
+            {
+                await _walletService.ReleaseCompletedEscrowAsync(booking, disputePayout, refundedDeposit, now, ct, lateReturnFee);
+                await _contractService.CompleteLiveForBookingAsync(booking.Id, null, ct);
+                await _repo.SaveChangesAsync(ct);
+            }, cancellationToken);
+
+            releasedCount++;
+            _logger.LogInformation("Auto-released escrow for booking {BookingId} ({BookingCode}).", booking.Id, booking.BookingCode);
+        }
+
+        if (releasedCount > 0)
+            _logger.LogInformation("Auto-released escrow for {Count} completed booking(s).", releasedCount);
+        return releasedCount;
+    }
+
     public async Task<InspectionReportResponse> CreateCheckInReportAsync(
         long bookingId,
         long ownerId,
@@ -720,8 +961,11 @@ public class BookingService : IBookingService
         if (booking.OwnerId != ownerId)
             throw new ValidationException(new[] { "Ban khong co quyen tao bien ban cho booking nay." });
 
-        if (booking.Status != "DepositPaid" && booking.Status != "Confirmed")
-            throw new ValidationException(new[] { "Chỉ có thể check-in booking đã đặt cọc hoặc đã xác nhận." });
+        if (booking.Status != "DepositPaid")
+            throw new ValidationException(new[] { "Chỉ có thể tạo biên bản check-in cho booking đã đặt cọc." });
+
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể lập biên bản check-in." });
 
         if (await _repo.HasInspectionReportAsync(bookingId, "CheckIn", cancellationToken))
             throw new ValidationException(new[] { "Booking này đã có biên bản check-in." });
@@ -801,6 +1045,9 @@ public class BookingService : IBookingService
         if (booking.Status != "InProgress")
             throw new ValidationException(new[] { "Chi co the check-out booking dang trong chuyen." });
 
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể lập biên bản check-out." });
+
         if (await _repo.HasInspectionReportAsync(bookingId, "CheckOut", cancellationToken))
             throw new ValidationException(new[] { "Booking nay da co bien ban check-out." });
 
@@ -860,8 +1107,86 @@ public class BookingService : IBookingService
 
         await _repo.SaveChangesAsync(cancellationToken);
 
+        await ApplyLateReturnSurchargeAsync(booking, report.CreatedAt, ownerId, cancellationToken);
+
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
         return MapInspectionReport(report, images, isCustomerConfirmed: false);
+    }
+
+    private async Task ApplyLateReturnSurchargeAsync(
+        Booking booking,
+        DateTime actualReturnAt,
+        long ownerId,
+        CancellationToken cancellationToken = default)
+    {
+        var terms = await _repo.GetSurchargeTermsAsync(booking.Id, cancellationToken);
+        var lateTerm = terms.FirstOrDefault(t => t.FeeType.Equals("LateReturn", StringComparison.OrdinalIgnoreCase));
+        if (lateTerm is null)
+            return;
+
+        var result = LateReturnSurchargeCalculator.Calculate(booking, actualReturnAt, lateTerm);
+        if (result is null)
+            return;
+
+        var excessHours = Math.Max((actualReturnAt - booking.EndDate).TotalHours - (double)(lateTerm.LateGraceHours ?? 0m), 0d);
+
+        var surcharge = new BookingSurcharge
+        {
+            BookingId = booking.Id,
+            BookingSurchargeTermId = lateTerm.Id,
+            FeeType = "LateReturn",
+            Name = lateTerm.Name,
+            Description = $"Khách trả xe trễ {excessHours:N1} giờ so với {booking.EndDate:HH:mm dd/MM/yyyy}.",
+            CalculationMethod = result.CalculationMethod,
+            UnitPrice = result.UnitPrice,
+            Quantity = result.Quantity,
+            Amount = result.Amount,
+            MaxAmount = lateTerm.MaxAmount,
+            Status = "Charged",
+            CreatedBy = ownerId,
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+            EvidenceNote = $"Biên bản check-out lúc {actualReturnAt:HH:mm dd/MM/yyyy}",
+        };
+
+        await _repo.AddSurchargeAsync(surcharge, cancellationToken);
+        await _repo.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task<decimal> CalculateLateReturnFeeAsync(long bookingId, CancellationToken cancellationToken = default)
+    {
+        var surcharges = await _repo.GetSurchargesAsync(bookingId, cancellationToken);
+        return surcharges
+            .Where(s => s.FeeType.Equals("LateReturn", StringComparison.OrdinalIgnoreCase) && s.Status == "Charged")
+            .Sum(s => s.Amount);
+    }
+
+    private async Task<(decimal? DistanceKm, decimal Fee)> ResolveDeliveryAsync(
+        Vehicle vehicle,
+        CreateBookingRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!request.PickupLatitude.HasValue || !request.PickupLongitude.HasValue)
+            throw new ValidationException(new[] { "Vui lòng chọn địa chỉ nhận xe từ danh sách gợi ý để xác định khoảng cách giao xe." });
+
+        if (!vehicle.Latitude.HasValue || !vehicle.Longitude.HasValue)
+            return (null, 0m);
+
+        var freeRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFreeRadiusKm, 5m, cancellationToken);
+        var feePerKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFeePerKm, 10000m, cancellationToken);
+        var maxRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken);
+
+        var rawKm = DeliveryPricing.HaversineKm(
+            (double)vehicle.Latitude.Value,
+            (double)vehicle.Longitude.Value,
+            (double)request.PickupLatitude.Value,
+            (double)request.PickupLongitude.Value);
+        var quote = DeliveryPricing.Calculate(rawKm, freeRadiusKm, feePerKm, maxRadiusKm);
+
+        if (quote.ExceedsMax)
+            throw new ValidationException(new[] { $"Điểm nhận xe cách vị trí xe {quote.DistanceKm:N1} km, vượt quá phạm vi giao xe ({maxRadiusKm:N0} km). Vui lòng chọn địa điểm nhận gần hơn." });
+
+        return (quote.DistanceKm, quote.Fee);
     }
 
     public async Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
@@ -872,12 +1197,70 @@ public class BookingService : IBookingService
         if (booking.CustomerId != customerId)
             throw new ValidationException(new[] { "Bạn không có quyền xác nhận check-in cho booking này." });
 
-        if (booking.Status != "DepositPaid" && booking.Status != "Confirmed")
+        if (booking.Status != "DepositPaid")
             throw new ValidationException(new[] { "Booking không ở trạng thái chờ xác nhận check-in." });
 
         var report = await _repo.GetInspectionReportAsync(bookingId, "CheckIn", cancellationToken);
         if (report is null)
             throw new ValidationException(new[] { "Chưa có biên bản check-in để xác nhận." });
+
+        var hasActiveContract = await _contractService.HasActiveContractAsync(bookingId, cancellationToken);
+        if (!hasActiveContract)
+        {
+            throw new ValidationException(new[]
+            {
+                "Booking chưa có hợp đồng hiệu lực (Active). Cả chủ xe và khách hàng cần ký hợp đồng trước khi nhận xe."
+            });
+        }
+
+        return await ApplyCheckInAsync(booking, customerId, hasActiveContract, null, cancellationToken);
+    }
+
+    public async Task<BookingResponse> StaffConfirmCheckInAsync(
+        long bookingId,
+        long staffId,
+        string overrideReason,
+        CancellationToken cancellationToken = default)
+    {
+        var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
+            ?? throw new NotFoundException("Booking không tồn tại.");
+
+        if (booking.Status != "DepositPaid")
+            throw new ValidationException(new[] { "Booking không ở trạng thái chờ xác nhận check-in." });
+
+        if (string.IsNullOrWhiteSpace(overrideReason))
+            throw new ValidationException(new[] { "Cần nhập lý do khi nhân viên xác nhận check-in không có hợp đồng hiệu lực." });
+
+        var report = await _repo.GetInspectionReportAsync(bookingId, "CheckIn", cancellationToken);
+        if (report is null)
+            throw new ValidationException(new[] { "Chưa có biên bản check-in để xác nhận." });
+
+        var hasActiveContract = await _contractService.HasActiveContractAsync(bookingId, cancellationToken);
+
+        await _auditLogRepository.AddAsync(new AuditLog
+        {
+            ActorId = staffId,
+            ActorRole = "Staff/Admin",
+            Action = "CheckInOverrideWithoutActiveContract",
+            EntityType = nameof(Booking),
+            EntityId = booking.Id,
+            OldValue = JsonSerializer.Serialize(new { hasActiveContract }),
+            NewValue = JsonSerializer.Serialize(new { overrideReason, status = booking.Status }),
+            CreatedAt = DateTime.UtcNow,
+        }, cancellationToken);
+
+        return await ApplyCheckInAsync(booking, staffId, hasActiveContract, overrideReason, cancellationToken);
+    }
+
+    private async Task<BookingResponse> ApplyCheckInAsync(
+        Booking booking,
+        long actorId,
+        bool hasActiveContract,
+        string? overrideReason,
+        CancellationToken cancellationToken)
+    {
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể xác nhận check-in." });
 
         var oldStatus = booking.Status;
         booking.Status = "InProgress";
@@ -889,8 +1272,10 @@ public class BookingService : IBookingService
             BookingId = booking.Id,
             FromStatus = oldStatus,
             ToStatus = "InProgress",
-            ChangedBy = customerId,
-            Note = "Khách hàng xác nhận biên bản check-in và nhận xe.",
+            ChangedBy = actorId,
+            Note = hasActiveContract
+                ? "Khách hàng xác nhận biên bản check-in và nhận xe."
+                : $"Nhân viên xác nhận check-in (không có hợp đồng hiệu lực). Lý do: {overrideReason}",
         }, cancellationToken);
 
         await _repo.SaveChangesAsync(cancellationToken);
@@ -907,6 +1292,9 @@ public class BookingService : IBookingService
 
         if (booking.Status != "InProgress")
             throw new ValidationException(new[] { "Booking khong o trang thai cho xac nhan check-out." });
+
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể xác nhận check-out." });
 
         var report = await _repo.GetInspectionReportAsync(bookingId, "CheckOut", cancellationToken);
         if (report is null)
@@ -1197,6 +1585,8 @@ public class BookingService : IBookingService
             PromotionId = b.PromotionId,
             PromotionCode = b.PromotionCode,
             PromotionDiscount = b.PromotionDiscount,
+            DeliveryDistanceKm = b.DeliveryDistanceKm,
+            DeliveryFee = b.DeliveryFee,
             CreatedAt = b.CreatedAt,
             UpdatedAt = b.UpdatedAt,
             StatusHistory = history,
