@@ -136,6 +136,18 @@ public class ContractsController : BaseApiController
         return Success(content, "Xác minh thành công.");
     }
 
+    // Xem hợp đồng bằng mã PIN (không gửi OTP qua email). PIN đúng thì cấp phiếu xem.
+    [HttpPost("{id:long}/verify-view-pin")]
+    public async Task<ActionResult<ApiResponse<ContractContentDto>>> VerifyViewPin(
+        long id,
+        VerifyContractPinRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var content = await _contractService.VerifyViewPinAsync(id, userId, request.PinCode, cancellationToken);
+        return Success(content, "Xác minh thành công.");
+    }
+
     // Xem hợp đồng nhờ phiếu đã cấp sau verify-view-otp trước đó (không phải nhập OTP lại).
     [HttpPost("{id:long}/view")]
     public async Task<ActionResult<ApiResponse<ContractContentDto>>> ViewContent(
@@ -234,6 +246,21 @@ public class ContractsController : BaseApiController
     {
         var userId = _currentUser.UserId!.Value;
         await _contractService.EnsureViewGrantedAsync(id, userId, cancellationToken);
+
+        var pdf = await _contractService.ExportPdfAsync(id, cancellationToken);
+        var contract = await _contractService.GetByIdAsync(id, cancellationToken);
+        return File(pdf, "application/pdf", $"hop-dong-{contract!.ContractNumber}-v{contract.Version}.pdf");
+    }
+
+    // Tải PDF hợp đồng bằng mã PIN (không gửi OTP qua email). PIN đúng thì cấp phiếu xem.
+    [HttpPost("{id:long}/pdf/pin")]
+    public async Task<ActionResult> DownloadPdfByPin(
+        long id,
+        VerifyContractPinRequest request,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        await _contractService.VerifyViewPinAsync(id, userId, request.PinCode, cancellationToken);
 
         var pdf = await _contractService.ExportPdfAsync(id, cancellationToken);
         var contract = await _contractService.GetByIdAsync(id, cancellationToken);

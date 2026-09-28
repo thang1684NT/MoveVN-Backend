@@ -11,6 +11,7 @@ public interface IContractService
     Task SendForSigningAsync(long contractId, long senderId, CancellationToken cancellationToken = default);
     Task SendViewOtpAsync(long contractId, long userId, string? ipAddress, CancellationToken cancellationToken = default);
     Task<ContractContentDto> VerifyViewOtpAsync(long contractId, long userId, string otp, CancellationToken cancellationToken = default);
+    Task<ContractContentDto> VerifyViewPinAsync(long contractId, long userId, string pinCode, CancellationToken cancellationToken = default);
     Task<ContractContentDto> GetContentWithGrantAsync(long contractId, long userId, CancellationToken cancellationToken = default);
     Task EnsureViewGrantedAsync(long contractId, long userId, CancellationToken cancellationToken = default);
     Task SendSignOtpAsync(long contractId, long userId, string? ipAddress, CancellationToken cancellationToken = default);

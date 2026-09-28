@@ -21,6 +21,12 @@ public class Booking
     public DateTime? PaymentDueAt { get; set; }
     public string PickupAddress { get; set; } = string.Empty;
     public string ReturnAddress { get; set; } = string.Empty;
+    public decimal? PickupLatitude { get; set; }
+    public decimal? PickupLongitude { get; set; }
+    public decimal? ReturnLatitude { get; set; }
+    public decimal? ReturnLongitude { get; set; }
+    public decimal? DeliveryDistanceKm { get; set; }
+    public decimal DeliveryFee { get; set; }
     public string? CustomerNote { get; set; }
     public string Status { get; set; } = "Pending";
     public decimal? RiskScore { get; set; }

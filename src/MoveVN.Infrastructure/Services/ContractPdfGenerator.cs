@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Reflection;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
 using QuestPDF.Fluent;
@@ -10,6 +11,8 @@ namespace MoveVN.Infrastructure.Services;
 /// <summary>PDF rendition of the approved MoveVN rental-contract form.</summary>
 public sealed class ContractPdfGenerator : IContractPdfGenerator
 {
+    private static readonly Lazy<byte[]?> MoveVnLogo = new(LoadMoveVnLogo);
+
     public byte[] GeneratePdf(ContractContentDto content)
     {
         QuestPDF.Settings.License = LicenseType.Community;
@@ -39,8 +42,11 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
 
             page.Footer().AlignCenter().Text(text =>
             {
-                text.DefaultTextStyle(style => style.FontSize(9));
+                text.DefaultTextStyle(style => style.FontSize(9).FontColor("#6B7280"));
+                text.Span("MoveVN - Hợp đồng thuê xe điện tử ");
                 text.CurrentPageNumber();
+                text.Span(" / ");
+                text.TotalPages();
             });
         }));
 
@@ -51,19 +57,47 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
 
     private static void Header(ColumnDescriptor column, ContractContentDto content, ContractSnapshot s)
     {
-        column.Item().AlignCenter().Text("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM").Bold().FontSize(12);
-        column.Item().AlignCenter().Text("Độc lập - Tự do - Hạnh phúc").Bold();
-        column.Item().PaddingTop(18).AlignCenter().Text("HỢP ĐỒNG THUÊ XE").Bold().FontSize(20);
-        column.Item().AlignCenter().Text("MoveVN – Smart Car Rental Management System").FontSize(10);
-        column.Item().PaddingTop(16).Table(table =>
+        column.Item().Row(row =>
         {
-            table.ColumnsDefinition(columns => { columns.RelativeColumn(); columns.RelativeColumn(); });
-            table.Cell().Element(Cell).Text($"Mã hợp đồng: {content.ContractNumber}");
-            table.Cell().Element(Cell).Text($"Mã booking: {s.BookingCode.OrDash()}");
-            table.Cell().Element(Cell).Text($"Phiên bản: {content.Version}");
-            table.Cell().Element(Cell).Text($"Ngày tạo: {Date(content.CreatedAt)}");
+            if (MoveVnLogo.Value is { Length: > 0 } logo)
+                row.ConstantItem(110).AlignTop().Image(logo).FitWidth();
+
+            row.RelativeItem().PaddingRight(110).Column(header =>
+            {
+                header.Item().AlignCenter().Text("CỘNG HÒA XÃ HỘI CHỦ NGHĨA VIỆT NAM").Bold().FontSize(12);
+                header.Item().AlignCenter().Text("Độc lập - Tự do - Hạnh phúc").Bold();
+                header.Item().PaddingTop(18).AlignCenter().Text("HỢP ĐỒNG THUÊ XE").Bold().FontSize(20);
+                header.Item().AlignCenter().Text("MoveVN – Smart Car Rental Management System").FontSize(10);
+            });
+
+            row.ConstantItem(110);
+        });
+        column.Item().PaddingTop(16).Row(row =>
+        {
+            row.RelativeItem().Column(left =>
+            {
+                left.Item().Text($"Mã hợp đồng: {content.ContractNumber}");
+                left.Item().Text($"Phiên bản: {content.Version}");
+            });
+            row.RelativeItem().Column(right =>
+            {
+                right.Item().Text($"Mã booking: {s.BookingCode.OrDash()}");
+                right.Item().Text($"Ngày tạo: {Date(content.CreatedAt)}");
+            });
         });
         column.Item().PaddingTop(14).Text("Căn cứ Bộ luật Dân sự số 91/2015/QH13; Căn cứ Luật Giao dịch điện tử; Căn cứ nhu cầu và sự thỏa thuận của các bên thông qua nền tảng MoveVN.").Bold();
+    }
+
+    private static byte[]? LoadMoveVnLogo()
+    {
+        const string resourceName = "MoveVN.Infrastructure.Assets.movevn_horizontal_light.png";
+        using var stream = Assembly.GetExecutingAssembly().GetManifestResourceStream(resourceName);
+        if (stream is null)
+            return null;
+
+        using var memory = new MemoryStream();
+        stream.CopyTo(memory);
+        return memory.ToArray();
     }
 
     private static void Parties(ColumnDescriptor column, ContractSnapshot s)
@@ -71,11 +105,11 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
         Section(column, "THÔNG TIN CÁC BÊN LIÊN QUAN");
         Heading(column, "Bên Cho Thuê");
         Field(column, "Họ và tên", s.Owner.FullName); Field(column, "Số điện thoại", s.Owner.Phone);
-        Field(column, "Email", s.Owner.Email); Field(column, "CCCD", s.Owner.NationalIdMasked ?? s.Owner.NationalId);
+        Field(column, "Email", s.Owner.Email); Field(column, "CCCD", s.Owner.NationalId ?? s.Owner.NationalIdMasked);
         Field(column, "Địa chỉ", s.Owner.Address); Text(column, "Sau đây gọi là Bên Cho Thuê.");
         Heading(column, "Bên Thuê");
         Field(column, "Họ và tên", s.Customer.FullName); Field(column, "Số điện thoại", s.Customer.Phone);
-        Field(column, "Email", s.Customer.Email); Field(column, "CCCD", s.Customer.NationalIdMasked ?? s.Customer.NationalId);
+        Field(column, "Email", s.Customer.Email); Field(column, "CCCD", s.Customer.NationalId ?? s.Customer.NationalIdMasked);
         var license = string.IsNullOrWhiteSpace(s.Customer.DriverLicenseNumber) ? null : $"{s.Customer.DriverLicenseClass} {s.Customer.DriverLicenseNumber}".Trim();
         Field(column, "Giấy phép lái xe", license); Text(column, "Sau đây gọi là Bên Thuê.");
         Heading(column, "Nền tảng MoveVN");
@@ -152,12 +186,13 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
 
     private static void Signatures(ColumnDescriptor column, ContractContentDto content, ContractSnapshot s)
     {
-        column.Item().PaddingTop(16).Table(table =>
+        column.Item().PaddingTop(16).AlignCenter().Text("THÔNG TIN KÝ ĐIỆN TỬ").Bold().FontSize(13);
+        column.Item().PaddingTop(8).Row(row =>
         {
-            table.ColumnsDefinition(columns => { columns.RelativeColumn(); columns.RelativeColumn(); });
-            SignatureCell(table.Cell(), "BÊN CHO THUÊ", s.Owner.FullName, content.OwnerSignStatus, content.OwnerSignedAt);
-            SignatureCell(table.Cell(), "BÊN THUÊ", s.Customer.FullName, content.CustomerSignStatus, content.CustomerSignedAt);
+            SignatureCell(row.RelativeItem(), "BÊN CHO THUÊ", s.Owner.FullName, content.OwnerSignStatus, content.OwnerSignedAt);
+            SignatureCell(row.RelativeItem(), "BÊN THUÊ", s.Customer.FullName, content.CustomerSignStatus, content.CustomerSignedAt);
         });
+        column.Item().PaddingTop(12).AlignCenter().Text($"Mã xác thực hợp đồng: {content.VerificationCode.OrDash()}");
     }
 
     private static void Article(ColumnDescriptor column, string title, params string[] paragraphs)
@@ -179,7 +214,7 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
     private static IContainer BoldCell(IContainer c) => Cell(c).DefaultTextStyle(style => style.Bold());
     private static void MoneyRow(TableDescriptor table, string label, decimal amount) { table.Cell().Element(Cell).Text(label); table.Cell().Element(Cell).Text(Money(amount)); }
     private static void SurchargeRow(TableDescriptor table, string name, string description) { table.Cell().Element(Cell).Text(name); table.Cell().Element(Cell).Text(description); }
-    private static void SignatureCell(IContainer cell, string title, string? fullName, string status, DateTime? signedAt) => cell.Border(1).BorderColor(Colors.Black).MinHeight(115).Padding(8).Column(column => { column.Item().AlignCenter().Text(title).Bold(); column.Item().AlignCenter().Text(status == "Signed" ? "(Đã ký điện tử)" : "(Chưa ký)"); column.Item().PaddingTop(10).Text($"Họ tên: {fullName.OrDash()}"); column.Item().Text($"Thời gian ký: {(signedAt.HasValue ? DateTimeText(signedAt.Value) : "-")}"); column.Item().Text($"Trạng thái: {(status == "Signed" ? "ĐÃ KÝ" : "CHƯA KÝ")}"); });
+    private static void SignatureCell(IContainer cell, string title, string? fullName, string status, DateTime? signedAt) => cell.Padding(8).Column(column => { column.Item().AlignCenter().Text(title).Bold(); column.Item().AlignCenter().Text(status == "Signed" ? "(Đã ký điện tử)" : "(Chưa ký)"); column.Item().PaddingTop(10).Text($"Họ tên: {fullName.OrDash()}"); column.Item().Text($"Thời gian ký: {(signedAt.HasValue ? DateTimeText(signedAt.Value) : "-")}"); column.Item().Text(text => { text.Span("Trạng thái: "); if (status == "Signed") text.Span("ĐÃ KÝ").Bold().FontColor("#047857"); else text.Span("CHƯA KÝ"); }); });
     private static string SurchargeDescription(ContractSurchargeTerm term) => !string.IsNullOrWhiteSpace(term.Description) ? term.Description : $"{Money(term.UnitPrice)}{(term.CalculationMethod == "PerHour" ? "/giờ" : term.CalculationMethod == "PerKm" ? "/km" : string.Empty)}{(term.LateDayThresholdHours.HasValue ? $"; nếu vượt {term.LateDayThresholdHours} giờ thì tính thêm 01 ngày thuê theo chính sách" : string.Empty)}";
     private static string Money(decimal value) => value.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " VNĐ";
     private static string Date(DateTime value) => value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);

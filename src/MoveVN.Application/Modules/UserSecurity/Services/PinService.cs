@@ -136,6 +136,26 @@ public class PinService : IPinService
         _logger.LogInformation("PIN changed for user {UserId}.", user.Id);
     }
 
+    public async Task VerifyPinAsync(long userId, string pinCode, CancellationToken cancellationToken = default)
+    {
+        var user = await _userRepository.GetByIdTrackedAsync(userId, cancellationToken)
+            ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
+
+        EnsurePinSet(user);
+        CheckLockout(user);
+
+        if (!VerifyPin(user, pinCode))
+        {
+            await RegisterFailedAttemptAsync(user, cancellationToken);
+            throw new AppException(ErrorCode.PIN_INVALID);
+        }
+
+        user.FailedPinAttempts = 0;
+        user.PinLockoutEnd = null;
+        user.UpdatedAt = DateTime.UtcNow;
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+    }
+
     public async Task<ViewDocumentPlaintextResponse> VerifyPinAndViewDocumentAsync(
         VerifyPinViewDocumentRequest request,
         CancellationToken cancellationToken = default)

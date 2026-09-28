@@ -226,7 +226,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<WithdrawalRequest>()
             .HasIndex(w => w.UserId)
             .IsUnique()
-            .HasFilter("status IN ('Pending','Approved')");
+            .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
         builder.Entity<DriverLicenseClass>().HasIndex(entity => entity.Code).IsUnique();

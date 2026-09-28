@@ -8,6 +8,10 @@ public class CreateBookingRequest
     public DateTime EndDate { get; set; }
     public string PickupAddress { get; set; } = string.Empty;
     public string? ReturnAddress { get; set; }
+    public decimal? PickupLatitude { get; set; }
+    public decimal? PickupLongitude { get; set; }
+    public decimal? ReturnLatitude { get; set; }
+    public decimal? ReturnLongitude { get; set; }
     public string? CustomerNote { get; set; }
     public string? PromotionCode { get; set; }
 }
@@ -54,6 +58,8 @@ public class BookingResponse
     public long? PromotionId { get; set; }
     public string? PromotionCode { get; set; }
     public decimal PromotionDiscount { get; set; }
+    public decimal? DeliveryDistanceKm { get; set; }
+    public decimal DeliveryFee { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public List<BookingStatusHistoryDto> StatusHistory { get; set; } = new();

@@ -14,6 +14,7 @@ using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Payments.Interfaces;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
+using MoveVN.Application.Modules.UserSecurity.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
 using Microsoft.Extensions.Configuration;
@@ -37,6 +38,8 @@ public class ContractService : IContractService
     private readonly IContractPdfGenerator _pdfGenerator;
     private readonly INotificationService _notificationService;
     private readonly IContractViewGrantService _contractViewGrantService;
+    private readonly IPinService _pinService;
+    private readonly IEncryptionService _encryptionService;
     private readonly string _frontendUrl;
 
     public ContractService(
@@ -52,6 +55,8 @@ public class ContractService : IContractService
         IContractPdfGenerator pdfGenerator,
         INotificationService notificationService,
         IContractViewGrantService contractViewGrantService,
+        IPinService pinService,
+        IEncryptionService encryptionService,
         IConfiguration? configuration = null)
     {
         _contractRepository = contractRepository;
@@ -66,6 +71,8 @@ public class ContractService : IContractService
         _pdfGenerator = pdfGenerator;
         _notificationService = notificationService;
         _contractViewGrantService = contractViewGrantService;
+        _pinService = pinService;
+        _encryptionService = encryptionService;
         _frontendUrl = (configuration?["FRONTEND_URL"] ?? "http://localhost:5173").TrimEnd('/');
     }
 
@@ -610,6 +617,18 @@ public class ContractService : IContractService
         return BuildContent(contract);
     }
 
+    public async Task<ContractContentDto> VerifyViewPinAsync(long contractId, long userId, string pinCode, CancellationToken cancellationToken = default)
+    {
+        var (contract, _) = await EnsurePartyAsync(contractId, userId, cancellationToken);
+
+        await _pinService.VerifyPinAsync(userId, pinCode, cancellationToken);
+
+        // PIN đúng -> cấp phiếu xem để không phải nhập lại trong phiên đăng nhập.
+        await _contractViewGrantService.GrantAsync(userId, contractId, cancellationToken);
+
+        return BuildContent(contract);
+    }
+
     public async Task<ContractContentDto> GetContentWithGrantAsync(long contractId, long userId, CancellationToken cancellationToken = default)
     {
         var (contract, _) = await EnsurePartyAsync(contractId, userId, cancellationToken);
@@ -1012,7 +1031,7 @@ public class ContractService : IContractService
         };
     }
 
-    private static ContractSnapshot BuildSnapshot(ContractSnapshotSource source, Contract contract)
+    private ContractSnapshot BuildSnapshot(ContractSnapshotSource source, Contract contract)
     {
         var booking = source.Booking!;
         var vehicle = source.Vehicle;
@@ -1030,6 +1049,7 @@ public class ContractService : IContractService
                 FullName = source.Owner?.FullName ?? string.Empty,
                 Phone = source.Owner?.Phone,
                 Email = source.Owner?.Email,
+                NationalId = DecryptValue(_encryptionService, source.OwnerProfile?.NationalId),
                 NationalIdMasked = source.OwnerProfile?.NationalIdMasked,
                 Address = source.OwnerProfile?.Address,
             },
@@ -1041,10 +1061,11 @@ public class ContractService : IContractService
                     ?? string.Empty,
                 Phone = source.Customer?.Phone,
                 Email = source.Customer?.Email,
+                NationalId = DecryptValue(_encryptionService, source.CustomerProfile?.NationalId),
                 NationalIdMasked = source.CustomerProfile?.NationalIdMasked,
                 Address = source.CustomerProfile?.Address,
                 DriverLicenseClass = source.CustomerLicense?.LicenseClass,
-                DriverLicenseNumber = MaskLicense(source.CustomerLicense?.LicenseNumber),
+                DriverLicenseNumber = DecryptValue(_encryptionService, source.CustomerLicense?.LicenseNumber),
             },
             Vehicle = vehicle is null
                 ? new ContractVehicleInfo()
@@ -1168,14 +1189,19 @@ public class ContractService : IContractService
         };
     }
 
-    private static string? MaskLicense(string? licenseNumber)
+    private static string? DecryptValue(IEncryptionService encryption, string? cipherText)
     {
-        if (string.IsNullOrWhiteSpace(licenseNumber))
-            return null;
+        if (string.IsNullOrWhiteSpace(cipherText))
+            return cipherText;
 
-        return licenseNumber.Length <= 4
-            ? licenseNumber
-            : $"****{licenseNumber[^4..]}";
+        try
+        {
+            return encryption.Decrypt(cipherText) ?? cipherText;
+        }
+        catch
+        {
+            return cipherText;
+        }
     }
 
     private static string GenerateVerificationCode()

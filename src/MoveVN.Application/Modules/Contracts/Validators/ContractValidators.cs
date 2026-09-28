@@ -19,6 +19,14 @@ public class ConfirmContractOtpRequestValidator : AbstractValidator<ConfirmContr
     }
 }
 
+public class VerifyContractPinRequestValidator : AbstractValidator<VerifyContractPinRequest>
+{
+    public VerifyContractPinRequestValidator()
+    {
+        RuleFor(x => x.PinCode).NotEmpty().Matches(@"^\d{6}$");
+    }
+}
+
 public class ExtendContractRequestValidator : AbstractValidator<ExtendContractRequest>
 {
     public ExtendContractRequestValidator()

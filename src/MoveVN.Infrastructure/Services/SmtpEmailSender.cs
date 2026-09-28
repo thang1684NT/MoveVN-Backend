@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Mail;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
@@ -243,7 +244,7 @@ public class SmtpEmailSender : IEmailSender
             <div style="padding:22px 0">
                 <p>Xin chao <strong>{{WebUtility.HtmlEncode(safeName)}}</strong>,</p>
                 <h3 style="margin:12px 0;color:#111827">{{WebUtility.HtmlEncode(title)}}</h3>
-                <p style="white-space:pre-line">{{WebUtility.HtmlEncode(body)}}</p>
+                <p style="white-space:pre-line">{{Linkify(WebUtility.HtmlEncode(body))}}</p>
                 <p>Vui long dang nhap MoveVN de xem chi tiet va thuc hien cac thao tac can thiet.</p>
             </div>
             <p style="border-top:1px solid #e5e7eb;padding-top:14px;color:#6b7280;font-size:12px">
@@ -252,6 +253,12 @@ public class SmtpEmailSender : IEmailSender
         </div>
         """;
     }
+
+    private static string Linkify(string htmlEncodedText) => Regex.Replace(
+        htmlEncodedText,
+        @"https?://[^\s&lt;]+",
+        match => $"<a href=\"{match.Value}\" style=\"color:#4c1d95;font-weight:600\">{match.Value}</a>",
+        RegexOptions.CultureInvariant);
 
     private static string BuildDepositEmailBody(string customerName, string bookingCode, string vehicleName, decimal depositAmount)
     {

@@ -11,6 +11,7 @@ using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
 using MoveVN.Infrastructure.Persistence.Repositories.Bookings;
+using MoveVN.Infrastructure.Persistence.Repositories.Disputes;
 using Xunit;
 
 namespace MoveVN.Tests;
@@ -49,6 +50,8 @@ public class BookingServiceStaffCheckInTests
             => throw new NotSupportedException();
         public Task<ContractContentDto> GetContentWithGrantAsync(long contractId, long userId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+        public Task<ContractContentDto> VerifyViewPinAsync(long contractId, long userId, string pinCode, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
         public Task EnsureViewGrantedAsync(long contractId, long userId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task SendSignOtpAsync(long contractId, long userId, string? ipAddress, CancellationToken cancellationToken = default)
@@ -74,7 +77,9 @@ public class BookingServiceStaffCheckInTests
     private static (BookingService Service, AppDbContext Context, FakeContractService Contract) CreateService(
         string bookingStatus,
         bool hasInspectionReport,
-        bool hasActiveContract)
+        bool hasActiveContract,
+        int startDateOffsetDays = -1,
+        bool seedCheckOut = false)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -89,8 +94,8 @@ public class BookingServiceStaffCheckInTests
             CustomerId = CustomerId,
             OwnerId = OwnerId,
             VehicleId = 91,
-            StartDate = DateTime.UtcNow.AddDays(1),
-            EndDate = DateTime.UtcNow.AddDays(4),
+            StartDate = DateTime.UtcNow.AddDays(startDateOffsetDays),
+            EndDate = DateTime.UtcNow.AddDays(startDateOffsetDays + 3),
             TotalDays = 3,
             BasePrice = 1_500_000m,
             PlatformFee = 75_000m,
@@ -121,6 +126,19 @@ public class BookingServiceStaffCheckInTests
             });
         }
 
+        if (seedCheckOut)
+        {
+            context.InspectionReports.Add(new InspectionReport
+            {
+                BookingId = BookingId,
+                Type = "CheckOut",
+                StaffId = OwnerId,
+                OdometerKm = 1200,
+                FuelLevel = "Half",
+                CreatedAt = DateTime.UtcNow,
+            });
+        }
+
         context.SaveChanges();
 
         var contractService = new FakeContractService { HasActive = hasActiveContract };
@@ -135,7 +153,7 @@ public class BookingServiceStaffCheckInTests
             null!,
             null!,
             null!,
-            null!,
+            new DisputeRepository(context),
             null!,
             null!,
             null!,
@@ -216,5 +234,82 @@ public class BookingServiceStaffCheckInTests
 
         var history = await context.BookingStatusHistory.AsNoTracking().SingleAsync();
         history.Note.Should().Contain("Khách hàng xác nhận");
+    }
+
+    [Fact]
+    public async Task CreateCheckInReport_BeforePickupDate_Throws()
+    {
+        var (service, _, _) = CreateService("DepositPaid", hasInspectionReport: false, hasActiveContract: true, startDateOffsetDays: 2);
+
+        var act = async () => await service.CreateCheckInReportAsync(BookingId, OwnerId, new CreateInspectionReportRequest());
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+    }
+
+    [Fact]
+    public async Task StaffConfirmCheckIn_BeforePickupDate_Throws()
+    {
+        var (service, _, _) = CreateService("DepositPaid", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 2);
+
+        var act = async () => await service.StaffConfirmCheckInAsync(BookingId, StaffId, "Ly do");
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+    }
+
+    [Fact]
+    public async Task ConfirmCheckIn_BeforePickupDate_Throws()
+    {
+        var (service, _, _) = CreateService("DepositPaid", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 2);
+
+        var act = async () => await service.ConfirmCheckInAsync(BookingId, CustomerId);
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+    }
+
+    [Fact]
+    public async Task CreateCheckOutReport_BeforePickupDate_Throws()
+    {
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3);
+
+        var act = async () => await service.CreateCheckOutReportAsync(BookingId, OwnerId, new CreateInspectionReportRequest());
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+    }
+
+    [Fact]
+    public async Task CustomerComplete_BeforePickupDate_Throws()
+    {
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
+
+        var act = async () => await service.CompleteAsync(BookingId, CustomerId);
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+    }
+
+    [Fact]
+    public async Task ConfirmCheckOut_BeforePickupDate_Throws()
+    {
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
+
+        var act = async () => await service.ConfirmCheckOutAsync(BookingId, CustomerId);
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+    }
+
+    [Fact]
+    public async Task OwnerComplete_BeforePickupDate_Throws()
+    {
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
+
+        var act = async () => await service.OwnerCompleteAsync(BookingId, OwnerId);
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
     }
 }

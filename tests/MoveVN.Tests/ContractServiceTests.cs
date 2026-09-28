@@ -14,6 +14,8 @@ using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Payments.Interfaces;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
+using MoveVN.Application.Modules.UserSecurity.DTOs;
+using MoveVN.Application.Modules.UserSecurity.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
 using MoveVN.Infrastructure.Persistence;
@@ -132,6 +134,38 @@ public class ContractServiceTests
             => Task.FromResult(_grants.Contains((userId, contractId)));
     }
 
+    private sealed class FakeEncryptionService : IEncryptionService
+    {
+        public string? Encrypt(string? plainText) => plainText;
+        public string? Decrypt(string? cipherTextBase64) => cipherTextBase64;
+    }
+
+    private sealed class FakePinService : IPinService
+    {
+        public string ValidPin { get; set; } = "654321";
+
+        public Task<PinStatusResponse> GetStatusAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task RequestSetupPinOtpAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task SetupPinAsync(SetupPinRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task ChangePinAsync(ChangePinRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task VerifyPinAsync(long userId, string pinCode, CancellationToken cancellationToken = default)
+        {
+            if (pinCode != ValidPin)
+                throw new ValidationException(["Mã PIN không chính xác."]);
+            return Task.CompletedTask;
+        }
+        public Task<ViewDocumentPlaintextResponse> VerifyPinAndViewDocumentAsync(VerifyPinViewDocumentRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task RequestForgotPinOtpAsync(ForgotPinRequestOtpRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task ResetPinAsync(ForgotPinResetRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+    }
+
     private static (AppDbContext Context, ContractService Service, FakeOtpService Otp, FakeEmailSender Email, FakeNotificationService Notifications) CreateService(string bookingStatus = "Approved")
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
@@ -157,7 +191,9 @@ public class ContractServiceTests
             email,
             new FakePdfGenerator(),
             notifications,
-            new FakeContractViewGrantService());
+            new FakeContractViewGrantService(),
+            new FakePinService(),
+            new FakeEncryptionService());
 
         return (context, service, otp, email, notifications);
     }
@@ -366,6 +402,45 @@ public class ContractServiceTests
 
         var act = async () => await service.GetContentWithGrantAsync(contract.Id, CustomerId);
         await act.Should().ThrowAsync<AppException>();
+    }
+
+    [Fact]
+    public async Task VerifyViewPin_IssuesGrant_ForSubsequentViewWithoutPin()
+    {
+        var (_, service, _, _, _) = CreateService();
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+
+        var act = async () => await service.GetContentWithGrantAsync(contract.Id, OwnerId);
+        await act.Should().ThrowAsync<AppException>();
+
+        var content = await service.VerifyViewPinAsync(contract.Id, OwnerId, "654321");
+        content.ContractNumber.Should().NotBeNullOrWhiteSpace();
+
+        var granted = await service.GetContentWithGrantAsync(contract.Id, OwnerId);
+        granted.ContractNumber.Should().Be(content.ContractNumber);
+    }
+
+    [Fact]
+    public async Task VerifyViewPin_WrongPin_ThrowsAndIssuesNoGrant()
+    {
+        var (_, service, _, _, _) = CreateService();
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+
+        var act = async () => await service.VerifyViewPinAsync(contract.Id, OwnerId, "000000");
+        await act.Should().ThrowAsync<ValidationException>();
+
+        var granted = async () => await service.GetContentWithGrantAsync(contract.Id, OwnerId);
+        await granted.Should().ThrowAsync<AppException>();
+    }
+
+    [Fact]
+    public async Task VerifyViewPin_NonParty_Throws()
+    {
+        var (_, service, _, _, _) = CreateService();
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+
+        var act = async () => await service.VerifyViewPinAsync(contract.Id, 999999, "654321");
+        await act.Should().ThrowAsync<ValidationException>();
     }
 
     [Fact]

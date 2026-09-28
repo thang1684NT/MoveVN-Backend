@@ -110,10 +110,11 @@ public class WithdrawalService : IWithdrawalService
 
             // Freeze amount + create request in a single atomic unit. Một tick chuột đúp
             // không thể tạo 2 yêu cầu: vừa re-check trong transaction, vừa được bảo vệ tuyệt đối
-            // bằng partial unique index (user_id) WHERE status IN ('Pending','Approved') ở tầng DB.
+            // bằng partial unique index (user_id) cho mọi trạng thái tiền vẫn bị phong tỏa ở tầng DB.
             await _unitOfWork.ExecuteInTransactionAsync(async innerCt =>
             {
-                var pendingWithdrawals = await _withdrawalRepo.FindAsync(w => w.UserId == userId && (w.Status == "Pending" || w.Status == "Approved"), innerCt);
+                var pendingWithdrawals = await _withdrawalRepo.FindAsync(w => w.UserId == userId
+                    && (w.Status == "Pending" || w.Status == "Approved" || w.Status == "NeedsManualReview"), innerCt);
                 if (pendingWithdrawals.Any())
                 {
                     var ids = string.Join(", ", pendingWithdrawals.Select(w => $"#{w.Id} ({w.Status})"));

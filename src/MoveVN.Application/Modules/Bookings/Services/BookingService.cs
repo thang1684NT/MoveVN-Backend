@@ -131,6 +131,8 @@ public class BookingService : IBookingService
             }
         }
 
+        var (deliveryDistanceKm, deliveryFee) = await ResolveDeliveryAsync(vehicle, request, cancellationToken);
+
         // Redis lock to prevent double booking race condition
         var @lock = await _redisLockService.AcquireLockAsync(
             $"booking:create:{request.VehicleId}",
@@ -234,6 +236,13 @@ public class BookingService : IBookingService
             _promoRepo.Update(promo);
         }
 
+        // Phi giao xe tan noi (neu co) cong vao tong sau khi tru khuyen mai.
+        if (deliveryFee > 0m)
+        {
+            totalAmount += deliveryFee;
+            depositAmount = Math.Round(totalAmount * effectiveDepositPercent / 100, 0);
+        }
+
         if (totalAmount <= 0m)
             throw new ValidationException(new[] { "Tổng giá trị đơn hàng không hợp lệ." });
 
@@ -267,6 +276,12 @@ public class BookingService : IBookingService
             TotalAmount = totalAmount,
             PickupAddress = request.PickupAddress,
             ReturnAddress = request.ReturnAddress ?? request.PickupAddress,
+            PickupLatitude = request.PickupLatitude,
+            PickupLongitude = request.PickupLongitude,
+            ReturnLatitude = request.ReturnLatitude,
+            ReturnLongitude = request.ReturnLongitude,
+            DeliveryDistanceKm = deliveryDistanceKm,
+            DeliveryFee = deliveryFee,
             CustomerNote = request.CustomerNote,
             Status = "Pending",
             RiskScore = risk.Score,
@@ -789,14 +804,18 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (booking.Status != "InProgress")
             throw new ValidationException(new[] { "Chỉ có thể hoàn tất booking đang trong chuyến đi." });
 
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể hoàn tất booking." });
+
+        if (!await _repo.HasInspectionReportAsync(booking.Id, "CheckOut", cancellationToken))
+            throw new ValidationException(new[] { "Cần có biên bản check-out đã được lập trước khi hoàn tất booking." });
+
         var oldStatus = booking.Status;
         await _disputeRepository.ExecuteInTransactionAsync(async ct =>
         {
             booking.Status = "Completed";
             booking.UpdatedAt = DateTime.UtcNow;
             _repo.Update(booking);
-
-            await _contractService.CompleteLiveForBookingAsync(bookingId, customerId, ct);
 
             await _repo.AddStatusHistoryAsync(new BookingStatusHistory
             {
@@ -829,10 +848,13 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var disputePayout = await _disputeRepository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
         var refundedDeposit = await _disputeRepository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
         var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
-        if (checkOut is not null
-            && DateTime.UtcNow < checkOut.CreatedAt.AddHours(48)
-            && disputePayout <= 0m
-            && refundedDeposit <= 0m)
+        if (checkOut is null)
+            throw new ValidationException(new[] { "Cần có biên bản check-out trước khi quyết toán booking." });
+
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể hoàn tất và giải ngân tiền cọc." });
+
+        if (DateTime.UtcNow < checkOut.CreatedAt.AddHours(48))
         {
             throw new ValidationException(new[] { "Khoản tiền đang được giữ trong 48 giờ sau check-out để khách có thể mở tranh chấp." });
         }
@@ -858,8 +880,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 }, ct);
             }
 
-            await _contractService.CompleteLiveForBookingAsync(bookingId, ownerId, ct);
             await _walletService.ReleaseCompletedEscrowAsync(booking, disputePayout, refundedDeposit, DateTime.UtcNow, ct, lateReturnFee);
+            await _contractService.CompleteLiveForBookingAsync(bookingId, ownerId, ct);
             await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
 
@@ -895,7 +917,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         foreach (var candidate in candidates)
         {
             var booking = await _repo.GetByIdAsync(candidate.Id, cancellationToken);
-            if (booking is null || booking.Status != "Completed" || booking.EscrowStatus != "Held")
+            if (booking is null || booking.Status != "Completed" || booking.EscrowStatus != "Held" || now < booking.StartDate)
                 continue;
 
             if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
@@ -904,10 +926,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             var disputePayout = await _disputeRepository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
             var refundedDeposit = await _disputeRepository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
             var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
-            if (checkOut is not null
-                && now < checkOut.CreatedAt.AddHours(48)
-                && disputePayout <= 0m
-                && refundedDeposit <= 0m)
+            if (checkOut is null || now < checkOut.CreatedAt.AddHours(48))
             {
                 continue;
             }
@@ -917,6 +936,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await _disputeRepository.ExecuteInTransactionAsync(async ct =>
             {
                 await _walletService.ReleaseCompletedEscrowAsync(booking, disputePayout, refundedDeposit, now, ct, lateReturnFee);
+                await _contractService.CompleteLiveForBookingAsync(booking.Id, null, ct);
                 await _repo.SaveChangesAsync(ct);
             }, cancellationToken);
 
@@ -943,6 +963,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         if (booking.Status != "DepositPaid")
             throw new ValidationException(new[] { "Chỉ có thể tạo biên bản check-in cho booking đã đặt cọc." });
+
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể lập biên bản check-in." });
 
         if (await _repo.HasInspectionReportAsync(bookingId, "CheckIn", cancellationToken))
             throw new ValidationException(new[] { "Booking này đã có biên bản check-in." });
@@ -1021,6 +1044,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         if (booking.Status != "InProgress")
             throw new ValidationException(new[] { "Chi co the check-out booking dang trong chuyen." });
+
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể lập biên bản check-out." });
 
         if (await _repo.HasInspectionReportAsync(bookingId, "CheckOut", cancellationToken))
             throw new ValidationException(new[] { "Booking nay da co bien ban check-out." });
@@ -1135,6 +1161,34 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             .Sum(s => s.Amount);
     }
 
+    private async Task<(decimal? DistanceKm, decimal Fee)> ResolveDeliveryAsync(
+        Vehicle vehicle,
+        CreateBookingRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (!request.PickupLatitude.HasValue || !request.PickupLongitude.HasValue)
+            throw new ValidationException(new[] { "Vui lòng chọn địa chỉ nhận xe từ danh sách gợi ý để xác định khoảng cách giao xe." });
+
+        if (!vehicle.Latitude.HasValue || !vehicle.Longitude.HasValue)
+            return (null, 0m);
+
+        var freeRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFreeRadiusKm, 5m, cancellationToken);
+        var feePerKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFeePerKm, 10000m, cancellationToken);
+        var maxRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken);
+
+        var rawKm = DeliveryPricing.HaversineKm(
+            (double)vehicle.Latitude.Value,
+            (double)vehicle.Longitude.Value,
+            (double)request.PickupLatitude.Value,
+            (double)request.PickupLongitude.Value);
+        var quote = DeliveryPricing.Calculate(rawKm, freeRadiusKm, feePerKm, maxRadiusKm);
+
+        if (quote.ExceedsMax)
+            throw new ValidationException(new[] { $"Điểm nhận xe cách vị trí xe {quote.DistanceKm:N1} km, vượt quá phạm vi giao xe ({maxRadiusKm:N0} km). Vui lòng chọn địa điểm nhận gần hơn." });
+
+        return (quote.DistanceKm, quote.Fee);
+    }
+
     public async Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
     {
         var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
@@ -1205,6 +1259,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         string? overrideReason,
         CancellationToken cancellationToken)
     {
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể xác nhận check-in." });
+
         var oldStatus = booking.Status;
         booking.Status = "InProgress";
         booking.UpdatedAt = DateTime.UtcNow;
@@ -1236,6 +1293,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (booking.Status != "InProgress")
             throw new ValidationException(new[] { "Booking khong o trang thai cho xac nhan check-out." });
 
+        if (DateTime.UtcNow < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể xác nhận check-out." });
+
         var report = await _repo.GetInspectionReportAsync(bookingId, "CheckOut", cancellationToken);
         if (report is null)
             throw new ValidationException(new[] { "Chua co bien ban check-out de xac nhan." });
@@ -1244,8 +1304,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         booking.Status = "Completed";
         booking.UpdatedAt = DateTime.UtcNow;
         _repo.Update(booking);
-
-        await _contractService.CompleteLiveForBookingAsync(bookingId, customerId, cancellationToken);
 
         await _repo.AddStatusHistoryAsync(new BookingStatusHistory
         {
@@ -1527,6 +1585,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             PromotionId = b.PromotionId,
             PromotionCode = b.PromotionCode,
             PromotionDiscount = b.PromotionDiscount,
+            DeliveryDistanceKm = b.DeliveryDistanceKm,
+            DeliveryFee = b.DeliveryFee,
             CreatedAt = b.CreatedAt,
             UpdatedAt = b.UpdatedAt,
             StatusHistory = history,

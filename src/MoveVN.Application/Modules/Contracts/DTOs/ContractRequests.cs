@@ -10,6 +10,11 @@ public class ConfirmContractOtpRequest
     public string Otp { get; set; } = string.Empty;
 }
 
+public class VerifyContractPinRequest
+{
+    public string PinCode { get; set; } = string.Empty;
+}
+
 public class ExtendContractRequest
 {
     public int AdditionalDays { get; set; }

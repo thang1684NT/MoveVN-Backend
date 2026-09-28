@@ -729,6 +729,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("customer_note");
 
+                    b.Property<decimal?>("DeliveryDistanceKm")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_distance_km");
+
+                    b.Property<decimal>("DeliveryFee")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_fee");
+
                     b.Property<decimal>("DepositAmount")
                         .HasColumnType("numeric")
                         .HasColumnName("deposit_amount");
@@ -769,6 +777,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("pickup_address");
 
+                    b.Property<decimal?>("PickupLatitude")
+                        .HasColumnType("numeric")
+                        .HasColumnName("pickup_latitude");
+
+                    b.Property<decimal?>("PickupLongitude")
+                        .HasColumnType("numeric")
+                        .HasColumnName("pickup_longitude");
+
                     b.Property<decimal>("PlatformFee")
                         .HasColumnType("numeric")
                         .HasColumnName("platform_fee");
@@ -802,6 +818,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("return_address");
+
+                    b.Property<decimal?>("ReturnLatitude")
+                        .HasColumnType("numeric")
+                        .HasColumnName("return_latitude");
+
+                    b.Property<decimal?>("ReturnLongitude")
+                        .HasColumnType("numeric")
+                        .HasColumnName("return_longitude");
 
                     b.Property<decimal?>("RiskScore")
                         .HasColumnType("numeric")
@@ -4307,7 +4331,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("UserId")
                         .IsUnique()
-                        .HasFilter("status IN ('Pending','Approved')");
+                        .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
 
                     b.ToTable("WithdrawalRequests");
                 });

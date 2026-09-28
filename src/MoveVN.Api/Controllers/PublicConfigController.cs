@@ -24,6 +24,9 @@ public class PublicConfigController : BaseApiController
         {
             PendingAutoCancelHours = await _systemConfigService.GetIntAsync(SystemConfigKeys.AutoCancelHours, 24, cancellationToken),
             ExtTopupPayWindowHours = await _systemConfigService.GetIntAsync(SystemConfigKeys.ExtTopupPayWindowHours, 24, cancellationToken),
+            DeliveryFreeRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFreeRadiusKm, 5m, cancellationToken),
+            DeliveryFeePerKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFeePerKm, 10000m, cancellationToken),
+            DeliveryMaxRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken),
         };
         return Success(response);
     }
@@ -33,4 +36,7 @@ public class PublicConfigResponse
 {
     public int PendingAutoCancelHours { get; set; }
     public int ExtTopupPayWindowHours { get; set; }
+    public decimal DeliveryFreeRadiusKm { get; set; }
+    public decimal DeliveryFeePerKm { get; set; }
+    public decimal DeliveryMaxRadiusKm { get; set; }
 }

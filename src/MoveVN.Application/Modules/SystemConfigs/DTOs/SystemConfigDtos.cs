@@ -17,6 +17,9 @@ public static class SystemConfigKeys
     public const string ContractLifecycleScanMinutes = "contract_lifecycle_scan_minutes";
     public const string ContractSignReminderHours = "contract_sign_reminder_hours";
     public const string ExtTopupPayWindowHours = "ext_topup_pay_window_hours";
+    public const string DeliveryFreeRadiusKm = "delivery_free_radius_km";
+    public const string DeliveryFeePerKm = "delivery_fee_per_km";
+    public const string DeliveryMaxRadiusKm = "delivery_max_radius_km";
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
@@ -34,7 +37,10 @@ public static class SystemConfigKeys
         new(RiskThreshold, "Risk", "Nguong risk score", "decimal", "70", "Nguong diem rui ro de danh dau booking can theo doi.", 0, 100),
         new(PlatformFeePercent, "Finance", "Phi nen tang mac dinh (%)", "decimal", "10", "Ty le phi nen tang mac dinh khi khong co quy tac phi phu hop.", 0, 100),
         new(DepositRatePercent, "Finance", "Ty le coc mac dinh (%)", "decimal", "20", "Ty le tien coc mac dinh khi xe khong co ty le coc rieng.", 0, 100),
-        new(ExtTopupPayWindowHours, "Finance", "TG thanh toan coc bo sung (gio)", "int", "24", "So gio khach duoc thanh toan coc bo sung bang PayOS sau khi gia han; qua han se huy gia han.")
+        new(ExtTopupPayWindowHours, "Finance", "TG thanh toan coc bo sung (gio)", "int", "24", "So gio khach duoc thanh toan coc bo sung bang PayOS sau khi gia han; qua han se huy gia han."),
+        new(DeliveryFreeRadiusKm, "Delivery", "Ban kinh giao xe mien phi (km)", "decimal", "5", "Khoang cach tu vi tri xe den diem nhan xe duoc mien phi giao xe.", 0, 1000),
+        new(DeliveryFeePerKm, "Delivery", "Phi giao xe moi km vuot (VND)", "decimal", "10000", "Phi giao xe tinh cho moi km vuot qua ban kinh mien phi.", 0, 1000000),
+        new(DeliveryMaxRadiusKm, "Delivery", "Ban kinh giao xe toi da (km)", "decimal", "50", "Vuot qua ban kinh nay thi khong cho dat xe, khach phai chon diem nhan gan hon.", 1, 10000)
     ];
 }
 
