@@ -34,4 +34,21 @@ public static class DeliveryPricing
         var fee = Math.Round((distance - freeRadiusKm) * feePerKm, 0, MidpointRounding.AwayFromZero);
         return new DeliveryQuote(distance, fee, ExceedsMax: false);
     }
+
+    /// <summary>
+    /// Vehicle-level settings win; any missing value falls back to the platform default.
+    /// </summary>
+    public static (decimal FreeKm, decimal PerKm, decimal MaxKm) EffectivePolicy(
+        decimal? vehicleFreeKm,
+        decimal? vehiclePerKm,
+        decimal? vehicleMaxKm,
+        decimal defaultFreeKm,
+        decimal defaultPerKm,
+        decimal defaultMaxKm)
+    {
+        return (
+            vehicleFreeKm ?? defaultFreeKm,
+            vehiclePerKm ?? defaultPerKm,
+            vehicleMaxKm ?? defaultMaxKm);
+    }
 }

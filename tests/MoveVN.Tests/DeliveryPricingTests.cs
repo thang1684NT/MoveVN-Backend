@@ -77,4 +77,20 @@ public class DeliveryPricingTests
         quote.DistanceKm.Should().Be(50.1m);
         quote.Fee.Should().Be(0m);
     }
+
+    [Fact]
+    public void EffectivePolicy_VehicleValuesWin()
+    {
+        var policy = DeliveryPricing.EffectivePolicy(10m, 20000m, 100m, 5m, 10000m, 50m);
+
+        policy.Should().Be((10m, 20000m, 100m));
+    }
+
+    [Fact]
+    public void EffectivePolicy_MissingValuesFallBackToPlatform()
+    {
+        var policy = DeliveryPricing.EffectivePolicy(null, 20000m, null, 5m, 10000m, 50m);
+
+        policy.Should().Be((5m, 20000m, 50m));
+    }
 }

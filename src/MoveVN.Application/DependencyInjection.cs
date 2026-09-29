@@ -121,6 +121,7 @@ public static class DependencyInjection
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IWithdrawalService, WithdrawalService>();
+        services.AddScoped<MoveVN.Application.Modules.Finance.Interfaces.IFinanceService, MoveVN.Application.Modules.Finance.Services.FinanceService>();
         services.AddScoped<MoveVN.Application.Modules.Wallets.Interfaces.IAdminWalletService, MoveVN.Application.Modules.Wallets.Services.AdminWalletService>();
         services.AddScoped<IDisputeService, DisputeService>();
         services.AddScoped<ICmsPageService, CmsPageService>();

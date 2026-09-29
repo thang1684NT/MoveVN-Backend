@@ -108,6 +108,9 @@ public class VehicleService : IVehicleService
             AreaId = vehicle.AreaId,
             Latitude = vehicle.Latitude,
             Longitude = vehicle.Longitude,
+            DeliveryFreeRadiusKm = vehicle.DeliveryFreeRadiusKm,
+            DeliveryFeePerKm = vehicle.DeliveryFeePerKm,
+            DeliveryMaxRadiusKm = vehicle.DeliveryMaxRadiusKm,
             AreaName = area is not null ? $"{area.Province} - {area.District}" : null,
             PricingRegionId = area?.PricingRegionId,
             PricingRegionCode = region?.Code,
@@ -167,6 +170,7 @@ public class VehicleService : IVehicleService
 
         await ValidateFeaturesAsync(request.FeatureIds, request.VehicleType, cancellationToken);
         ValidateDeposit(request.DepositPercent, request.SecurityRequiresDeposit, request.SecurityDepositAmount);
+        ValidateDelivery(request.DeliveryFreeRadiusKm, request.DeliveryFeePerKm, request.DeliveryMaxRadiusKm);
 
         var pricingRequest = BuildPricingRequest(request);
         var vehicleForValidation = new Vehicle
@@ -192,6 +196,9 @@ public class VehicleService : IVehicleService
             AreaId = request.AreaId,
             Latitude = request.Latitude,
             Longitude = request.Longitude,
+            DeliveryFreeRadiusKm = request.DeliveryFreeRadiusKm,
+            DeliveryFeePerKm = request.DeliveryFeePerKm,
+            DeliveryMaxRadiusKm = request.DeliveryMaxRadiusKm,
             PricePerDay = currentPrice,
             DepositPercent = request.DepositPercent,
             SecurityRequiresDeposit = request.SecurityRequiresDeposit,
@@ -673,7 +680,11 @@ public class VehicleService : IVehicleService
         vehicle.AreaId = request.AreaId;
         vehicle.Latitude = request.Latitude;
         vehicle.Longitude = request.Longitude;
+        vehicle.DeliveryFreeRadiusKm = request.DeliveryFreeRadiusKm;
+        vehicle.DeliveryFeePerKm = request.DeliveryFeePerKm;
+        vehicle.DeliveryMaxRadiusKm = request.DeliveryMaxRadiusKm;
         ValidateDeposit(request.DepositPercent, request.SecurityRequiresDeposit, request.SecurityDepositAmount);
+        ValidateDelivery(request.DeliveryFreeRadiusKm, request.DeliveryFeePerKm, request.DeliveryMaxRadiusKm);
         vehicle.DepositPercent = request.DepositPercent;
         vehicle.SecurityRequiresDeposit = request.SecurityRequiresDeposit;
         vehicle.SecurityDepositAmount = request.SecurityRequiresDeposit ? request.SecurityDepositAmount : 0;
@@ -960,6 +971,18 @@ public class VehicleService : IVehicleService
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Phần trăm tiền cọc phải từ 20 đến 50%."]);
         if (securityRequiresDeposit && securityDepositAmount <= 0)
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Số tiền thế chấp phải lớn hơn 0."]);
+    }
+
+    private static void ValidateDelivery(decimal? freeRadiusKm, decimal? feePerKm, decimal? maxRadiusKm)
+    {
+        if (freeRadiusKm.HasValue && (freeRadiusKm.Value < 0 || freeRadiusKm.Value > 1000))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Bán kính giao xe miễn phí phải từ 0 đến 1000 km."]);
+        if (feePerKm.HasValue && (feePerKm.Value < 0 || feePerKm.Value > 1000000))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Phí giao xe mỗi km phải từ 0 đến 1.000.000đ."]);
+        if (maxRadiusKm.HasValue && (maxRadiusKm.Value < 1 || maxRadiusKm.Value > 10000))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Bán kính giao xe tối đa phải từ 1 đến 10000 km."]);
+        if (freeRadiusKm.HasValue && maxRadiusKm.HasValue && maxRadiusKm.Value < freeRadiusKm.Value)
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Bán kính giao xe tối đa phải lớn hơn hoặc bằng bán kính miễn phí."]);
     }
 
     private async Task SyncSurchargePoliciesAsync(long vehicleId, List<VehicleSurchargePolicyRequest> requests, CancellationToken cancellationToken)

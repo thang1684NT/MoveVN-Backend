@@ -3370,6 +3370,18 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<decimal?>("DeliveryFeePerKm")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_fee_per_km");
+
+                    b.Property<decimal?>("DeliveryFreeRadiusKm")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_free_radius_km");
+
+                    b.Property<decimal?>("DeliveryMaxRadiusKm")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_max_radius_km");
+
                     b.Property<int>("DepositPercent")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
