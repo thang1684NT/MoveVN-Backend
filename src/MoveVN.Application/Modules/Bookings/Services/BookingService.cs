@@ -1172,9 +1172,13 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (!vehicle.Latitude.HasValue || !vehicle.Longitude.HasValue)
             return (null, 0m);
 
-        var freeRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFreeRadiusKm, 5m, cancellationToken);
-        var feePerKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFeePerKm, 10000m, cancellationToken);
-        var maxRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken);
+        var (freeRadiusKm, feePerKm, maxRadiusKm) = DeliveryPricing.EffectivePolicy(
+            vehicle.DeliveryFreeRadiusKm,
+            vehicle.DeliveryFeePerKm,
+            vehicle.DeliveryMaxRadiusKm,
+            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFreeRadiusKm, 5m, cancellationToken),
+            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFeePerKm, 10000m, cancellationToken),
+            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken));
 
         var rawKm = DeliveryPricing.HaversineKm(
             (double)vehicle.Latitude.Value,

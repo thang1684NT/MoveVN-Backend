@@ -10,6 +10,9 @@ public class UpdateVehicleRequest
     public int? AreaId { get; set; }
     public decimal? Latitude { get; set; }
     public decimal? Longitude { get; set; }
+    public decimal? DeliveryFreeRadiusKm { get; set; }
+    public decimal? DeliveryFeePerKm { get; set; }
+    public decimal? DeliveryMaxRadiusKm { get; set; }
     public decimal PricePerDay { get; set; }
     public int DepositPercent { get; set; }
     public bool SecurityRequiresDeposit { get; set; }

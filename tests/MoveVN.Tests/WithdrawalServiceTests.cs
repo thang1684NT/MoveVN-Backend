@@ -82,6 +82,29 @@ public class WithdrawalServiceTests
         }
     }
 
+    private sealed class FakeWithdrawalAuditLogService : IWithdrawalAuditLogService
+    {
+        public List<WithdrawalAuditLogItem> Entries { get; } = [];
+        public Task LogAsync(long withdrawalId, long actorId, string actorName, string actorRole, string action, string? oldStatus, string? newStatus, string? note = null, CancellationToken ct = default)
+        {
+            Entries.Add(new WithdrawalAuditLogItem
+            {
+                WithdrawalId = withdrawalId,
+                ActorId = actorId,
+                ActorName = actorName,
+                ActorRole = actorRole,
+                Action = action,
+                OldStatus = oldStatus,
+                NewStatus = newStatus,
+                Note = note,
+                Timestamp = DateTime.UtcNow,
+            });
+            return Task.CompletedTask;
+        }
+        public Task<List<WithdrawalAuditLogItem>> GetByWithdrawalIdAsync(long withdrawalId, int limit = 50, CancellationToken ct = default)
+            => Task.FromResult(Entries.Where(e => e.WithdrawalId == withdrawalId).Take(limit).ToList());
+    }
+
     private sealed class FakeNotificationService : INotificationService
     {
         public List<CreateNotificationRequest> Created { get; } = [];
@@ -156,6 +179,7 @@ public class WithdrawalServiceTests
             new FakeNotificationService(),
             new FakeOtpService(),
             payOs,
+            new FakeWithdrawalAuditLogService(),
             NullLogger<WithdrawalService>.Instance);
         return (service, ctx, users, payOs);
     }
