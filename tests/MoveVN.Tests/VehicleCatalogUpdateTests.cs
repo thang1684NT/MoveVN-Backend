@@ -3,6 +3,7 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Modules.VehicleBrands.DTOs;
 using MoveVN.Application.Modules.VehicleModels.DTOs;
 using MoveVN.Application.Modules.VehicleModelVariants.DTOs;
+using MoveVN.Domain.Entities;
 
 namespace MoveVN.Tests;
 
@@ -173,6 +174,35 @@ public class VehicleCatalogUpdateTests
         Assert.Equal("ABS Pro", response.Name);
         Assert.Equal("160cc", response.EngineCapacity);
         Assert.Equal("A1", response.RequiredLicenseClassCode);
+    }
+
+    [Fact]
+    public async Task Updating_bike_type_reindexes_vehicles_using_the_variant()
+    {
+        await using var fixture = new VehicleCatalogFixture();
+        fixture.Context.Vehicles.Add(new Vehicle
+        {
+            Id = 100,
+            OwnerId = 1,
+            BrandId = 1,
+            ModelId = 10,
+            VariantId = 20,
+            VehicleType = "Motorbike",
+            Year = 2025,
+            Address = "Đà Nẵng",
+            LicensePlate = "43-A1 12345",
+            Status = VehicleStatus.Approved
+        });
+        await fixture.Context.SaveChangesAsync();
+
+        var request = VariantRequest();
+        request.BikeType = "Clutch";
+        await fixture.Variants.UpdateAsync(20, request);
+
+        Assert.Equal([100L], fixture.EnqueuedVehicleIds);
+
+        await fixture.Variants.UpdateAsync(20, request);
+        Assert.Equal([100L], fixture.EnqueuedVehicleIds);
     }
 
     [Fact]
