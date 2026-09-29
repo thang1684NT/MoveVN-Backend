@@ -30,6 +30,7 @@ public class WithdrawalService : IWithdrawalService
     private readonly INotificationService _notificationService;
     private readonly IOtpService _otpService;
     private readonly IPayOsService _payOsService;
+    private readonly IWithdrawalAuditLogService _withdrawalAuditLog;
     private readonly ILogger<WithdrawalService> _logger;
 
     public WithdrawalService(
@@ -41,6 +42,7 @@ public class WithdrawalService : IWithdrawalService
         INotificationService notificationService,
         IOtpService otpService,
         IPayOsService payOsService,
+        IWithdrawalAuditLogService withdrawalAuditLog,
         ILogger<WithdrawalService> logger)
     {
         _withdrawalRepo = withdrawalRepo;
@@ -51,6 +53,7 @@ public class WithdrawalService : IWithdrawalService
         _notificationService = notificationService;
         _otpService = otpService;
         _payOsService = payOsService;
+        _withdrawalAuditLog = withdrawalAuditLog;
         _logger = logger;
     }
 
@@ -354,7 +357,7 @@ public class WithdrawalService : IWithdrawalService
     // ──────────────────────────────────────────────
     //  STAFF: Duyệt yêu cầu rút tiền
     // ──────────────────────────────────────────────
-    public async Task<WithdrawalRequestDto> ApproveAsync(long withdrawalId, long staffId, ProcessWithdrawalRequest request, CancellationToken ct = default)
+    public async Task<WithdrawalRequestDto> ApproveAsync(long withdrawalId, long staffId, ProcessWithdrawalRequest request, CancellationToken ct = default, string actorRole = "Staff")
     {
         var withdrawal = await _withdrawalRepo.GetByIdAsync(withdrawalId, ct)
             ?? throw new NotFoundException("Yêu cầu rút tiền không tồn tại.");
@@ -415,6 +418,8 @@ public class WithdrawalService : IWithdrawalService
         await _auditLog.LogAsync(staffId, "Staff", "Withdrawal.Approve", "WithdrawalRequest", withdrawalId,
             new { OldStatus = "Pending" }, new { NewStatus = "Approved", request.Note }, ct: ct);
 
+        await LogWithdrawalAuditAsync(withdrawalId, staffId, actorRole, "Approve", "Pending", "Approved", request.Note, ct);
+
         _logger.LogInformation("Staff #{StaffId} approved withdrawal #{WithdrawalId}", staffId, withdrawalId);
 
         var user = await _userRepo.GetByIdAsync(withdrawal.UserId, ct);
@@ -424,7 +429,7 @@ public class WithdrawalService : IWithdrawalService
     // ──────────────────────────────────────────────
     //  STAFF: Xác nhận đã chuyển khoản xong
     // ──────────────────────────────────────────────
-    public async Task<WithdrawalRequestDto> CompleteAsync(long withdrawalId, long staffId, ProcessWithdrawalRequest request, CancellationToken ct = default)
+    public async Task<WithdrawalRequestDto> CompleteAsync(long withdrawalId, long staffId, ProcessWithdrawalRequest request, CancellationToken ct = default, string actorRole = "Staff")
     {
         var withdrawal = await _withdrawalRepo.GetByIdAsync(withdrawalId, ct)
             ?? throw new NotFoundException("Yêu cầu rút tiền không tồn tại.");
@@ -491,6 +496,8 @@ public class WithdrawalService : IWithdrawalService
             new { OldStatus = previousStatus },
             new { NewStatus = "Completed", request.ExternalTransactionRef, request.Note }, ct: ct);
 
+        await LogWithdrawalAuditAsync(withdrawalId, staffId, actorRole, "Complete", previousStatus, "Completed", request.Note, ct);
+
         // Notify user
         await _notificationService.CreateAsync(new CreateNotificationRequest
         {
@@ -511,7 +518,7 @@ public class WithdrawalService : IWithdrawalService
     // ──────────────────────────────────────────────
     //  STAFF: Từ chối yêu cầu + hoàn tiền
     // ──────────────────────────────────────────────
-    public async Task<WithdrawalRequestDto> RejectAsync(long withdrawalId, long staffId, RejectWithdrawalRequest request, CancellationToken ct = default)
+    public async Task<WithdrawalRequestDto> RejectAsync(long withdrawalId, long staffId, RejectWithdrawalRequest request, CancellationToken ct = default, string actorRole = "Staff")
     {
         var withdrawal = await _withdrawalRepo.GetByIdAsync(withdrawalId, ct)
             ?? throw new NotFoundException("Yêu cầu rút tiền không tồn tại.");
@@ -560,6 +567,8 @@ public class WithdrawalService : IWithdrawalService
 
         await _auditLog.LogAsync(staffId, "Staff", "Withdrawal.Reject", "WithdrawalRequest", withdrawalId,
             new { OldStatus = oldStatus }, new { NewStatus = "Rejected", request.Reason }, ct: ct);
+
+        await LogWithdrawalAuditAsync(withdrawalId, staffId, actorRole, "Reject", oldStatus, "Rejected", request.Reason, ct);
 
         // Notify user
         await _notificationService.CreateAsync(new CreateNotificationRequest
@@ -683,6 +692,15 @@ public class WithdrawalService : IWithdrawalService
     // ──────────────────────────────────────────────
     //  Helper: Map entity → DTO
     // ──────────────────────────────────────────────
+    private async Task LogWithdrawalAuditAsync(
+        long withdrawalId, long staffId, string actorRole,
+        string action, string? oldStatus, string newStatus, string? note, CancellationToken ct)
+    {
+        var actor = await _userRepo.GetByIdAsync(staffId, ct);
+        await _withdrawalAuditLog.LogAsync(
+            withdrawalId, staffId, actor?.FullName ?? $"User #{staffId}", actorRole,
+            action, oldStatus, newStatus, note, ct);
+    }
     private static WithdrawalRequestDto MapToDto(WithdrawalRequest w, string? userFullName = null, string? userEmail = null, string? processedByName = null)
     {
         return new WithdrawalRequestDto(

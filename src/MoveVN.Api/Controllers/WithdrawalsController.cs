@@ -115,7 +115,7 @@ public class WithdrawalsController : BaseApiController
         long id, [FromBody] ProcessWithdrawalRequest request, CancellationToken ct)
     {
         var staffId = _currentUser.UserId!.Value;
-        var result = await _service.ApproveAsync(id, staffId, request, ct);
+        var result = await _service.ApproveAsync(id, staffId, request, ct, ActorRole);
         return Success(result, "Đã duyệt yêu cầu rút tiền.");
     }
 
@@ -125,7 +125,7 @@ public class WithdrawalsController : BaseApiController
         long id, [FromBody] ProcessWithdrawalRequest request, CancellationToken ct)
     {
         var staffId = _currentUser.UserId!.Value;
-        var result = await _service.CompleteAsync(id, staffId, request, ct);
+        var result = await _service.CompleteAsync(id, staffId, request, ct, ActorRole);
         return Success(result, "Xác nhận đã chuyển khoản thành công.");
     }
 
@@ -135,7 +135,9 @@ public class WithdrawalsController : BaseApiController
         long id, [FromBody] RejectWithdrawalRequest request, CancellationToken ct)
     {
         var staffId = _currentUser.UserId!.Value;
-        var result = await _service.RejectAsync(id, staffId, request, ct);
+        var result = await _service.RejectAsync(id, staffId, request, ct, ActorRole);
         return Success(result, "Đã từ chối yêu cầu rút tiền.");
     }
+
+    private string ActorRole => User.IsInRole("Admin") ? "Admin" : "Staff";
 }

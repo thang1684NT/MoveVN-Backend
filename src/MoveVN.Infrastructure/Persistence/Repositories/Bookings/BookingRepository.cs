@@ -17,6 +17,9 @@ public class BookingRepository : IBookingRepository
     public async Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
         => await _context.Bookings.FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
 
+    public async Task<List<Booking>> FindAsync(System.Linq.Expressions.Expression<Func<Booking, bool>> predicate, CancellationToken cancellationToken = default)
+        => await _context.Bookings.Where(predicate).ToListAsync(cancellationToken);
+
     public async Task AddAsync(Booking booking, CancellationToken cancellationToken = default)
         => await _context.Bookings.AddAsync(booking, cancellationToken);
 
