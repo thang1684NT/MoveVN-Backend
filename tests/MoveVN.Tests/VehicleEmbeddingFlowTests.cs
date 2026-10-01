@@ -182,9 +182,15 @@ public class VehicleEmbeddingFlowTests
             LicensePlate = "59X1-12345",
             Address = "Test address",
             PricePerDay = 100_000,
-            DepositPercent = 20
+            DepositPercent = 20,
+            DeliveryFreeRadiusKm = 5,
+            DeliveryFeePerKm = 10000,
+            DeliveryMaxRadiusKm = 50
         }, adminUserId: 99);
 
+        Assert.Equal(5m, result.DeliveryFreeRadiusKm);
+        Assert.Equal(10000m, result.DeliveryFeePerKm);
+        Assert.Equal(50m, result.DeliveryMaxRadiusKm);
         Assert.Equal(VehicleStatus.Approved, result.Status);
         Assert.Equal([result.Id], scheduler.VehicleIds);
     }
@@ -232,6 +238,9 @@ public class VehicleEmbeddingFlowTests
             LicensePlate = "59X1-12345",
             Address = "Test address",
             Description = "New description",
+            DeliveryFreeRadiusKm = 5,
+            DeliveryFeePerKm = 10000,
+            DeliveryMaxRadiusKm = 50,
             DepositPercent = 20,
             PricingMode = "Fixed",
             FixedPricePerDay = 100_000,
@@ -242,14 +251,24 @@ public class VehicleEmbeddingFlowTests
         await service.UpdateVehicleAsync(10, request);
 
         Assert.Equal([10], scheduler.VehicleIds);
+        var updatedVehicle = await context.Vehicles.SingleAsync(item => item.Id == 10);
+        Assert.Equal(5m, updatedVehicle.DeliveryFreeRadiusKm);
+        Assert.Equal(10000m, updatedVehicle.DeliveryFeePerKm);
+        Assert.Equal(50m, updatedVehicle.DeliveryMaxRadiusKm);
         var document = await context.VehicleDocuments.SingleAsync(item => item.Id == 30);
         Assert.False(document.Verified);
         Assert.Equal(MoveVN.Domain.Enums.VehicleDocumentVerificationStatus.ManualReview, document.VerificationStatus);
         Assert.Equal("AI_VERIFICATION", document.VerificationProvider);
 
+        request.DeliveryFreeRadiusKm = null;
+        request.DeliveryFeePerKm = null;
+        request.DeliveryMaxRadiusKm = null;
         request.DepositPercent = 30;
         await service.UpdateVehicleAsync(10, request);
         Assert.Equal([10], scheduler.VehicleIds);
+        Assert.Null(updatedVehicle.DeliveryFreeRadiusKm);
+        Assert.Null(updatedVehicle.DeliveryFeePerKm);
+        Assert.Null(updatedVehicle.DeliveryMaxRadiusKm);
     }
 
     [Fact]
