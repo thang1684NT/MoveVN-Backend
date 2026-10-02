@@ -25,6 +25,7 @@ public interface IVehicleCatalogRepository
     IQueryable<Area> Areas { get; }
     IQueryable<PricingRegion> PricingRegions { get; }
     IQueryable<VehiclePricing> VehiclePricings { get; }
+    IQueryable<VehicleSurchargePolicy> VehicleSurchargePolicies { get; }
     IQueryable<VehicleModelPricing> VehicleModelPricings { get; }
     IQueryable<PricingRule> PricingRules { get; }
     IQueryable<PlatformFeeRule> PlatformFeeRules { get; }
@@ -47,6 +48,8 @@ public interface IVehicleCatalogRepository
     Task<PlatformFeeRule?> GetActivePlatformFeeRuleAsync(long ownerId, DateTime effectiveAt, CancellationToken cancellationToken = default);
     Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken cancellationToken = default);
     Task<Vehicle?> GetVehicleWithDetailsByIdAsync(long id, CancellationToken cancellationToken = default);
+    Task<List<Vehicle>> GetVehiclesWithDetailsByIdsAsync(IEnumerable<long> ids, CancellationToken cancellationToken = default);
+    Task<Dictionary<long, List<DateTime>>> GetBookingEndDatesByVehicleIdsAsync(IEnumerable<long> ids, DateTime lastDayEnd, CancellationToken cancellationToken = default);
     Task<Vehicle?> GetVehicleByIdAndOwnerIdAsync(long id, long ownerId, CancellationToken cancellationToken = default);
     Task<bool> VehicleBrandExistsAsync(int id, CancellationToken cancellationToken = default);
     Task<bool> VehicleModelExistsAsync(int id, CancellationToken cancellationToken = default);
@@ -59,6 +62,8 @@ public interface IVehicleCatalogRepository
     Task<PagedResult<VehicleListItemResponse>> GetOwnerVehiclesAsync(long ownerId, string? type, string? keyword, string? sortBy, int page, int pageSize, int? brandId, int? modelId, string? status, string? fuelType, string? seatCount, string? transmission, string? bodyType, string? bikeType, string? engineCapacity, CancellationToken cancellationToken = default);
     Task<List<VehicleImageResponse>> GetVehicleImageResponsesAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, CancellationToken cancellationToken = default);
+    Task<List<VehicleSurchargePolicy>> GetVehicleSurchargePoliciesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default);
+    Task<List<VehicleSurchargePolicyResponse>> GetVehicleSurchargePolicyResponsesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default);
     Task<List<VehicleDocument>> GetVehicleDocumentsAsync(long vehicleId, bool includeDeleted = false, CancellationToken cancellationToken = default);
     Task<List<VehicleDocument>> GetCurrentVehicleDocumentsAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<List<VehicleFeatureMapping>> GetVehicleFeatureMappingsAsync(long vehicleId, CancellationToken cancellationToken = default);
@@ -67,7 +72,7 @@ public interface IVehicleCatalogRepository
     Task<PagedResult<VehicleModerationListItem>> GetModerationVehiclesAsync(IReadOnlyCollection<string>? statuses, IReadOnlyCollection<VehicleDocumentVerificationStatus>? documentStatuses, string? keyword, string? vehicleType, int? brandId, int? modelId, string? fuelType, string? seatCount, string? transmission, int page, int pageSize, CancellationToken cancellationToken = default);
     Task<bool> HasVerifiedCurrentDocumentAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<VehicleDocument?> GetVehicleDocumentAsync(long vehicleId, long documentId, CancellationToken cancellationToken = default);
-    Task<PagedResult<VehicleListItemResponse>> GetAvailableVehiclesAsync(string? type, string? keyword, string? sortBy, int page, int pageSize, int? brandId, int? modelId, string? fuelType, string? seatCount, string? transmission, string? bodyType, string? bikeType, string? engineCapacity, decimal? priceFrom, decimal? priceTo, string? featureIds, DateTime? searchStartDate = null, DateTime? searchEndDate = null, string? brandIds = null, string? transmissions = null, string? fuelTypes = null, string? bodyTypes = null, string? bikeTypes = null, int? areaId = null, CancellationToken cancellationToken = default);
+    Task<PagedResult<VehicleListItemResponse>> GetAvailableVehiclesAsync(string? type, string? keyword, string? sortBy, int page, int pageSize, int? brandId, int? modelId, string? fuelType, string? seatCount, string? transmission, string? bodyType, string? bikeType, string? engineCapacity, decimal? priceFrom, decimal? priceTo, string? featureIds, DateTime? searchStartDate = null, DateTime? searchEndDate = null, string? brandIds = null, string? transmissions = null, string? fuelTypes = null, string? bodyTypes = null, string? bikeTypes = null, int? areaId = null, string? province = null, string? district = null, double? customerLatitude = null, double? customerLongitude = null, double? radiusKm = null, CancellationToken cancellationToken = default);
     Task<List<BusyPeriod>> GetVehicleBusyPeriodsAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<List<CatalogBrandResponse>> GetCatalogBrandsAsync(string? vehicleType, CancellationToken cancellationToken = default);
     Task<List<CatalogModelResponse>> GetCatalogModelsAsync(int? brandId, CancellationToken cancellationToken = default);

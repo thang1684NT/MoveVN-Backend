@@ -18,6 +18,11 @@ public class DisputeRepository : IDisputeRepository
     public Task<Booking?> GetBookingByIdAsync(long bookingId, CancellationToken cancellationToken = default)
         => _context.Bookings.FirstOrDefaultAsync(booking => booking.Id == bookingId, cancellationToken);
 
+    public Task<bool> HasPlatformPaymentAsync(long bookingId, string scope, CancellationToken cancellationToken = default)
+        => _context.WalletTransactions.AsNoTracking().AnyAsync(transaction =>
+            transaction.ReferenceId == bookingId && transaction.Status == "Completed"
+            && transaction.Type == (scope == "BookingDeposit" ? WalletTransactionType.BookingPayment : WalletTransactionType.PlatformFeeRevenue), cancellationToken);
+
     public Task<Dispute?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
         => _context.Disputes.FirstOrDefaultAsync(dispute => dispute.Id == id, cancellationToken);
 
@@ -96,6 +101,13 @@ public class DisputeRepository : IDisputeRepository
 
         return new DisputeDetailResponse
         {
+            PaymentScope = item.PaymentScope,
+            PaymentAdjustmentNote = item.PaymentAdjustmentNote,
+            AdminManaged = item.AdminManaged,
+            CustomerAccepted = item.CustomerAccepted,
+            OwnerAccepted = item.OwnerAccepted,
+            CustomerAcceptedAt = item.CustomerAcceptedAt,
+            OwnerAcceptedAt = item.OwnerAcceptedAt,
             Id = item.Id,
             BookingId = item.BookingId,
             BookingCode = item.BookingCode,
@@ -183,7 +195,17 @@ public class DisputeRepository : IDisputeRepository
         => await GetUserIdsByRolesAsync([UserRoleType.Admin.ToString()], cancellationToken);
 
     public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
-        => await _context.SaveChangesAsync(cancellationToken);
+    {
+        try { await _context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new MoveVN.Application.Common.Exceptions.ValidationException(["Dispute was updated by another user. Reload and retry."]);
+        }
+        catch (DbUpdateException exception) when (exception.InnerException is Npgsql.PostgresException { SqlState: "23505", ConstraintName: "IX_Disputes_booking_id" })
+        {
+            throw new MoveVN.Application.Common.Exceptions.ValidationException(["Booking already has an active dispute."]);
+        }
+    }
 
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken = default)
     {
@@ -218,6 +240,13 @@ public class DisputeRepository : IDisputeRepository
            from report in reportJoin.DefaultIfEmpty()
            select new DisputeListItem
            {
+               PaymentScope = dispute.PaymentScope,
+               PaymentAdjustmentNote = dispute.PaymentAdjustmentNote,
+               AdminManaged = dispute.AdminManaged || dispute.EscalatedAt != null,
+               CustomerAccepted = dispute.CustomerAccepted,
+               OwnerAccepted = dispute.OwnerAccepted,
+               CustomerAcceptedAt = dispute.CustomerAcceptedAt,
+               OwnerAcceptedAt = dispute.OwnerAcceptedAt,
                Id = dispute.Id,
                BookingId = dispute.BookingId,
                BookingCode = booking.BookingCode,

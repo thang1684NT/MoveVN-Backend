@@ -57,6 +57,8 @@ builder.Services.AddHangfireServer(options =>
     options.WorkerCount = 2;
 });
 builder.Services.AddScoped<BookingAutoCancelJob>();
+builder.Services.AddScoped<VehicleEmbeddingJob>();
+builder.Services.AddScoped<IVehicleEmbeddingScheduler, HangfireVehicleEmbeddingScheduler>();
 
 builder.Services.AddFluentValidationAutoValidation(config => config.DisableDataAnnotationsValidation = true);
 builder.Services.AddFluentValidationClientsideAdapters();
@@ -73,6 +75,7 @@ builder.Services.AddSignalR();
 builder.Services.AddHostedService<PresenceCleanupService>();
 builder.Services.AddHostedService<EmailDeliveryBackgroundService>();
 builder.Services.AddHostedService<BookingReminderBackgroundService>();
+    builder.Services.AddHostedService<ContractLifecycleBackgroundService>();
 
 const string frontendCorsPolicy = "Frontend";
 var allowedOrigins = builder.Configuration

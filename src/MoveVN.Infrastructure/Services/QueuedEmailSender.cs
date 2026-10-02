@@ -24,7 +24,7 @@ public class QueuedEmailSender : IEmailSender
             "Otp",
             email,
             null,
-            $"MoveVN OTP - {purpose}",
+            $"MoveVN OTP - {OtpPurposeLabels.GetLabel(purpose)}",
             new OtpEmailPayload(otp, purpose),
             cancellationToken);
 

@@ -2,11 +2,16 @@ namespace MoveVN.Application.Modules.Bookings.DTOs;
 
 public class CreateBookingRequest
 {
+    public string? QuoteId { get; set; }
     public long VehicleId { get; set; }
     public DateTime StartDate { get; set; }
     public DateTime EndDate { get; set; }
     public string PickupAddress { get; set; } = string.Empty;
     public string? ReturnAddress { get; set; }
+    public decimal? PickupLatitude { get; set; }
+    public decimal? PickupLongitude { get; set; }
+    public decimal? ReturnLatitude { get; set; }
+    public decimal? ReturnLongitude { get; set; }
     public string? CustomerNote { get; set; }
     public string? PromotionCode { get; set; }
 }
@@ -53,9 +58,46 @@ public class BookingResponse
     public long? PromotionId { get; set; }
     public string? PromotionCode { get; set; }
     public decimal PromotionDiscount { get; set; }
+    public decimal? DeliveryDistanceKm { get; set; }
+    public decimal DeliveryFee { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public List<BookingStatusHistoryDto> StatusHistory { get; set; } = new();
+    public List<BookingPricingDetailResponse> PricingDetails { get; set; } = [];
+    public List<BookingSurchargeTermResponse> SurchargeTerms { get; set; } = [];
+}
+
+public class BookingSurchargeTermResponse
+{
+    public long Id { get; set; }
+    public string FeeType { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string CalculationMethod { get; set; } = string.Empty;
+    public decimal UnitPrice { get; set; }
+    public int? IncludedKm { get; set; }
+    public string? AllowanceScope { get; set; }
+    public decimal? LateGraceHours { get; set; }
+    public decimal? LateDayThresholdHours { get; set; }
+    public decimal? LateDailyRate { get; set; }
+    public decimal? MaxAmount { get; set; }
+    public DateTime CreatedAt { get; set; }
+    public long? VehicleSurchargePolicyId { get; set; }
+}
+
+public class BookingPricingDetailResponse
+{
+    public DateOnly RentalDate { get; set; }
+    public decimal BasePrice { get; set; }
+    public decimal DateAdjustment { get; set; }
+    public decimal DemandRate { get; set; }
+    public decimal DemandAdjustment { get; set; }
+    public int IdleDays { get; set; }
+    public decimal IdleAdjustment { get; set; }
+    public decimal TotalAdjustment { get; set; }
+    public decimal FinalMultiplier { get; set; }
+    public decimal FinalDailyPrice { get; set; }
+    public List<string> AppliedRuleNames { get; set; } = [];
 }
 
 public class BookingStatusHistoryDto
@@ -91,6 +133,11 @@ public class BookingListRequest
 public class CancelBookingRequest
 {
     public string? Reason { get; set; }
+}
+
+public class StaffCheckInRequest
+{
+    public string Reason { get; set; } = string.Empty;
 }
 
 public class BookingCancellationQuote

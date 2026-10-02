@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
@@ -6,6 +7,8 @@ using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.Notifications.DTOs;
+using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
 using MoveVN.Domain.Entities;
@@ -21,6 +24,8 @@ public class VehicleModerationService : IVehicleModerationService
     private readonly IVehicleVerificationLogService _logService;
     private readonly IVehicleDocumentUploadAttemptLimiter _uploadAttemptLimiter;
     private readonly ICurrentUserContext _currentUserContext;
+    private readonly IVehicleEmbeddingScheduler _embeddingScheduler;
+    private readonly INotificationService _notificationService;
     private readonly IImageDownloader _imageDownloader;
     private readonly IVehicleRegistrationVerificationService _registrationVerificationService;
     private readonly ILogger<VehicleModerationService> _logger;
@@ -32,6 +37,8 @@ public class VehicleModerationService : IVehicleModerationService
         IVehicleVerificationLogService logService,
         IVehicleDocumentUploadAttemptLimiter uploadAttemptLimiter,
         ICurrentUserContext currentUserContext,
+        IVehicleEmbeddingScheduler embeddingScheduler,
+        INotificationService notificationService,
         IImageDownloader imageDownloader,
         IVehicleRegistrationVerificationService registrationVerificationService,
         ILogger<VehicleModerationService> logger)
@@ -42,6 +49,8 @@ public class VehicleModerationService : IVehicleModerationService
         _logService = logService;
         _uploadAttemptLimiter = uploadAttemptLimiter;
         _currentUserContext = currentUserContext;
+        _embeddingScheduler = embeddingScheduler;
+        _notificationService = notificationService;
         _imageDownloader = imageDownloader;
         _registrationVerificationService = registrationVerificationService;
         _logger = logger;
@@ -265,6 +274,14 @@ public class VehicleModerationService : IVehicleModerationService
         await _repository.SaveChangesAsync(cancellationToken);
         await _uploadAttemptLimiter.RegisterAcceptedAsync(vehicle.OwnerId, cancellationToken);
         await LogManualDecisionAsync(vehicle, document, "Approve", "Pass", "Nhân viên đã duyệt cà vẹt xe.", cancellationToken);
+        await NotifyOwnerAsync(
+            vehicle,
+            document.Id,
+            "DocumentVerified",
+            "Cà vẹt xe đã được xác thực",
+            $"Cà vẹt xe {vehicle.LicensePlate} đã được xác thực. Xe vẫn cần được duyệt đăng trước khi hiển thị.",
+            "InApp",
+            cancellationToken);
     }
 
     /// <summary>
@@ -323,6 +340,15 @@ public class VehicleModerationService : IVehicleModerationService
         await _repository.SaveChangesAsync(cancellationToken);
         await _uploadAttemptLimiter.RegisterFailureAsync(vehicle.OwnerId, cancellationToken);
         await LogManualDecisionAsync(vehicle, document, "Reject", "Reject", reason.Trim(), cancellationToken);
+        await NotifyOwnerAsync(
+            vehicle,
+            document.Id,
+            "DocumentRejected",
+            "Cà vẹt xe bị từ chối",
+            $"Cà vẹt xe {vehicle.LicensePlate} bị từ chối. Lý do: {reason.Trim()}",
+            "Both",
+            cancellationToken,
+            reason.Trim());
     }
 
     public async Task RequestMoreInfoAsync(long vehicleId, long documentId, string reason, CancellationToken cancellationToken = default)
@@ -340,6 +366,15 @@ public class VehicleModerationService : IVehicleModerationService
         await _repository.SaveChangesAsync(cancellationToken);
         await _uploadAttemptLimiter.RegisterFailureAsync(vehicle.OwnerId, cancellationToken);
         await LogManualDecisionAsync(vehicle, document, "RequestMoreInfo", "NeedMoreInfo", reason.Trim(), cancellationToken);
+        await NotifyOwnerAsync(
+            vehicle,
+            document.Id,
+            "DocumentNeedMoreInfo",
+            "Cà vẹt xe cần bổ sung",
+            $"Cà vẹt xe {vehicle.LicensePlate} cần được bổ sung hoặc chụp lại. Lý do: {reason.Trim()}",
+            "Both",
+            cancellationToken,
+            reason.Trim());
     }
 
     public async Task ApproveListingAsync(long vehicleId, bool allowOverride, CancellationToken cancellationToken = default)
@@ -352,11 +387,29 @@ public class VehicleModerationService : IVehicleModerationService
             throw new AppException(ErrorCode.VEHICLE_DOCUMENT_NOT_VERIFIED);
         }
 
-        vehicle.Status = VehicleStatus.Approved;
-        vehicle.ApprovedAt = DateTime.UtcNow;
-        vehicle.ApprovedBy = _currentUserContext.UserId;
-        vehicle.RejectionReason = null;
-        await _repository.SaveChangesAsync(cancellationToken);
+        var isNewApprovalCycle = vehicle.Status != VehicleStatus.Approved || !vehicle.ApprovedAt.HasValue;
+        if (isNewApprovalCycle)
+        {
+            vehicle.Status = VehicleStatus.Approved;
+            vehicle.ApprovedAt = DateTime.UtcNow;
+            vehicle.ApprovedBy = _currentUserContext.UserId;
+            vehicle.RejectionReason = null;
+            await _repository.SaveChangesAsync(cancellationToken);
+            _embeddingScheduler.Enqueue(vehicle.Id);
+        }
+
+        var approvalTimestamp = vehicle.ApprovedAt
+            ?? throw new InvalidOperationException("Approved vehicle is missing its approval timestamp.");
+        var approvalDeduplicationKey = $"vehicle:{vehicle.Id}:listing:{VehicleStatus.Approved}:{approvalTimestamp.Ticks}";
+        await NotifyOwnerAsync(
+            vehicle,
+            null,
+            "ListingApproved",
+            "Xe đã được duyệt đăng",
+            $"Xe {vehicle.LicensePlate} đã được duyệt đăng và có thể hiển thị trên hệ thống.",
+            "Both",
+            cancellationToken,
+            deduplicationKey: approvalDeduplicationKey);
     }
 
     public async Task RejectListingAsync(long vehicleId, string reason, CancellationToken cancellationToken = default)
@@ -368,6 +421,58 @@ public class VehicleModerationService : IVehicleModerationService
         vehicle.Status = VehicleStatus.Rejected;
         vehicle.RejectionReason = reason;
         await _repository.SaveChangesAsync(cancellationToken);
+        await NotifyOwnerAsync(
+            vehicle,
+            null,
+            "ListingRejected",
+            "Xe bị từ chối đăng",
+            $"Xe {vehicle.LicensePlate} bị từ chối đăng. Lý do: {reason.Trim()}",
+            "Both",
+            cancellationToken,
+            reason.Trim());
+    }
+
+    private Task NotifyOwnerAsync(
+        Vehicle vehicle,
+        long? documentId,
+        string action,
+        string title,
+        string body,
+        string channel,
+        CancellationToken cancellationToken,
+        string? reason = null,
+        string? deduplicationKey = null)
+    {
+        var status = action switch
+        {
+            "DocumentVerified" => VehicleDocumentVerificationStatus.Verified.ToString(),
+            "DocumentRejected" => VehicleDocumentVerificationStatus.Rejected.ToString(),
+            "DocumentNeedMoreInfo" => VehicleDocumentVerificationStatus.NeedMoreInfo.ToString(),
+            "ListingApproved" => VehicleStatus.Approved,
+            "ListingRejected" => VehicleStatus.Rejected,
+            _ => vehicle.Status
+        };
+
+        return _notificationService.CreateAsync(new CreateNotificationRequest
+        {
+            UserId = vehicle.OwnerId,
+            Type = documentId.HasValue ? "VehicleDocumentVerification" : "VehicleListingModeration",
+            Title = title,
+            Body = body,
+            DataJson = JsonSerializer.Serialize(new
+            {
+                vehicleId = vehicle.Id,
+                vehicleDocumentId = documentId,
+                status,
+                reason,
+                targetPath = $"/owner/vehicles/{vehicle.Id}",
+                action
+            }),
+            Channel = channel,
+            DeduplicationKey = deduplicationKey ?? (documentId.HasValue
+                ? $"vehicle:{vehicle.Id}:document:{documentId.Value}:{status}"
+                : $"vehicle:{vehicle.Id}:listing:{status}")
+        }, cancellationToken);
     }
 
     private async Task<Vehicle> GetVehicleAsync(long vehicleId, CancellationToken cancellationToken)

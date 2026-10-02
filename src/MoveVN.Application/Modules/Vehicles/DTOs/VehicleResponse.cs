@@ -20,6 +20,9 @@ public class VehicleResponse
     public int? AreaId { get; set; }
     public decimal? Latitude { get; set; }
     public decimal? Longitude { get; set; }
+    public decimal? DeliveryFreeRadiusKm { get; set; }
+    public decimal? DeliveryFeePerKm { get; set; }
+    public decimal? DeliveryMaxRadiusKm { get; set; }
     public string? AreaName { get; set; }
     public int? PricingRegionId { get; set; }
     public string? PricingRegionCode { get; set; }
@@ -44,6 +47,7 @@ public class VehicleResponse
     public string? FeaturedImage { get; set; }
     public List<VehicleImageResponse> Images { get; set; } = [];
     public List<VehicleFeatureResponse> Features { get; set; } = [];
+    public List<VehicleSurchargePolicyResponse> SurchargePolicies { get; set; } = [];
     public List<VehicleDocumentResponse> Documents { get; set; } = [];
     public List<BusyPeriod> BusyPeriods { get; set; } = [];
     public DateTime CreatedAt { get; set; }

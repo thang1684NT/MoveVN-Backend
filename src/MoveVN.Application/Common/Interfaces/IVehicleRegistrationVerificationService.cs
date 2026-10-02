@@ -5,6 +5,11 @@ public interface IVehicleRegistrationVerificationService
     Task<VehicleRegistrationVerificationResult> VerifyAsync(
         VehicleRegistrationVerificationRequest request,
         CancellationToken cancellationToken = default);
+    Task<VehicleRegistrationVerificationResult> VerifyFileAsync(
+        VehicleRegistrationVerificationRequest request,
+        Stream fileStream,
+        string fileName,
+        CancellationToken cancellationToken = default);
 }
 
 public class VehicleRegistrationVerificationRequest

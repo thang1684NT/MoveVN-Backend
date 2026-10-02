@@ -44,9 +44,11 @@ public class MongoIndexInitializer
             new CreateIndexModel<SearchLogDocument>(Builders<SearchLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(30) }),
             cancellationToken: cancellationToken);
 
-        await _context.PricingCalculationLogs.Indexes.CreateOneAsync(
-            new CreateIndexModel<PricingCalculationLogDocument>(Builders<PricingCalculationLogDocument>.IndexKeys.Ascending(x => x.CreatedAt), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(7) }),
-            cancellationToken: cancellationToken);
+        await _context.PricingCalculationLogs.Indexes.CreateManyAsync([
+            new CreateIndexModel<PricingCalculationLogDocument>(Builders<PricingCalculationLogDocument>.IndexKeys.Ascending(x => x.VehicleId).Ascending(x => x.RentalDate)),
+            new CreateIndexModel<PricingCalculationLogDocument>(Builders<PricingCalculationLogDocument>.IndexKeys.Ascending(x => x.QuoteId)),
+            new CreateIndexModel<PricingCalculationLogDocument>(Builders<PricingCalculationLogDocument>.IndexKeys.Ascending(x => x.CreatedAt), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(7) })
+        ], cancellationToken: cancellationToken);
 
         await _context.VehicleVerificationLogs.Indexes.CreateManyAsync([
             new CreateIndexModel<VehicleVerificationLogDocument>(
@@ -79,7 +81,7 @@ public class MongoIndexInitializer
         ], cancellationToken);
 
         await _context.DemandSnapshots.Indexes.CreateManyAsync([
-            new CreateIndexModel<DemandSnapshotDocument>(Builders<DemandSnapshotDocument>.IndexKeys.Ascending(x => x.AreaId).Ascending(x => x.Date)),
+            new CreateIndexModel<DemandSnapshotDocument>(Builders<DemandSnapshotDocument>.IndexKeys.Ascending(x => x.AreaId).Ascending(x => x.VehicleType).Ascending(x => x.RentalDate)),
             new CreateIndexModel<DemandSnapshotDocument>(Builders<DemandSnapshotDocument>.IndexKeys.Ascending(x => x.CreatedAt), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(90) })
         ], cancellationToken);
 
@@ -92,6 +94,12 @@ public class MongoIndexInitializer
         await _context.BroadcastNotificationLogs.Indexes.CreateManyAsync([
             new CreateIndexModel<BroadcastNotificationLogDocument>(Builders<BroadcastNotificationLogDocument>.IndexKeys.Ascending(x => x.SenderId).Descending(x => x.Timestamp)),
             new CreateIndexModel<BroadcastNotificationLogDocument>(Builders<BroadcastNotificationLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
+        ], cancellationToken);
+
+        await _context.WithdrawalAuditLogs.Indexes.CreateManyAsync([
+            new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.WithdrawalId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
         ], cancellationToken);
     }
 

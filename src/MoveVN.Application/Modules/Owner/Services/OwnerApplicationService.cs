@@ -559,6 +559,7 @@ public class OwnerApplicationService : IOwnerApplicationService
                 customerProfile.NationalId = _encryption.Encrypt(preVerifyResult.NationalId);
                 customerProfile.NationalIdHash = nationalIdHash;
                 customerProfile.NationalIdMasked = MaskNationalId(preVerifyResult.NationalId);
+                customerProfile.VerifiedFullName = preVerifyResult.FullName is { Length: > 0 } ? preVerifyResult.FullName.Trim() : null;
                 if (preVerifyResult.DateOfBirth.HasValue)
                     customerProfile.DateOfBirth = DateOnly.FromDateTime(preVerifyResult.DateOfBirth.Value);
                 customerProfile.Address = _encryption.Encrypt(preVerifyResult.Address);

@@ -6,6 +6,7 @@ namespace MoveVN.Application.Interfaces;
 public interface IOtpCodeRepository
 {
     Task AddAsync(OtpCode otpCode, CancellationToken cancellationToken = default);
-    Task<OtpCode?> GetLatestAsync(string email, OtpPurpose purpose, CancellationToken cancellationToken = default);
+    Task<OtpCode?> GetLatestAsync(string email, OtpPurpose purpose, CancellationToken cancellationToken = default, long? entityId = null);
     void Update(OtpCode otpCode);
+    Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }

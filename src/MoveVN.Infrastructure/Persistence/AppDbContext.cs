@@ -17,19 +17,26 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     }
 
     public DbSet<Area> Area => Set<Area>();
+    public DbSet<AiProvider> AiProviders => Set<AiProvider>();
+    public DbSet<AiProviderKey> AiProviderKeys => Set<AiProviderKey>();
+    public DbSet<AiModel> AiModels => Set<AiModel>();
+    public DbSet<AiTask> AiTasks => Set<AiTask>();
+    public DbSet<AiTaskConfig> AiTaskConfigs => Set<AiTaskConfig>();
+    public DbSet<AiPromptTemplate> AiPromptTemplates => Set<AiPromptTemplate>();
     public DbSet<Banner> Banners => Set<Banner>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<CmsPage> CmsPages => Set<CmsPage>();
     public DbSet<BlockedDate> BlockedDates => Set<BlockedDate>();
     public DbSet<Booking> Bookings => Set<Booking>();
+    public DbSet<BookingPricingDetail> BookingPricingDetails => Set<BookingPricingDetail>();
+    public DbSet<BookingSurcharge> BookingSurcharges => Set<BookingSurcharge>();
+    public DbSet<BookingSurchargeTerm> BookingSurchargeTerms => Set<BookingSurchargeTerm>();
     public DbSet<BookingStatusHistory> BookingStatusHistory => Set<BookingStatusHistory>();
-    public DbSet<CarDetail> CarDetail => Set<CarDetail>();
     public DbSet<CashbackRule> CashbackRules => Set<CashbackRule>();
     public DbSet<CheckInOutImage> CheckInOutImages => Set<CheckInOutImage>();
     public DbSet<Contract> Contracts => Set<Contract>();
     public DbSet<CustomerProfile> CustomerProfiles => Set<CustomerProfile>();
     public DbSet<CustomerDriverLicense> CustomerDriverLicenses => Set<CustomerDriverLicense>();
-    public DbSet<DemandForecast> DemandForecasts => Set<DemandForecast>();
     public DbSet<Dispute> Disputes => Set<Dispute>();
     public DbSet<DisputeEvidenceSubmission> DisputeEvidenceSubmissions => Set<DisputeEvidenceSubmission>();
     public DbSet<DriverLicenseClass> DriverLicenseClasses => Set<DriverLicenseClass>();
@@ -38,8 +45,6 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<FeatureFlag> FeatureFlags => Set<FeatureFlag>();
     public DbSet<FavoriteVehicle> FavoriteVehicles => Set<FavoriteVehicle>();
     public DbSet<InspectionReport> InspectionReports => Set<InspectionReport>();
-    public DbSet<MLPredictionLog> MLPredictionLogs => Set<MLPredictionLog>();
-    public DbSet<MotorbikeDetail> MotorbikeDetail => Set<MotorbikeDetail>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
     public DbSet<OtpCode> OtpCodes => Set<OtpCode>();
@@ -70,11 +75,13 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<VehicleDocument> VehicleDocuments => Set<VehicleDocument>();
     public DbSet<VehicleFeature> VehicleFeature => Set<VehicleFeature>();
     public DbSet<VehicleFeatureMapping> VehicleFeatureMapping => Set<VehicleFeatureMapping>();
+    public DbSet<VehicleEmbedding> VehicleEmbeddings => Set<VehicleEmbedding>();
     public DbSet<VehicleImage> VehicleImages => Set<VehicleImage>();
     public DbSet<VehicleModel> VehicleModel => Set<VehicleModel>();
     public DbSet<VehicleModelVariant> VehicleModelVariant => Set<VehicleModelVariant>();
     public DbSet<VehicleModelPricing> VehicleModelPricing => Set<VehicleModelPricing>();
     public DbSet<VehiclePricing> VehiclePricing => Set<VehiclePricing>();
+    public DbSet<VehicleSurchargePolicy> VehicleSurchargePolicies => Set<VehicleSurchargePolicy>();
     public DbSet<VerificationRequest> VerificationRequests => Set<VerificationRequest>();
     public DbSet<Wallet> Wallets { get; set; }
     public DbSet<WalletTransaction> WalletTransactions { get; set; }
@@ -86,6 +93,38 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         base.OnModelCreating(builder);
 
         builder.Entity<Wallet>();
+        builder.Entity<AiProvider>().ToTable("ai_providers");
+        builder.Entity<AiProvider>().HasIndex(entity => entity.Code).IsUnique();
+        builder.Entity<AiProvider>().Property(entity => entity.Code).HasMaxLength(50);
+        builder.Entity<AiProvider>().Property(entity => entity.Name).HasMaxLength(100);
+        builder.Entity<AiProviderKey>().ToTable("ai_provider_keys");
+        builder.Entity<AiProviderKey>().HasIndex(entity => new { entity.ProviderId, entity.Name }).IsUnique();
+        builder.Entity<AiProviderKey>().Property(entity => entity.Name).HasMaxLength(100);
+        builder.Entity<AiProviderKey>().HasOne(entity => entity.Provider).WithMany().HasForeignKey(entity => entity.ProviderId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<AiModel>().ToTable("ai_models");
+        builder.Entity<AiModel>().HasIndex(entity => new { entity.ProviderId, entity.ModelCode }).IsUnique();
+        builder.Entity<AiModel>().Property(entity => entity.ModelCode).HasMaxLength(150);
+        builder.Entity<AiModel>().Property(entity => entity.DisplayName).HasMaxLength(150);
+        builder.Entity<AiModel>().Property(entity => entity.ModelType).HasMaxLength(50);
+        builder.Entity<AiModel>().HasOne(entity => entity.Provider).WithMany().HasForeignKey(entity => entity.ProviderId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<AiTask>().ToTable("ai_tasks");
+        builder.Entity<AiTask>().HasIndex(entity => entity.Code).IsUnique();
+        builder.Entity<AiTask>().Property(entity => entity.Code).HasMaxLength(80);
+        builder.Entity<AiTask>().Property(entity => entity.Name).HasMaxLength(150);
+        builder.Entity<AiTask>().Property(entity => entity.TaskType).HasMaxLength(50);
+        builder.Entity<AiPromptTemplate>().ToTable("ai_prompt_templates");
+        builder.Entity<AiPromptTemplate>().HasIndex(entity => new { entity.TaskId, entity.Name, entity.Version }).IsUnique();
+        builder.Entity<AiPromptTemplate>().HasOne(entity => entity.Task).WithMany().HasForeignKey(entity => entity.TaskId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<AiTaskConfig>().ToTable("ai_task_configs");
+        builder.Entity<AiTaskConfig>().HasIndex(entity => new { entity.TaskId, entity.IsActive, entity.Priority });
+        builder.Entity<AiTaskConfig>().Property(entity => entity.Temperature).HasPrecision(5, 2);
+        builder.Entity<AiTaskConfig>().Property(entity => entity.TopP).HasPrecision(5, 2);
+        builder.Entity<AiTaskConfig>().Property(entity => entity.ResponseFormat).HasMaxLength(50);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.Task).WithMany().HasForeignKey(entity => entity.TaskId).OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.Provider).WithMany().HasForeignKey(entity => entity.ProviderId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.Model).WithMany().HasForeignKey(entity => entity.ModelId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.ProviderKey).WithMany().HasForeignKey(entity => entity.ProviderKeyId).OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<AiTaskConfig>().HasOne(entity => entity.PromptTemplate).WithMany().HasForeignKey(entity => entity.PromptTemplateId).OnDelete(DeleteBehavior.SetNull);
         builder.Entity<WalletTransaction>().HasIndex(entity => entity.IdempotencyKey).IsUnique();
         builder.Entity<Notification>()
             .HasIndex(entity => new { entity.UserId, entity.DeduplicationKey })
@@ -94,6 +133,74 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<SystemConfig>().HasIndex(entity => entity.ConfigKey).IsUnique();
         builder.Entity<Booking>().Property(entity => entity.EscrowStatus).HasDefaultValue("None");
         builder.Entity<Booking>().HasIndex(entity => new { entity.Status, entity.PaymentDueAt });
+        builder.Entity<Booking>().HasIndex(entity => new { entity.VehicleId, entity.StartDate, entity.EndDate, entity.Status });
+        builder.Entity<BookingPricingDetail>().ToTable("BookingPricingDetails");
+        builder.Entity<BookingPricingDetail>().HasIndex(entity => new { entity.BookingId, entity.RentalDate }).IsUnique();
+        builder.Entity<BookingPricingDetail>().Property(entity => entity.AppliedRuleNames).HasColumnType("jsonb");
+        builder.Entity<BookingPricingDetail>()
+            .HasOne(entity => entity.Booking)
+            .WithMany(booking => booking.PricingDetails)
+            .HasForeignKey(entity => entity.BookingId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<VehicleSurchargePolicy>().ToTable("vehicle_surcharge_policies");
+        builder.Entity<VehicleSurchargePolicy>().HasIndex(entity => new { entity.VehicleId, entity.IsActive });
+        builder.Entity<VehicleSurchargePolicy>()
+            .HasOne(entity => entity.Vehicle)
+            .WithMany(vehicle => vehicle.SurchargePolicies)
+            .HasForeignKey(entity => entity.VehicleId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<BookingSurchargeTerm>().ToTable("booking_surcharge_terms");
+        builder.Entity<BookingSurchargeTerm>().HasIndex(entity => entity.BookingId);
+        builder.Entity<BookingSurchargeTerm>().HasIndex(entity => entity.VehicleId);
+        builder.Entity<BookingSurchargeTerm>()
+            .HasOne(entity => entity.Booking)
+            .WithMany()
+            .HasForeignKey(entity => entity.BookingId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<BookingSurchargeTerm>()
+            .HasOne(entity => entity.Vehicle)
+            .WithMany()
+            .HasForeignKey(entity => entity.VehicleId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<BookingSurchargeTerm>()
+            .HasOne(entity => entity.VehicleSurchargePolicy)
+            .WithMany()
+            .HasForeignKey(entity => entity.VehicleSurchargePolicyId)
+            .OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<Contract>().ToTable("Contracts");
+        builder.Entity<Contract>().HasIndex(entity => new { entity.ContractNumber, entity.Version }).IsUnique();
+        builder.Entity<Contract>().HasIndex(entity => new { entity.BookingId, entity.Id });
+        builder.Entity<Contract>().HasIndex(entity => new { entity.BookingId, entity.Status });
+        builder.Entity<Contract>().Property(entity => entity.DataSnapshotJson).HasColumnType("text");
+        builder.Entity<Contract>()
+            .HasOne<Booking>()
+            .WithMany()
+            .HasForeignKey(entity => entity.BookingId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<Contract>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(entity => entity.OwnerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<Contract>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(entity => entity.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<BookingSurcharge>().ToTable("booking_surcharges");
+        builder.Entity<BookingSurcharge>().HasIndex(entity => entity.BookingId);
+        builder.Entity<BookingSurcharge>().HasIndex(entity => new { entity.BookingId, entity.Status });
+        builder.Entity<BookingSurcharge>().Property(entity => entity.EvidenceImageUrlsJson).HasColumnType("jsonb");
+        builder.Entity<BookingSurcharge>()
+            .HasOne(entity => entity.Booking)
+            .WithMany()
+            .HasForeignKey(entity => entity.BookingId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<BookingSurcharge>()
+            .HasOne(entity => entity.BookingSurchargeTerm)
+            .WithMany()
+            .HasForeignKey(entity => entity.BookingSurchargeTermId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.Entity<EmailLog>().HasIndex(entity => new { entity.Status, entity.NextAttemptAt });
         builder.Entity<EmailLog>().Property(entity => entity.EmailType).HasMaxLength(50);
         builder.Entity<EmailLog>().Property(entity => entity.RecipientEmail).HasMaxLength(320);
@@ -115,14 +222,17 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .WithMany()
             .HasForeignKey(entity => entity.VehicleId)
             .OnDelete(DeleteBehavior.Cascade);
-        builder.Entity<WithdrawalRequest>();
+        builder.Entity<Wallet>().Property(w => w.Version).IsConcurrencyToken();
+        builder.Entity<WithdrawalRequest>().Property(w => w.Version).IsConcurrencyToken();
+        builder.Entity<WithdrawalRequest>()
+            .HasIndex(w => w.UserId)
+            .IsUnique()
+            .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
         builder.Entity<Banner>().HasIndex(b => new { b.IsActive, b.StartAt, b.EndAt, b.DisplayOrder });
         builder.Entity<Banner>().Property(b => b.ClickAction).HasDefaultValue("Link");
         builder.Entity<Banner>().Property(b => b.PopupCtaLabel).HasDefaultValue("Nhận voucher");
-        builder.Entity<CarDetail>().HasKey(entity => entity.VehicleId);
-        builder.Entity<MotorbikeDetail>().HasKey(entity => entity.VehicleId);
         builder.Entity<DriverLicenseClass>().HasIndex(entity => entity.Code).IsUnique();
         builder.Entity<VehicleBrand>().HasIndex(entity => new { entity.Name, entity.VehicleType }).IsUnique();
         builder.Entity<DriverLicenseClassCompatibility>().HasKey(entity => new { entity.LicenseClassId, entity.AllowedRequiredLicenseClassId });
@@ -151,6 +261,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .WithMany()
             .HasForeignKey(x => x.BrandId)
             .OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<PricingRule>().HasIndex(entity => new { entity.StartDate, entity.EndDate, entity.IsActive, entity.PricingRegionId });
         builder.Entity<PricingRule>()
             .HasOne(x => x.Model)
             .WithMany()
@@ -192,12 +303,26 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<Vehicle>().HasIndex(v => v.VariantId);
         builder.Entity<Vehicle>().HasIndex(v => v.AreaId);
         builder.Entity<Vehicle>().HasIndex(v => v.OwnerId);
+        builder.Entity<Vehicle>().HasIndex(v => new { v.Latitude, v.Longitude });
+        builder.Entity<Vehicle>().HasIndex(v => new { v.AreaId, v.VehicleType, v.Status });
         builder.Entity<VehicleImage>().HasIndex(img => img.VehicleId);
-        builder.Entity<VehiclePricing>().HasIndex(p => p.VehicleId);
+        builder.Entity<VehiclePricing>().HasIndex(p => p.VehicleId).IsUnique();
         builder.Entity<Vehicle>().Property(entity => entity.DepositPercent).HasDefaultValue(0);
         builder.Entity<Vehicle>().HasIndex(entity => new { entity.OwnerId, entity.Status, entity.VehicleType });
+        builder.Entity<VehicleEmbedding>().ToTable("vehicle_embeddings");
+        builder.Entity<VehicleEmbedding>().HasIndex(entity => new { entity.VehicleId, entity.EmbeddingModel }).IsUnique();
+        builder.Entity<VehicleEmbedding>().HasIndex(entity => entity.VehicleId);
+        builder.Entity<VehicleEmbedding>().Property(entity => entity.Embedding).HasColumnType("vector(768)");
+        builder.Entity<VehicleEmbedding>().Property(entity => entity.CreatedAt).HasDefaultValueSql("NOW()");
+        builder.Entity<VehicleEmbedding>().Property(entity => entity.UpdatedAt).HasDefaultValueSql("NOW()");
+        builder.Entity<VehicleEmbedding>()
+            .HasOne(entity => entity.Vehicle)
+            .WithMany()
+            .HasForeignKey(entity => entity.VehicleId)
+            .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Dispute>().Property(entity => entity.PlatformSettledAmount).HasDefaultValue(0);
-        builder.Entity<Dispute>().Property(entity => entity.SettlementMethod).HasDefaultValue("DepositThenExternal");
+        builder.Entity<Dispute>().Property(entity => entity.SettlementMethod).HasDefaultValue("ExternalOnly");
+        builder.Entity<Dispute>().Property(entity => entity.UpdatedAt).IsConcurrencyToken();
         builder.Entity<Dispute>().Property(entity => entity.ExternalSettlementAmount).HasDefaultValue(0);
         builder.Entity<Dispute>()
             .HasIndex(entity => entity.BookingId)
@@ -217,16 +342,6 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasOne<DriverLicenseClass>()
             .WithMany()
             .HasForeignKey(entity => entity.RequiredLicenseClassId)
-            .OnDelete(DeleteBehavior.Restrict);
-        builder.Entity<CarDetail>()
-            .HasOne<VehicleModelVariant>()
-            .WithMany()
-            .HasForeignKey(entity => entity.ModelVariantId)
-            .OnDelete(DeleteBehavior.Restrict);
-        builder.Entity<MotorbikeDetail>()
-            .HasOne<VehicleModelVariant>()
-            .WithMany()
-            .HasForeignKey(entity => entity.ModelVariantId)
             .OnDelete(DeleteBehavior.Restrict);
         builder.Entity<CustomerProfile>().HasIndex(entity => entity.NationalIdHash);
         builder.Entity<CustomerDriverLicense>().HasIndex(entity => new { entity.UserId, entity.VehicleType }).IsUnique();

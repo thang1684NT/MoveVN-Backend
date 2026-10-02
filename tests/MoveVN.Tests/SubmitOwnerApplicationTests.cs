@@ -147,8 +147,8 @@ public class SubmitOwnerApplicationTests
 
     private sealed class FakeOtp : IOtpService
     {
-        public Task CreateOtpAsync(string email, OtpPurpose purpose, long? userId, string? ipAddress, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task VerifyOtpAsync(string email, string otp, OtpPurpose purpose, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task CreateOtpAsync(string email, OtpPurpose purpose, long? userId, string? ipAddress, CancellationToken cancellationToken = default, long? entityId = null) => throw new NotImplementedException();
+        public Task VerifyOtpAsync(string email, string otp, OtpPurpose purpose, CancellationToken cancellationToken = default, long? entityId = null) => throw new NotImplementedException();
         public Task<int> GetResendCountAsync(string email, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
 

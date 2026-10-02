@@ -31,11 +31,42 @@ public class PaymentsController : BaseApiController
         return Success(response);
     }
 
-    [HttpPost("wallet/topup")]
-    public async Task<ActionResult<ApiResponse<CreatePaymentLinkResponse>>> CreateTopUpPaymentLink([FromBody] TopUpRequest request, CancellationToken cancellationToken)
+    [HttpPost("wallet/deposit/{bookingId:long}")]
+    [Authorize(Roles = "Customer")]
+    public async Task<ActionResult<ApiResponse<WalletDepositPaymentResponse>>> PayDepositWithWallet(
+        long bookingId, CancellationToken cancellationToken)
     {
         var userId = _currentUser.UserId!.Value;
-        var response = await _paymentService.CreateTopUpPaymentLinkAsync(userId, request.Amount, cancellationToken);
+        var response = await _paymentService.PayDepositWithWalletAsync(bookingId, userId, cancellationToken);
+        return Success(response, "Thanh toán cọc bằng ví thành công.");
+    }
+
+    [HttpPost("booking/{bookingId:long}/topup-link")]
+    [Authorize(Roles = "Customer")]
+    public async Task<ActionResult<ApiResponse<CreatePaymentLinkResponse>>> CreateBookingTopUpLink(
+        long bookingId,
+        [FromQuery] string? returnUrl,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var response = await _paymentService.CreateBookingTopUpLinkAsync(bookingId, userId, returnUrl, cancellationToken);
+        return Success(response);
+    }
+
+    [HttpGet("booking/{bookingId:long}/pending-topup")]
+    public async Task<ActionResult<ApiResponse<BookingTopUpPendingResponse?>>> GetPendingTopUp(
+        long bookingId, CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var response = await _paymentService.GetPendingTopUpAsync(bookingId, userId, cancellationToken);
+        return Success(response);
+    }
+
+    [HttpPost("wallet/topup")]
+    public async Task<ActionResult<ApiResponse<CreatePaymentLinkResponse>>> CreateTopUpPaymentLink([FromBody] TopUpRequest request, [FromQuery] string? returnUrl, CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var response = await _paymentService.CreateTopUpPaymentLinkAsync(userId, request.Amount, returnUrl, cancellationToken);
         return Success(response);
     }
 
