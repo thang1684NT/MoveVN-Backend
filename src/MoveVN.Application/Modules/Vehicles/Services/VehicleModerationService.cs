@@ -339,6 +339,19 @@ public class VehicleModerationService : IVehicleModerationService
             throw new AppException(ErrorCode.VEHICLE_DOCUMENT_NOT_VERIFIED);
         }
 
+        // Code-first guard: xe Approved bắt buộc có Area + Region active + ModelPricing,
+        // nếu không DynamicPricingService.ResolvePriceBandAsync sẽ throw và làm sập search/chatbot.
+        if (!vehicle.AreaId.HasValue)
+            throw new AppException(ErrorCode.AREA_NOT_FOUND);
+        var area = await _repository.GetAreaByIdAsync(vehicle.AreaId.Value, cancellationToken)
+            ?? throw new AppException(ErrorCode.AREA_NOT_FOUND);
+        var region = await _repository.GetPricingRegionByIdAsync(area.PricingRegionId, cancellationToken);
+        if (region is null || !region.IsActive)
+            throw new AppException(ErrorCode.PRICING_REGION_NOT_FOUND);
+        var modelPricing = await _repository.GetActiveVehicleModelPricingByModelIdAsync(vehicle.ModelId, cancellationToken);
+        if (modelPricing is null)
+            throw new AppException(ErrorCode.VEHICLE_MODEL_PRICING_NOT_FOUND);
+
         var isNewApprovalCycle = vehicle.Status != VehicleStatus.Approved || !vehicle.ApprovedAt.HasValue;
         if (isNewApprovalCycle)
         {

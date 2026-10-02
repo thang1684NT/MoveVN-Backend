@@ -17,6 +17,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     }
 
     public DbSet<Area> Area => Set<Area>();
+    public DbSet<AssistantSyncEvent> AssistantSyncEvents => Set<AssistantSyncEvent>();
+    public DbSet<AssistantBusinessLink> AssistantBusinessLinks => Set<AssistantBusinessLink>();
+    public DbSet<AssistantNotification> AssistantNotifications => Set<AssistantNotification>();
+    public DbSet<AssistantConfirmation> AssistantConfirmations => Set<AssistantConfirmation>();
     public DbSet<AiProvider> AiProviders => Set<AiProvider>();
     public DbSet<AiProviderKey> AiProviderKeys => Set<AiProviderKey>();
     public DbSet<AiModel> AiModels => Set<AiModel>();
@@ -90,6 +94,18 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<AssistantSyncEvent>().ToTable("assistant_sync_outbox");
+        builder.Entity<AssistantSyncEvent>().HasIndex(x => new { x.ConversationId, x.Id });
+        builder.Entity<AssistantBusinessLink>().ToTable("assistant_business_links");
+        builder.Entity<AssistantBusinessLink>().HasKey(x => x.Key);
+        builder.Entity<AssistantBusinessLink>().HasIndex(x => x.TicketId);
+
+
+        builder.Entity<AssistantNotification>().ToTable("assistant_notifications");
+        builder.Entity<AssistantNotification>().HasIndex(x => new { x.SentAt, x.AvailableAt });
+        builder.Entity<AssistantConfirmation>().ToTable("assistant_confirmations");
+        builder.Entity<AssistantConfirmation>().HasKey(x => x.TokenHash);
+        builder.Entity<AssistantConfirmation>().HasIndex(x => new { x.UserId, x.CreatedAt });
 
         builder.Entity<Wallet>();
         builder.Entity<AiProvider>().ToTable("ai_providers");

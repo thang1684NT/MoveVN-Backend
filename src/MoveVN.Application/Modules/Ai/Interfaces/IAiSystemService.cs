@@ -26,4 +26,5 @@ public interface IAiSystemService
     Task<AiTaskConfigDto?> UpdateTaskConfigAsync(long id, UpsertAiTaskConfigRequest request, CancellationToken cancellationToken = default);
 
     Task<AiModelTestResponse?> TestTaskConfigAsync(long id, string? prompt, CancellationToken cancellationToken = default);
+    Task<AiModelTestResponse?> TestFallbackAsync(long id, string? prompt, CancellationToken cancellationToken = default);
 }

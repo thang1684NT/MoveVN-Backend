@@ -86,9 +86,9 @@ public class BookingService : IBookingService
 
     public async Task<BookingResponse> CreateAsync(CreateBookingRequest request, long customerId, CancellationToken cancellationToken = default)
     {
-        // Normalize DateTime.Kind to Utc for Npgsql timestamp with time zone compatibility
-        request.StartDate = DateTime.SpecifyKind(request.StartDate, DateTimeKind.Utc);
-        request.EndDate = DateTime.SpecifyKind(request.EndDate, DateTimeKind.Utc);
+        // Use the same Vietnam wall-time interpretation as search and the calendar.
+        request.StartDate = MoveVN.Application.Common.Helpers.RentalAvailabilityRules.InputToUtc(request.StartDate);
+        request.EndDate = MoveVN.Application.Common.Helpers.RentalAvailabilityRules.InputToUtc(request.EndDate);
 
         if (request.StartDate.Date < DateTime.UtcNow.Date)
             throw new ValidationException(new[] { "Ngày nhận xe không được ở quá khứ." });
@@ -223,9 +223,13 @@ public class BookingService : IBookingService
             totalAmount -= promoDiscount;
             depositAmount = Math.Round(totalAmount * effectiveDepositPercent / 100, 0);
 
+            if (request.ExpectedTotal.HasValue && (request.ExpectedTotal != totalAmount || request.ExpectedDeposit != depositAmount))
+                throw new ValidationException(["ASSISTANT_PRICE_CHANGED"]);
             promo.UsageCount++;
             _promoRepo.Update(promo);
         }
+        if (request.ExpectedTotal.HasValue && (request.ExpectedTotal != totalAmount || request.ExpectedDeposit != depositAmount))
+            throw new ValidationException(["ASSISTANT_PRICE_CHANGED"]);
         var createdAt = DateTime.UtcNow;
         var risk = await CalculateBookingRiskAsync(
             customerId,
@@ -541,6 +545,8 @@ public class BookingService : IBookingService
             var quote = _walletService.BuildCancellationQuote(booking, paidDeposit, now);
             if (!quote.CanCancel)
                 throw new ValidationException([quote.PolicyMessage]);
+            if (request.ExpectedRefundAmount.HasValue && (request.ExpectedRefundAmount != quote.RefundAmount || request.ExpectedForfeitedAmount != quote.ForfeitedAmount))
+                throw new ValidationException(["Điều kiện hoàn tiền đã thay đổi. Vui lòng xác nhận lại."]);
 
             var previousStatus = booking.Status;
             var reason = string.IsNullOrWhiteSpace(request.Reason)
@@ -988,7 +994,7 @@ public class BookingService : IBookingService
         }, cancellationToken);
     }
 
-    private static decimal GetDiscountPercent(int totalDays)
+    public static decimal GetDiscountPercent(int totalDays)
     {
         foreach (var tier in RentalDiscountTiers.OrderByDescending(t => t.MinDays))
         {

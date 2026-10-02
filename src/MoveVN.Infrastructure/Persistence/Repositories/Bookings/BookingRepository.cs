@@ -45,26 +45,8 @@ public class BookingRepository : IBookingRepository
 
     public async Task<bool> HasOverlapAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default)
     {
-        var bookingOverlap = await _context.Bookings
-            .AnyAsync(b => b.VehicleId == vehicleId
-                && (b.Status == "Pending"
-                    || b.Status == "Approved"
-                    || b.Status == "DepositPaid"
-                    || b.Status == "Confirmed"
-                    || b.Status == "InProgress")
-                && b.StartDate < endDate
-                && b.EndDate > startDate
-                && (!excludeBookingId.HasValue || b.Id != excludeBookingId.Value), cancellationToken);
-
-        if (bookingOverlap) return true;
-
-        var bookingStartDateOnly = DateOnly.FromDateTime(startDate);
-        var bookingEndDateOnly = DateOnly.FromDateTime(endDate);
-
-        return await _context.BlockedDates
-            .AnyAsync(bd => bd.VehicleId == vehicleId
-                && bd.StartDate <= bookingEndDateOnly
-                && bd.EndDate >= bookingStartDateOnly, cancellationToken);
+        return await VehicleAvailabilityQuery.UnavailableVehicleIds(_context, startDate, endDate, excludeBookingId)
+            .AnyAsync(id => id == vehicleId, cancellationToken);
     }
 
     public async Task<List<Booking>> GetOverlappingBookingsAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default)
