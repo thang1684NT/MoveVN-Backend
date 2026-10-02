@@ -69,6 +69,8 @@ public sealed class UpdateAdminVehicleRequest
     public decimal? AutoMinPrice { get; set; }
     public decimal? AutoMaxPrice { get; set; }
     public List<int> FeatureIds { get; set; } = [];
+    public List<string>? ImageUrls { get; set; }
+    public int? FeaturedImageIndex { get; set; }
     public string? DocumentFileUrl { get; set; }
     public bool UseOcr { get; set; }
     public List<VehicleSurchargePolicyRequest> SurchargePolicies { get; set; } = [];

@@ -198,10 +198,11 @@ PlatformFeeType = feeRule?.FeeType,
 
     public async Task<PublicVehicleAiSearchResponse> SearchWithAiAsync(
         PublicVehicleAiSearchRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int maxPageSize = 50)
     {
         var page = Math.Max(1, request.Page);
-        var pageSize = Math.Clamp(request.PageSize, 1, 50);
+        var pageSize = Math.Clamp(request.PageSize, 1, Math.Clamp(maxPageSize, 1, 300));
         var current = request.CurrentFilters ?? new PublicVehicleAiSearchFilters();
 
         var parsed = await _aiVehicleSearchClient.ParseVehicleQueryAsync(

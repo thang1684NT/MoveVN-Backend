@@ -272,6 +272,50 @@ public class VehicleEmbeddingFlowTests
     }
 
     [Fact]
+    public async Task Admin_update_persists_vehicle_images_and_preserves_them_when_omitted()
+    {
+        await using var context = CreateContext();
+        context.VehicleBrand.Add(new VehicleBrand { Id = 1, Name = "Honda", VehicleType = "Motorbike" });
+        context.VehicleModel.Add(new VehicleModel { Id = 2, BrandId = 1, Name = "Winner X" });
+        context.Vehicles.Add(new Vehicle
+        {
+            Id = 10, OwnerId = 20, BrandId = 1, ModelId = 2,
+            VehicleType = "Motorbike", Year = 2025, LicensePlate = "59X1-12345",
+            Address = "Test address", Status = VehicleStatus.Approved
+        });
+        context.VehicleImages.Add(new VehicleImage
+        {
+            VehicleId = 10, ImageUrl = "https://example.test/old.jpg",
+            IsPrimary = true, SortOrder = 0
+        });
+        await context.SaveChangesAsync();
+        var service = new AdminPostManagementService(
+            new VehicleCatalogRepository(context), new FakePricing(), null!, null!, new RecordingScheduler());
+        var request = new UpdateAdminVehicleRequest
+        {
+            BrandId = 1, ModelId = 2, VehicleType = "Motorbike", Year = 2025,
+            LicensePlate = "59X1-12345", Address = "Test address",
+            DepositPercent = 20, PricingMode = "Fixed", FixedPricePerDay = 100_000,
+            ImageUrls = ["https://example.test/new-1.jpg", "https://example.test/new-2.jpg"],
+            FeaturedImageIndex = 1
+        };
+
+        await service.UpdateVehicleAsync(10, request);
+        context.ChangeTracker.Clear();
+        var images = await context.VehicleImages.OrderBy(image => image.SortOrder).ToListAsync();
+        Assert.Equal(new[] { "https://example.test/new-1.jpg", "https://example.test/new-2.jpg" },
+            images.Select(image => image.ImageUrl).ToArray());
+        Assert.Equal(new[] { false, true }, images.Select(image => image.IsPrimary).ToArray());
+
+        request.ImageUrls = null;
+        await service.UpdateVehicleAsync(10, request);
+        context.ChangeTracker.Clear();
+        Assert.Equal(2, await context.VehicleImages.CountAsync());
+        Assert.Equal("https://example.test/new-2.jpg",
+            (await context.VehicleImages.SingleAsync(image => image.IsPrimary)).ImageUrl);
+    }
+
+    [Fact]
     public async Task Embedding_job_calls_python_reindex_for_vehicle()
     {
         var client = new FakeAiVehicleSearchClient(new AiVehicleReindexResponse

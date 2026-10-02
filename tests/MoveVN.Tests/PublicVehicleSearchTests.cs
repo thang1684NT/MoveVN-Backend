@@ -6,6 +6,7 @@ using MoveVN.Application.Modules.Ai.DTOs;
 using MoveVN.Application.Modules.DynamicPricing.DTOs;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.Vehicles.Services;
+using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
@@ -14,6 +15,40 @@ namespace MoveVN.Tests;
 
 public class PublicVehicleSearchTests
 {
+    [Fact]
+    public async Task Ai_map_search_allows_more_vehicles_than_the_regular_ai_page()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var context = new AppDbContext(options);
+
+        context.Area.Add(new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 });
+        context.Vehicles.AddRange(Enumerable.Range(1, 75).Select(id => CreateVehicle(id, 1, 16.05m, 108.2m)));
+        await context.SaveChangesAsync();
+
+        var service = new PublicVehicleService(
+            new VehicleCatalogRepository(context),
+            userRepository: null!,
+            dynamicPricingService: new CapturingDynamicPricingService(),
+            aiVehicleSearchClient: new FakeAiVehicleSearchClient(),
+            NullLogger<PublicVehicleService>.Instance);
+        var request = new PublicVehicleAiSearchRequest
+        {
+            Query = "xe tại Đà Nẵng",
+            Page = 1,
+            PageSize = 300,
+            CurrentFilters = new PublicVehicleAiSearchFilters { AreaId = 1 }
+        };
+
+        var list = await service.SearchWithAiAsync(request);
+        var map = await service.SearchWithAiAsync(request, maxPageSize: 300);
+
+        list.Result.Items.Should().HaveCount(50);
+        map.Result.Items.Should().HaveCount(75);
+        map.Result.TotalCount.Should().Be(75);
+    }
+
     [Fact]
     public async Task Search_normalizes_local_input_and_keeps_the_selected_area_filter()
     {
@@ -26,7 +61,7 @@ public class PublicVehicleSearchTests
             new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 },
             new Area { Id = 2, Province = "Hà Nội", District = "Ba Đình", PricingRegionId = 1 });
         context.Vehicles.AddRange(
-            CreateVehicle(1, 1),
+            CreateVehicle(1, 1, 16.047079m, 108.206230m),
             CreateVehicle(2, 2));
         await context.SaveChangesAsync();
 
@@ -60,6 +95,8 @@ public class PublicVehicleSearchTests
             district: "Hải Châu");
 
         result.Items.Should().ContainSingle(item => item.Id == 1);
+        result.Items[0].Latitude.Should().Be(16.047079m);
+        result.Items[0].Longitude.Should().Be(108.206230m);
         pricing.QuotedVehicleIds.Should().Equal(1);
         pricing.StartDateTime.Kind.Should().Be(DateTimeKind.Utc);
         pricing.EndDateTime.Kind.Should().Be(DateTimeKind.Utc);
@@ -158,6 +195,8 @@ public class PublicVehicleSearchTests
             radiusKm: 5);
 
         result.Items.Select(item => item.Id).Should().Equal(1, 2);
+        result.Items[0].Latitude.Should().Be(16.047079m);
+        result.Items[0].Longitude.Should().Be(108.206230m);
         result.Items.Should().OnlyContain(item => item.DistanceKm.HasValue && item.DistanceKm <= 5);
         result.Items[0].DistanceKm!.Value.Should().BeApproximately(0, 0.001);
         result.Items[1].DistanceKm!.Value.Should().BeGreaterThan(result.Items[0].DistanceKm!.Value);
@@ -246,10 +285,10 @@ public class PublicVehicleSearchTests
     private sealed class FakeAiVehicleSearchClient : IAiVehicleSearchClient
     {
         public Task<AiParsedVehicleQuery> ParseVehicleQueryAsync(string query, CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+            => Task.FromResult(new AiParsedVehicleQuery { SemanticQuery = query });
 
         public Task<AiVehicleSearchResponse> SearchVehiclesAsync(AiVehicleSearchRequest request, CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+            => Task.FromResult(new AiVehicleSearchResponse());
 
         public Task<AiModelTestResponse> TestModelAsync(AiModelTestRequest request, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();

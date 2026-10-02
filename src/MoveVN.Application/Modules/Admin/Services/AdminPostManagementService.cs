@@ -575,6 +575,41 @@ public class AdminPostManagementService : IAdminPostManagementService
         }
         await _repository.SaveChangesAsync(cancellationToken);
 
+        if (request.ImageUrls is not null)
+        {
+            var requestedImageUrls = request.ImageUrls
+                .Where(url => !string.IsNullOrWhiteSpace(url))
+                .Select(url => url.Trim())
+                .ToList();
+            var existingImages = await _repository.VehicleImages
+                .Where(image => image.VehicleId == vehicle.Id)
+                .OrderBy(image => image.SortOrder)
+                .ThenBy(image => image.Id)
+                .ToListAsync(cancellationToken);
+            var primaryIndex = requestedImageUrls.Count == 0 ? -1
+                : request.FeaturedImageIndex is int requestedIndex && requestedIndex >= 0 && requestedIndex < requestedImageUrls.Count
+                    ? requestedIndex : 0;
+
+            if (!existingImages.Select(image => image.ImageUrl).SequenceEqual(requestedImageUrls, StringComparer.Ordinal)
+                || existingImages.FindIndex(image => image.IsPrimary) != primaryIndex)
+            {
+                foreach (var image in existingImages)
+                    _repository.Remove(image);
+
+                for (var index = 0; index < requestedImageUrls.Count; index++)
+                {
+                    _repository.Add(new VehicleImage
+                    {
+                        VehicleId = vehicle.Id,
+                        ImageUrl = requestedImageUrls[index],
+                        IsPrimary = index == primaryIndex,
+                        SortOrder = (byte)index
+                    });
+                }
+                await _repository.SaveChangesAsync(cancellationToken);
+            }
+        }
+
         await SyncSurchargePoliciesAsync(vehicle.Id, request.SurchargePolicies, cancellationToken);
 
         var pricing = await _repository.GetVehiclePricingByVehicleIdAsync(vehicle.Id, cancellationToken);

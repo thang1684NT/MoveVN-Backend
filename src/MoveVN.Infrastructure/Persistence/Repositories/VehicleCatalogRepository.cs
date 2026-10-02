@@ -660,6 +660,8 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                     AverageRating = _context.Reviews.Where(r => r.VehicleId == v.Vehicle.Id && r.IsPublic).Select(r => (double?)r.Rating).Average() ?? 0,
                     ReviewCount = _context.Reviews.Count(r => r.VehicleId == v.Vehicle.Id && r.IsPublic),
                     DistanceKm = v.DistanceKm,
+                    Latitude = v.Vehicle.Latitude,
+                    Longitude = v.Vehicle.Longitude,
                     CreatedAt = v.Vehicle.CreatedAt,
                     NextAvailableDate = _context.BlockedDates
                         .Where(bd => bd.VehicleId == v.Vehicle.Id && bd.EndDate >= DateOnly.FromDateTime(DateTime.UtcNow))
@@ -706,6 +708,8 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 Year = v.Year,
                 LicensePlate = v.LicensePlate,
                 PricePerDay = v.PricePerDay,
+                Latitude = v.Latitude,
+                Longitude = v.Longitude,
                 DepositPercent = v.DepositPercent,
                 SecurityRequiresDeposit = v.SecurityRequiresDeposit,
                 SecurityDepositAmount = v.SecurityDepositAmount,
