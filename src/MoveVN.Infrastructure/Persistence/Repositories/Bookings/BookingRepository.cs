@@ -72,7 +72,8 @@ public class BookingRepository : IBookingRepository
 
     public async Task<bool> HasOverlapAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default)
     {
-        return await VehicleAvailabilityQuery.UnavailableVehicleIds(_context, startDate, endDate, excludeBookingId)
+        return await global::MoveVN.Infrastructure.Persistence.Repositories.VehicleAvailabilityQuery
+            .UnavailableVehicleIds(_context, startDate, endDate, excludeBookingId)
             .AnyAsync(id => id == vehicleId, cancellationToken);
     }
 

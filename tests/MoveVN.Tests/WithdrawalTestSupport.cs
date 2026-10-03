@@ -27,6 +27,7 @@ internal sealed class WithdrawalFixture
     public CapturingWithdrawalNotificationService Notifications { get; } = new();
     public FakeOtpService Otp { get; } = new();
     public FakePayOsService PayOs { get; } = new();
+    public FakeWithdrawalAuditLogService WithdrawalAuditLogs { get; } = new();
     public WithdrawalService Service { get; }
 
     public WithdrawalFixture()
@@ -40,6 +41,7 @@ internal sealed class WithdrawalFixture
             Notifications,
             Otp,
             PayOs,
+            WithdrawalAuditLogs,
             NullLogger<WithdrawalService>.Instance);
     }
 
@@ -95,6 +97,9 @@ internal sealed class FakeWalletRepository : IWalletRepository
     public Task<IReadOnlyList<Wallet>> FindAsync(Expression<Func<Wallet, bool>> predicate, CancellationToken cancellationToken = default)
         => Task.FromResult<IReadOnlyList<Wallet>>(Wallets.AsQueryable().Where(predicate).ToList());
 
+    public Task<List<WalletTransaction>> FindTransactionsAsync(Expression<Func<WalletTransaction, bool>> predicate, CancellationToken cancellationToken = default)
+        => Task.FromResult(Transactions.AsQueryable().Where(predicate).ToList());
+
     public Task AddAsync(Wallet wallet, CancellationToken cancellationToken = default)
     {
         Wallets.Add(wallet);
@@ -141,7 +146,7 @@ internal sealed class FakeWithdrawalUserRepository : IUserRepository
     public Task AddStaffProfileAsync(StaffProfile profile, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     public Task<StaffProfile?> GetStaffProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     public void Update(User user) => throw new NotImplementedException();
-    public Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    public Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => Task.FromResult<CustomerProfile?>(null);
     public Task<CustomerProfile?> GetByNationalIdHashAsync(string hash, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     public void UpdateCustomerProfile(CustomerProfile profile) => throw new NotImplementedException();
     public Task AddOwnerApplicationAsync(OwnerApplication application, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -204,9 +209,28 @@ internal sealed class CapturingWithdrawalNotificationService : INotificationServ
 
 internal sealed class FakeOtpService : IOtpService
 {
-    public Task CreateOtpAsync(string email, OtpPurpose purpose, long? userId, string? ipAddress, CancellationToken cancellationToken = default) => Task.CompletedTask;
-    public Task VerifyOtpAsync(string email, string otp, OtpPurpose purpose, CancellationToken cancellationToken = default) => Task.CompletedTask;
+    public Task CreateOtpAsync(string email, OtpPurpose purpose, long? userId, string? ipAddress, CancellationToken cancellationToken = default, long? entityId = null) => Task.CompletedTask;
+    public Task VerifyOtpAsync(string email, string otp, OtpPurpose purpose, CancellationToken cancellationToken = default, long? entityId = null) => Task.CompletedTask;
     public Task<int> GetResendCountAsync(string email, CancellationToken cancellationToken = default) => Task.FromResult(0);
+}
+
+internal sealed class FakeWithdrawalAuditLogService : IWithdrawalAuditLogService
+{
+    public List<WithdrawalAuditLogItem> Entries { get; } = [];
+
+    public Task LogAsync(long withdrawalId, long actorId, string actorName, string actorRole, string action,
+        string? oldStatus, string? newStatus, string? note = null, CancellationToken ct = default)
+    {
+        Entries.Add(new WithdrawalAuditLogItem
+        {
+            WithdrawalId = withdrawalId, ActorId = actorId, ActorName = actorName, ActorRole = actorRole,
+            Action = action, OldStatus = oldStatus, NewStatus = newStatus, Note = note, Timestamp = DateTime.UtcNow
+        });
+        return Task.CompletedTask;
+    }
+
+    public Task<List<WithdrawalAuditLogItem>> GetByWithdrawalIdAsync(long withdrawalId, int limit = 50, CancellationToken ct = default)
+        => Task.FromResult(Entries.Where(x => x.WithdrawalId == withdrawalId).Take(limit).ToList());
 }
 
 internal sealed class FakePayOsService : IPayOsService

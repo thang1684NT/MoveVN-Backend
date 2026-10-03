@@ -131,7 +131,7 @@ public class DisputeCreateTests
         public FakeDisputeRepository Repository { get; } = new();
         public CapturingNotificationService Notifications { get; } = new();
         public DisputeService Service { get; }
-        public Fixture() => Service = new DisputeService(Repository, Notifications);
+        public Fixture() => Service = new DisputeService(Repository, Notifications, new FakeDisputeBookingWalletService());
     }
 
     private static Booking DefaultBooking() => new() { Id = 77, BookingCode = "BK77", CustomerId = 10, OwnerId = 20, Status = "Completed" };

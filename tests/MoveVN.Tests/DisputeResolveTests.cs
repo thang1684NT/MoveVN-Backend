@@ -77,8 +77,8 @@ public class DisputeResolveTests
         public Task<bool> HasPlatformPaymentAsync(long bookingId, string scope, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<InspectionReport?> GetInspectionReportAsync(long bookingId, string type, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> HasOpenDisputeForBookingAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<decimal> GetCompletedPlatformSettlementForBookingAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<decimal> GetCompletedDepositRefundForBookingAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<decimal> GetCompletedPlatformSettlementForBookingAsync(long bookingId, CancellationToken cancellationToken = default) => Task.FromResult(0m);
+        public Task<decimal> GetCompletedDepositRefundForBookingAsync(long bookingId, CancellationToken cancellationToken = default) => Task.FromResult(0m);
         public Task AddDisputeAsync(Dispute dispute, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddReportAsync(Report report, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddEvidenceSubmissionAsync(DisputeEvidenceSubmission submission, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -110,7 +110,7 @@ public class DisputeResolveTests
         public FakeDisputeRepository Repository { get; } = new();
         public CapturingNotificationService Notifications { get; } = new();
         public DisputeService Service { get; }
-        public Fixture() => Service = new DisputeService(Repository, Notifications);
+        public Fixture() => Service = new DisputeService(Repository, Notifications, new FakeDisputeBookingWalletService());
     }
 
     private static Dispute DefaultDispute() => new()

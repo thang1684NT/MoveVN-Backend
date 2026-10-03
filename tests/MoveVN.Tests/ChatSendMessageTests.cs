@@ -129,13 +129,18 @@ public class ChatSendMessageTests
     {
         public Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
             => Task.FromResult<Booking?>(id == 77 ? new Booking { Id = 77, BookingCode = "BK77", CustomerId = 1, OwnerId = 2, VehicleId = 200 } : null);
+        public Task<List<Booking>> FindAsync(System.Linq.Expressions.Expression<Func<Booking, bool>> predicate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<Vehicle?> GetVehicleByIdAsync(long vehicleId, CancellationToken cancellationToken = default)
             => Task.FromResult<Vehicle?>(vehicleId == 200 ? new Vehicle { Id = 200, VehicleType = "Car", LicensePlate = "51A-12345" } : null);
         public Task AddAsync(Booking booking, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddSurchargeTermsAsync(IEnumerable<BookingSurchargeTerm> terms, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<VehicleSurchargePolicy>> GetActiveSurchargePoliciesAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<BookingSurchargeTerm>> GetSurchargeTermsAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddSurchargeAsync(BookingSurcharge surcharge, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<BookingSurcharge>> GetSurchargesAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<BookingPricingDetail>> GetPricingDetailsAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddPricingDetailsAsync(IEnumerable<BookingPricingDetail> details, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> RemovePricingDetailsAfterAsync(long bookingId, DateOnly afterDate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public void Update(Booking booking) => throw new NotImplementedException();
         public Task<bool> HasOverlapAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Booking>> GetOverlappingBookingsAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -156,8 +161,11 @@ public class ChatSendMessageTests
         public Task<List<CheckInOutImage>> GetCheckInOutImagesAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<(List<BookingResponse> Items, int TotalCount)> GetByCustomerPagedAsync(long customerId, BookingListRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<(List<BookingResponse> Items, int TotalCount)> GetByOwnerPagedAsync(long ownerId, BookingListRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(List<BookingResponse> Items, int TotalCount)> GetAllPagedAsync(BookingListRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Booking>> GetExpiredPendingAsync(DateTime threshold, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Booking>> GetExpiredApprovedAsync(DateTime now, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Booking>> GetOverdueDepositPaidAsync(DateTime threshold, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Booking>> GetCompletedWithHeldEscrowAsync(int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddReviewAsync(Review review, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
