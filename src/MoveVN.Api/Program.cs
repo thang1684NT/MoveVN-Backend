@@ -5,6 +5,7 @@ using MoveVN.Application;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Infrastructure.Extensions;
+using MoveVN.Infrastructure.Persistence;
 using DotNetEnv;
 using FluentValidation.AspNetCore;
 using Hangfire;
@@ -36,7 +37,7 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
 
 builder.Configuration["ConnectionStrings:DefaultConnection"] =
-    GetRequiredEnvironmentVariable("DB_CONNECTION");
+    PostgresConnectionSettings.Normalize(GetRequiredEnvironmentVariable("DB_CONNECTION"));
 builder.Configuration["Jwt:Key"] = GetRequiredEnvironmentVariable("JWT_KEY");
 builder.Configuration["Jwt:Issuer"] = GetRequiredEnvironmentVariable("JWT_ISSUER");
 builder.Configuration["Jwt:Audience"] = GetRequiredEnvironmentVariable("JWT_AUDIENCE");
@@ -58,6 +59,12 @@ builder.Services.AddHangfireServer(options =>
 });
 builder.Services.AddScoped<BookingAutoCancelJob>();
 builder.Services.AddScoped<VehicleEmbeddingJob>();
+builder.Services.AddScoped<AssistantIndexJob>();
+builder.Services.AddScoped<AssistantJob>();
+builder.Services.AddSingleton<AssistantScheduler>();
+builder.Services.AddSingleton<MoveVN.Application.Modules.Assistant.IAssistantScheduler>(sp => sp.GetRequiredService<AssistantScheduler>());
+builder.Services.AddHostedService<AssistantWorker>();
+builder.Services.AddSingleton<MoveVN.Application.Modules.Assistant.IAssistantEvents, AssistantEvents>();
 builder.Services.AddScoped<IVehicleEmbeddingScheduler, HangfireVehicleEmbeddingScheduler>();
 
 builder.Services.AddFluentValidationAutoValidation(config => config.DisableDataAnnotationsValidation = true);
@@ -188,13 +195,23 @@ builder.Services.AddRateLimiter(options =>
 {
     options.AddAuthPolicies();
     options.AddMiscPolicies();
+    options.AddPolicy("AssistantWrite", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
+
+builder.Services.AddHealthChecks().AddCheck<AssistantStorageHealthCheck>("assistant-storage");
 
 var app = builder.Build();
 
 await app.ApplyDatabaseMigrationsAsync();
 
 var recurringJobManager = app.Services.GetRequiredService<IRecurringJobManager>();
+recurringJobManager.AddOrUpdate<AssistantIndexJob>("assistant-policy-index", job => job.RunAsync(CancellationToken.None), "*/10 * * * *");
+recurringJobManager.AddOrUpdate<AssistantIndexJob>("assistant-vehicle-index", job => job.ReconcileVehiclesAsync(CancellationToken.None), "0 * * * *");
+recurringJobManager.AddOrUpdate<AssistantJob>("assistant-pending-work", job => job.RunAsync(CancellationToken.None),
+    "* * * * *", new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 recurringJobManager.AddOrUpdate<BookingAutoCancelJob>(
     "booking-auto-cancel",
     job => job.RunAsync(CancellationToken.None),
@@ -202,6 +219,18 @@ recurringJobManager.AddOrUpdate<BookingAutoCancelJob>(
     new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
 app.UseGlobalExceptionMiddleware();
+app.Use(async (context, next) =>
+{
+    if (app.Configuration.GetValue<bool>("Assistant:StorageMaintenance") &&
+        (context.Request.Path.StartsWithSegments("/api/assistant") ||
+         context.Request.Path.StartsWithSegments("/api/support-tickets") && !HttpMethods.IsGet(context.Request.Method)))
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await context.Response.WriteAsJsonAsync(new { code = "ASSISTANT_MAINTENANCE", message = "Assistant storage maintenance in progress." });
+        return;
+    }
+    await next();
+});
 
 if (app.Environment.IsDevelopment())
 {
@@ -211,10 +240,11 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseCors(frontendCorsPolicy);
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
+app.MapHealthChecks("/health/assistant");
 app.MapHub<PresenceHub>("/hubs/presence");
 app.MapHub<NotificationHub>("/hubs/notifications");
 app.MapHub<ChatHub>("/hubs/chat");

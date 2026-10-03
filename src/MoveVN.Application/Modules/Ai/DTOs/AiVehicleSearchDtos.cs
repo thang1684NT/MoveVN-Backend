@@ -125,6 +125,21 @@ public class AiVehicleSearchResponse
 
 public class AiModelTestRequest
 {
+    [JsonPropertyName("runtime_config")]
+    public AiRuntimeTaskConfigResponse? RuntimeConfig { get; set; }
+    [JsonPropertyName("simulate_primary_failure")]
+    public bool SimulatePrimaryFailure { get; set; }
+    [JsonPropertyName("output_schema")]
+    public string? OutputSchema { get; set; }
+    [JsonPropertyName("timeout_seconds")]
+    public int TimeoutSeconds { get; set; } = 30;
+
+    [JsonPropertyName("system_prompt")]
+    public string? SystemPrompt { get; set; }
+
+    [JsonPropertyName("user_prompt_template")]
+    public string? UserPromptTemplate { get; set; }
+
     [JsonPropertyName("purpose")]
     public string Purpose { get; set; } = string.Empty;
 
@@ -308,6 +323,7 @@ public class UpsertAiPromptTemplateRequest
 
 public class AiTaskConfigDto
 {
+    public string? StepModel { get; set; }
     public long Id { get; set; }
     public long TaskId { get; set; }
     public long ProviderId { get; set; }
@@ -328,6 +344,7 @@ public class AiTaskConfigDto
 
 public class UpsertAiTaskConfigRequest
 {
+    public string? StepModel { get; set; }
     public long TaskId { get; set; }
     public long ProviderId { get; set; }
     public long ModelId { get; set; }
@@ -357,6 +374,12 @@ public class AiSystemConfigResponse
 
 public class AiRuntimeTaskConfigResponse
 {
+    public bool IsAvailable { get; set; } = true;
+    // Internal runtime endpoint only. Admin DTOs never expose these credentials.
+    public List<AiRuntimeTaskConfigResponse> Configs { get; set; } = [];
+    public List<AiRuntimeProviderKey> ApiKeys { get; set; } = [];
+    public string? StepModel { get; set; }
+    public bool SupportsTools { get; set; }
     public long TaskConfigId { get; set; }
     public string TaskCode { get; set; } = string.Empty;
     public string TaskType { get; set; } = string.Empty;
@@ -379,6 +402,13 @@ public class AiRuntimeTaskConfigResponse
     public string? SystemPrompt { get; set; }
     public string? UserPromptTemplate { get; set; }
     public string? OutputSchema { get; set; }
+}
+
+public class AiRuntimeProviderKey
+{
+    public long Id { get; set; }
+    public string ApiKey { get; set; } = string.Empty;
+    public int Priority { get; set; }
 }
 
 public class AiVehicleReindexResponse

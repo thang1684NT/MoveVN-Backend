@@ -21,15 +21,18 @@ public class SupportTicketService : ISupportTicketService
     private readonly ISupportTicketRepository _repository;
     private readonly INotificationService _notificationService;
     private readonly ICloudinaryService _cloudinaryService;
+    private readonly MoveVN.Application.Modules.Assistant.IAssistantTicketGuard? _assistantGuard;
 
     public SupportTicketService(
         ISupportTicketRepository repository,
         INotificationService notificationService,
-        ICloudinaryService cloudinaryService)
+        ICloudinaryService cloudinaryService,
+        MoveVN.Application.Modules.Assistant.IAssistantTicketGuard? assistantGuard = null)
     {
         _repository = repository;
         _notificationService = notificationService;
         _cloudinaryService = cloudinaryService;
+        _assistantGuard = assistantGuard;
     }
 
     public async Task<SupportTicketDetailResponse> CreateAsync(CreateSupportTicketRequest request, long customerId, CancellationToken cancellationToken = default)
@@ -92,6 +95,7 @@ public class SupportTicketService : ISupportTicketService
 
     public async Task<SupportTicketDetailResponse> AddMessageAsync(long ticketId, long senderId, bool isStaffOrAdmin, AddTicketMessageRequest request, CancellationToken cancellationToken = default)
     {
+        await using var lease = _assistantGuard == null ? null : await _assistantGuard.BeginAsync(ticketId, senderId, isStaffOrAdmin, cancellationToken);
         var ticket = await _repository.GetByIdAsync(ticketId, cancellationToken)
             ?? throw new NotFoundException("Support ticket not found.");
 
@@ -126,6 +130,7 @@ public class SupportTicketService : ISupportTicketService
         _repository.Update(ticket);
         await _repository.SaveChangesAsync(cancellationToken);
 
+        if (lease is { IsAssistantTicket: false }) await lease.CommitAsync(cancellationToken);
         if (isStaffOrAdmin)
         {
             await NotifyUserAsync(
@@ -141,11 +146,13 @@ public class SupportTicketService : ISupportTicketService
             await NotifyAssignedStaffOrQueueAsync(ticket, "Customer đã phản hồi ticket", $"{ticket.TicketNumber}: {ticket.Subject}", cancellationToken);
         }
 
+        if (lease is { IsAssistantTicket: true }) await lease.CommitAsync(cancellationToken);
         return await GetDetailOrThrowAsync(ticket.Id, cancellationToken);
     }
 
     public async Task<SupportTicketDetailResponse> UpdateStatusAsync(long ticketId, long staffId, UpdateSupportTicketStatusRequest request, CancellationToken cancellationToken = default)
     {
+        await using var lease = _assistantGuard == null ? null : await _assistantGuard.BeginAsync(ticketId, staffId, true, cancellationToken);
         var ticket = await _repository.GetByIdAsync(ticketId, cancellationToken)
             ?? throw new NotFoundException("Support ticket not found.");
 
@@ -156,6 +163,7 @@ public class SupportTicketService : ISupportTicketService
         _repository.Update(ticket);
         await _repository.SaveChangesAsync(cancellationToken);
 
+        if (lease is { IsAssistantTicket: false }) await lease.CommitAsync(cancellationToken);
         await NotifyUserAsync(
             ticket.UserId,
             ticket,
@@ -164,6 +172,7 @@ public class SupportTicketService : ISupportTicketService
             SupportTicketNotificationTarget.ForCustomer(ticket.Id),
             cancellationToken);
 
+        if (lease is { IsAssistantTicket: true }) await lease.CommitAsync(cancellationToken);
         return await GetDetailOrThrowAsync(ticket.Id, cancellationToken);
     }
 
@@ -218,7 +227,7 @@ public class SupportTicketService : ISupportTicketService
         string targetPath,
         CancellationToken cancellationToken)
     {
-        await _notificationService.CreateAsync(new CreateNotificationRequest
+        var notification = new CreateNotificationRequest
         {
             UserId = userId,
             Type = "SupportTicket",
@@ -232,7 +241,9 @@ public class SupportTicketService : ISupportTicketService
                 targetPath
             }),
             Channel = "InApp"
-        }, cancellationToken);
+        };
+        if (_assistantGuard != null && await _assistantGuard.TryQueueNotificationAsync(ticket.Id, notification, cancellationToken)) return;
+        await _notificationService.CreateAsync(notification, cancellationToken);
     }
 
     private static void NormalizePaging(SupportTicketListRequest request)

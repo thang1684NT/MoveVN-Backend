@@ -7,6 +7,7 @@ using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
+using MoveVN.Application.Common.Helpers;
 
 namespace MoveVN.Application.Modules.Vehicles.Services;
 
@@ -32,16 +33,14 @@ public class BlockedDateService : IBlockedDateService
         if (request.DateFrom > request.DateTo)
             throw new AppException(ErrorCode.BLOCKED_DATE_INVALID_RANGE);
 
-        var blockedStart = request.DateFrom.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-        var blockedEndExclusive = request.DateTo.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var blockedStart = RentalAvailabilityRules.InputToUtc(request.DateFrom.ToDateTime(TimeOnly.MinValue));
+        var blockedEndExclusive = RentalAvailabilityRules.InputToUtc(request.DateTo.AddDays(1).ToDateTime(TimeOnly.MinValue));
 
-        var hasOverlap = await _repository.Bookings
+        var hasOverlap = await RentalAvailabilityRules.BlockingBookings(_repository.Bookings)
             .AnyAsync(b =>
                 b.VehicleId == vehicleId &&
                 b.StartDate < blockedEndExclusive &&
-                b.EndDate > blockedStart &&
-                b.Status != "Cancelled" &&
-                b.Status != "Rejected", cancellationToken);
+                b.EndDate > blockedStart, cancellationToken);
 
         if (hasOverlap)
             throw new AppException(ErrorCode.BLOCKED_DATE_OVERLAP_BOOKING);
