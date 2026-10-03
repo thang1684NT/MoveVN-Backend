@@ -12,6 +12,8 @@ using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Owner.DTOs;
 using MoveVN.Application.Modules.Payments.Interfaces;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.DTOs;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.Services;
@@ -80,6 +82,26 @@ public class WithdrawalServiceTests
             Actions.Add(action);
             return Task.CompletedTask;
         }
+    }
+
+    private sealed class FakeSystemConfigService : ISystemConfigService
+    {
+        public decimal MinWithdrawal { get; set; } = 5000m;
+        public decimal MaxWithdrawal { get; set; } = 100_000_000m;
+
+        public Task<IReadOnlyList<SystemConfigResponse>> GetAllAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<SystemConfigResponse>>([]);
+        public Task<IReadOnlyList<SystemConfigResponse>> UpdateAsync(UpdateSystemConfigRequest request, long? updatedBy, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<SystemConfigResponse>>([]);
+        public Task<string> GetStringAsync(string key, string fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(fallback);
+        public Task<int> GetIntAsync(string key, int fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(fallback);
+        public Task<decimal> GetDecimalAsync(string key, decimal fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(key == SystemConfigKeys.WithdrawalMinAmount ? MinWithdrawal
+                : key == SystemConfigKeys.WithdrawalMaxAmount ? MaxWithdrawal : fallback);
+        public Task<bool> GetBoolAsync(string key, bool fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(fallback);
     }
 
     private sealed class FakeWithdrawalAuditLogService : IWithdrawalAuditLogService
@@ -180,6 +202,7 @@ public class WithdrawalServiceTests
             new FakeOtpService(),
             payOs,
             new FakeWithdrawalAuditLogService(),
+            new FakeSystemConfigService(),
             NullLogger<WithdrawalService>.Instance);
         return (service, ctx, users, payOs);
     }
@@ -263,6 +286,37 @@ public class WithdrawalServiceTests
 
         ctx.Wallets.Single().Balance.Should().Be(1_000_000_000m);
         ctx.WithdrawalRequests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAsync_RespectsConfiguredMinMax()
+    {
+        const string db = "wd-limits-config";
+        var ctx = CreateContext(db);
+        var users = new FakeUserRepository(ctx);
+        var config = new FakeSystemConfigService { MinWithdrawal = 50_000m, MaxWithdrawal = 500_000m };
+        var service = new WithdrawalService(
+            new WithdrawalRepository(ctx),
+            new WalletRepository(ctx),
+            users,
+            new UnitOfWork(ctx),
+            new FakeAuditLogService(),
+            new FakeNotificationService(),
+            new FakeOtpService(),
+            new FakePayOsService(),
+            new FakeWithdrawalAuditLogService(),
+            config,
+            NullLogger<WithdrawalService>.Instance);
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+
+        var tooSmall = async () => await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 10_000m });
+        (await tooSmall.Should().ThrowAsync<ValidationException>()).Which.Errors.Should().ContainSingle(e => e.Contains("50.000"));
+
+        var tooLarge = async () => await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 600_000m });
+        (await tooLarge.Should().ThrowAsync<ValidationException>()).Which.Errors.Should().ContainSingle(e => e.Contains("500.000"));
+
+        var ok = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        ok.Status.Should().Be("Pending");
     }
 
     [Fact]

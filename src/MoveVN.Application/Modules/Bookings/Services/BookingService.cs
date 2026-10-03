@@ -482,13 +482,24 @@ public class BookingService : IBookingService
             await _redisLockService.ReleaseLockAsync(lockHandle, cancellationToken);
         }
 
+        // Tự động tạo hợp đồng nháp khi duyệt để hai bên ký ngay, khỏi tạo tay.
+        // Tạo HĐ thất bại không được làm fail cả duyệt booking.
+        try
+        {
+            await _contractService.CreateAsync(booking.Id, ownerId, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Auto-create contract failed for booking #{BookingId} after approval; contract can be created manually", booking.Id);
+        }
+
         try
         {
             var customer = await _userRepo.GetByIdAsync(booking.CustomerId, cancellationToken);
             var vehicle = await _repo.GetVehicleByIdAsync(booking.VehicleId, cancellationToken);
             if (customer is not null && vehicle is not null)
             {
-                var vehicleName = $"{vehicle.BrandId} {vehicle.Year}";
+                var vehicleName = await ResolveVehicleNameAsync(vehicle, cancellationToken);
                 await _emailSender.SendDepositRequestAsync(
                     customer.Email,
                     customer.FullName,
@@ -1527,6 +1538,14 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         };
     }
 
+    private async Task<string> ResolveVehicleNameAsync(Vehicle vehicle, CancellationToken cancellationToken)
+    {
+        var brand = await _catalogRepository.GetVehicleBrandByIdAsync(vehicle.BrandId, cancellationToken);
+        var model = await _catalogRepository.GetVehicleModelByIdAsync(vehicle.ModelId, cancellationToken);
+        var name = $"{brand?.Name} {model?.Name}".Trim();
+        return string.IsNullOrWhiteSpace(name) ? $"Xe #{vehicle.Id}" : name;
+    }
+
     private async Task<BookingResponse> MapAsync(Booking b, CancellationToken cancellationToken)
     {
         var history = await _repo.GetStatusHistoryAsync(b.Id, cancellationToken);
@@ -1554,7 +1573,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             BookingCode = b.BookingCode,
             CustomerId = b.CustomerId,
             VehicleId = b.VehicleId,
-            VehicleName = vehicle is null ? null : $"{vehicle.BrandId} {vehicle.Year}",
+            VehicleName = vehicle is null ? null : await ResolveVehicleNameAsync(vehicle, cancellationToken),
             OwnerId = b.OwnerId,
             StartDate = b.StartDate,
             EndDate = b.EndDate,

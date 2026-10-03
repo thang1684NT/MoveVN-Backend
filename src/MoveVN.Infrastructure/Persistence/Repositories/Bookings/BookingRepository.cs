@@ -270,6 +270,8 @@ public class BookingRepository : IBookingRepository
             })
             .ToListAsync(cancellationToken);
 
+        await FillVehicleNamesAsync(items, cancellationToken);
+
         return (items, totalCount);
     }
 
@@ -315,6 +317,8 @@ public class BookingRepository : IBookingRepository
                 UpdatedAt = b.UpdatedAt,
             })
             .ToListAsync(cancellationToken);
+
+        await FillVehicleNamesAsync(items, cancellationToken);
 
         return (items, totalCount);
     }
@@ -362,11 +366,36 @@ public class BookingRepository : IBookingRepository
             })
             .ToListAsync(cancellationToken);
 
+        await FillVehicleNamesAsync(items, cancellationToken);
+
         return (items, totalCount);
     }
 
-    private static IQueryable<Booking> ApplyListFilters(IQueryable<Booking> query, BookingListRequest request)
+    private async Task FillVehicleNamesAsync(List<BookingResponse> items, CancellationToken cancellationToken)
     {
+        var vehicleIds = items.Select(i => i.VehicleId).Distinct().ToList();
+        if (vehicleIds.Count == 0)
+            return;
+
+        var vehicles = await _context.Vehicles.Where(v => vehicleIds.Contains(v.Id)).ToListAsync(cancellationToken);
+        var brandIds = vehicles.Select(v => v.BrandId).Distinct().ToList();
+        var modelIds = vehicles.Select(v => v.ModelId).Distinct().ToList();
+        var brands = await _context.VehicleBrand.Where(b => brandIds.Contains(b.Id)).ToDictionaryAsync(b => b.Id, b => b.Name, cancellationToken);
+        var models = await _context.VehicleModel.Where(m => modelIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Name, cancellationToken);
+
+        var names = new Dictionary<long, string>();
+        foreach (var vehicle in vehicles)
+        {
+            var name = $"{(brands.TryGetValue(vehicle.BrandId, out var brandName) ? brandName : "")} {(models.TryGetValue(vehicle.ModelId, out var modelName) ? modelName : "")}".Trim();
+            names[vehicle.Id] = string.IsNullOrWhiteSpace(name) ? $"Xe #{vehicle.Id}" : name;
+        }
+
+        foreach (var item in items)
+            if (names.TryGetValue(item.VehicleId, out var name))
+                item.VehicleName = name;
+    }
+
+    private static IQueryable<Booking> ApplyListFilters(IQueryable<Booking> query, BookingListRequest request)    {
         if (!string.IsNullOrWhiteSpace(request.Status))
             query = query.Where(b => b.Status == request.Status);
 

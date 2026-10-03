@@ -393,6 +393,8 @@ public class BookingWalletService : IBookingWalletService
 
     public async Task AutoPayoutToOwnerAsync(Booking booking, decimal ownerAmount, CancellationToken ct = default)
     {
+        // ReferenceId ổn định theo booking để PayOS dedupe khi retry: lần chạy lại
+        // sau sự cố (payout đã tạo nhưng chưa lưu DB) sẽ không tạo payout thứ 2.
         var idempotencyKey = $"auto_payout_booking_{booking.Id}";
         if (await _walletRepo.TransactionExistsAsync(idempotencyKey, ct))
             return;
@@ -404,21 +406,38 @@ public class BookingWalletService : IBookingWalletService
             return;
         }
 
+        PayoutResult? payoutResult;
         try
         {
-            var payoutInput = new CreatePayoutInput
+            payoutResult = await _payOsService.CreatePayoutAsync(new CreatePayoutInput
             {
-                ReferenceId = $"bk_{booking.Id}_{DateTime.UtcNow.Ticks}",
+                ReferenceId = idempotencyKey,
                 Amount = (int)ownerAmount,
                 Description = $"PAYOUT BK#{booking.Id}",
                 ToBin = BankBinResolver.Resolve(ownerProfile.BankBin, ownerProfile.BankName),
                 ToAccountNumber = ownerProfile.BankAccountNumber
-            };
+            });
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Auto-payout PayOS call failed for booking #{BookingId}, will retry on next settlement run", booking.Id);
+            return;
+        }
 
-            var payoutResult = await _payOsService.CreatePayoutAsync(payoutInput);
+        _logger.LogInformation("Auto-payout #{PayoutId} created for booking #{BookingId}, amount={Amount}",
+            payoutResult.PayoutId, booking.Id, ownerAmount);
 
-            _logger.LogInformation("Auto-payout #{PayoutId} created for booking #{BookingId}, amount={Amount}",
-                payoutResult.PayoutId, booking.Id, ownerAmount);
+        try
+        {
+            // Re-check guard: nếu tx đã tồn tại (race hiếm giữa payout và lưu DB),
+            // không trừ ví lần nữa — log Critical để đối chiếu thủ công.
+            if (await _walletRepo.TransactionExistsAsync(idempotencyKey, ct))
+            {
+                _logger.LogCritical(
+                    "Auto-payout #{PayoutId} created for booking #{BookingId} but wallet tx already exists. DO NOT retry payout; reconcile PayOS & DB manually.",
+                    payoutResult.PayoutId, booking.Id);
+                return;
+            }
 
             var ownerWallet = (await _walletRepo.FindAsync(w => w.UserId == booking.OwnerId, ct)).FirstOrDefault();
             if (ownerWallet is not null)
@@ -436,7 +455,7 @@ public class BookingWalletService : IBookingWalletService
                     BalanceAfter = ownerWallet.Balance,
                     ReferenceId = booking.Id,
                     IdempotencyKey = idempotencyKey,
-                    Note = $"Tự động chuyển tiền booking {booking.BookingCode} về tài khoản ngân hàng",
+                    Note = $"Tự động chuyển tiền booking {booking.BookingCode} về tài khoản ngân hàng (PayOS payout {payoutResult.PayoutId})",
                     Status = "Completed",
                     CreatedAt = DateTime.UtcNow,
                 }, ct);
@@ -444,7 +463,10 @@ public class BookingWalletService : IBookingWalletService
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "Auto-payout failed for booking #{BookingId}", booking.Id);
+            // Payout đã rời PayOS nhưng chưa ghi DB: lần chạy sau dùng cùng ReferenceId
+            // nên PayOS dedupe, không tạo payout thứ 2. Log Critical để theo dõi.
+            _logger.LogCritical(ex, "Auto-payout #{PayoutId} created for booking #{BookingId} but wallet update failed. Retry uses the same ReferenceId so PayOS dedupes; reconcile if this repeats.", payoutResult.PayoutId, booking.Id);
+            throw;
         }
     }
 

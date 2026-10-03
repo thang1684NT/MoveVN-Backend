@@ -20,6 +20,8 @@ public static class SystemConfigKeys
     public const string DeliveryFreeRadiusKm = "delivery_free_radius_km";
     public const string DeliveryFeePerKm = "delivery_fee_per_km";
     public const string DeliveryMaxRadiusKm = "delivery_max_radius_km";
+    public const string WithdrawalMinAmount = "withdrawal_min_amount";
+    public const string WithdrawalMaxAmount = "withdrawal_max_amount";
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
@@ -40,7 +42,9 @@ public static class SystemConfigKeys
         new(ExtTopupPayWindowHours, "Finance", "TG thanh toan coc bo sung (gio)", "int", "24", "So gio khach duoc thanh toan coc bo sung bang PayOS sau khi gia han; qua han se huy gia han."),
         new(DeliveryFreeRadiusKm, "Delivery", "Ban kinh giao xe mien phi (km)", "decimal", "5", "Khoang cach tu vi tri xe den diem nhan xe duoc mien phi giao xe.", 0, 1000),
         new(DeliveryFeePerKm, "Delivery", "Phi giao xe moi km vuot (VND)", "decimal", "10000", "Phi giao xe tinh cho moi km vuot qua ban kinh mien phi.", 0, 1000000),
-        new(DeliveryMaxRadiusKm, "Delivery", "Ban kinh giao xe toi da (km)", "decimal", "50", "Vuot qua ban kinh nay thi khong cho dat xe, khach phai chon diem nhan gan hon.", 1, 10000)
+        new(DeliveryMaxRadiusKm, "Delivery", "Ban kinh giao xe toi da (km)", "decimal", "50", "Vuot qua ban kinh nay thi khong cho dat xe, khach phai chon diem nhan gan hon.", 1, 10000),
+        new(WithdrawalMinAmount, "Finance", "So tien rut toi thieu (VND)", "decimal", "5000", "So tien toi thieu cho moi yeu cau rut tien.", 0, 1000000000),
+        new(WithdrawalMaxAmount, "Finance", "So tien rut toi da (VND)", "decimal", "100000000", "So tien toi da cho moi yeu cau rut tien.", 0, 10000000000)
     ];
 }
 

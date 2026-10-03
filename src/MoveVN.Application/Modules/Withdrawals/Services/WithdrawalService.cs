@@ -6,6 +6,8 @@ using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Payments.Interfaces;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.DTOs;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Domain.Entities;
@@ -17,8 +19,6 @@ namespace MoveVN.Application.Modules.Withdrawals.Services;
 
 public class WithdrawalService : IWithdrawalService
 {
-    private const decimal MinWithdrawalAmount = 5000m;
-    private const decimal MaxWithdrawalAmount = 100_000_000m;
     private const int MaxPayoutRefPersistAttempts = 3;
 
     private static string BuildPayoutReferenceId(long withdrawalId) => $"WD{withdrawalId}";
@@ -31,6 +31,7 @@ public class WithdrawalService : IWithdrawalService
     private readonly IOtpService _otpService;
     private readonly IPayOsService _payOsService;
     private readonly IWithdrawalAuditLogService _withdrawalAuditLog;
+    private readonly ISystemConfigService _systemConfigService;
     private readonly ILogger<WithdrawalService> _logger;
 
     public WithdrawalService(
@@ -43,6 +44,7 @@ public class WithdrawalService : IWithdrawalService
         IOtpService otpService,
         IPayOsService payOsService,
         IWithdrawalAuditLogService withdrawalAuditLog,
+        ISystemConfigService systemConfigService,
         ILogger<WithdrawalService> logger)
     {
         _withdrawalRepo = withdrawalRepo;
@@ -54,6 +56,7 @@ public class WithdrawalService : IWithdrawalService
         _otpService = otpService;
         _payOsService = payOsService;
         _withdrawalAuditLog = withdrawalAuditLog;
+        _systemConfigService = systemConfigService;
         _logger = logger;
     }
 
@@ -96,11 +99,13 @@ public class WithdrawalService : IWithdrawalService
     // ──────────────────────────────────────────────
     public async Task<WithdrawalRequestDto> CreateAsync(long userId, CreateWithdrawalRequest request, CancellationToken ct = default)
     {
-        if (request.Amount < MinWithdrawalAmount)
-            throw new ValidationException(new[] { "Số tiền rút tối thiểu là 5.000đ." });
+        var minAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMinAmount, 5000m, ct);
+        var maxAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMaxAmount, 100_000_000m, ct);
+        if (request.Amount < minAmount)
+            throw new ValidationException(new[] { $"Số tiền rút tối thiểu là {minAmount:N0}đ." });
 
-        if (request.Amount > MaxWithdrawalAmount)
-            throw new ValidationException(new[] { $"Số tiền rút tối đa là {MaxWithdrawalAmount:N0}đ." });
+        if (request.Amount > maxAmount)
+            throw new ValidationException(new[] { $"Số tiền rút tối đa là {maxAmount:N0}đ." });
 
         var user = await _userRepo.GetByIdAsync(userId, ct)
             ?? throw new NotFoundException("Người dùng không tồn tại.");
