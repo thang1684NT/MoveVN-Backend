@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Mail;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
@@ -186,7 +187,7 @@ public class SmtpEmailSender : IEmailSender
         using var message = new MailMessage
         {
             From = new MailAddress(fromEmail, fromName),
-            Subject = $"MoveVN OTP - {purpose}",
+            Subject = $"MoveVN OTP - {OtpPurposeLabels.GetLabel(purpose)}",
             Body = BuildOtpEmailBody(otp, purpose),
             IsBodyHtml = true
         };
@@ -243,7 +244,7 @@ public class SmtpEmailSender : IEmailSender
             <div style="padding:22px 0">
                 <p>Xin chao <strong>{{WebUtility.HtmlEncode(safeName)}}</strong>,</p>
                 <h3 style="margin:12px 0;color:#111827">{{WebUtility.HtmlEncode(title)}}</h3>
-                <p style="white-space:pre-line">{{WebUtility.HtmlEncode(body)}}</p>
+                <p style="white-space:pre-line">{{Linkify(WebUtility.HtmlEncode(body))}}</p>
                 <p>Vui long dang nhap MoveVN de xem chi tiet va thuc hien cac thao tac can thiet.</p>
             </div>
             <p style="border-top:1px solid #e5e7eb;padding-top:14px;color:#6b7280;font-size:12px">
@@ -252,6 +253,12 @@ public class SmtpEmailSender : IEmailSender
         </div>
         """;
     }
+
+    private static string Linkify(string htmlEncodedText) => Regex.Replace(
+        htmlEncodedText,
+        @"https?://[^\s&lt;]+",
+        match => $"<a href=\"{match.Value}\" style=\"color:#4c1d95;font-weight:600\">{match.Value}</a>",
+        RegexOptions.CultureInvariant);
 
     private static string BuildDepositEmailBody(string customerName, string bookingCode, string vehicleName, decimal depositAmount)
     {
@@ -277,7 +284,7 @@ public class SmtpEmailSender : IEmailSender
         return $$"""
         <div style="font-family:Arial,sans-serif;line-height:1.5;color:#111827">
             <h2>MoveVN verification code</h2>
-            <p>Your OTP for <strong>{{WebUtility.HtmlEncode(purpose)}}</strong> is:</p>
+            <p>Your OTP for <strong>{{WebUtility.HtmlEncode(OtpPurposeLabels.GetLabel(purpose))}}</strong> is:</p>
             <p style="font-size:28px;font-weight:700;letter-spacing:4px">{{WebUtility.HtmlEncode(otp)}}</p>
             <p>This code is valid for 10 minutes. If it expires, request a new OTP.</p>
         </div>

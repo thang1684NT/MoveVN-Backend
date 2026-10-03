@@ -494,8 +494,8 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)")
                         .HasColumnName("response_format");
-
-                    b.Property<string>("StepModel")
+                        
+  b.Property<string>("StepModel")
                         .HasColumnType("text")
                         .HasColumnName("step_model");
 
@@ -898,6 +898,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("customer_note");
 
+                    b.Property<decimal?>("DeliveryDistanceKm")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_distance_km");
+
+                    b.Property<decimal>("DeliveryFee")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_fee");
+
                     b.Property<decimal>("DepositAmount")
                         .HasColumnType("numeric")
                         .HasColumnName("deposit_amount");
@@ -938,6 +946,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("pickup_address");
 
+                    b.Property<decimal?>("PickupLatitude")
+                        .HasColumnType("numeric")
+                        .HasColumnName("pickup_latitude");
+
+                    b.Property<decimal?>("PickupLongitude")
+                        .HasColumnType("numeric")
+                        .HasColumnName("pickup_longitude");
+
                     b.Property<decimal>("PlatformFee")
                         .HasColumnType("numeric")
                         .HasColumnName("platform_fee");
@@ -971,6 +987,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("return_address");
+
+                    b.Property<decimal?>("ReturnLatitude")
+                        .HasColumnType("numeric")
+                        .HasColumnName("return_latitude");
+
+                    b.Property<decimal?>("ReturnLongitude")
+                        .HasColumnType("numeric")
+                        .HasColumnName("return_longitude");
 
                     b.Property<decimal?>("RiskScore")
                         .HasColumnType("numeric")
@@ -1431,6 +1455,26 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("booking_id");
 
+                    b.Property<string>("CancelReason")
+                        .HasColumnType("text")
+                        .HasColumnName("cancel_reason");
+
+                    b.Property<DateTime?>("CancelledAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("cancelled_at");
+
+                    b.Property<long?>("CancelledBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("cancelled_by");
+
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
+                    b.Property<long?>("CompletedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("completed_by");
+
                     b.Property<string>("ContractNumber")
                         .IsRequired()
                         .HasColumnType("text")
@@ -1440,25 +1484,91 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
-                    b.Property<string>("CustomerSignatureData")
+                    b.Property<long?>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<long>("CustomerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("CustomerSignStatus")
+                        .IsRequired()
                         .HasColumnType("text")
-                        .HasColumnName("customer_signature_data");
+                        .HasColumnName("customer_sign_status");
 
                     b.Property<DateTime?>("CustomerSignedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("customer_signed_at");
 
+                    b.Property<string>("CustomerSignedByIp")
+                        .HasColumnType("text")
+                        .HasColumnName("customer_signed_by_ip");
+
+                    b.Property<string>("DataSnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("data_snapshot_json");
+
+                    b.Property<long>("OwnerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("owner_id");
+
+                    b.Property<string>("OwnerSignStatus")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("owner_sign_status");
+
                     b.Property<DateTime?>("OwnerSignedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("owner_signed_at");
 
-                    b.Property<string>("PdfUrl")
+                    b.Property<string>("OwnerSignedByIp")
                         .HasColumnType("text")
-                        .HasColumnName("pdf_url");
+                        .HasColumnName("owner_signed_by_ip");
+
+                    b.Property<DateTime?>("SentAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("sent_at");
+
+                    b.Property<string>("SignMethod")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("sign_method");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("VerificationCode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("verification_code");
+
+                    b.Property<string>("Version")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("version");
 
                     b.HasKey("Id");
 
-                    b.ToTable("Contracts");
+                    b.HasIndex("CustomerId");
+
+                    b.HasIndex("OwnerId");
+
+                    b.HasIndex("BookingId", "Id");
+
+                    b.HasIndex("BookingId", "Status");
+
+                    b.HasIndex("ContractNumber", "Version")
+                        .IsUnique();
+
+                    b.ToTable("Contracts", (string)null);
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.CustomerDriverLicense", b =>
@@ -1543,6 +1653,22 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("address");
 
+                    b.Property<string>("BankAccountHolderName")
+                        .HasColumnType("text")
+                        .HasColumnName("bank_account_holder_name");
+
+                    b.Property<string>("BankAccountNumber")
+                        .HasColumnType("text")
+                        .HasColumnName("bank_account_number");
+
+                    b.Property<string>("BankBin")
+                        .HasColumnType("text")
+                        .HasColumnName("bank_bin");
+
+                    b.Property<string>("BankName")
+                        .HasColumnType("text")
+                        .HasColumnName("bank_name");
+
                     b.Property<DateOnly?>("DateOfBirth")
                         .HasColumnType("date")
                         .HasColumnName("date_of_birth");
@@ -1574,6 +1700,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<long>("UserId")
                         .HasColumnType("bigint")
                         .HasColumnName("user_id");
+
+                    b.Property<string>("VerifiedFullName")
+                        .HasColumnType("text")
+                        .HasColumnName("verified_full_name");
 
                     b.HasKey("Id");
 
@@ -2205,6 +2335,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("email");
+
+                    b.Property<long?>("EntityId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("entity_id");
 
                     b.Property<DateTime>("ExpiresAt")
                         .HasColumnType("timestamp with time zone")
@@ -3405,6 +3539,18 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
 
+                    b.Property<decimal?>("DeliveryFeePerKm")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_fee_per_km");
+
+                    b.Property<decimal?>("DeliveryFreeRadiusKm")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_free_radius_km");
+
+                    b.Property<decimal?>("DeliveryMaxRadiusKm")
+                        .HasColumnType("numeric")
+                        .HasColumnName("delivery_max_radius_km");
+
                     b.Property<int>("DepositPercent")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
@@ -4222,6 +4368,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("user_id");
 
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
                     b.HasKey("Id");
 
                     b.ToTable("Wallets");
@@ -4348,11 +4499,20 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("user_id");
 
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
                     b.Property<long>("WalletTransactionId")
                         .HasColumnType("bigint")
                         .HasColumnName("wallet_transaction_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("UserId")
+                        .IsUnique()
+                        .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
 
                     b.ToTable("WithdrawalRequests");
                 });
@@ -4667,6 +4827,27 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Navigation("Vehicle");
 
                     b.Navigation("VehicleSurchargePolicy");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.Contract", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
+                        .WithMany()
+                        .HasForeignKey("BookingId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("CustomerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("OwnerId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.CustomerDriverLicense", b =>

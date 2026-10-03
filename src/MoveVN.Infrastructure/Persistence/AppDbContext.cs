@@ -182,6 +182,26 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .WithMany()
             .HasForeignKey(entity => entity.VehicleSurchargePolicyId)
             .OnDelete(DeleteBehavior.SetNull);
+        builder.Entity<Contract>().ToTable("Contracts");
+        builder.Entity<Contract>().HasIndex(entity => new { entity.ContractNumber, entity.Version }).IsUnique();
+        builder.Entity<Contract>().HasIndex(entity => new { entity.BookingId, entity.Id });
+        builder.Entity<Contract>().HasIndex(entity => new { entity.BookingId, entity.Status });
+        builder.Entity<Contract>().Property(entity => entity.DataSnapshotJson).HasColumnType("text");
+        builder.Entity<Contract>()
+            .HasOne<Booking>()
+            .WithMany()
+            .HasForeignKey(entity => entity.BookingId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<Contract>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(entity => entity.OwnerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<Contract>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(entity => entity.CustomerId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.Entity<BookingSurcharge>().ToTable("booking_surcharges");
         builder.Entity<BookingSurcharge>().HasIndex(entity => entity.BookingId);
         builder.Entity<BookingSurcharge>().HasIndex(entity => new { entity.BookingId, entity.Status });
@@ -217,7 +237,12 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .WithMany()
             .HasForeignKey(entity => entity.VehicleId)
             .OnDelete(DeleteBehavior.Cascade);
-        builder.Entity<WithdrawalRequest>();
+        builder.Entity<Wallet>().Property(w => w.Version).IsConcurrencyToken();
+        builder.Entity<WithdrawalRequest>().Property(w => w.Version).IsConcurrencyToken();
+        builder.Entity<WithdrawalRequest>()
+            .HasIndex(w => w.UserId)
+            .IsUnique()
+            .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
         builder.Entity<DriverLicenseClass>().HasIndex(entity => entity.Code).IsUnique();

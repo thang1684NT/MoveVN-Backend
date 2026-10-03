@@ -19,13 +19,15 @@ public class OtpCodeRepository : IOtpCodeRepository
         await _context.OtpCodes.AddAsync(otpCode, cancellationToken);
     }
 
-    public Task<OtpCode?> GetLatestAsync(string email, OtpPurpose purpose, CancellationToken cancellationToken = default)
+    public Task<OtpCode?> GetLatestAsync(string email, OtpPurpose purpose, CancellationToken cancellationToken = default, long? entityId = null)
     {
         var normalizedEmail = email.Trim().ToLowerInvariant();
         var purposeValue = purpose.ToString();
 
         return _context.OtpCodes
-            .Where(x => x.Email.ToLower() == normalizedEmail && x.Purpose == purposeValue)
+            .Where(x => x.Email.ToLower() == normalizedEmail
+                && x.Purpose == purposeValue
+                && (entityId == null || x.EntityId == entityId))
             .OrderByDescending(x => x.CreatedAt)
             .FirstOrDefaultAsync(cancellationToken);
     }
@@ -34,4 +36,7 @@ public class OtpCodeRepository : IOtpCodeRepository
     {
         _context.OtpCodes.Update(otpCode);
     }
+
+    public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
+        => await _context.SaveChangesAsync(cancellationToken);
 }

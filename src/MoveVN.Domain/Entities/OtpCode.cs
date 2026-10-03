@@ -5,6 +5,7 @@ public class OtpCode
     public long Id { get; set; }
     public long? UserId { get; set; }
     public string Email { get; set; } = string.Empty;
+    public long? EntityId { get; set; }
     public string OtpCodeHash { get; set; } = string.Empty;
     public string Purpose { get; set; } = string.Empty;
     public bool IsUsed { get; set; }

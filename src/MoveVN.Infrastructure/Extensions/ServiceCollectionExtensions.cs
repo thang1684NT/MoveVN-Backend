@@ -28,6 +28,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
+using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Infrastructure.Persistence.Repositories.Contracts;
 
 namespace MoveVN.Infrastructure.Extensions;
 
@@ -72,7 +74,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IOtpService, OtpService>();
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IUserManagementAuditLogService, UserManagementAuditLogService>();
-        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
+        services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
         services.AddScoped<SmtpEmailSender>();
         services.AddScoped<IEmailSender, QueuedEmailSender>();
         services.AddScoped<ISystemConfigService, SystemConfigService>();
@@ -81,6 +83,7 @@ public static class ServiceCollectionExtensions
             client.Timeout = TimeSpan.FromSeconds(3);
         });
         services.AddSingleton<ITokenSessionService, RedisTokenSessionService>();
+        services.AddSingleton<IContractViewGrantService, RedisContractViewGrantService>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddScoped<DbInitializer>();
 
@@ -103,6 +106,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<INationalIdVerificationLogService, NationalIdVerificationLogService>();
         services.AddScoped<IGoongPlaceService, GoongPlaceService>();
         services.AddScoped<IBookingRepository, BookingRepository>();
+        services.AddScoped<IContractRepository, ContractRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractPdfGenerator, Services.ContractPdfGenerator>();
         services.AddScoped<ISupportTicketRepository, SupportTicketRepository>();
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantService, Services.Assistant.AssistantService>();
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantProcessor, Services.Assistant.AssistantProcessor>();

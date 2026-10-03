@@ -7,6 +7,7 @@ public class Wallet
     public decimal Balance { get; set; }
     public decimal TotalEarned { get; set; }
     public decimal TotalSpent { get; set; }
+    public int Version { get; set; } = 1;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }
 

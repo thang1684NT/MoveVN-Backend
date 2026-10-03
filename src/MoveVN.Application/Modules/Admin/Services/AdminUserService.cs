@@ -396,6 +396,7 @@ public class AdminUserService : IAdminUserService
                 NationalId = _encryption.Encrypt(request.NationalId.Trim()),
                 NationalIdHash = HashNationalId(request.NationalId.Trim()),
                 NationalIdMasked = MaskNationalId(request.NationalId.Trim()),
+                VerifiedFullName = nationalOcrResult?.FullName is { Length: > 0 } ? nationalOcrResult.FullName.Trim() : null,
                 NationalIdVerified = true,
                 DriverLicenseVerified = true,
                 PreferredVehicleType = request.DriverLicenseVehicleType

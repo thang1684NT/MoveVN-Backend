@@ -7,5 +7,7 @@ public enum OtpPurpose
     VerifyEmail = 3,
     BankAccountUpdate = 4,
     ForgotPin = 5,
-    SetupPin = 6
+    SetupPin = 6,
+    ContractView = 7,
+    ContractSign = 8
 }

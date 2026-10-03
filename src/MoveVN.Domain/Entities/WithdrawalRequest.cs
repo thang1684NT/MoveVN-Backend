@@ -15,5 +15,6 @@ public class WithdrawalRequest
     public string? ProcessNote { get; set; }
     public string? ExternalTransactionRef { get; set; }
     public DateTime? ProcessedAt { get; set; }
+    public int Version { get; set; } = 1;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

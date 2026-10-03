@@ -36,10 +36,10 @@ public class WithdrawalsController : BaseApiController
         }
     }
 
-    // ──── Owner endpoints ────
+    // ──── User (Owner/Customer) endpoints ────
 
     [HttpPost]
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Customer")]
     public async Task<ActionResult<ApiResponse<WithdrawalRequestDto>>> Create(
         [FromBody] CreateWithdrawalRequest request, CancellationToken ct)
     {
@@ -49,7 +49,7 @@ public class WithdrawalsController : BaseApiController
     }
 
     [HttpPut("{id:long}/cancel")]
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Customer")]
     public async Task<ActionResult<ApiResponse<WithdrawalRequestDto>>> Cancel(
         long id, CancellationToken ct)
     {
@@ -59,7 +59,7 @@ public class WithdrawalsController : BaseApiController
     }
 
     [HttpGet("my")]
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Customer")]
     public async Task<ActionResult<ApiResponse<object>>> GetMyWithdrawals(
         [FromQuery] WithdrawalListRequest request, CancellationToken ct)
     {
@@ -71,7 +71,7 @@ public class WithdrawalsController : BaseApiController
     // ──── Bank Account OTP ────
 
     [HttpGet("bank-account")]
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Customer")]
     public async Task<ActionResult<ApiResponse<OwnerBankDetailsDto>>> GetBankAccount(CancellationToken ct)
     {
         var userId = _currentUser.UserId!.Value;
@@ -80,7 +80,7 @@ public class WithdrawalsController : BaseApiController
     }
 
     [HttpPost("bank-account/request-otp")]
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Customer")]
     public async Task<ActionResult<ApiResponse<object>>> RequestBankAccountOtp(CancellationToken ct)
     {
         var userId = _currentUser.UserId!.Value;
@@ -89,7 +89,7 @@ public class WithdrawalsController : BaseApiController
     }
 
     [HttpPost("bank-account/verify")]
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Customer")]
     public async Task<ActionResult<ApiResponse<object>>> VerifyBankAccountOtp(
         [FromBody] VerifyBankAccountOtpRequest request, CancellationToken ct)
     {
@@ -115,7 +115,7 @@ public class WithdrawalsController : BaseApiController
         long id, [FromBody] ProcessWithdrawalRequest request, CancellationToken ct)
     {
         var staffId = _currentUser.UserId!.Value;
-        var result = await _service.ApproveAsync(id, staffId, request, ct);
+        var result = await _service.ApproveAsync(id, staffId, request, ct, ActorRole);
         return Success(result, "Đã duyệt yêu cầu rút tiền.");
     }
 
@@ -125,7 +125,7 @@ public class WithdrawalsController : BaseApiController
         long id, [FromBody] ProcessWithdrawalRequest request, CancellationToken ct)
     {
         var staffId = _currentUser.UserId!.Value;
-        var result = await _service.CompleteAsync(id, staffId, request, ct);
+        var result = await _service.CompleteAsync(id, staffId, request, ct, ActorRole);
         return Success(result, "Xác nhận đã chuyển khoản thành công.");
     }
 
@@ -135,7 +135,9 @@ public class WithdrawalsController : BaseApiController
         long id, [FromBody] RejectWithdrawalRequest request, CancellationToken ct)
     {
         var staffId = _currentUser.UserId!.Value;
-        var result = await _service.RejectAsync(id, staffId, request, ct);
+        var result = await _service.RejectAsync(id, staffId, request, ct, ActorRole);
         return Success(result, "Đã từ chối yêu cầu rút tiền.");
     }
+
+    private string ActorRole => User.IsInRole("Admin") ? "Admin" : "Staff";
 }
