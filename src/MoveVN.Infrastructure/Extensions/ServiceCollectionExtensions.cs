@@ -39,6 +39,7 @@ public static class ServiceCollectionExtensions
     {
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("DefaultConnection is not configured.");
+        connectionString = PostgresConnectionSettings.Normalize(connectionString);
 
         services.AddDbContext<AppDbContext>(options =>
             options.UseNpgsql(connectionString, npgsqlOptions =>
@@ -108,6 +109,24 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IContractRepository, ContractRepository>();
         services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractPdfGenerator, Services.ContractPdfGenerator>();
         services.AddScoped<ISupportTicketRepository, SupportTicketRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantService, Services.Assistant.AssistantService>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantProcessor, Services.Assistant.AssistantProcessor>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantTools, Services.Assistant.AssistantTools>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantTicketGuard, Services.Assistant.AssistantTicketGuard>();
+        services.AddScoped<Services.Assistant.HttpAssistantClient>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantAgentClient>(sp => sp.GetRequiredService<Services.Assistant.HttpAssistantClient>());
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAgentOrchestrator, Services.Assistant.AgentOrchestrator>();
+        services.AddScoped<Services.Assistant.ConversationContextStore>();
+        services.AddScoped<Services.Assistant.BookingDraftService>();
+        services.AddScoped<Services.Assistant.ToolRegistry>();
+        services.AddScoped<Services.Assistant.AssistantCaseMiner>();
+        services.AddScoped<Services.Assistant.AssistantDocumentSession>();
+        services.AddSingleton<MongoAssistantDocuments>();
+        services.AddSingleton<IAssistantDocuments>(sp => sp.GetRequiredService<MongoAssistantDocuments>());
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantAiClient>(sp =>
+            sp.GetRequiredService<Services.Assistant.HttpAssistantClient>());
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantRetrievalClient, Services.Assistant.PythonAssistantRetrievalClient>();
+        services.AddHttpClient("Assistant").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<IWalletRepository, WalletRepository>();
         services.AddScoped<IWithdrawalRepository, WithdrawalRepository>();

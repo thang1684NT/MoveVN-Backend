@@ -24,6 +24,7 @@ public class VehicleEmbeddingFlowTests
     public async Task Approving_listing_enqueues_embedding_after_status_is_saved()
     {
         await using var context = CreateContext();
+        SeedPricing(context);
         context.Vehicles.Add(new Vehicle
         {
             Id = 10,
@@ -32,6 +33,7 @@ public class VehicleEmbeddingFlowTests
             ModelId = 2,
             VehicleType = "Motorbike",
             LicensePlate = "59X1-12345",
+            AreaId = 1,
             Status = VehicleStatus.Pending
         });
         await context.SaveChangesAsync();
@@ -61,6 +63,7 @@ public class VehicleEmbeddingFlowTests
     public async Task Reapproving_after_owner_changes_creates_a_new_notification_cycle()
     {
         await using var context = CreateContext();
+        SeedPricing(context);
         context.Vehicles.Add(new Vehicle
         {
             Id = 10,
@@ -69,6 +72,7 @@ public class VehicleEmbeddingFlowTests
             ModelId = 2,
             VehicleType = "Motorbike",
             LicensePlate = "59X1-12345",
+            AreaId = 1,
             Status = VehicleStatus.Pending
         });
         await context.SaveChangesAsync();
@@ -289,6 +293,17 @@ public class VehicleEmbeddingFlowTests
             .UseInMemoryDatabase($"vehicle-embedding-flow-{Guid.NewGuid()}")
             .Options;
         return new AppDbContext(options);
+    }
+
+    private static void SeedPricing(AppDbContext context)
+    {
+        context.PricingRegion.Add(new PricingRegion { Id = 1, Code = "SG", Coefficient = 1m, IsActive = true });
+        context.Area.Add(new Area { Id = 1, Province = "HCM", District = "Q1", PricingRegionId = 1, IsActive = true });
+        context.VehicleModelPricing.Add(new VehicleModelPricing
+        {
+            Id = 1, ModelId = 2, BasePrice = 100_000,
+            SuggestedMinPrice = 80_000, SuggestedMaxPrice = 150_000, IsActive = true
+        });
     }
 
     private sealed class RecordingScheduler(Action<long>? onEnqueue = null) : IVehicleEmbeddingScheduler

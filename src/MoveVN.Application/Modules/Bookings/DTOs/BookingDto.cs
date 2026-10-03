@@ -2,6 +2,11 @@ namespace MoveVN.Application.Modules.Bookings.DTOs;
 
 public class CreateBookingRequest
 {
+    // Set only by trusted server workflows after explicit customer confirmation.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? ExpectedTotal { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? ExpectedDeposit { get; set; }
     public string? QuoteId { get; set; }
     public long VehicleId { get; set; }
     public DateTime StartDate { get; set; }
@@ -132,6 +137,10 @@ public class BookingListRequest
 
 public class CancelBookingRequest
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? ExpectedRefundAmount { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? ExpectedForfeitedAmount { get; set; }
     public string? Reason { get; set; }
 }
 

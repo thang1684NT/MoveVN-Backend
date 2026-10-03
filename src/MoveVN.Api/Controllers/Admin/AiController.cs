@@ -35,6 +35,14 @@ public class AiController : BaseApiController
         return Success(await _aiVehicleSearchClient.TestModelAsync(request, cancellationToken));
     }
 
+    [HttpPost("task-configs/{id:long}/test-fallback")]
+    public async Task<ActionResult<ApiResponse<AiModelTestResponse>>> TestFallback(long id, [FromBody] string? prompt, CancellationToken cancellationToken)
+    {
+        var response = await _aiSystemService.TestFallbackAsync(id, prompt, cancellationToken);
+        if (response is null) return NotFoundResponse<AiModelTestResponse>("AI task config not found.");
+        return Success(response);
+    }
+
     [HttpGet("system-config")]
     public async Task<ActionResult<ApiResponse<AiSystemConfigResponse>>> GetSystemConfig(CancellationToken cancellationToken)
     {

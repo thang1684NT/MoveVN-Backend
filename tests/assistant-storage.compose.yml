@@ -1,0 +1,21 @@
+services:
+  postgres:
+    image: postgres:16
+    ports: ["127.0.0.1:55438:5432"]
+    environment:
+      POSTGRES_PASSWORD: assistant_test
+      POSTGRES_DB: assistant_tests
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d assistant_tests"]
+      interval: 2s
+      timeout: 5s
+      retries: 30
+  mongo:
+    image: mongo:7
+    command: ["--replSet", "rs0", "--bind_ip_all"]
+    ports: ["127.0.0.1:27028:27017"]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand({ping:1})"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

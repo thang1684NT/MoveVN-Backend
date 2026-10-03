@@ -4,6 +4,8 @@ namespace MoveVN.Application.Modules.Vehicles.DTOs;
 
 public class PublicVehicleAiSearchRequest
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool FiltersAreAuthoritative { get; set; }
     public string Query { get; set; } = string.Empty;
     public PublicVehicleAiSearchFilters CurrentFilters { get; set; } = new();
     public string? SortBy { get; set; }
@@ -47,5 +49,6 @@ public class PublicVehicleAiSearchResponse
     public bool AiMatched { get; set; }
     public int AiCandidateCount { get; set; }
     public string? FallbackReason { get; set; }
+    public List<string> RelaxedFilters { get; set; } = [];
     public PagedResult<VehicleListItemResponse> Result { get; set; } = new();
 }

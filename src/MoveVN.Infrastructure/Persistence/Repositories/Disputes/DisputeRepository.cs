@@ -209,6 +209,11 @@ public class DisputeRepository : IDisputeRepository
 
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken = default)
     {
+        if (_context.Database.CurrentTransaction != null)
+        {
+            await action(cancellationToken);
+            return;
+        }
         await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
         try
         {

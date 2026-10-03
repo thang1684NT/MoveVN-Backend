@@ -14,6 +14,25 @@ namespace MoveVN.Tests;
 public class DynamicPricingServiceTests
 {
     [Fact]
+    public async Task Browser_local_time_and_chat_offset_time_use_the_same_Vietnam_pricing_date()
+    {
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        SeedPricingData(context);
+        await context.SaveChangesAsync();
+        var service = new DynamicPricingService(new VehicleCatalogRepository(context), new TrackingCache(),
+            new TrackingAuditSink(), NullLogger<DynamicPricingService>.Instance);
+        var local = new DateTime(2026, 9, 15, 1, 0, 0, DateTimeKind.Unspecified);
+        var utc = new DateTimeOffset(local, TimeSpan.FromHours(7)).UtcDateTime;
+        var browser = await service.CreateQuoteAsync(1, local, local.AddDays(1), persistQuote: false);
+        var chat = await service.CreateQuoteAsync(1, utc, utc.AddDays(1), persistQuote: false);
+        browser.StartDateTime.Should().Be(utc);
+        browser.TotalDynamicPrice.Should().Be(chat.TotalDynamicPrice);
+        browser.DailyPrices.Select(d => d.RentalDate).Should().Equal(new DateOnly(2026, 9, 15));
+        chat.DailyPrices.Select(d => d.RentalDate).Should().Equal(browser.DailyPrices.Select(d => d.RentalDate));
+    }
+
+    [Fact]
     public async Task Search_preview_avoids_daily_cache_and_calculation_audit_io()
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()

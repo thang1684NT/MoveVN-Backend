@@ -13,11 +13,14 @@ public class SupportTicketsController : BaseApiController
 {
     private readonly ISupportTicketService _supportTicketService;
     private readonly ICurrentUserContext _currentUser;
+    private readonly MoveVN.Application.Modules.Assistant.IAssistantService _assistant;
 
-    public SupportTicketsController(ISupportTicketService supportTicketService, ICurrentUserContext currentUser)
+    public SupportTicketsController(ISupportTicketService supportTicketService, ICurrentUserContext currentUser,
+        MoveVN.Application.Modules.Assistant.IAssistantService assistant)
     {
         _supportTicketService = supportTicketService;
         _currentUser = currentUser;
+        _assistant = assistant;
     }
 
     [Authorize(Roles = "Customer")]
@@ -116,4 +119,20 @@ public class SupportTicketsController : BaseApiController
 
     private bool IsStaffOrAdmin()
         => User.IsInRole("Staff") || User.IsInRole("Admin");
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpPost("{id:long}/claim")]
+    public async Task<ActionResult<ApiResponse<object>>> Claim(long id, CancellationToken cancellationToken)
+    {
+        var conversation = await _assistant.ClaimAsync(id, _currentUser.UserId!.Value, cancellationToken);
+        return Success<object>(new { ticketId = id, conversation });
+    }
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpGet("{id:long}/assistant-conversation")]
+    public async Task<ActionResult<ApiResponse<object>>> AssistantConversation(long id, CancellationToken cancellationToken)
+    {
+        await _supportTicketService.GetByIdAsync(id, _currentUser.UserId!.Value, true, cancellationToken);
+        return Success<object>(new { conversationId = await _assistant.GetTicketConversationAsync(id, cancellationToken) });
+    }
 }

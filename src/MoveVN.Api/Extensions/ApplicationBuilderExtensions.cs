@@ -51,6 +51,14 @@ public static class ApplicationBuilderExtensions
             app.Logger.LogWarning(ex, "Skipped MongoDB index creation: MongoDB is unavailable.");
         }
 
+        if (!app.Configuration.GetValue<bool>("Assistant:StorageMaintenance"))
+        {
+            var assistantDocuments = scope.ServiceProvider.GetRequiredService<MongoAssistantDocuments>();
+            await assistantDocuments.EnsureReadyAsync(default);
+            await assistantDocuments.EnsureIndexesAsync(default);
+            // Makes an unsafe downgrade fail closed as soon as the new runtime is enabled.
+            await dbContext.Database.ExecuteSqlRawAsync("INSERT INTO assistant_storage_cutover(name,digest,verified_at) VALUES ('runtime_enabled','enabled',now()) ON CONFLICT(name) DO NOTHING");
+        }
         return app;
     }
 }

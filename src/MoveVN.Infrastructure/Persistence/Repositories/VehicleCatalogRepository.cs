@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Models;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Admin.DTOs;
 using MoveVN.Application.Modules.PricingRules.DTOs;
@@ -507,10 +508,15 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         if (areaId.HasValue) query = query.Where(v => v.AreaId == areaId.Value);
         if (!string.IsNullOrWhiteSpace(province) || !string.IsNullOrWhiteSpace(district))
         {
-            query = query.Where(v => v.AreaId != null && _context.Area
-                .Any(a => a.Id == v.AreaId
-                    && (string.IsNullOrWhiteSpace(province) || a.Province == province)
-                    && (string.IsNullOrWhiteSpace(district) || a.District == district)));
+            var provinceKey = LocationText.Normalize(province);
+            var districtKey = LocationText.Normalize(district);
+            // Resolve against the real catalog so Da Nang / Đà Nẵng / Thành phố
+            // Đà Nẵng select the same IDs. No model-generated administrative names.
+            var areas = await _context.Area.AsNoTracking()
+                .Select(a => new { a.Id, a.Province, a.District }).ToListAsync(cancellationToken);
+            var areaIds = areas.Where(a => LocationText.Matches(a.Province, provinceKey)
+                && LocationText.Matches(a.District, districtKey)).Select(a => a.Id).ToArray();
+            query = query.Where(v => v.AreaId.HasValue && areaIds.Contains(v.AreaId.Value));
         }
         if (!string.IsNullOrWhiteSpace(fuelType))
         {
@@ -518,6 +524,8 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             query = query.Where(v => v.VariantId != null && _context.VehicleModelVariant.Any(var => var.Id == v.VariantId && fuelList.Contains(var.FuelType)));
         }
         if (!string.IsNullOrWhiteSpace(seatCount) && byte.TryParse(seatCount, out var seatVal)) query = query.Where(v => v.VariantId != null && _context.VehicleModelVariant.Any(var => var.Id == v.VariantId && var.SeatCount == seatVal));
+        if (seatCount?.StartsWith(">=", StringComparison.Ordinal) == true && byte.TryParse(seatCount[2..], out var minimumSeats))
+            query = query.Where(v => v.VariantId != null && _context.VehicleModelVariant.Any(variant => variant.Id == v.VariantId && variant.SeatCount >= minimumSeats));
         if (!string.IsNullOrWhiteSpace(transmission))
         {
             var transList = transmission.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
@@ -554,22 +562,8 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         }
         if (searchStartDate.HasValue && searchEndDate.HasValue)
         {
-            var searchStartOnly = DateOnly.FromDateTime(searchStartDate.Value);
-            var searchEndOnly = DateOnly.FromDateTime(searchEndDate.Value);
-            // Browser `datetime-local` values are model-bound as Unspecified. Npgsql requires
-            // UTC values when comparing against the booking timestamp-with-time-zone columns.
-            var searchStartDt = AsUtc(searchStartDate.Value);
-            var searchEndDt = AsUtc(searchEndDate.Value);
-            query = query.Where(v => !_context.BlockedDates
-                .Any(bd => bd.VehicleId == v.Id
-                    && bd.StartDate <= searchEndOnly
-                    && bd.EndDate >= searchStartOnly));
-            query = query.Where(v => !_context.Bookings
-                .Any(b => b.VehicleId == v.Id
-                    && b.Status != "Rejected"
-                    && b.Status != "Cancelled"
-                    && b.StartDate < searchEndDt
-                    && b.EndDate > searchStartDt));
+            var unavailable = VehicleAvailabilityQuery.UnavailableVehicleIds(_context, searchStartDate.Value, searchEndDate.Value);
+            query = query.Where(v => !unavailable.Contains(v.Id));
         }
         if (!string.IsNullOrWhiteSpace(keyword))
         {
@@ -579,6 +573,8 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 || v.Address.ToLower().Contains(kw)
                 || _context.VehicleBrand.Any(b => b.Id == v.BrandId && b.Name.ToLower().Contains(kw))
                 || _context.VehicleModel.Any(m => m.Id == v.ModelId && m.Name.ToLower().Contains(kw))
+                || _context.VehicleBrand.Any(b => b.Id == v.BrandId && _context.VehicleModel.Any(m =>
+                    m.Id == v.ModelId && (b.Name + " " + m.Name).ToLower().Contains(kw)))
                 || (v.VariantId != null && _context.VehicleModelVariant.Any(var => var.Id == v.VariantId && var.Name.ToLower().Contains(kw)))
                 || (v.AreaId.HasValue && _context.Area.Any(a => a.Id == v.AreaId.Value && (a.Province.ToLower().Contains(kw) || a.District.ToLower().Contains(kw)))));
         }
@@ -732,14 +728,6 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
 
         return new PagedResult<VehicleListItemResponse> { Items = items, TotalCount = totalCount, Page = page, PageSize = pageSize };
     }
-
-    private static DateTime AsUtc(DateTime value)
-        => value.Kind switch
-        {
-            DateTimeKind.Utc => value,
-            DateTimeKind.Local => value.ToUniversalTime(),
-            _ => DateTime.SpecifyKind(value, DateTimeKind.Utc)
-        };
 
     public async Task<List<CatalogBrandResponse>> GetCatalogBrandsAsync(string? vehicleType, CancellationToken cancellationToken = default)
     {
@@ -936,23 +924,20 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
     public async Task<List<BusyPeriod>> GetVehicleBusyPeriodsAsync(long vehicleId, CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
-        var today = DateOnly.FromDateTime(now);
+        var today = RentalAvailabilityRules.VietnamDate(now);
 
         var busyPeriods = await _context.BlockedDates
             .Where(bd => bd.VehicleId == vehicleId && bd.EndDate >= today)
             .Select(bd => new BusyPeriod { StartDate = bd.StartDate, EndDate = bd.EndDate, Type = "blocked" })
-            .Union(_context.Bookings
-                .Where(b => b.VehicleId == vehicleId
-                    && b.EndDate > now
-                    && b.Status != "Cancelled" && b.Status != "Rejected")
-                .Select(b => new BusyPeriod
-                {
-                    StartDate = DateOnly.FromDateTime(b.StartDate),
-                    EndDate = DateOnly.FromDateTime(b.EndDate),
-                    Type = "booking"
-                }))
             .ToListAsync(cancellationToken);
-
+        var bookings = await RentalAvailabilityRules.BlockingBookings(_context.Bookings).AsNoTracking()
+            .Where(b => b.VehicleId == vehicleId && b.EndDate > now)
+            .Select(b => new { b.StartDate, b.EndDate }).ToListAsync(cancellationToken);
+        foreach (var booking in bookings)
+        {
+            var (start, end) = RentalAvailabilityRules.OccupiedDates(booking.StartDate, booking.EndDate);
+            busyPeriods.Add(new BusyPeriod { StartDate = start, EndDate = end, Type = "booking" });
+        }
         return busyPeriods;
     }
 }
