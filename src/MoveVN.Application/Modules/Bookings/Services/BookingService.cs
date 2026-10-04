@@ -1037,6 +1037,16 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         await _repo.SaveChangesAsync(cancellationToken);
 
+        await NotifyUserAsync(
+            booking.CustomerId,
+            booking,
+            "Chủ xe đã lập biên bản nhận xe",
+            $"{booking.BookingCode}: Mở để kiểm tra biên bản và xác nhận nhận xe.",
+            "customer",
+            $"/customer/bookings/{booking.Id}",
+            "CheckInReportCreated",
+            cancellationToken);
+
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
         return MapInspectionReport(report, images, isCustomerConfirmed: false);
     }
@@ -1119,6 +1129,16 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         await _repo.SaveChangesAsync(cancellationToken);
 
         await ApplyLateReturnSurchargeAsync(booking, report.CreatedAt, ownerId, cancellationToken);
+
+        await NotifyUserAsync(
+            booking.CustomerId,
+            booking,
+            "Chủ xe đã lập biên bản trả xe",
+            $"{booking.BookingCode}: Mở để kiểm tra biên bản và xác nhận hoàn tất chuyến đi.",
+            "customer",
+            $"/customer/bookings/{booking.Id}",
+            "CheckOutReportCreated",
+            cancellationToken);
 
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
         return MapInspectionReport(report, images, isCustomerConfirmed: false);
@@ -1292,8 +1312,20 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 ? "Khách hàng xác nhận biên bản check-in và nhận xe."
                 : $"Nhân viên xác nhận check-in (không có hợp đồng hiệu lực). Lý do: {overrideReason}",
         }, cancellationToken);
-
         await _repo.SaveChangesAsync(cancellationToken);
+
+        await NotifyUserAsync(
+            booking.OwnerId,
+            booking,
+            overrideReason is null ? "Khách đã xác nhận nhận xe" : "Check-in đã được xác nhận",
+            overrideReason is null
+                ? $"{booking.BookingCode}: Khách đã xác nhận biên bản check-in và nhận xe."
+                : $"{booking.BookingCode}: Nhân viên đã xác nhận check-in thay khách.",
+            "owner",
+            $"/owner/bookings/{booking.Id}",
+            "BookingCheckedIn",
+            cancellationToken);
+
         return await MapAsync(booking, cancellationToken);
     }
 
@@ -1328,8 +1360,18 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             ChangedBy = customerId,
             Note = "Khach hang xac nhan bien ban check-out va tra xe.",
         }, cancellationToken);
-
         await _repo.SaveChangesAsync(cancellationToken);
+
+        await NotifyUserAsync(
+            booking.OwnerId,
+            booking,
+            "Khách đã xác nhận trả xe",
+            $"{booking.BookingCode}: Khách đã xác nhận biên bản check-out và trả xe.",
+            "owner",
+            $"/owner/bookings/{booking.Id}",
+            "BookingCheckedOut",
+            cancellationToken);
+
         return await MapAsync(booking, cancellationToken);
     }
 

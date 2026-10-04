@@ -73,7 +73,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IOtpService, OtpService>();
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IUserManagementAuditLogService, UserManagementAuditLogService>();
-        services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
+        services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();
+        services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractAuditLogService, ContractAuditLogService>();        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
         services.AddScoped<SmtpEmailSender>();
         services.AddScoped<IEmailSender, QueuedEmailSender>();
         services.AddScoped<ISystemConfigService, SystemConfigService>();

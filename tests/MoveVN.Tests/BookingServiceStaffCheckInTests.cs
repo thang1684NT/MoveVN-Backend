@@ -2,11 +2,14 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Application.Modules.Notifications.DTOs;
+using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
@@ -27,6 +30,22 @@ public class BookingServiceStaffCheckInTests
     {
         public BookingRiskResult Calculate(BookingRiskContext context)
             => new() { Score = 0, Level = "Low", Factors = [] };
+    }
+
+    private sealed class FakeNotificationService : INotificationService
+    {
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<NotificationResponse> CreateAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult(new NotificationResponse());
+        public Task<BroadcastNotificationResponse> BroadcastAsync(BroadcastNotificationRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     private sealed class FakeContractService : IContractService
@@ -149,7 +168,7 @@ public class BookingServiceStaffCheckInTests
             null!,
             new UserRepository(context, null!),
             new FakeBookingRiskScorer(),
-            null!,
+            new FakeNotificationService(),
             null!,
             null!,
             null!,

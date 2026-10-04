@@ -17,15 +17,18 @@ public class ContractsController : BaseApiController
     private readonly IContractService _contractService;
     private readonly IBookingRepository _bookingRepository;
     private readonly ICurrentUserContext _currentUser;
+    private readonly IContractAuditLogService _contractAuditLogService;
 
     public ContractsController(
         IContractService contractService,
         IBookingRepository bookingRepository,
-        ICurrentUserContext currentUser)
+        ICurrentUserContext currentUser,
+        IContractAuditLogService contractAuditLogService)
     {
         _contractService = contractService;
         _bookingRepository = bookingRepository;
         _currentUser = currentUser;
+        _contractAuditLogService = contractAuditLogService;
     }
 
     [Authorize(Roles = "Owner,Staff,Admin")]
@@ -250,6 +253,24 @@ public class ContractsController : BaseApiController
         var pdf = await _contractService.ExportPdfAsync(id, cancellationToken);
         var contract = await _contractService.GetByIdAsync(id, cancellationToken);
         return File(pdf, "application/pdf", $"hop-dong-{contract!.ContractNumber}-v{contract.Version}.pdf");
+    }
+
+    // Lịch sử audit hợp đồng: ai làm gì, khi nào.
+    [HttpGet("{id:long}/audit")]
+    public async Task<ActionResult<ApiResponse<List<ContractAuditLogItem>>>> GetAudit(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var contract = await _contractService.GetByIdAsync(id, cancellationToken)
+            ?? throw new NotFoundException("Hợp đồng không tồn tại.");
+
+        var isParty = contract.OwnerId == userId || contract.CustomerId == userId;
+        if (!isParty && !User.IsInRole("Staff") && !User.IsInRole("Admin"))
+            throw new ValidationException(["Bạn không có quyền xem lịch sử hợp đồng này."]);
+
+        var items = await _contractAuditLogService.GetByContractIdAsync(id, 100, cancellationToken);
+        return Success(items);
     }
 
     // Tải PDF hợp đồng bằng mã PIN (không gửi OTP qua email). PIN đúng thì cấp phiếu xem.

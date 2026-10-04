@@ -5,6 +5,7 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.AuditLogs.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
@@ -140,6 +141,18 @@ public class ContractServiceTests
         public string? Decrypt(string? cipherTextBase64) => cipherTextBase64;
     }
 
+    private sealed class FakeContractAuditLogService : IContractAuditLogService
+    {
+        public List<(long ContractId, long? ActorId, string ActorRole, string Action)> Entries { get; } = [];
+        public Task LogAsync(long contractId, long? actorId, string actorName, string actorRole, string action, string? oldStatus, string? newStatus, string? note = null, CancellationToken ct = default)
+        {
+            Entries.Add((contractId, actorId, actorRole, action));
+            return Task.CompletedTask;
+        }
+        public Task<List<ContractAuditLogItem>> GetByContractIdAsync(long contractId, int limit = 100, CancellationToken ct = default)
+            => Task.FromResult(new List<ContractAuditLogItem>());
+    }
+
     private sealed class FakePinService : IPinService
     {
         public string ValidPin { get; set; } = "654321";
@@ -166,7 +179,7 @@ public class ContractServiceTests
             => throw new NotSupportedException();
     }
 
-    private static (AppDbContext Context, ContractService Service, FakeOtpService Otp, FakeEmailSender Email, FakeNotificationService Notifications) CreateService(string bookingStatus = "Approved")
+    private static (AppDbContext Context, ContractService Service, FakeOtpService Otp, FakeEmailSender Email, FakeNotificationService Notifications, FakeContractAuditLogService Audit) CreateService(string bookingStatus = "Approved")
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -178,6 +191,7 @@ public class ContractServiceTests
         var otp = new FakeOtpService();
         var email = new FakeEmailSender();
         var notifications = new FakeNotificationService();
+        var audit = new FakeContractAuditLogService();
         var config = new FakeSystemConfigService();
         var service = new ContractService(
             new ContractRepository(context),
@@ -193,9 +207,10 @@ public class ContractServiceTests
             notifications,
             new FakeContractViewGrantService(),
             new FakePinService(),
-            new FakeEncryptionService());
+            new FakeEncryptionService(),
+            audit);
 
-        return (context, service, otp, email, notifications);
+        return (context, service, otp, email, notifications, audit);
     }
 
     private static void SeedCoreData(AppDbContext context, string bookingStatus = "Approved")
@@ -283,7 +298,7 @@ public class ContractServiceTests
     [InlineData("Completed")]
     public async Task CreateContract_Rejects_WhenBookingNotInCreatableStatus(string status)
     {
-        var (_, service, _, _, _) = CreateService(status);
+        var (_, service, _, _, _, _) = CreateService(status);
 
         var act = async () => await service.CreateAsync(BookingId, OwnerId);
 
@@ -296,7 +311,7 @@ public class ContractServiceTests
     [InlineData("DepositPaid")]
     public async Task CreateContract_Succeeds_WhenBookingIsCreatable(string status)
     {
-        var (context, service, _, _, _) = CreateService(status);
+        var (context, service, _, _, _, _) = CreateService(status);
 
         var contract = await service.CreateAsync(BookingId, OwnerId);
 
@@ -315,7 +330,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CreateContract_Blocks_WhenLiveContractExists()
     {
-        var (context, service, _, email, _) = CreateService();
+        var (context, service, _, email, _, _) = CreateService();
         await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
 
@@ -329,7 +344,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CreateContract_AfterTerminalState_UsesNextVersion_WithoutViolatingUniqueIndex()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var first = await service.CreateAsync(BookingId, OwnerId);
         first.Version.Should().Be("1.0");
         context.ChangeTracker.Clear();
@@ -359,7 +374,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CreateContract_Throws_WhenBookingMissing()
     {
-        var (_, service, _, _, _) = CreateService();
+        var (_, service, _, _, _, _) = CreateService();
 
         var act = async () => await service.CreateAsync(999_999, OwnerId);
 
@@ -369,7 +384,7 @@ public class ContractServiceTests
     [Fact]
     public async Task SendViewOtp_ScopesOtpToContractId()
     {
-        var (_, service, otp, _, _) = CreateService();
+        var (_, service, otp, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
 
         await service.SendViewOtpAsync(contract.Id, OwnerId, "1.2.3.4");
@@ -380,7 +395,7 @@ public class ContractServiceTests
     [Fact]
     public async Task VerifyViewOtp_IssuesGrant_ForSubsequentViewWithoutOtp()
     {
-        var (_, service, _, _, _) = CreateService();
+        var (_, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
 
         var act = async () => await service.GetContentWithGrantAsync(contract.Id, OwnerId);
@@ -395,7 +410,7 @@ public class ContractServiceTests
     [Fact]
     public async Task VerifyViewOtp_GrantNotSharedWithOtherParty()
     {
-        var (_, service, _, _, _) = CreateService();
+        var (_, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
 
         await service.VerifyViewOtpAsync(contract.Id, OwnerId, "123456");
@@ -407,7 +422,7 @@ public class ContractServiceTests
     [Fact]
     public async Task VerifyViewPin_IssuesGrant_ForSubsequentViewWithoutPin()
     {
-        var (_, service, _, _, _) = CreateService();
+        var (_, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
 
         var act = async () => await service.GetContentWithGrantAsync(contract.Id, OwnerId);
@@ -423,7 +438,7 @@ public class ContractServiceTests
     [Fact]
     public async Task VerifyViewPin_WrongPin_ThrowsAndIssuesNoGrant()
     {
-        var (_, service, _, _, _) = CreateService();
+        var (_, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
 
         var act = async () => await service.VerifyViewPinAsync(contract.Id, OwnerId, "000000");
@@ -436,7 +451,7 @@ public class ContractServiceTests
     [Fact]
     public async Task VerifyViewPin_NonParty_Throws()
     {
-        var (_, service, _, _, _) = CreateService();
+        var (_, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
 
         var act = async () => await service.VerifyViewPinAsync(contract.Id, 999999, "654321");
@@ -444,9 +459,32 @@ public class ContractServiceTests
     }
 
     [Fact]
+    public async Task CreateAsync_WritesContractAuditLog()
+    {
+        var (_, service, _, _, _, audit) = CreateService();
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+
+        audit.Entries.Should().ContainSingle(e =>
+            e.Action == "Contract.Create"
+            && e.ContractId == contract.Id
+            && e.ActorId == OwnerId);
+    }
+
+    [Fact]
+    public async Task SendForSigningAsync_WritesContractAuditLog()
+    {
+        var (_, service, _, _, _, audit) = CreateService();
+        var contract = await service.CreateAsync(BookingId, OwnerId);
+
+        await service.SendForSigningAsync(contract.Id, OwnerId);
+
+        audit.Entries.Should().Contain(e => e.Action == "Contract.SendForSigning" && e.ContractId == contract.Id);
+    }
+
+    [Fact]
     public async Task SendForSigning_RequiresDraft_AndNotifiesBothParties()
     {
-        var (context, service, _, email, _) = CreateService();
+        var (context, service, _, email, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
 
@@ -461,7 +499,7 @@ public class ContractServiceTests
     [Fact]
     public async Task SendForSigning_Rejects_WhenNotDraft()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
         await service.SendForSigningAsync(contract.Id, OwnerId);
@@ -476,7 +514,7 @@ public class ContractServiceTests
     [Fact]
     public async Task Extension_RequiresActiveOrOverdue()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         contract.Status = ContractStatus.Active;
         await context.SaveChangesAsync();
@@ -490,7 +528,7 @@ public class ContractServiceTests
     [Fact]
     public async Task Extension_Rejects_Draft()
     {
-        var (_, service, _, _, _) = CreateService();
+        var (_, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
 
         var act = async () => await service.CreateExtensionAsync(contract.Id, 2, OwnerId);
@@ -502,7 +540,7 @@ public class ContractServiceTests
     [Fact]
     public async Task Extension_SupersedesPrevious_AndAppendsPricing()
     {
-        var (context, service, _, email, _) = CreateService();
+        var (context, service, _, email, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         contract.Status = ContractStatus.Active;
         await context.SaveChangesAsync();
@@ -551,7 +589,7 @@ public class ContractServiceTests
     [Fact]
     public async Task Extension_TopUp_CollectedFromWallet_WhenBalanceEnough()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         context.Wallets.Add(new Wallet { Id = 1, UserId = CustomerId, Balance = 1_000_000m, TotalEarned = 0, TotalSpent = 0 });
         await context.SaveChangesAsync();
 
@@ -585,7 +623,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CancelPendingExtension_RevertsBooking_AndRestoresPreviousContract()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         contract.Status = ContractStatus.Active;
         await context.SaveChangesAsync();
@@ -624,7 +662,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CancelPendingExtension_ReturnsFalse_ForNonExtensionContract()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         contract.Status = ContractStatus.Active;
         await context.SaveChangesAsync();
@@ -640,7 +678,7 @@ public class ContractServiceTests
     [Fact]
     public async Task Extension_Rejects_WhenNotLatestVersion()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         contract.Status = ContractStatus.Active;
         await context.SaveChangesAsync();
@@ -659,7 +697,7 @@ public class ContractServiceTests
     [Fact]
     public async Task VerifySignOtp_RejectsNonParty()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
         await service.SendForSigningAsync(contract.Id, OwnerId);
@@ -674,7 +712,7 @@ public class ContractServiceTests
     [Fact]
     public async Task VerifySignOtp_ActivatesAfterBothPartiesSign()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
         await service.SendForSigningAsync(contract.Id, OwnerId);
@@ -699,7 +737,7 @@ public class ContractServiceTests
     [Fact]
     public async Task VerifySignOtp_RejectsReSignBySameParty()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
         await service.SendForSigningAsync(contract.Id, OwnerId);
@@ -717,7 +755,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CancelLiveForBooking_CancelsUnsignedContracts()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
 
@@ -733,7 +771,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CancelLiveForBooking_TerminatesActiveContracts()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         contract.Status = ContractStatus.Active;
         await context.SaveChangesAsync();
@@ -748,7 +786,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CompleteLiveForBooking_CompletesOnlyActiveContracts()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         await service.CompleteLiveForBookingAsync(BookingId, null);
 
@@ -771,7 +809,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CancelContract_SupersedesDraftToCancelled()
     {
-        var (context, service, _, _, notifications) = CreateService();
+        var (context, service, _, _, notifications, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
 
@@ -790,7 +828,7 @@ public class ContractServiceTests
     [Fact]
     public async Task CancelContract_Rejects_NonDraft()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
         await service.SendForSigningAsync(contract.Id, OwnerId);
@@ -805,7 +843,7 @@ public class ContractServiceTests
     [Fact]
     public async Task LifecycleNotifications_AreSentInApp_WhenContractActivates()
     {
-        var (context, service, _, _, notifications) = CreateService();
+        var (context, service, _, _, notifications, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
         await service.SendForSigningAsync(contract.Id, OwnerId);
@@ -824,7 +862,7 @@ public class ContractServiceTests
     [Fact]
     public async Task LifecycleNotifications_AreSentInApp_WhenCompleted()
     {
-        var (context, service, _, _, notifications) = CreateService();
+        var (context, service, _, _, notifications, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         contract.Status = ContractStatus.Active;
         context.Contracts.Update(contract);
@@ -840,7 +878,7 @@ public class ContractServiceTests
     [Fact]
     public async Task LifecycleNotifications_AreSentInApp_WhenCancelledViaBooking()
     {
-        var (context, service, _, _, notifications) = CreateService();
+        var (context, service, _, _, notifications, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
 
@@ -853,7 +891,7 @@ public class ContractServiceTests
     [Fact]
     public async Task ExportPdf_ReturnsPdfBytes_WhenSignedByBothParties()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
         await service.SendForSigningAsync(contract.Id, OwnerId);
@@ -870,7 +908,7 @@ public class ContractServiceTests
     [Fact]
     public async Task ExportPdf_Rejects_WhenNotSignedByBothParties()
     {
-        var (context, service, _, _, _) = CreateService();
+        var (context, service, _, _, _, _) = CreateService();
         var contract = await service.CreateAsync(BookingId, OwnerId);
         context.ChangeTracker.Clear();
         await service.SendForSigningAsync(contract.Id, OwnerId);
@@ -886,7 +924,7 @@ public class ContractServiceTests
     [Fact]
     public async Task GetContent_Throws_WhenMissingContract()
     {
-        var (_, service, _, _, _) = CreateService();
+        var (_, service, _, _, _, _) = CreateService();
 
         var act = async () => await service.GetContentAsync(999_999);
 

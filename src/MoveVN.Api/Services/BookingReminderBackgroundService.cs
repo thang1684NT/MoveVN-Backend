@@ -189,6 +189,12 @@ public class BookingReminderBackgroundService : BackgroundService
                     UserId = booking.CustomerId,
                     RoleTarget = "customer",
                     TargetPath = $"/customer/bookings/{booking.Id}"
+                },
+                new
+                {
+                    UserId = booking.OwnerId,
+                    RoleTarget = "owner",
+                    TargetPath = $"/owner/bookings/{booking.Id}"
                 }
             }
             .Concat(staffIds.Select(staffId => new

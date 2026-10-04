@@ -5,7 +5,7 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
-using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.AuditLogs.Interfaces;using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
@@ -40,6 +40,7 @@ public class ContractService : IContractService
     private readonly IContractViewGrantService _contractViewGrantService;
     private readonly IPinService _pinService;
     private readonly IEncryptionService _encryptionService;
+    private readonly IContractAuditLogService _contractAuditLogService;
     private readonly string _frontendUrl;
 
     public ContractService(
@@ -57,6 +58,7 @@ public class ContractService : IContractService
         IContractViewGrantService contractViewGrantService,
         IPinService pinService,
         IEncryptionService encryptionService,
+        IContractAuditLogService contractAuditLogService,
         IConfiguration? configuration = null)
     {
         _contractRepository = contractRepository;
@@ -73,6 +75,7 @@ public class ContractService : IContractService
         _contractViewGrantService = contractViewGrantService;
         _pinService = pinService;
         _encryptionService = encryptionService;
+        _contractAuditLogService = contractAuditLogService;
         _frontendUrl = (configuration?["FRONTEND_URL"] ?? "http://localhost:5173").TrimEnd('/');
     }
 
@@ -118,6 +121,8 @@ public class ContractService : IContractService
 
         await _contractRepository.AddAsync(contract, cancellationToken);
         await _contractRepository.SaveChangesAsync(cancellationToken);
+        await LogContractAuditAsync(contract, createdBy, "Contract.Create", null, contract.Status,
+            new { contract.ContractNumber, contract.Version }, cancellationToken);
         return contract;
     }
 
@@ -224,6 +229,8 @@ public class ContractService : IContractService
 
             await _contractRepository.AddAsync(contract, cancellationToken);
             await _contractRepository.SaveChangesAsync(cancellationToken);
+            await LogContractAuditAsync(contract, createdBy, "Contract.Extend", previous.Status, contract.Status,
+                new { FromVersion = previous.Version, ToVersion = contract.Version, additionalDays }, cancellationToken);
             await NotifySendForSigningAsync(contract, cancellationToken);
             if (booking is not null && depositResult is not null)
                 await NotifyExtensionDepositOutcomeAsync(contract, depositResult, cancellationToken);
@@ -592,6 +599,9 @@ public class ContractService : IContractService
 
         await _contractRepository.SaveChangesAsync(cancellationToken);
 
+        await LogContractAuditAsync(contract, senderId, "Contract.SendForSigning", ContractStatus.Draft, contract.Status,
+            new { contract.ContractNumber, contract.Version }, cancellationToken);
+
         await NotifySendForSigningAsync(contract, cancellationToken);
     }
 
@@ -726,6 +736,9 @@ public class ContractService : IContractService
         contract.UpdatedAt = now;
         await _contractRepository.SaveChangesAsync(cancellationToken);
 
+        await LogContractAuditAsync(contract, userId, "Contract.Sign", ContractStatus.PendingSigning, contract.Status,
+            new { SignedByOwner = isOwner, contract.OwnerSignStatus, contract.CustomerSignStatus }, cancellationToken);
+
         if (contract.Status == ContractStatus.Active)
         {
             await NotifyParticipantsAsync(
@@ -794,6 +807,10 @@ public class ContractService : IContractService
         await _contractRepository.SaveChangesAsync(cancellationToken);
         foreach (var contract in changed)
         {
+            await LogContractAuditAsync(contract, cancelledBy,
+                contract.Status == ContractStatus.Terminated ? "Contract.Terminate" : "Contract.Cancel",
+                null, contract.Status,
+                new { contract.CancelReason }, cancellationToken);
             var action = contract.Status == ContractStatus.Terminated ? "chấm dứt" : "hủy";
             await NotifyParticipantsAsync(
                 contract,
@@ -826,6 +843,8 @@ public class ContractService : IContractService
         await _contractRepository.SaveChangesAsync(cancellationToken);
         foreach (var contract in completed)
         {
+            await LogContractAuditAsync(contract, completedBy, "Contract.Complete", ContractStatus.Active, contract.Status,
+                new { contract.ContractNumber, contract.Version }, cancellationToken);
             await NotifyParticipantsAsync(
                 contract,
                 "Hợp đồng đã hoàn tất",
@@ -850,6 +869,9 @@ public class ContractService : IContractService
         contract.UpdatedAt = now;
 
         await _contractRepository.SaveChangesAsync(cancellationToken);
+
+        await LogContractAuditAsync(contract, cancelledBy, "Contract.Cancel", ContractStatus.Draft, contract.Status,
+            new { contract.CancelReason }, cancellationToken);
 
         await NotifyParticipantsAsync(
             contract,
@@ -1189,8 +1211,26 @@ public class ContractService : IContractService
         };
     }
 
-    private static string? DecryptValue(IEncryptionService encryption, string? cipherText)
+    private async Task LogContractAuditAsync(
+        Contract contract,
+        long? actorId,
+        string action,
+        object? oldStatus,
+        object? newStatus,
+        object? note,
+        CancellationToken cancellationToken)
     {
+        var actorRole = actorId.HasValue && actorId.Value == contract.OwnerId
+            ? "Owner"
+            : actorId.HasValue && actorId.Value == contract.CustomerId
+                ? "Customer"
+                : "System";
+        await _contractAuditLogService.LogAsync(
+            contract.Id, actorId, string.Empty, actorRole, action,
+            oldStatus?.ToString(), newStatus?.ToString(), note?.ToString(), cancellationToken);
+    }
+
+    private static string? DecryptValue(IEncryptionService encryption, string? cipherText)    {
         if (string.IsNullOrWhiteSpace(cipherText))
             return cipherText;
 

@@ -11,11 +11,15 @@ using Hangfire;
 using Hangfire.PostgreSql;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using MoveVN.Application.Common.Models;
+using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Text;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 
 var envFilePath = FindEnvFile();
@@ -70,6 +74,30 @@ builder.Services.AddScoped<IChatRealtimeDispatcher, SignalRChatRealtimeDispatche
 builder.Services.AddControllers().AddJsonOptions(o =>
 {
     o.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
+});
+// Giữ cùng envelope ApiResponse cho lỗi model-state 400 của [ApiController]
+// (mặc định ASP.NET trả ProblemDetails, FE không đọc được).
+builder.Services.Configure<ApiBehaviorOptions>(options =>
+{
+    options.InvalidModelStateResponseFactory = context =>
+    {
+        var errors = context.ModelState.Values
+            .SelectMany(v => v.Errors)
+            .Select(e => e.ErrorMessage)
+            .Where(m => !string.IsNullOrWhiteSpace(m))
+            .ToList();
+        if (errors.Count == 0)
+            errors.Add("Dữ liệu gửi lên không hợp lệ.");
+        var traceId = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+        return new BadRequestObjectResult(new ApiResponse<object>
+        {
+            Status = false,
+            Code = "400",
+            Message = errors[0],
+            Errors = errors,
+            TraceId = traceId,
+        });
+    };
 });
 builder.Services.AddSignalR();
 builder.Services.AddHostedService<PresenceCleanupService>();
@@ -138,8 +166,7 @@ builder.Services
         options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
         options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
         options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
-    })
-    .AddJwtBearer(options =>
+    })    .AddJwtBearer(options =>
     {
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -178,7 +205,37 @@ builder.Services
                 {
                     context.Fail("Token session is inactive.");
                 }
-            }
+            },
+            OnChallenge = context =>
+            {
+                // Trả JSON cùng envelope ApiResponse thay vì 401 trống mặc định.
+                context.HandleResponse();
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                context.Response.ContentType = "application/json";
+                var traceId = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+                var payload = JsonSerializer.Serialize(new ApiResponse<object>
+                {
+                    Status = false,
+                    Code = "401",
+                    Message = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+                    TraceId = traceId,
+                }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                return context.Response.WriteAsync(payload);
+            },
+            OnForbidden = context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json";
+                var traceId = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+                var payload = JsonSerializer.Serialize(new ApiResponse<object>
+                {
+                    Status = false,
+                    Code = "403",
+                    Message = "Bạn không có quyền thực hiện thao tác này.",
+                    TraceId = traceId,
+                }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                return context.Response.WriteAsync(payload);
+            },
         };
     });
 
@@ -191,7 +248,6 @@ builder.Services.AddRateLimiter(options =>
 });
 
 var app = builder.Build();
-
 await app.ApplyDatabaseMigrationsAsync();
 
 var recurringJobManager = app.Services.GetRequiredService<IRecurringJobManager>();
