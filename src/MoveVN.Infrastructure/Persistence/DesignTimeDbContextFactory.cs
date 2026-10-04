@@ -9,6 +9,11 @@ public class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<AppDbConte
 {
     public AppDbContext CreateDbContext(string[] args)
     {
+        // Scaffold/review migrations without loading secrets or contacting an application database.
+        if (args.Contains("--offline", StringComparer.Ordinal))
+            return new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+                .UseNpgsql("Host=127.0.0.1;Port=1;Database=migration_only;Username=offline;Password=offline")
+                .Options);
         var currentDirectory = Directory.GetCurrentDirectory();
         var solutionRoot = Path.GetFullPath(Path.Combine(currentDirectory, "..", ".."));
         var envPath = Path.Combine(solutionRoot, ".env");
@@ -29,6 +34,7 @@ public class DesignTimeDbContextFactory : IDesignTimeDbContextFactory<AppDbConte
             ?? throw new InvalidOperationException("DB_CONNECTION environment variable is not configured.");
 
         var optionsBuilder = new DbContextOptionsBuilder<AppDbContext>();
+        connectionString = PostgresConnectionSettings.Normalize(connectionString);
         optionsBuilder.UseNpgsql(connectionString, npgsqlOptions =>
             npgsqlOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName));
 

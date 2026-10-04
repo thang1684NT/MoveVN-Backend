@@ -64,14 +64,37 @@ public sealed class DynamicPricingService : IDynamicPricingService
         var vehicles = (await _repository.GetVehiclesWithDetailsByIdsAsync(vehicleIds, cancellationToken))
             .ToDictionary(v => v.Id);
 
-        // Validate + resolve theo đúng thứ tự được yêu cầu (giống foreach cũ: xe nào lỗi thì throw).
+        // Bulk dùng cho search/list: 1 xe lỗi config giá không được làm sập cả lô.
+        // Xe lỗi -> fallback giá gốc để vẫn hiển thị, thay vì throw ValidationException.
         var prepared = new List<(Vehicle Vehicle, PriceBand Band)>(vehicleIds.Count);
         foreach (var vehicleId in vehicleIds)
         {
             if (!vehicles.TryGetValue(vehicleId, out var vehicle))
-                throw new NotFoundException("Xe không tồn tại.");
-            var band = await ResolvePriceBandAsync(vehicle, cancellationToken);
-            prepared.Add((vehicle, band));
+            {
+                _logger.LogWarning("Skip pricing for missing vehicle {VehicleId}.", vehicleId);
+                continue;
+            }
+            try
+            {
+                var band = await ResolvePriceBandAsync(vehicle, cancellationToken);
+                prepared.Add((vehicle, band));
+            }
+            catch (ValidationException ex)
+            {
+                _logger.LogWarning("Skip dynamic pricing for vehicle {VehicleId}: {Errors}. Falling back to base price.",
+                    vehicleId, string.Join("; ", ex.Errors));
+                var fallback = vehicle.PricePerDay > 0m ? vehicle.PricePerDay : 0m;
+                if (fallback <= 0m)
+                    continue;
+                var fallbackPrices = rentalDates
+                    .Select(rentalDate => BuildFixedDailyPrice(fallback, rentalDate))
+                    .ToList();
+                quotes[vehicle.Id] = BuildQuote(vehicle.Id, startUtc, endUtc, rentalDays, fallbackPrices);
+            }
+            catch (NotFoundException)
+            {
+                _logger.LogWarning("Skip pricing for unavailable vehicle {VehicleId}.", vehicleId);
+            }
         }
 
         var lastDayEnd = lastDate.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
@@ -131,14 +154,14 @@ public sealed class DynamicPricingService : IDynamicPricingService
         DateTime startDateTime,
         DateTime endDateTime)
     {
-        var startUtc = AsUtc(startDateTime);
-        var endUtc = AsUtc(endDateTime);
+        var startUtc = MoveVN.Application.Common.Helpers.RentalAvailabilityRules.InputToUtc(startDateTime);
+        var endUtc = MoveVN.Application.Common.Helpers.RentalAvailabilityRules.InputToUtc(endDateTime);
         if (endUtc <= startUtc)
             throw new ValidationException(["Ngày trả phải sau ngày nhận."]);
 
         var rentalDays = Math.Max(1, (int)Math.Ceiling((endUtc - startUtc).TotalDays));
         var rentalDates = Enumerable.Range(0, rentalDays)
-            .Select(offset => DateOnly.FromDateTime(startUtc).AddDays(offset))
+            .Select(offset => MoveVN.Application.Common.Helpers.RentalAvailabilityRules.VietnamDate(startUtc).AddDays(offset))
             .ToList();
         return (startUtc, endUtc, rentalDays, rentalDates, rentalDates[0], rentalDates[^1]);
     }

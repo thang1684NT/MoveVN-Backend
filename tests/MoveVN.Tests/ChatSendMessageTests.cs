@@ -1,0 +1,282 @@
+using FluentAssertions;
+using MoveVN.Application.Common.Errors;
+using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Interfaces;
+using MoveVN.Application.Common.Models;
+using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.Admin.DTOs;
+using MoveVN.Application.Modules.Bookings.DTOs;
+using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Chats.DTOs;
+using MoveVN.Application.Modules.Chats.Interfaces;
+using MoveVN.Application.Modules.Chats.Services;
+using MoveVN.Application.Modules.Notifications.DTOs;
+using MoveVN.Application.Modules.Notifications.Interfaces;
+using MoveVN.Application.Modules.Owner.DTOs;
+using MoveVN.Domain.Documents;
+using MoveVN.Domain.Entities;
+
+namespace MoveVN.Tests;
+
+public class ChatSendMessageTests
+{
+    private sealed class FakeChatRepository : IChatRepository
+    {
+        public ChatRoomDocument? Room { get; set; } = DefaultRoom();
+        public List<ChatMessageDocument> Messages { get; } = [];
+        public ChatRoomDocument? ReplacedRoom { get; private set; }
+
+        public Task<ChatRoomDocument?> GetRoomByIdAsync(string roomId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Room is not null && Room.Id == roomId ? Room : null);
+
+        public Task AddMessageAsync(ChatMessageDocument message, CancellationToken cancellationToken = default)
+        {
+            message.Id ??= $"msg-{Messages.Count + 1}";
+            Messages.Add(message);
+            return Task.CompletedTask;
+        }
+
+        public Task ReplaceRoomAsync(ChatRoomDocument room, CancellationToken cancellationToken = default)
+        {
+            ReplacedRoom = room;
+            return Task.CompletedTask;
+        }
+
+        public Task<ChatRoomDocument?> GetRoomByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<ChatRoomDocument>> GetRoomsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<ChatRoomDocument>> GetRoomsByUserIdAsync(long userId, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<ChatRoomDocument>> GetAllRoomsByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> CountRoomsByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<ChatRoomDocument> GetOrCreateRoomAsync(ChatRoomDocument room, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddRoomAsync(ChatRoomDocument room, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<ChatMessageDocument>> GetMessagesAsync(string roomId, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> CountMessagesAsync(string roomId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task MarkMessagesReadAsync(string roomId, long readerUserId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    }
+
+    private sealed class FakeRealtimeDispatcher : IChatRealtimeDispatcher
+    {
+        public List<(string RoomId, List<long> ParticipantIds, ChatMessageCreatedPayload Payload)> Calls { get; } = [];
+        public Task SendMessageCreatedAsync(string roomId, IEnumerable<long> participantUserIds, ChatMessageCreatedPayload payload, CancellationToken cancellationToken = default)
+        {
+            Calls.Add((roomId, participantUserIds.ToList(), payload));
+            return Task.CompletedTask;
+        }
+        public Task SendRoomUpdatedAsync(string roomId, IEnumerable<long> participantUserIds, ChatRoomResponse room, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    }
+
+    private sealed class CapturingNotificationService : INotificationService
+    {
+        public List<CreateNotificationRequest> Created { get; } = [];
+        public Task<NotificationResponse> CreateAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default)
+        {
+            Created.Add(request);
+            return Task.FromResult(new NotificationResponse());
+        }
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<BroadcastNotificationResponse> BroadcastAsync(BroadcastNotificationRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    }
+
+    private sealed class FakeUserRepository : IUserRepository
+    {
+        private readonly Dictionary<long, User> _users = new()
+        {
+            [1] = new User { Id = 1, FullName = "Customer One", Email = "customer@test.com" },
+            [2] = new User { Id = 2, FullName = "Owner Two", Email = "owner@test.com" },
+            [3] = new User { Id = 3, FullName = "Staff Three", Email = "staff@test.com" }
+        };
+
+        public Task<User?> GetByIdAsync(long id, CancellationToken cancellationToken = default) => Task.FromResult(_users.GetValueOrDefault(id));
+        public Task<User?> GetByIdTrackedAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ExistsByEmailAsync(string email, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> ExistsByPhoneAsync(string phone, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddAsync(User user, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddCustomerProfileAsync(CustomerProfile profile, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddOwnerProfileAsync(OwnerProfile profile, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddStaffProfileAsync(StaffProfile profile, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<StaffProfile?> GetStaffProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void Update(User user) => throw new NotImplementedException();
+        public Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<CustomerProfile?> GetByNationalIdHashAsync(string hash, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void UpdateCustomerProfile(CustomerProfile profile) => throw new NotImplementedException();
+        public Task<OwnerProfile?> GetOwnerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void UpdateOwnerProfile(OwnerProfile profile) => throw new NotImplementedException();
+        public Task AddOwnerApplicationAsync(OwnerApplication application, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OwnerApplication?> GetLatestOwnerApplicationByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> HasActiveOwnerApplicationAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void UpdateOwnerApplication(OwnerApplication application) => throw new NotImplementedException();
+        public Task AddVerificationRequestAsync(VerificationRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void UpdateVerificationRequest(VerificationRequest request) => throw new NotImplementedException();
+        public Task<VerificationRequest?> GetVerificationRequestByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<VerificationRequest?> GetLatestNationalIdVerificationByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<VerificationRequest>> GetVerificationRequestsByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(List<NationalIdVerificationListItem> Items, int TotalCount)> GetNationalIdVerificationsPagedAsync(string? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<NationalIdVerificationDetailDto?> GetNationalIdVerificationDetailAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(List<AdminUserListItem> Items, int TotalCount)> GetAdminUserListAsync(string? keyword, string? sortBy, string? role, string? status, bool? isOnline, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OwnerApplication?> GetOwnerApplicationByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<StaffOwnerApplicationQueryResult>> GetOwnerApplicationsByFilterAsync(string? status, string? keyword, DateTime? fromDate, DateTime? toDate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OwnerApplicationCurrentData?> GetOwnerApplicationCurrentDataAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<User>> GetUsersByRoleAsync(IEnumerable<string> roles, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<User>> GetAllActiveUsersAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<User>> GetUsersByIdsAsync(IEnumerable<long> ids, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    }
+
+    private sealed class FakeBookingRepository : IBookingRepository
+    {
+        public Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
+            => Task.FromResult<Booking?>(id == 77 ? new Booking { Id = 77, BookingCode = "BK77", CustomerId = 1, OwnerId = 2, VehicleId = 200 } : null);
+        public Task<List<Booking>> FindAsync(System.Linq.Expressions.Expression<Func<Booking, bool>> predicate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Vehicle?> GetVehicleByIdAsync(long vehicleId, CancellationToken cancellationToken = default)
+            => Task.FromResult<Vehicle?>(vehicleId == 200 ? new Vehicle { Id = 200, VehicleType = "Car", LicensePlate = "51A-12345" } : null);
+        public Task AddAsync(Booking booking, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddSurchargeTermsAsync(IEnumerable<BookingSurchargeTerm> terms, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<VehicleSurchargePolicy>> GetActiveSurchargePoliciesAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<BookingSurchargeTerm>> GetSurchargeTermsAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddSurchargeAsync(BookingSurcharge surcharge, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<BookingSurcharge>> GetSurchargesAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<BookingPricingDetail>> GetPricingDetailsAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddPricingDetailsAsync(IEnumerable<BookingPricingDetail> details, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> RemovePricingDetailsAfterAsync(long bookingId, DateOnly afterDate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public void Update(Booking booking) => throw new NotImplementedException();
+        public Task<bool> HasOverlapAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Booking>> GetOverlappingBookingsAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<TrustScore?> GetTrustScoreByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> CountActiveBookingsByCustomerAsync(long customerId, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> CountRecentBookingsByCustomerAsync(long customerId, DateTime since, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<VehicleModelVariant?> GetVariantByIdAsync(int variantId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> IsLicenseClassCompatibleAsync(string licenseClassCode, int requiredLicenseClassId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddStatusHistoryAsync(BookingStatusHistory history, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<BookingStatusHistoryDto>> GetStatusHistoryAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddInspectionReportAsync(InspectionReport report, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddCheckInOutImageAsync(CheckInOutImage image, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> HasInspectionReportAsync(long bookingId, string type, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<InspectionReport?> GetInspectionReportAsync(long bookingId, string type, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<InspectionReport>> GetInspectionReportsAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<CheckInOutImage>> GetCheckInOutImagesAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(List<BookingResponse> Items, int TotalCount)> GetByCustomerPagedAsync(long customerId, BookingListRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(List<BookingResponse> Items, int TotalCount)> GetByOwnerPagedAsync(long ownerId, BookingListRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(List<BookingResponse> Items, int TotalCount)> GetAllPagedAsync(BookingListRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Booking>> GetExpiredPendingAsync(DateTime threshold, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Booking>> GetExpiredApprovedAsync(DateTime now, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Booking>> GetOverdueDepositPaidAsync(DateTime threshold, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Booking>> GetCompletedWithHeldEscrowAsync(int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddReviewAsync(Review review, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Review>> GetReviewsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<DateOnly?> GetNextAvailableDateAsync(long vehicleId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task SaveChangesAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    }
+
+    private sealed class Fixture
+    {
+        public FakeChatRepository ChatRepository { get; } = new();
+        public FakeRealtimeDispatcher Realtime { get; } = new();
+        public CapturingNotificationService Notifications { get; } = new();
+        public ChatService Service { get; }
+        public Fixture() => Service = new ChatService(new FakeBookingRepository(), new FakeUserRepository(), ChatRepository, Realtime, Notifications);
+    }
+
+    private static ChatRoomDocument DefaultRoom() => new()
+    {
+        Id = "room-1",
+        BookingId = "77",
+        RoomType = "booking",
+        Participants =
+        [
+            new ChatParticipantDocument { UserId = "1", Role = "Customer" },
+            new ChatParticipantDocument { UserId = "2", Role = "Owner" },
+            new ChatParticipantDocument { UserId = "3", Role = "Staff" }
+        ],
+        UnreadCount = new Dictionary<string, int> { ["1"] = 0, ["2"] = 2, ["3"] = 0 },
+        IsActive = true,
+        CreatedAt = DateTime.UtcNow.AddDays(-1),
+        UpdatedAt = DateTime.UtcNow.AddDays(-1)
+    };
+
+    private static SendChatMessageRequest Request(string content = "Hello owner") => new() { Content = content };
+
+    [Fact]
+    public async Task UTCID01_SendMessage_WithValidContent_CreatesMessageUpdatesRoomPushesRealtimeAndNotifiesRecipients()
+    {
+        var fx = new Fixture();
+        var result = await fx.Service.SendMessageAsync("room-1", 1, Request("Hello owner"));
+        result.Content.Should().Be("Hello owner");
+        fx.ChatRepository.Messages.Should().ContainSingle();
+        fx.ChatRepository.ReplacedRoom!.UnreadCount["2"].Should().Be(3);
+        fx.ChatRepository.ReplacedRoom.UnreadCount["3"].Should().Be(1);
+        fx.Realtime.Calls.Should().ContainSingle().Which.ParticipantIds.Should().BeEquivalentTo([1, 2, 3]);
+        fx.Notifications.Created.Select(x => x.UserId).Should().BeEquivalentTo([2, 3]);
+    }
+
+    [Fact]
+    public async Task UTCID02_SendMessage_WithLeadingTrailingSpaces_TrimsContent()
+    {
+        var fx = new Fixture();
+        var result = await fx.Service.SendMessageAsync("room-1", 1, Request("  Hello trimmed  "));
+        result.Content.Should().Be("Hello trimmed");
+    }
+
+    [Fact]
+    public async Task UTCID03_SendMessage_WithExactlyTwoThousandCharacters_Succeeds()
+    {
+        var fx = new Fixture();
+        var result = await fx.Service.SendMessageAsync("room-1", 1, Request(new string('A', 2000)));
+        result.Content.Should().HaveLength(2000);
+    }
+
+    [Fact]
+    public async Task UTCID04_SendMessage_WhenRoomNotFound_ThrowsNotFound()
+    {
+        var fx = new Fixture();
+        var ex = await Assert.ThrowsAsync<AppException>(() => fx.Service.SendMessageAsync("missing-room", 1, Request()));
+        ex.ErrorCode.Should().Be(ErrorCode.NOT_FOUND);
+    }
+
+    [Fact]
+    public async Task UTCID05_SendMessage_WhenSenderIsNotParticipant_ThrowsForbidden()
+    {
+        var fx = new Fixture();
+        var ex = await Assert.ThrowsAsync<AppException>(() => fx.Service.SendMessageAsync("room-1", 999, Request()));
+        ex.ErrorCode.Should().Be(ErrorCode.FORBIDDEN);
+    }
+
+    [Fact]
+    public async Task UTCID06_SendMessage_WithEmptyContent_ThrowsValidation()
+    {
+        var fx = new Fixture();
+        var ex = await Assert.ThrowsAsync<AppException>(() => fx.Service.SendMessageAsync("room-1", 1, Request("")));
+        ex.ErrorCode.Should().Be(ErrorCode.VALIDATION_ERROR);
+    }
+
+    [Fact]
+    public async Task UTCID07_SendMessage_WithWhitespaceContent_ThrowsValidation()
+    {
+        var fx = new Fixture();
+        var ex = await Assert.ThrowsAsync<AppException>(() => fx.Service.SendMessageAsync("room-1", 1, Request("   ")));
+        ex.ErrorCode.Should().Be(ErrorCode.VALIDATION_ERROR);
+    }
+
+    [Fact]
+    public async Task UTCID08_SendMessage_WithContentAboveMaxLength_ThrowsValidation()
+    {
+        var fx = new Fixture();
+        var ex = await Assert.ThrowsAsync<AppException>(() => fx.Service.SendMessageAsync("room-1", 1, Request(new string('A', 2001))));
+        ex.ErrorCode.Should().Be(ErrorCode.VALIDATION_ERROR);
+    }
+
+    [Fact]
+    public async Task UTCID09_SendMessage_WithLongNotificationBody_TruncatesNotificationBody()
+    {
+        var fx = new Fixture();
+        await fx.Service.SendMessageAsync("room-1", 1, Request(new string('B', 121)));
+        fx.Notifications.Created.Should().OnlyContain(notification => notification.Body.Length == 120 && notification.Body.EndsWith("..."));
+    }
+}

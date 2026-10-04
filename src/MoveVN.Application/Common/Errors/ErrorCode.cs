@@ -4,6 +4,7 @@ namespace MoveVN.Application.Common.Errors;
 
 public sealed class ErrorCode
 {
+    public static readonly ErrorCode ASSISTANT_CONFLICT = new("ASSISTANT_CONFLICT", "Conversation or ticket state conflicts with this request.", HttpStatusCode.Conflict);
     public string Code { get; }
     public string Message { get; }
     public HttpStatusCode HttpCode { get; }

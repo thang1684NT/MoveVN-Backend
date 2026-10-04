@@ -6,6 +6,7 @@ public class AiTaskConfig
     public long TaskId { get; set; }
     public long ProviderId { get; set; }
     public long ModelId { get; set; }
+    public string? StepModel { get; set; }
     public long? ProviderKeyId { get; set; }
     public long? PromptTemplateId { get; set; }
     public decimal Temperature { get; set; }
