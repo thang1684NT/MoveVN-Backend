@@ -33,6 +33,7 @@ public class MongoDbContext
     public IMongoCollection<SearchLogDocument> SearchLogs => Database.GetCollection<SearchLogDocument>("search_logs");
     public IMongoCollection<UserManagementAuditLogDocument> UserManagementAuditLogs => Database.GetCollection<UserManagementAuditLogDocument>("user_management_audit_logs");
     public IMongoCollection<BroadcastNotificationLogDocument> BroadcastNotificationLogs => Database.GetCollection<BroadcastNotificationLogDocument>("broadcast_notification_logs");
+    public IMongoCollection<AuditLogDocument> AuditLogs => Database.GetCollection<AuditLogDocument>("audit_logs");
     public IMongoCollection<WithdrawalAuditLogDocument> WithdrawalAuditLogs => Database.GetCollection<WithdrawalAuditLogDocument>("withdrawal_audit_logs");
     public IMongoCollection<ContractAuditLogDocument> ContractAuditLogs => Database.GetCollection<ContractAuditLogDocument>("contract_audit_logs");
     public IMongoCollection<MongoMigrationHistory> MigrationHistory => Database.GetCollection<MongoMigrationHistory>("mongo_migrations");

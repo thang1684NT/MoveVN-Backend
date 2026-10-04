@@ -22,6 +22,8 @@ public static class SystemConfigKeys
     public const string DeliveryMaxRadiusKm = "delivery_max_radius_km";
     public const string WithdrawalMinAmount = "withdrawal_min_amount";
     public const string WithdrawalMaxAmount = "withdrawal_max_amount";
+    public const string CheckoutAutoConfirmEnabled = "checkout_auto_confirm_enabled";
+    public const string CheckoutAutoConfirmHours = "checkout_auto_confirm_hours";
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
@@ -44,7 +46,9 @@ public static class SystemConfigKeys
         new(DeliveryFeePerKm, "Delivery", "Phi giao xe moi km vuot (VND)", "decimal", "10000", "Phi giao xe tinh cho moi km vuot qua ban kinh mien phi.", 0, 1000000),
         new(DeliveryMaxRadiusKm, "Delivery", "Ban kinh giao xe toi da (km)", "decimal", "50", "Vuot qua ban kinh nay thi khong cho dat xe, khach phai chon diem nhan gan hon.", 1, 10000),
         new(WithdrawalMinAmount, "Finance", "So tien rut toi thieu (VND)", "decimal", "5000", "So tien toi thieu cho moi yeu cau rut tien.", 0, 1000000000),
-        new(WithdrawalMaxAmount, "Finance", "So tien rut toi da (VND)", "decimal", "100000000", "So tien toi da cho moi yeu cau rut tien.", 0, 10000000000)
+        new(WithdrawalMaxAmount, "Finance", "So tien rut toi da (VND)", "decimal", "100000000", "So tien toi da cho moi yeu cau rut tien.", 0, 10000000000),
+        new(CheckoutAutoConfirmEnabled, "Background jobs", "Tu dong xac nhan da tra xe", "bool", "true", "Cho phep job tu dong chuyen booking Returned sang Completed khi khong co tranh chap sau khi tra xe."),
+        new(CheckoutAutoConfirmHours, "Background jobs", "Gio tu dong xac nhan tra xe", "int", "72", "So gio sau khi khach tra xe ma khong co tranh chap thi he thong tu dong xac nhan chủ đã nhận xe.")
     ];
 }
 

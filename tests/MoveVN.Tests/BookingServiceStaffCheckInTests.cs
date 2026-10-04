@@ -180,7 +180,8 @@ public class BookingServiceStaffCheckInTests
             NullLogger<BookingService>.Instance,
             null!,
             contractService,
-            new AuditLogRepository(context));
+            new AuditLogRepository(context),
+            new NoopAuditLogService());
 
         return (service, context, contractService);
     }
@@ -300,11 +301,11 @@ public class BookingServiceStaffCheckInTests
     }
 
     [Fact]
-    public async Task CustomerComplete_BeforePickupDate_Throws()
+    public async Task CustomerReportReturn_BeforePickupDate_Throws()
     {
-        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3);
 
-        var act = async () => await service.CompleteAsync(BookingId, CustomerId);
+        var act = async () => await service.CustomerReportReturnAsync(BookingId, CustomerId);
 
         (await act.Should().ThrowAsync<ValidationException>()).Which
             .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
@@ -313,7 +314,7 @@ public class BookingServiceStaffCheckInTests
     [Fact]
     public async Task ConfirmCheckOut_BeforePickupDate_Throws()
     {
-        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
+        var (service, _, _) = CreateService("Returning", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
 
         var act = async () => await service.ConfirmCheckOutAsync(BookingId, CustomerId);
 
@@ -324,11 +325,53 @@ public class BookingServiceStaffCheckInTests
     [Fact]
     public async Task OwnerComplete_BeforePickupDate_Throws()
     {
-        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
+        var (service, _, _) = CreateService("Completed", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
 
         var act = async () => await service.OwnerCompleteAsync(BookingId, OwnerId);
 
         (await act.Should().ThrowAsync<ValidationException>()).Which
             .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+    }
+
+    [Fact]
+    public async Task ConfirmCheckOut_SetsReturned_WaitingOwnerReceipt()
+    {
+        var (service, _, _) = CreateService("Returning", hasInspectionReport: true, hasActiveContract: true, seedCheckOut: true);
+
+        var response = await service.ConfirmCheckOutAsync(BookingId, CustomerId);
+
+        response.Status.Should().Be("Returned");
+    }
+
+    [Fact]
+    public async Task OwnerConfirmReceipt_Succeeds_FromReturned()
+    {
+        var (service, _, _) = CreateService("Returned", hasInspectionReport: true, hasActiveContract: true, seedCheckOut: true);
+
+        var response = await service.OwnerConfirmReceiptAsync(BookingId, OwnerId);
+
+        response.Status.Should().Be("Completed");
+    }
+
+    [Fact]
+    public async Task OwnerConfirmReceipt_RequiresReturned()
+    {
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, seedCheckOut: true);
+
+        var act = async () => await service.OwnerConfirmReceiptAsync(BookingId, OwnerId);
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("khách đã trả xe"));
+    }
+
+    [Fact]
+    public async Task OwnerComplete_RequiresCompleted()
+    {
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, seedCheckOut: true);
+
+        var act = async () => await service.OwnerCompleteAsync(BookingId, OwnerId);
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("cả hai bên"));
     }
 }

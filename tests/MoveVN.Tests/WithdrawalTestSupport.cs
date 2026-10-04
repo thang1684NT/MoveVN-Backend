@@ -9,10 +9,13 @@ using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Owner.DTOs;
 using MoveVN.Application.Modules.Payments.Interfaces;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.Services;
 using MoveVN.Domain.Common;
 using MoveVN.Domain.Entities;
+using MoveVN.Domain.Documents;
 using MoveVN.Domain.Enums;
 
 namespace MoveVN.Tests;
@@ -28,6 +31,7 @@ internal sealed class WithdrawalFixture
     public FakeOtpService Otp { get; } = new();
     public FakePayOsService PayOs { get; } = new();
     public FakeWithdrawalAuditLogService WithdrawalAuditLogs { get; } = new();
+    public FakeSystemConfigService SystemConfigs { get; } = new();
     public WithdrawalService Service { get; }
 
     public WithdrawalFixture()
@@ -42,6 +46,7 @@ internal sealed class WithdrawalFixture
             Otp,
             PayOs,
             WithdrawalAuditLogs,
+            SystemConfigs,
             NullLogger<WithdrawalService>.Instance);
     }
 
@@ -185,11 +190,13 @@ internal sealed class FakeUnitOfWork : IUnitOfWork
 internal sealed class FakeAuditLogService : IAuditLogService
 {
     public List<string> Actions { get; } = [];
-    public Task LogAsync(long actorId, string actorRole, string action, string entityType, long? entityId, object? oldValue = null, object? newValue = null, string? ipAddress = null, CancellationToken ct = default)
+    public Task LogAsync(long? actorId, string actorRole, string action, string entityType, long? entityId, object? oldValue = null, object? newValue = null, string? ipAddress = null, CancellationToken ct = default)
     {
         Actions.Add(action);
         return Task.CompletedTask;
     }
+        public Task<(List<AuditLogDocument> Items, int TotalCount)> GetPagedAsync(string? entityType, string? action, DateTime? from, DateTime? to, int page, int pageSize, CancellationToken ct = default)
+            => Task.FromResult((new List<AuditLogDocument>(), 0));
 }
 
 internal sealed class CapturingWithdrawalNotificationService : INotificationService
@@ -233,8 +240,23 @@ internal sealed class FakeWithdrawalAuditLogService : IWithdrawalAuditLogService
         => Task.FromResult(Entries.Where(x => x.WithdrawalId == withdrawalId).Take(limit).ToList());
 }
 
-internal sealed class FakePayOsService : IPayOsService
+internal sealed class FakeSystemConfigService : ISystemConfigService
 {
+    public Task<IReadOnlyList<SystemConfigResponse>> GetAllAsync(CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<SystemConfigResponse>>([]);
+    public Task<IReadOnlyList<SystemConfigResponse>> UpdateAsync(UpdateSystemConfigRequest request, long? updatedBy, CancellationToken cancellationToken = default)
+        => Task.FromResult<IReadOnlyList<SystemConfigResponse>>([]);
+    public Task<string> GetStringAsync(string key, string fallback, CancellationToken cancellationToken = default)
+        => Task.FromResult(fallback);
+    public Task<int> GetIntAsync(string key, int fallback, CancellationToken cancellationToken = default)
+        => Task.FromResult(fallback);
+    public Task<decimal> GetDecimalAsync(string key, decimal fallback, CancellationToken cancellationToken = default)
+        => Task.FromResult(fallback);
+    public Task<bool> GetBoolAsync(string key, bool fallback, CancellationToken cancellationToken = default)
+        => Task.FromResult(fallback);
+}
+
+internal sealed class FakePayOsService : IPayOsService{
     public bool ThrowOnPayout { get; set; }
     public Task<PayoutResult> CreatePayoutAsync(CreatePayoutInput input)
         => ThrowOnPayout

@@ -5,7 +5,8 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
-using MoveVN.Application.Modules.AuditLogs.Interfaces;using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.AuditLogs.Interfaces;
+using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
@@ -41,6 +42,7 @@ public class ContractService : IContractService
     private readonly IPinService _pinService;
     private readonly IEncryptionService _encryptionService;
     private readonly IContractAuditLogService _contractAuditLogService;
+    private readonly IAuditLogService _auditLogService;
     private readonly string _frontendUrl;
 
     public ContractService(
@@ -59,6 +61,7 @@ public class ContractService : IContractService
         IPinService pinService,
         IEncryptionService encryptionService,
         IContractAuditLogService contractAuditLogService,
+        IAuditLogService auditLogService,
         IConfiguration? configuration = null)
     {
         _contractRepository = contractRepository;
@@ -76,6 +79,7 @@ public class ContractService : IContractService
         _pinService = pinService;
         _encryptionService = encryptionService;
         _contractAuditLogService = contractAuditLogService;
+        _auditLogService = auditLogService;
         _frontendUrl = (configuration?["FRONTEND_URL"] ?? "http://localhost:5173").TrimEnd('/');
     }
 
@@ -1228,6 +1232,9 @@ public class ContractService : IContractService
         await _contractAuditLogService.LogAsync(
             contract.Id, actorId, string.Empty, actorRole, action,
             oldStatus?.ToString(), newStatus?.ToString(), note?.ToString(), cancellationToken);
+        await _auditLogService.LogAsync(
+            actorId, actorRole, action, "Contract", contract.Id,
+            oldStatus?.ToString(), new { Status = newStatus?.ToString() }, ct: cancellationToken);
     }
 
     private static string? DecryptValue(IEncryptionService encryption, string? cipherText)    {

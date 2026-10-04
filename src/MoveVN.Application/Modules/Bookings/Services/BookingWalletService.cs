@@ -2,6 +2,7 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.AuditLogs.Interfaces;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Disputes.Interfaces;
@@ -22,6 +23,7 @@ public class BookingWalletService : IBookingWalletService
     private readonly IPayOsService _payOsService;
     private readonly IBookingRepository _bookingRepo;
     private readonly ILogger<BookingWalletService> _logger;
+    private readonly IAuditLogService _auditLog;
 
     public BookingWalletService(
         IWalletRepository walletRepo,
@@ -30,7 +32,8 @@ public class BookingWalletService : IBookingWalletService
         IUserRepository userRepo,
         IPayOsService payOsService,
         IBookingRepository bookingRepo,
-        ILogger<BookingWalletService> logger)
+        ILogger<BookingWalletService> logger,
+        IAuditLogService auditLog)
     {
         _walletRepo = walletRepo;
         _paymentRepo = paymentRepo;
@@ -39,6 +42,7 @@ public class BookingWalletService : IBookingWalletService
         _payOsService = payOsService;
         _bookingRepo = bookingRepo;
         _logger = logger;
+        _auditLog = auditLog;
     }
 
     public async Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default)
@@ -155,6 +159,18 @@ public class BookingWalletService : IBookingWalletService
         booking.EscrowStatus = "Released";
         booking.EscrowSettledAt = settledAt;
         _bookingRepo.Update(booking);
+
+        await _auditLog.LogAsync(null, "System", "Booking.EscrowRelease", "Booking", booking.Id,
+            "Held", System.Text.Json.JsonSerializer.Serialize(new
+            {
+                escrowAmount,
+                platformFee = settlement.PlatformFee,
+                ownerAmount,
+                lateReturnFee,
+                completedDisputePayouts,
+                completedDepositRefunds,
+                settledAt,
+            }), ct: ct);
     }
 
     public async Task ApplyCancellationWalletSettlementAsync(
@@ -302,6 +318,18 @@ public class BookingWalletService : IBookingWalletService
             payment.Note = $"Khách hủy booking: hoàn {quote.RefundPercent}% tiền cọc.";
             _paymentRepo.Update(payment);
         }
+
+        await _auditLog.LogAsync(null, "System", "Booking.CancellationSettle", "Booking", booking.Id,
+            "Held", System.Text.Json.JsonSerializer.Serialize(new
+            {
+                refundAmount = settlement.RefundAmount,
+                forfeitedAmount = settlement.ForfeitedAmount,
+                ownerCompensation = settlement.OwnerAmount,
+                platformFee = settlement.PlatformFee,
+                escrowStatus = booking.EscrowStatus,
+                cancellationSource,
+                cancelledAt,
+            }), ct: ct);
     }
 
     public async Task<decimal> CreditPlatformFeeToAdminAsync(
@@ -349,6 +377,14 @@ public class BookingWalletService : IBookingWalletService
             Status = "Completed"
         }, ct);
 
+        await _auditLog.LogAsync(null, "System", "Wallet.PlatformFee", "Wallet", adminWallet.Id,
+            null, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                bookingId = booking.Id,
+                bookingCode = booking.BookingCode,
+                feeAmount,
+            }), ct: ct);
+
         return feeAmount;
     }
 
@@ -387,6 +423,15 @@ public class BookingWalletService : IBookingWalletService
                     Status = "Completed",
                     CreatedAt = settledAt,
                 }, ct);
+
+                await _auditLog.LogAsync(null, "System", "Wallet.LateReturnPenalty", "Wallet", adminWallet.Id,
+                    null, System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        bookingId = booking.Id,
+                        bookingCode = booking.BookingCode,
+                        lateReturnFee,
+                        settledAt,
+                    }), ct: ct);
             }
         }
     }
@@ -459,6 +504,15 @@ public class BookingWalletService : IBookingWalletService
                     Status = "Completed",
                     CreatedAt = DateTime.UtcNow,
                 }, ct);
+
+                await _auditLog.LogAsync(booking.OwnerId, "Owner", "Wallet.AutoPayout", "Wallet", ownerWallet.Id,
+                    null, System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        bookingId = booking.Id,
+                        bookingCode = booking.BookingCode,
+                        amount = ownerAmount,
+                        payoutId = payoutResult.PayoutId,
+                    }), ct: ct);
             }
         }
         catch (Exception ex)
@@ -518,6 +572,14 @@ public class BookingWalletService : IBookingWalletService
             Status = "Completed"
         }, ct);
 
+        await _auditLog.LogAsync(booking.CustomerId, "Customer", "Wallet.RefundDeposit", "Wallet", customerWallet.Id,
+            null, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                bookingId = booking.Id,
+                bookingCode = booking.BookingCode,
+                refundAmount,
+            }), ct: ct);
+
         return refundAmount;
     }
 
@@ -561,6 +623,16 @@ public class BookingWalletService : IBookingWalletService
             Status = "Completed",
             CreatedAt = completedAt,
         }, ct);
+
+        await _auditLog.LogAsync(null, "System", "Wallet.DisputePayout", "Wallet", winnerWallet.Id,
+            null, System.Text.Json.JsonSerializer.Serialize(new
+            {
+                bookingId = booking.Id,
+                disputeId = dispute.Id,
+                direction = dispute.CompensationDirection,
+                amount = dispute.PlatformSettledAmount,
+                completedAt,
+            }), ct: ct);
 
         return dispute.PlatformSettledAmount;
     }

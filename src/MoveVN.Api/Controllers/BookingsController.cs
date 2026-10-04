@@ -4,6 +4,8 @@ using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Disputes.DTOs;
+using MoveVN.Application.Modules.Disputes.Interfaces;
 
 namespace MoveVN.Api.Controllers;
 
@@ -13,11 +15,19 @@ public class BookingsController : BaseApiController
 {
     private readonly IBookingService _bookingService;
     private readonly ICurrentUserContext _currentUser;
+    private readonly IDisputeService _disputeService;
+    private readonly ILogger<BookingsController> _logger;
 
-    public BookingsController(IBookingService bookingService, ICurrentUserContext currentUser)
+    public BookingsController(
+        IBookingService bookingService,
+        ICurrentUserContext currentUser,
+        IDisputeService disputeService,
+        ILogger<BookingsController> logger)
     {
         _bookingService = bookingService;
         _currentUser = currentUser;
+        _disputeService = disputeService;
+        _logger = logger;
     }
 
     [Authorize(Roles = "Customer")]
@@ -175,12 +185,53 @@ public class BookingsController : BaseApiController
     }
 
     [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/check-out/report-return")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ReportReturn(long id, CancellationToken cancellationToken)
+    {
+        var customerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.CustomerReportReturnAsync(id, customerId, cancellationToken);
+        return Success(result, "Đã ghi nhận bạn trả xe. Chờ chủ xe xác nhận.");
+    }
+
+    [Authorize(Roles = "Customer")]
     [HttpPost("{id:long}/check-out/confirm")]
     public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmCheckOut(long id, CancellationToken cancellationToken)
     {
         var customerId = _currentUser.UserId!.Value;
         var result = await _bookingService.ConfirmCheckOutAsync(id, customerId, cancellationToken);
         return Success(result, "Da xac nhan tra xe.");
+    }
+
+    [Authorize(Roles = "Owner")]
+    [HttpPost("{id:long}/check-out/confirm-receipt")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmReceipt(
+        long id,
+        OwnerReceiptRequest? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ownerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.OwnerConfirmReceiptAsync(id, ownerId, cancellationToken);
+
+        if (request?.HasDamages == true)
+        {
+            try
+            {
+                await _disputeService.CreateAsync(new CreateDisputeRequest
+                {
+                    BookingId = id,
+                    ReportType = "Damage",
+                    Description = string.IsNullOrWhiteSpace(request.DamageNote)
+                        ? "Chủ xe phát hiện hư hại xe tại thời điểm nhận lại xe."
+                        : $"Chủ xe phát hiện hư hại xe tại thời điểm nhận lại xe: {request.DamageNote}",
+                }, ownerId, "Owner", cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "Failed to auto-create damage dispute for booking {BookingId}.", id);
+            }
+        }
+
+        return Success(result, "Đã xác nhận nhận xe.");
     }
 
     [HttpGet("{id:long}/inspection-reports")]
@@ -260,15 +311,6 @@ public class BookingsController : BaseApiController
         return Success(result, "Đã hủy booking và hoàn 100% tiền cọc cho khách hàng.");
     }
 
-    [Authorize(Roles = "Customer")]
-    [HttpPut("{id:long}/complete")]
-    public async Task<ActionResult<ApiResponse<BookingResponse>>> Complete(long id, CancellationToken cancellationToken)
-    {
-        var customerId = _currentUser.UserId!.Value;
-        var result = await _bookingService.CompleteAsync(id, customerId, cancellationToken);
-        return Success(result, "Da hoan tat booking.");
-    }
-
     [Authorize(Roles = "Owner")]
     [HttpPut("{id:long}/reject")]
     public async Task<ActionResult<ApiResponse<BookingResponse>>> Reject(
@@ -332,3 +374,5 @@ public class BookingsController : BaseApiController
         return null;
     }
 }
+
+public sealed record OwnerReceiptRequest(bool HasDamages = false, string? DamageNote = null);

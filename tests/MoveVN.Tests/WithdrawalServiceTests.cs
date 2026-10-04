@@ -18,6 +18,7 @@ using MoveVN.Application.Modules.Withdrawals.DTOs;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.Services;
 using MoveVN.Domain.Entities;
+using MoveVN.Domain.Documents;
 using MoveVN.Domain.Enums;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
@@ -77,11 +78,13 @@ public class WithdrawalServiceTests
     private sealed class FakeAuditLogService : IAuditLogService
     {
         public List<string> Actions { get; } = [];
-        public Task LogAsync(long actorId, string actorRole, string action, string entityType, long? entityId, object? oldValue = null, object? newValue = null, string? ipAddress = null, CancellationToken ct = default)
+        public Task LogAsync(long? actorId, string actorRole, string action, string entityType, long? entityId, object? oldValue = null, object? newValue = null, string? ipAddress = null, CancellationToken ct = default)
         {
             Actions.Add(action);
             return Task.CompletedTask;
         }
+        public Task<(List<AuditLogDocument> Items, int TotalCount)> GetPagedAsync(string? entityType, string? action, DateTime? from, DateTime? to, int page, int pageSize, CancellationToken ct = default)
+            => Task.FromResult((new List<AuditLogDocument>(), 0));
     }
 
     private sealed class FakeSystemConfigService : ISystemConfigService

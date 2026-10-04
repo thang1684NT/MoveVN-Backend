@@ -494,6 +494,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)")
                         .HasColumnName("response_format");
+
                     b.Property<string>("StepModel")
                         .HasColumnType("text")
                         .HasColumnName("step_model");
@@ -885,6 +886,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("cancelled_by");
 
+                    b.Property<DateTime?>("CompletedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("completed_at");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -896,6 +901,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<string>("CustomerNote")
                         .HasColumnType("text")
                         .HasColumnName("customer_note");
+
+                    b.Property<DateTime?>("CustomerReportedReturnAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("customer_reported_return_at");
 
                     b.Property<decimal?>("DeliveryDistanceKm")
                         .HasColumnType("numeric")
@@ -994,6 +1003,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<decimal?>("ReturnLongitude")
                         .HasColumnType("numeric")
                         .HasColumnName("return_longitude");
+
+                    b.Property<DateTime?>("ReturnedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("returned_at");
 
                     b.Property<decimal?>("RiskScore")
                         .HasColumnType("numeric")

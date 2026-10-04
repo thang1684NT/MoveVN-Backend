@@ -62,6 +62,7 @@ public class BookingAutoCancelJob
             await AutoCancelExpiredExtensionTopUpsAsync(scope.ServiceProvider, cancellationToken);
             await AutoCancelOverdueBookingsAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoReleaseCompletedEscrowAsync(scope.ServiceProvider, cancellationToken);
+            await AutoConfirmOwnerReceiptAsync(scope.ServiceProvider, systemConfig, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -370,6 +371,22 @@ public class BookingAutoCancelJob
         var releasedCount = await bookingService.AutoReleaseCompletedEscrowAsync(DefaultBatchSize, cancellationToken);
         if (releasedCount > 0)
             _logger.LogInformation("Released escrow for {Count} completed booking(s) after the 48h dispute window.", releasedCount);
+    }
+
+    private async Task AutoConfirmOwnerReceiptAsync(
+        IServiceProvider serviceProvider,
+        ISystemConfigService systemConfig,
+        CancellationToken cancellationToken)
+    {
+        if (!await systemConfig.GetBoolAsync(SystemConfigKeys.CheckoutAutoConfirmEnabled, true, cancellationToken))
+        {
+            return;
+        }
+
+        var bookingService = serviceProvider.GetRequiredService<IBookingService>();
+        var confirmedCount = await bookingService.AutoConfirmOwnerReceiptAsync(DefaultBatchSize, cancellationToken);
+        if (confirmedCount > 0)
+            _logger.LogInformation("Auto-confirmed owner receipt for {Count} returned booking(s).", confirmedCount);
     }
 
     private async Task NotifyBookingAutoRejectedAsync(

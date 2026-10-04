@@ -19,6 +19,9 @@ public class Booking
     public DateTime? EscrowHeldAt { get; set; }
     public DateTime? EscrowSettledAt { get; set; }
     public DateTime? PaymentDueAt { get; set; }
+    public DateTime? CustomerReportedReturnAt { get; set; }
+    public DateTime? ReturnedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
     public string PickupAddress { get; set; } = string.Empty;
     public string ReturnAddress { get; set; } = string.Empty;
     public decimal? PickupLatitude { get; set; }

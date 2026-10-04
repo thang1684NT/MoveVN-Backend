@@ -53,7 +53,6 @@ using MoveVN.Application.Modules.VehiclePricings.Services;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
 using MoveVN.Application.Modules.Vehicles.Services;
 using MoveVN.Application.Modules.AuditLogs.Interfaces;
-using MoveVN.Application.Modules.AuditLogs.Services;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.Services;
 using MoveVN.Application.Modules.Promotions.Interfaces;
@@ -119,7 +118,6 @@ public static class DependencyInjection
         services.AddScoped<IBlockedDateService, BlockedDateService>();
         services.AddScoped<ISupportTicketService, SupportTicketService>();
         services.AddScoped<IReviewService, ReviewService>();
-        services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IWithdrawalService, WithdrawalService>();
         services.AddScoped<MoveVN.Application.Modules.Finance.Interfaces.IFinanceService, MoveVN.Application.Modules.Finance.Services.FinanceService>();
         services.AddScoped<MoveVN.Application.Modules.Wallets.Interfaces.IAdminWalletService, MoveVN.Application.Modules.Wallets.Services.AdminWalletService>();

@@ -166,6 +166,7 @@ public class ChatSendMessageTests
         public Task<List<Booking>> GetExpiredApprovedAsync(DateTime now, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Booking>> GetOverdueDepositPaidAsync(DateTime threshold, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Booking>> GetCompletedWithHeldEscrowAsync(int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Booking>> GetReturnedAwaitingReceiptAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddReviewAsync(Review review, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();

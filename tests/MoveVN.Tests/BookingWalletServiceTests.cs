@@ -93,7 +93,8 @@ public class BookingWalletServiceTests
             new ThrowingUserRepository(),
             new ThrowingPayOsService(),
             new BookingRepository(ctx),
-            NullLogger<BookingWalletService>.Instance);
+            NullLogger<BookingWalletService>.Instance,
+            new NoopAuditLogService());
         return (service, ctx);
     }
 

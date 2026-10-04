@@ -6,6 +6,7 @@ using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.AuditLogs.Interfaces;
+using MoveVN.Domain.Documents;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
@@ -141,9 +142,16 @@ public class ContractServiceTests
         public string? Decrypt(string? cipherTextBase64) => cipherTextBase64;
     }
 
-    private sealed class FakeContractAuditLogService : IContractAuditLogService
+    private sealed class FakeAuditLogService : IAuditLogService
     {
-        public List<(long ContractId, long? ActorId, string ActorRole, string Action)> Entries { get; } = [];
+        public Task LogAsync(long? actorId, string actorRole, string action, string entityType, long? entityId, object? oldValue = null, object? newValue = null, string? ipAddress = null, CancellationToken ct = default)
+            => Task.CompletedTask;
+        public Task<(List<AuditLogDocument> Items, int TotalCount)> GetPagedAsync(string? entityType, string? action, DateTime? from, DateTime? to, int page, int pageSize, CancellationToken ct = default)
+            => Task.FromResult((new List<AuditLogDocument>(), 0));
+    }
+
+    private sealed class FakeContractAuditLogService : IContractAuditLogService
+    {        public List<(long ContractId, long? ActorId, string ActorRole, string Action)> Entries { get; } = [];
         public Task LogAsync(long contractId, long? actorId, string actorName, string actorRole, string action, string? oldStatus, string? newStatus, string? note = null, CancellationToken ct = default)
         {
             Entries.Add((contractId, actorId, actorRole, action));
@@ -208,7 +216,8 @@ public class ContractServiceTests
             new FakeContractViewGrantService(),
             new FakePinService(),
             new FakeEncryptionService(),
-            audit);
+            audit,
+            new FakeAuditLogService());
 
         return (context, service, otp, email, notifications, audit);
     }

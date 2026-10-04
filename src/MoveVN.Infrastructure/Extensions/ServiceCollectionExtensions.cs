@@ -1,6 +1,7 @@
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.AuditLogs.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Chats.Interfaces;
 using MoveVN.Application.Modules.Admin.Interfaces;
@@ -75,6 +76,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IOtpService, OtpService>();
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IUserManagementAuditLogService, UserManagementAuditLogService>();
+        services.AddScoped<IAuditLogService, MongoAuditLogService>();
         services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();
         services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractAuditLogService, ContractAuditLogService>();        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
         services.AddScoped<SmtpEmailSender>();

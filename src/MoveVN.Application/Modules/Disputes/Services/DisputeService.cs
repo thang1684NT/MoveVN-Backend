@@ -48,8 +48,8 @@ public class DisputeService : IDisputeService
         var reportType = Normalize(request.ReportType, ReportTypes, "");
         if (reportType.Length == 0)
             throw new ValidationException(["Loại vấn đề không hợp lệ."]);
-        if (booking.Status != "Completed")
-            throw new ValidationException(["Chỉ có thể tạo tranh chấp cho booking đã hoàn tất."]);
+        if (booking.Status != "Completed" && booking.Status != "Returned")
+            throw new ValidationException(["Chỉ có thể tạo tranh chấp cho booking đã hoàn tất hoặc đã trả xe."]);
         if (reportType == "Payment" && (request.PaymentScope is not ("BookingDeposit" or "PlatformCommission")
             || !await _repository.HasPlatformPaymentAsync(booking.Id, request.PaymentScope, cancellationToken)))
             throw new ValidationException(["Chỉ tiếp nhận khoản cọc booking hoặc phí đã ghi nhận qua nền tảng. Tiền thế chấp và tiền thuê còn lại do hai bên giải quyết trực tiếp."]);
@@ -57,9 +57,10 @@ public class DisputeService : IDisputeService
         {
             var checkOut = await _repository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken)
                 ?? throw new ValidationException(["Tranh chấp hư hại xe cần có biên bản trả xe."]);
-            if (!DisputeWorkflowRules.IsDamageDisputeWindowOpen(checkOut.CreatedAt, null, now))
+            var completionAnchor = booking.CompletedAt ?? booking.ReturnedAt ?? checkOut.CreatedAt;
+            if (!DisputeWorkflowRules.IsDamageDisputeWindowOpen(checkOut.CreatedAt, completionAnchor, now))
             {
-                throw new ValidationException(["Đã quá 48 giờ kể từ biên bản trả xe, không thể tạo tranh chấp hư hại."]);
+                throw new ValidationException(["Đã quá 48 giờ kể từ khi hoàn tất trả xe, không thể tạo tranh chấp hư hại."]);
             }
         }
         var report = new Report

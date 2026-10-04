@@ -443,6 +443,17 @@ public class BookingRepository : IBookingRepository
             .Take(batchSize)
             .ToListAsync(cancellationToken);
 
+    public async Task<List<Booking>> GetReturnedAwaitingReceiptAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default)
+        => await _context.Bookings
+            .Where(b => b.Status == "Returned"
+                && b.ReturnedAt.HasValue
+                && b.ReturnedAt < threshold
+                && !b.CompletedAt.HasValue)
+            .OrderBy(b => b.ReturnedAt)
+            .ThenBy(b => b.Id)
+            .Take(batchSize)
+            .ToListAsync(cancellationToken);
+
     public async Task AddReviewAsync(Review review, CancellationToken cancellationToken = default)
         => await _context.Reviews.AddAsync(review, cancellationToken);
 
