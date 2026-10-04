@@ -97,3 +97,11 @@ Bấm dòng booking mở chi tiết ngay trong tab, có nút quay lại danh sá
 CSV tổng quan hiện có vẫn giữ nguyên nội dung hai nhóm kinh doanh/vận hành; không xuất toàn bộ ba danh sách mới qua nút này. Không thay đổi sidebar, booking/contract/auth service, schema, migration hoặc cách ghi activity log.
 
 Kiểm tra mở rộng: `ReportExplorerTests` cùng `StatisticalReportTests` có 29 test đạt; truy vấn chỉ đọc trên PostgreSQL và MongoDB thực tế đã kiểm tra cho day/week/month, tổng/series khớp. Kiểm thử HTTP với xác thực giả lập kiểm tra quyền và validation cả ba endpoint; kiểm thử trình duyệt dùng dữ liệu giả lập để kiểm tra năm tab, tìm kiếm/phân trang, chi tiết booking, nội dung/PDF hợp đồng, check-in/out, quay lại, lỗi/thử lại, nhật ký không truy cập được và layout Staff trên màn hình nhỏ.
+
+### Rà soát giao diện sau triển khai
+
+Đã kiểm tra thêm ở viewport 360/390/768/1440 px, sáng/tối và thao tác bàn phím. Bảng mới giữ chiều rộng đọc được, cuộn ngang trong vùng riêng và có chỉ dẫn trên mobile; chữ tên người/xe không bị bẻ từng từ. Biểu đồ mới đo chiều rộng vùng chứa để giữ chữ 12 px khi đổi kích thước màn hình. Trang báo cáo dùng inline-size containment để bảng không ép rộng layout khi sidebar hiển thị ở tablet, không sửa MainLayout/Sidebar/Header dùng chung.
+
+Ba bộ tìm kiếm có nút Xóa lọc. Khi tìm kiếm hoặc chuyển trang trong cùng kỳ, các tổng/biểu đồ được giữ trong lúc cập nhật; danh sách cũ tạm ẩn đến khi nhận dữ liệu mới. Nếu tải lỗi, số liệu cũ bị xóa và hiển thị lỗi/thử lại. Khi mở booking, đợi dữ liệu tải xong rồi cuộn/focus tới phần chi tiết; khi quay lại trả focus tới mã booking vừa chọn. Chi tiết hiển thị tên khách/chủ xe lấy từ dòng lịch sử thay vì chỉ ID. Nhãn Chờ duyệt/Đang chạy thống nhất trong tab Booking; trạng thái xe có nhãn riêng.
+
+Ở ba tab mới, nút xuất được ghi rõ CSV tổng quan, kèm giải thích phạm vi kinh doanh/vận hành; nội dung CSV cũ giữ nguyên. Kiểm thử trình duyệt xác nhận các chỉnh sửa trên, bộ lọc/phân trang, nội dung/PDF hợp đồng, check-in/out, lỗi/thử lại và không phát sinh gọi API thay đổi nghiệp vụ. Build/ESLint frontend đạt, 29 test báo cáo vẫn đạt. Lỗi tràn nhẹ của Header dùng chung ở mobile vẫn là giới hạn có sẵn đã nêu ở trên.
