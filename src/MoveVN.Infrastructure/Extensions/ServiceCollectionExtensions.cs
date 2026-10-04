@@ -46,6 +46,8 @@ public static class ServiceCollectionExtensions
                 npgsqlOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
         services.AddMemoryCache();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
+        services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportExplorerService, ReportExplorerService>();
+        services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportActivityReader, ReportActivityReader>();
 
         services
             .AddIdentity<ApplicationUser, ApplicationRole>(options =>

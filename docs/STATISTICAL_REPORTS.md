@@ -71,3 +71,29 @@ npm.cmd exec -- eslint src/features/reporting src/pages/reports/StatisticalRepor
 Nếu API đang chạy bản cũ, dừng rồi chạy lại backend để nhận controller mới. Web Vite tự cập nhật menu/trang. Không cần migration cho feature này.
 
 Giới hạn dữ liệu: sự kiện hoàn tất yêu cầu lịch sử booking; kết quả nhân viên là theo phân công hiện tại, vì dữ liệu chưa có lịch sử phân công. Header dùng chung có overflow ở viewport 390px trong bản hiện tại; nội dung báo cáo vừa viewport, bảng có vùng cuộn riêng. Header được giữ nguyên theo phạm vi yêu cầu.
+
+## Mở rộng 5 tab cho Admin và Staff
+
+Sidebar và hai đường dẫn `/admin/reports`, `/staff/reports` giữ nguyên. Bên trong có đúng thứ tự: Tổng quan kinh doanh, Booking, Xe & khai thác, Người dùng, Hỗ trợ & vận hành. Hai tab cũ giữ nguyên nội dung và cách tính. Ba tab mới tải dữ liệu khi được mở, dùng bộ lọc thời gian chung, hủy request cũ và có trạng thái tải/lỗi/thử lại/rỗng. Tab hỗ trợ điều hướng bằng phím trái/phải/Home/End; các bảng dài cuộn ngang riêng.
+
+Controller mới `ReportExplorerController` và service `ReportExplorerService` chỉ đọc dữ liệu. Ba endpoint mới đều yêu cầu Admin hoặc Staff:
+
+| Endpoint | Nội dung |
+| --- | --- |
+| `GET /api/reports/statistics/bookings` | Thống kê trạng thái và lịch sử booking phân trang |
+| `GET /api/reports/statistics/vehicles` | Xe có booking theo ngày, số booking/ngày khai thác từng xe, xe chưa có booking |
+| `GET /api/reports/statistics/users` | Tài khoản mới, vai trò hiện tại, nhật ký hoạt động tài khoản |
+
+Các endpoint nhận `fromDate`, `toDate`, `granularity`, `page` (1..100000), `pageSize` (1..50), `keyword` (tối đa 100 ký tự). Booking nhận thêm `status`; xe nhận `onlyWithoutBookings`. Các tổng thống kê không thay đổi khi tìm kiếm/phân trang danh sách.
+
+**Booking:** cohort theo `CreatedAt` trong kỳ; các trạng thái hiện tại gồm Pending, Approved, DepositPaid, Confirmed, InProgress, Completed, Cancelled, Rejected. “Đang chạy” chỉ InProgress; đơn Approved/DepositPaid/Confirmed hiển thị riêng là chuẩn bị trước nhận xe. Tỷ lệ từng trạng thái = số đơn trạng thái đó / tổng đơn tạo trong kỳ; tổng bằng 0 thì tỷ lệ bằng 0. Danh sách sắp ngày tạo giảm dần rồi ID giảm dần để phân trang ổn định.
+
+Bấm dòng booking mở chi tiết ngay trong tab, có nút quay lại danh sách và giữ bộ lọc/trang danh sách. Chi tiết dùng các GET hiện có: booking theo ID, hợp đồng theo booking, nội dung/PDF hợp đồng và biên bản inspection. Hiển thị các phiên bản hợp đồng, ký chủ xe/khách, check-in/out, ảnh, tình trạng xe, xác nhận khách và lịch sử trạng thái. Không gọi tạo hợp đồng, ký, duyệt/hủy booking hoặc xác nhận bàn giao.
+
+**Xe & khai thác:** phạm vi xe là xe có `CreatedAt` trước cuối kỳ, gồm mọi trạng thái. Booking hợp lệ có trạng thái Approved/DepositPaid/Confirmed/InProgress/Completed, tạo trước cuối kỳ, khoảng thuê hợp lệ giao với kỳ `[StartDate, EndDate)`. Đơn tạo trước kỳ nhưng thuê trong kỳ vẫn được tính; Pending/Cancelled/Rejected bị loại. Mỗi xe chỉ đếm một lần mỗi ngày Việt Nam dù có nhiều booking; số booking từng ngày vẫn đếm các đơn riêng. `BookedDays` đếm ngày có booking của xe trong kỳ, không cộng trùng ngày. Booking kết thúc đúng nửa đêm không tính vào ngày kế tiếp. Xe chưa có booking là xe không có đơn hợp lệ giao với kỳ, không có nghĩa là chưa từng được đặt. Đây là lịch đặt theo trạng thái hiện tại, không chứng minh số giờ sử dụng thực tế.
+
+**Người dùng:** tài khoản mới tính theo ngày tạo, grouped theo ngày/tuần/tháng; danh sách tìm theo họ tên, hiển thị vai trò/trạng thái hiện tại. `ReportActivityReader` tổng hợp MongoDB `user_activity_logs` theo `Timestamp` và `UserId` có mã tài khoản. Lượt hoạt động là số sự kiện đã ghi (cả sự kiện thất bại nếu có mã tài khoản); tài khoản có hoạt động là số UserId duy nhất, không suy từ LastLoginAt/LastSeenAt và không cộng số tài khoản theo từng ngày để ra toàn kỳ. Không phải lượt xem trang, phiên online hoặc DAU của toàn ứng dụng. Không trả IP, user-agent, session hay properties trong nhật ký. Nếu Mongo chưa cấu hình, lỗi hoặc quá thời gian: `available=false`, các tổng là null; giao diện hiện dấu “—” và thông báo thiếu nguồn, tài khoản mới vẫn hoạt động. Mongo và PostgreSQL là hai nguồn riêng, không chung snapshot.
+
+CSV tổng quan hiện có vẫn giữ nguyên nội dung hai nhóm kinh doanh/vận hành; không xuất toàn bộ ba danh sách mới qua nút này. Không thay đổi sidebar, booking/contract/auth service, schema, migration hoặc cách ghi activity log.
+
+Kiểm tra mở rộng: `ReportExplorerTests` cùng `StatisticalReportTests` có 29 test đạt; truy vấn chỉ đọc trên PostgreSQL và MongoDB thực tế đã kiểm tra cho day/week/month, tổng/series khớp. Kiểm thử HTTP với xác thực giả lập kiểm tra quyền và validation cả ba endpoint; kiểm thử trình duyệt dùng dữ liệu giả lập để kiểm tra năm tab, tìm kiếm/phân trang, chi tiết booking, nội dung/PDF hợp đồng, check-in/out, quay lại, lỗi/thử lại, nhật ký không truy cập được và layout Staff trên màn hình nhỏ.
