@@ -96,7 +96,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
         }
     }
 
-    private async Task<List<long>> MarkOverdueContractsAsync(
+    private async Task<List<(long BookingId, string OwnerSignStatus, string CustomerSignStatus)>> MarkOverdueContractsAsync(
         AppDbContext dbContext,
         DateTime now,
         CancellationToken cancellationToken)
@@ -126,7 +126,13 @@ public class ContractLifecycleBackgroundService : BackgroundService
             _logger.LogInformation("Marked {Count} contract(s) as Overdue.", contracts.Count);
         }
 
-        return contracts.Select(row => row.contract.BookingId).Distinct().ToList();
+        return contracts
+            .Select(row => (
+                row.contract.BookingId,
+                row.contract.OwnerSignStatus,
+                row.contract.CustomerSignStatus))
+            .Distinct()
+            .ToList();
     }
 
     private async Task AutoCancelOverdueContractBookingsAsync(
@@ -137,17 +143,19 @@ public class ContractLifecycleBackgroundService : BackgroundService
         IDisputeRepository disputeRepository,
         IAuditLogRepository auditLogRepository,
         INotificationService notificationService,
-        IReadOnlyCollection<long> bookingIds,
+        IReadOnlyCollection<(long BookingId, string OwnerSignStatus, string CustomerSignStatus)> overdueContracts,
         DateTime now,
         CancellationToken cancellationToken)
     {
-        const string reason = "Hợp đồng chưa được ký đủ hai bên trước thời điểm nhận xe. " +
-                              "Hệ thống tự động hủy booking quá hạn ký hợp đồng và hoàn 100% tiền cọc cho khách.";
+        const string ownerFaultReason = "Chủ xe chưa ký hợp đồng trước thời điểm nhận xe trong khi khách đã ký. " +
+                                        "Hệ thống tự động hủy booking, hoàn 100% tiền cọc cho khách và trừ điểm uy tín của chủ xe.";
+        const string customerFaultReason = "Khách hàng chưa ký hợp đồng trước thời điểm nhận xe. " +
+                                           "Hệ thống tự động hủy booking; tiền cọc bị khấu trừ theo chính sách hủy.";
 
         var cancelledBookings = new List<Booking>();
-        foreach (var bookingId in bookingIds)
+        foreach (var overdue in overdueContracts)
         {
-            var booking = await bookingRepository.GetByIdAsync(bookingId, cancellationToken);
+            var booking = await bookingRepository.GetByIdAsync(overdue.BookingId, cancellationToken);
             if (booking is null)
                 continue;
             if (booking.Status != "DepositPaid" && booking.Status != "Approved")
@@ -155,10 +163,17 @@ public class ContractLifecycleBackgroundService : BackgroundService
             if (await disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
                 continue;
 
+            // Lỗi thuộc về chủ xe: khách đã ký nhưng chủ xe chưa ký → HOÀN 100% tiền cọc + trừ điểm uy tín chủ xe.
+            // Lỗi thuộc về khách: khách chưa ký (kể cả khi chủ xe cũng chưa ký) → bỏ tiền cọc theo chính sách hủy.
+            var ownerFault = overdue.CustomerSignStatus == ContractSignStatus.Signed
+                && overdue.OwnerSignStatus != ContractSignStatus.Signed;
+
             var paidDeposit = await walletService.GetPaidDepositAmountAsync(booking.Id, cancellationToken);
-            // OVERDUE HỢP ĐỒNG ≠ NO-SHOW: đây không phải lỗi của khách nên HOÀN 100% tiền cọc,
-            // không dùng BuildCancellationQuote (chính sách theo ngày luôn cho 0% vì now >= StartDate).
-            var quote = walletService.BuildContractOverdueQuote(booking, paidDeposit, now);
+            var reason = ownerFault ? ownerFaultReason : customerFaultReason;
+            var quote = ownerFault
+                ? walletService.BuildContractOverdueQuote(booking, paidDeposit, now, "Chủ xe không ký hợp đồng đúng hạn: hoàn 100% tiền cọc cho khách, trừ điểm uy tín chủ xe.")
+                // Tại thời điểm quá hạn luôn có now >= StartDate nên chính sách theo ngày trả 0% → bỏ toàn bộ cọc.
+                : walletService.BuildCancellationQuote(booking, paidDeposit, now);
             var previousStatus = booking.Status;
 
             await disputeRepository.ExecuteInTransactionAsync(async ct =>
@@ -172,7 +187,9 @@ public class ContractLifecycleBackgroundService : BackgroundService
                 booking.CancelledAt = now;
                 booking.UpdatedAt = now;
                 booking.CancellationSource = "ContractOverdue";
-                booking.CancellationPolicyTier = quote.HasPaidDeposit ? "ContractOverdueFullRefund" : "UnpaidFree";
+                booking.CancellationPolicyTier = ownerFault
+                    ? quote.HasPaidDeposit ? "ContractOverdueFullRefund" : "UnpaidFree"
+                    : quote.HasPaidDeposit ? "ContractOverdueCustomerForfeit" : "UnpaidFree";
                 bookingRepository.Update(booking);
 
                 await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
@@ -184,6 +201,11 @@ public class ContractLifecycleBackgroundService : BackgroundService
                     Note = $"{reason} Hoàn cọc: {quote.RefundAmount:N0}đ; khấu trừ: {quote.ForfeitedAmount:N0}đ.",
                     CreatedAt = now
                 }, ct);
+
+                if (ownerFault)
+                {
+                    await bookingRepository.BumpTrustPenaltyAsync(booking.OwnerId, 1, ct);
+                }
 
                 await auditLogRepository.AddAsync(new AuditLog
                 {

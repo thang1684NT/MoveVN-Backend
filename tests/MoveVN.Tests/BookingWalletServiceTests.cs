@@ -242,4 +242,81 @@ public class BookingWalletServiceTests
         customerWallet.Balance.Should().Be(600_000m);
         ctx.WalletTransactions.Count(t => t.Type == WalletTransactionType.Refund).Should().Be(1);
     }
+
+    [Fact]
+    public async Task TransferBetweenUsersAsync_WhenPayerWalletInsufficient_ReturnsZeroAndNoTransactions()
+    {
+        var (service, ctx) = CreateService("wallet-transfer-insufficient");
+        await ctx.Wallets.AddRangeAsync(
+            new Wallet { UserId = CustomerId, Balance = 30_000m, TotalSpent = 0m },
+            new Wallet { UserId = OwnerId, Balance = 0m });
+        await ctx.SaveChangesAsync();
+
+        var booking = new Booking { BookingCode = "BK-TRANSFER-001", CustomerId = CustomerId, OwnerId = OwnerId, Status = "Completed" };
+
+        var transferred = await service.TransferBetweenUsersAsync(
+            booking, 50_000m, CustomerId, OwnerId, WalletTransactionType.Penalty,
+            "booking_late_return_fee_demo", "Phạt trả xe trễ", DateTime.UtcNow);
+
+        transferred.Should().Be(0m);
+        ctx.WalletTransactions.Should().BeEmpty();
+        ctx.Wallets.Single(w => w.UserId == CustomerId).Balance.Should().Be(30_000m);
+    }
+
+    [Fact]
+    public async Task TransferBetweenUsersAsync_WhenSufficient_DebitsPayerAndCreditsPayee()
+    {
+        var (service, ctx) = CreateService("wallet-transfer-success");
+        await ctx.Wallets.AddRangeAsync(
+            new Wallet { UserId = CustomerId, Balance = 100_000m, TotalSpent = 0m },
+            new Wallet { UserId = OwnerId, Balance = 0m });
+        await ctx.SaveChangesAsync();
+
+        var booking = new Booking { BookingCode = "BK-TRANSFER-002", CustomerId = CustomerId, OwnerId = OwnerId, Status = "Completed" };
+        var occurredAt = DateTime.UtcNow;
+
+        var transferred = await service.TransferBetweenUsersAsync(
+            booking, 60_000m, CustomerId, OwnerId, WalletTransactionType.Penalty,
+            "booking_late_return_fee_demo", "Phạt trả xe trễ", occurredAt);
+        await ctx.SaveChangesAsync();
+
+        transferred.Should().Be(60_000m);
+        var payer = ctx.Wallets.Single(w => w.UserId == CustomerId);
+        payer.Balance.Should().Be(40_000m);
+        payer.TotalSpent.Should().Be(60_000m);
+        var payee = ctx.Wallets.Single(w => w.UserId == OwnerId);
+        payee.Balance.Should().Be(60_000m);
+        payee.TotalEarned.Should().Be(60_000m);
+
+        var txs = ctx.WalletTransactions.Where(t => t.ReferenceId == booking.Id).ToList();
+        txs.Should().HaveCount(2);
+        txs.Should().Contain(t => t.IdempotencyKey == "booking_late_return_fee_demo_debit" && t.Amount == -60_000m);
+        txs.Should().Contain(t => t.IdempotencyKey == "booking_late_return_fee_demo_credit" && t.Amount == 60_000m);
+    }
+
+    [Fact]
+    public async Task TransferBetweenUsersAsync_IsIdempotent_SecondCallReturnsZero()
+    {
+        var (service, ctx) = CreateService("wallet-transfer-idem");
+        await ctx.Wallets.AddRangeAsync(
+            new Wallet { UserId = CustomerId, Balance = 100_000m, TotalSpent = 0m },
+            new Wallet { UserId = OwnerId, Balance = 0m });
+        await ctx.SaveChangesAsync();
+
+        var booking = new Booking { BookingCode = "BK-TRANSFER-003", CustomerId = CustomerId, OwnerId = OwnerId, Status = "Completed" };
+
+        var first = await service.TransferBetweenUsersAsync(
+            booking, 40_000m, CustomerId, OwnerId, WalletTransactionType.Penalty,
+            "booking_late_return_fee_demo", "Phạt trả xe trễ", DateTime.UtcNow);
+        await ctx.SaveChangesAsync();
+        var second = await service.TransferBetweenUsersAsync(
+            booking, 40_000m, CustomerId, OwnerId, WalletTransactionType.Penalty,
+            "booking_late_return_fee_demo", "Phạt trả xe trễ", DateTime.UtcNow);
+        await ctx.SaveChangesAsync();
+
+        first.Should().Be(40_000m);
+        second.Should().Be(0m);
+        ctx.Wallets.Single(w => w.UserId == CustomerId).Balance.Should().Be(60_000m);
+        ctx.WalletTransactions.Count(t => t.ReferenceId == booking.Id).Should().Be(2);
+    }
 }

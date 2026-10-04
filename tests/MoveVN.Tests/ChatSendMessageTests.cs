@@ -146,6 +146,7 @@ public class ChatSendMessageTests
         public Task<List<Booking>> GetOverlappingBookingsAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<TrustScore?> GetTrustScoreByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task BumpTrustPenaltyAsync(long userId, int penaltyCount, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<int> CountActiveBookingsByCustomerAsync(long customerId, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<int> CountRecentBookingsByCustomerAsync(long customerId, DateTime since, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();

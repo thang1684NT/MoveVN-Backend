@@ -221,6 +221,9 @@ public class BookingService : IBookingService
                     throw new ValidationException(["Mã này chỉ áp dụng cho ô tô."]);
             }
 
+            if (promo.WhoBears != "Owner")
+                throw new ValidationException(["Mã khuyến mãi hiện không được áp dụng vì hình thức chi trả System/Shared đã bị bỏ; chỉ còn mã khuyến mãi do chủ xe chi trả (Owner)."]);
+
             if (promo.WhoBears == "Owner" && promo.OwnerId.HasValue && vehicle.OwnerId != promo.OwnerId.Value)
                 throw new ValidationException(["Mã này không áp dụng cho xe này."]);
 
@@ -910,8 +913,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
             throw new ValidationException(new[] { "Booking đang có tranh chấp. Khoản tiền cọc được giữ đến khi tranh chấp kết thúc." });
 
-        var disputePayout = await _disputeRepository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
-        var refundedDeposit = await _disputeRepository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
         var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
         if (checkOut is null)
             throw new ValidationException(new[] { "Cần có biên bản check-out trước khi quyết toán booking." });
@@ -924,8 +925,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         {
             throw new ValidationException(new[] { "Khoản tiền đang được giữ trong 48 giờ sau khi hoàn tất để khách có thể mở tranh chấp." });
         }
-
-        var lateReturnFee = await CalculateLateReturnFeeAsync(booking.Id, cancellationToken);
 
         await _disputeRepository.ExecuteInTransactionAsync(async ct =>
         {
@@ -946,7 +945,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 }, ct);
             }
 
-            await _walletService.ReleaseCompletedEscrowAsync(booking, disputePayout, refundedDeposit, DateTime.UtcNow, ct, lateReturnFee);
+            await _walletService.ReleaseCompletedEscrowAsync(booking, DateTime.UtcNow, ct);
             await _contractService.CompleteLiveForBookingAsync(bookingId, ownerId, ct);
             await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
@@ -955,9 +954,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             booking.Status, JsonSerializer.Serialize(new
             {
                 escrowReleased = true,
-                lateReturnFee,
-                disputePayout,
-                refundedDeposit,
                 now = DateTime.UtcNow,
             }), ct: cancellationToken);
 
@@ -999,8 +995,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
                 continue;
 
-            var disputePayout = await _disputeRepository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
-            var refundedDeposit = await _disputeRepository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
             var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
             if (checkOut is null)
             {
@@ -1013,11 +1007,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 continue;
             }
 
-            var lateReturnFee = await CalculateLateReturnFeeAsync(booking.Id, cancellationToken);
-
             await _disputeRepository.ExecuteInTransactionAsync(async ct =>
             {
-                await _walletService.ReleaseCompletedEscrowAsync(booking, disputePayout, refundedDeposit, now, ct, lateReturnFee);
+                await _walletService.ReleaseCompletedEscrowAsync(booking, now, ct);
                 await _contractService.CompleteLiveForBookingAsync(booking.Id, null, ct);
                 await _repo.SaveChangesAsync(ct);
             }, cancellationToken);
@@ -1287,7 +1279,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         await _repo.SaveChangesAsync(cancellationToken);
 
-        await ApplyLateReturnSurchargeAsync(booking, booking.ReturnedAt ?? report.CreatedAt, ownerId, cancellationToken);
+        // Mốc trả xe lấy theo thời điểm owner lập biên bản check-out (mốc hệ thống ghi nhận),
+        // không dùng ReturnedAt khách tự khai để tránh khai trả sớm né phí trễ trả.
+        await ApplyLateReturnSurchargeAsync(booking, report.CreatedAt, ownerId, cancellationToken);
 
         await NotifyUserAsync(
             booking.CustomerId,
@@ -1320,6 +1314,20 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         var excessHours = Math.Max((actualReturnAt - booking.EndDate).TotalHours - (double)(lateTerm.LateGraceHours ?? 0m), 0d);
 
+        // Phạt trả xe trễ: thu từ KHÁCH, về CHỦ XE — trừ ví trước, thiếu thì thành khoản nợ
+        // (Unpaid) thanh toán ngoài nền tảng. Không chạm escrow (cọc = tiền thuê trả trước đã
+        // thuộc owner). Idempotent theo key nên chạy lại không tính phí gấp đôi.
+        var transferred = await _walletService.TransferBetweenUsersAsync(
+            booking,
+            result.Amount,
+            booking.CustomerId,
+            booking.OwnerId,
+            WalletTransactionType.Penalty,
+            $"booking_late_return_fee_{booking.Id}",
+            $"Phạt trả xe trễ {booking.BookingCode}: {result.Amount:N0}đ (trễ {excessHours:N1} giờ)",
+            actualReturnAt,
+            cancellationToken);
+
         var surcharge = new BookingSurcharge
         {
             BookingId = booking.Id,
@@ -1332,23 +1340,17 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             Quantity = result.Quantity,
             Amount = result.Amount,
             MaxAmount = lateTerm.MaxAmount,
-            Status = "Charged",
+            Status = transferred >= result.Amount ? "Charged" : "Unpaid",
             CreatedBy = ownerId,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
-            EvidenceNote = $"Biên bản check-out lúc {actualReturnAt:HH:mm dd/MM/yyyy}",
+            EvidenceNote = transferred >= result.Amount
+                ? $"Biên bản check-out lúc {actualReturnAt:HH:mm dd/MM/yyyy}; trừ ví khách {transferred:N0}đ."
+                : $"Biên bản check-out lúc {actualReturnAt:HH:mm dd/MM/yyyy}; ví khách không đủ, chờ thanh toán ngoài.",
         };
 
         await _repo.AddSurchargeAsync(surcharge, cancellationToken);
         await _repo.SaveChangesAsync(cancellationToken);
-    }
-
-    private async Task<decimal> CalculateLateReturnFeeAsync(long bookingId, CancellationToken cancellationToken = default)
-    {
-        var surcharges = await _repo.GetSurchargesAsync(bookingId, cancellationToken);
-        return surcharges
-            .Where(s => s.FeeType.Equals("LateReturn", StringComparison.OrdinalIgnoreCase) && s.Status == "Charged")
-            .Sum(s => s.Amount);
     }
 
     private async Task<(decimal? DistanceKm, decimal Fee)> ResolveDeliveryAsync(
@@ -1595,6 +1597,80 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             cancellationToken);
 
         return await MapAsync(booking, cancellationToken);
+    }
+
+    public async Task<BookingResponse> ReportOwnerNoShowAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
+    {
+        var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
+            ?? throw new NotFoundException("Booking khong ton tai.");
+
+        if (booking.CustomerId != customerId)
+            throw new ValidationException(new[] { "Ban khong co quyen bao cao cho booking nay." });
+
+        if (booking.Status != "DepositPaid")
+            throw new ValidationException(new[] { "Chỉ báo chủ xe không giao xe khi booking đang chờ nhận xe (đã đặt cọc)." });
+
+        var now = DateTime.UtcNow;
+        if (now < booking.StartDate)
+            throw new ValidationException(new[] { "Chưa đến thời điểm nhận xe. Vui lòng chờ sau khi quá hạn nhận xe." });
+
+        if (await _repo.HasInspectionReportAsync(booking.Id, "CheckIn", cancellationToken))
+            throw new ValidationException(new[] { "Đã có biên bản check-in (chủ xe đã giao xe), không thể báo chủ xe không giao xe." });
+
+        if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
+            throw new ValidationException(new[] { "Booking đang có tranh chấp. Không thể báo chủ xe không giao xe." });
+
+        const string reason = "Chủ xe không giao xe đúng lịch: hoàn 100% tiền cọc cho khách hàng và trừ điểm uy tín của chủ xe.";
+        await _disputeRepository.ExecuteInTransactionAsync(async ct =>
+        {
+            var paidDeposit = await _walletService.GetPaidDepositAmountAsync(booking.Id, ct);
+            var quote = _walletService.BuildContractOverdueQuote(booking, paidDeposit, now,
+                "Chủ xe không giao xe đúng hạn: hoàn 100% tiền cọc cho khách hàng. Chủ xe bị giảm điểm uy tín.");
+
+            await _walletService.ApplyCancellationWalletSettlementAsync(booking, quote, now, ct, "OwnerNoShow");
+            await _contractService.CancelLiveForBookingAsync(booking.Id, reason, null, ct);
+
+            var previousStatus = booking.Status;
+            booking.Status = "Cancelled";
+            booking.CancelReason = reason;
+            booking.CancelledAt = now;
+            booking.UpdatedAt = now;
+            booking.CancellationPolicyTier = quote.HasPaidDeposit ? "OwnerNoShowFullRefund" : "UnpaidFree";
+            _repo.Update(booking);
+
+            await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+            {
+                BookingId = booking.Id,
+                FromStatus = previousStatus,
+                ToStatus = "Cancelled",
+                ChangedBy = customerId,
+                Note = $"{reason} Hoàn cọc: {quote.RefundAmount:N0}đ.",
+            }, ct);
+
+            await ApplyTrustPenaltyAsync(booking.OwnerId, ct);
+            await _repo.SaveChangesAsync(ct);
+        }, cancellationToken);
+
+        await _auditLog.LogAsync(customerId, "Customer", "Booking.OwnerNoShow", "Booking", booking.Id,
+            "DepositPaid", JsonSerializer.Serialize(new { booking.BookingCode, status = "Cancelled", reason }), ct: cancellationToken);
+
+        await NotifyUserAsync(
+            booking.OwnerId,
+            booking,
+            "Khách báo chủ xe không giao xe",
+            $"{booking.BookingCode}: Khách hàng báo cáo bạn không giao xe đúng lịch. Booking đã bị hủy, hoàn cọc cho khách và bạn bị trừ điểm uy tín.",
+            "owner",
+            $"/owner/bookings/{booking.Id}",
+            "BookingOwnerNoShow",
+            cancellationToken);
+
+        return await MapAsync(booking, cancellationToken);
+    }
+
+    private async Task ApplyTrustPenaltyAsync(long userId, CancellationToken cancellationToken)
+    {
+        // Phạt uy tín: tăng số lần gây hủy và hạ điểm tin cậy của chủ xe (không phạt tiền).
+        await _repo.BumpTrustPenaltyAsync(userId, 1, cancellationToken);
     }
 
     public async Task<List<InspectionReportResponse>> GetInspectionReportsAsync(

@@ -81,7 +81,7 @@ public class BookingWalletService : IBookingWalletService
         };
     }
 
-    public BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now)
+    public BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now, string? policyMessage = null)
     {
         // Overdue do chưa ký đủ hợp đồng trước giờ nhận xe KHÔNG phải lỗi của khách
         // (Owner chưa ký / OTP không tới / khách không thể hoàn tất kịp). Hoàn 100% tiền cọc,
@@ -97,28 +97,28 @@ public class BookingWalletService : IBookingWalletService
             RefundAmount = paidDeposit,
             ForfeitedAmount = 0m,
             HoursBeforePickup = Math.Max((booking.StartDate - now).TotalHours, 0),
-            PolicyMessage = "Booking bị hủy do quá hạn ký hợp đồng: hoàn 100% tiền cọc cho khách hàng."
+            PolicyMessage = policyMessage ?? "Booking bị hủy do quá hạn ký hợp đồng: hoàn 100% tiền cọc cho khách hàng."
         };
     }
 
     public async Task ReleaseCompletedEscrowAsync(
         Booking booking,
-        decimal completedDisputePayouts,
-        decimal completedDepositRefunds,
         DateTime settledAt,
-        CancellationToken ct = default,
-        decimal lateReturnFee = 0m)
+        CancellationToken ct = default)
     {
         if (booking.Status != "Completed"
             || booking.EscrowStatus == "Released"
             || await _walletRepo.TransactionExistsAsync($"booking_escrow_owner_release_{booking.Id}", ct))
             return;
 
+        // Cọc = tiền thuê trả trước: khi hoàn tất, toàn bộ escrow là của chủ xe sau khi trừ
+        // phí nền tảng. Không trừ bồi thường tranh chấp, hoàn cọc hay phạt trễ từ escrow —
+        // các khoản đó chuyển qua ví của chính bên trả tiền (xem TransferBetweenUsersAsync).
         var escrowAmount = booking.EscrowAmount > 0m ? booking.EscrowAmount : booking.DepositAmount;
         var settlement = EscrowSettlementCalculator.ForCompletion(escrowAmount, booking.PlatformFee);
         await CreditPlatformFeeToAdminAsync(booking, settledAt, ct, settlement.PlatformFee);
 
-        var ownerAmount = Math.Max(settlement.OwnerAmount - completedDisputePayouts - completedDepositRefunds - lateReturnFee, 0m);
+        var ownerAmount = settlement.OwnerAmount;
         if (ownerAmount > 0m)
         {
             var ownerWallet = (await _walletRepo.FindAsync(wallet => wallet.UserId == booking.OwnerId, ct)).FirstOrDefault();
@@ -141,18 +141,12 @@ public class BookingWalletService : IBookingWalletService
                 BalanceAfter = ownerWallet.Balance,
                 ReferenceId = booking.Id,
                 IdempotencyKey = $"booking_escrow_owner_release_{booking.Id}",
-                Note = $"Thu nhập từ booking {booking.BookingCode}: +{ownerAmount:N0}đ (Phí nền tảng: {settlement.PlatformFee:N0}đ){(lateReturnFee > 0m ? $"; Trừ phí trễ trả xe: -{lateReturnFee:N0}đ" : string.Empty)}",
+                Note = $"Thu nhập từ booking {booking.BookingCode}: +{ownerAmount:N0}đ (Phí nền tảng: {settlement.PlatformFee:N0}đ)",
                 Status = "Completed",
                 CreatedAt = settledAt,
             }, ct);
 
             await AutoPayoutToOwnerAsync(booking, ownerAmount, ct);
-        }
-
-        if (lateReturnFee > 0m
-            && !await _walletRepo.TransactionExistsAsync($"booking_late_return_penalty_{booking.Id}", ct))
-        {
-            await RecordLateReturnPenaltyAsync(booking, lateReturnFee, settledAt, ct);
         }
 
         booking.EscrowAmount = escrowAmount;
@@ -166,9 +160,6 @@ public class BookingWalletService : IBookingWalletService
                 escrowAmount,
                 platformFee = settlement.PlatformFee,
                 ownerAmount,
-                lateReturnFee,
-                completedDisputePayouts,
-                completedDepositRefunds,
                 settledAt,
             }), ct: ct);
     }
@@ -388,54 +379,6 @@ public class BookingWalletService : IBookingWalletService
         return feeAmount;
     }
 
-    private async Task RecordLateReturnPenaltyAsync(Booking booking, decimal lateReturnFee, DateTime settledAt, CancellationToken ct)
-    {
-        // Phí này được giữ lại từ escrow, không phải bị trừ từ số dư ví khách. Vì vậy không
-        // tạo WalletTransaction trên ví khách (Amount dương nhưng BalanceAfter không đổi sẽ
-        // làm sai sổ cái); dấu vết quyết toán nằm tại booking/escrow và giao dịch doanh thu bên dưới.
-        var penaltyRevenueKey = $"booking_late_return_revenue_{booking.Id}";
-        if (!await _walletRepo.TransactionExistsAsync(penaltyRevenueKey, ct))
-        {
-            var adminId = (await _disputeRepository.GetAdminUserIdsAsync(ct)).OrderBy(id => id).FirstOrDefault();
-            if (adminId > 0)
-            {
-                var adminWallet = (await _walletRepo.FindAsync(w => w.UserId == adminId, ct)).FirstOrDefault();
-                if (adminWallet is null)
-                {
-                    adminWallet = new Wallet { UserId = adminId };
-                    await _walletRepo.AddAsync(adminWallet, ct);
-                    await _bookingRepo.SaveChangesAsync(ct);
-                }
-
-                adminWallet.Balance += lateReturnFee;
-                adminWallet.TotalEarned += lateReturnFee;
-                adminWallet.UpdatedAt = settledAt;
-                _walletRepo.Update(adminWallet);
-                await _walletRepo.AddTransactionAsync(new WalletTransaction
-                {
-                    WalletId = adminWallet.Id,
-                    Type = WalletTransactionType.PlatformFeeRevenue,
-                    Amount = lateReturnFee,
-                    BalanceAfter = adminWallet.Balance,
-                    ReferenceId = booking.Id,
-                    IdempotencyKey = penaltyRevenueKey,
-                    Note = $"Doanh thu phạt trả xe trễ booking {booking.BookingCode}: {lateReturnFee:N0}đ",
-                    Status = "Completed",
-                    CreatedAt = settledAt,
-                }, ct);
-
-                await _auditLog.LogAsync(null, "System", "Wallet.LateReturnPenalty", "Wallet", adminWallet.Id,
-                    null, System.Text.Json.JsonSerializer.Serialize(new
-                    {
-                        bookingId = booking.Id,
-                        bookingCode = booking.BookingCode,
-                        lateReturnFee,
-                        settledAt,
-                    }), ct: ct);
-            }
-        }
-    }
-
     public async Task AutoPayoutToOwnerAsync(Booking booking, decimal ownerAmount, CancellationToken ct = default)
     {
         // ReferenceId ổn định theo booking để PayOS dedupe khi retry: lần chạy lại
@@ -524,116 +467,104 @@ public class BookingWalletService : IBookingWalletService
         }
     }
 
-    public async Task<decimal> RefundDepositToCustomerAsync(
+    public async Task<decimal> GetUserWalletBalanceAsync(long userId, CancellationToken ct = default)
+    {
+        var wallet = (await _walletRepo.FindAsync(w => w.UserId == userId, ct)).FirstOrDefault();
+        return wallet?.Balance ?? 0m;
+    }
+
+    /// <summary>
+    /// Chuyển tiền giữa hai thành viên qua ví nội bộ (không chạm escrow). Dùng cho phạt trả xe trễ
+    /// (customer → owner) và quyết toán bồi thường tranh chấp (bên thua → bên thắng).
+    /// Idempotent theo idempotencyKey. Trả về số tiền thực chuyển; nếu người trả không đủ ví
+    /// (hoặc đã chuyển rồi) trả 0 để caller fallback sang thanh toán ngoài/nợ.
+    /// Lưu ý: IdempotencyKey được index UNIQUE bởi từng dòng nên debit/credit dùng key riêng.
+    /// </summary>
+    public async Task<decimal> TransferBetweenUsersAsync(
         Booking booking,
-        decimal completedDisputePayouts,
-        decimal completedDepositRefunds,
-        DateTime completedAt,
+        decimal amount,
+        long payerUserId,
+        long payeeUserId,
+        string transactionType,
+        string idempotencyKey,
+        string note,
+        DateTime occurredAt,
         CancellationToken ct = default)
     {
-        var idempotencyKey = $"booking_deposit_refund_{booking.Id}";
-        if (await _walletRepo.TransactionExistsAsync(idempotencyKey, ct))
+        var transferAmount = Math.Max(amount, 0m);
+        if (transferAmount <= 0m || payerUserId == payeeUserId)
         {
             return 0m;
         }
 
-        var escrowAmount = booking.EscrowAmount > 0m ? booking.EscrowAmount : booking.DepositAmount;
-        var refundAmount = DisputeDepositCalculator.GetAvailableAmount(
-            escrowAmount,
-            booking.PlatformFee,
-            completedDisputePayouts,
-            completedDepositRefunds);
-        if (refundAmount <= 0m)
+        var debitKey = $"{idempotencyKey}_debit";
+        var creditKey = $"{idempotencyKey}_credit";
+        if (await _walletRepo.TransactionExistsAsync(debitKey, ct)
+            || await _walletRepo.TransactionExistsAsync(creditKey, ct))
         {
             return 0m;
         }
 
-        var customerWallet = (await _walletRepo.FindAsync(w => w.UserId == booking.CustomerId, ct)).FirstOrDefault();
-        if (customerWallet is null)
+        var payerWallet = (await _walletRepo.FindAsync(w => w.UserId == payerUserId, ct)).FirstOrDefault();
+        if (payerWallet is null || payerWallet.Balance < transferAmount)
         {
-            customerWallet = new Wallet { UserId = booking.CustomerId };
-            await _walletRepo.AddAsync(customerWallet, ct);
+            return 0m;
+        }
+
+        var payeeWallet = (await _walletRepo.FindAsync(w => w.UserId == payeeUserId, ct)).FirstOrDefault();
+        if (payeeWallet is null)
+        {
+            payeeWallet = new Wallet { UserId = payeeUserId };
+            await _walletRepo.AddAsync(payeeWallet, ct);
             await _bookingRepo.SaveChangesAsync(ct);
         }
 
-        customerWallet.Balance += refundAmount;
-        customerWallet.TotalSpent = Math.Max(customerWallet.TotalSpent - refundAmount, 0m);
-        customerWallet.UpdatedAt = completedAt;
-        _walletRepo.Update(customerWallet);
+        payerWallet.Balance -= transferAmount;
+        payerWallet.TotalSpent += transferAmount;
+        payerWallet.UpdatedAt = occurredAt;
+        _walletRepo.Update(payerWallet);
         await _walletRepo.AddTransactionAsync(new WalletTransaction
         {
-            WalletId = customerWallet.Id,
-            Type = WalletTransactionType.Refund,
-            Amount = refundAmount,
-            BalanceAfter = customerWallet.Balance,
+            WalletId = payerWallet.Id,
+            Type = transactionType,
+            Amount = -transferAmount,
+            BalanceAfter = payerWallet.Balance,
             ReferenceId = booking.Id,
-            IdempotencyKey = idempotencyKey,
-            Note = $"Hoàn tiền đặt cọc booking {booking.BookingCode}",
-            Status = "Completed"
+            IdempotencyKey = debitKey,
+            Note = $"{note} (trừ của {payerUserId})",
+            Status = "Completed",
+            CreatedAt = occurredAt,
         }, ct);
 
-        await _auditLog.LogAsync(booking.CustomerId, "Customer", "Wallet.RefundDeposit", "Wallet", customerWallet.Id,
+        payeeWallet.Balance += transferAmount;
+        payeeWallet.TotalEarned += transferAmount;
+        payeeWallet.UpdatedAt = occurredAt;
+        _walletRepo.Update(payeeWallet);
+        await _walletRepo.AddTransactionAsync(new WalletTransaction
+        {
+            WalletId = payeeWallet.Id,
+            Type = transactionType,
+            Amount = transferAmount,
+            BalanceAfter = payeeWallet.Balance,
+            ReferenceId = booking.Id,
+            IdempotencyKey = creditKey,
+            Note = $"{note} (nhận của {payeeUserId})",
+            Status = "Completed",
+            CreatedAt = occurredAt,
+        }, ct);
+
+        await _auditLog.LogAsync(null, "System", "Wallet.TransferBetweenUsers", "Wallet", payeeWallet.Id,
             null, System.Text.Json.JsonSerializer.Serialize(new
             {
                 bookingId = booking.Id,
                 bookingCode = booking.BookingCode,
-                refundAmount,
+                payerUserId,
+                payeeUserId,
+                amount = transferAmount,
+                transactionType,
+                idempotencyKey,
             }), ct: ct);
 
-        return refundAmount;
-    }
-
-    public async Task<decimal> CreditDisputePayoutAsync(Booking booking, Dispute dispute, DateTime completedAt, CancellationToken ct = default)
-    {
-        if (dispute.PlatformSettledAmount <= 0m)
-        {
-            return 0m;
-        }
-
-        var idempotencyKey = $"dispute_compensation_{dispute.Id}";
-        if (await _walletRepo.TransactionExistsAsync(idempotencyKey, ct))
-        {
-            return 0m;
-        }
-
-        var winnerUserId = dispute.CompensationDirection == "OwnerRefundsCustomer"
-            ? booking.CustomerId
-            : booking.OwnerId;
-        var winnerWallet = (await _walletRepo.FindAsync(w => w.UserId == winnerUserId, ct)).FirstOrDefault();
-        if (winnerWallet is null)
-        {
-            winnerWallet = new Wallet { UserId = winnerUserId };
-            await _walletRepo.AddAsync(winnerWallet, ct);
-            await _bookingRepo.SaveChangesAsync(ct);
-        }
-
-        winnerWallet.Balance += dispute.PlatformSettledAmount;
-        winnerWallet.TotalEarned += dispute.PlatformSettledAmount;
-        winnerWallet.UpdatedAt = completedAt;
-        _walletRepo.Update(winnerWallet);
-        await _walletRepo.AddTransactionAsync(new WalletTransaction
-        {
-            WalletId = winnerWallet.Id,
-            Type = WalletTransactionType.DisputeCompensation,
-            Amount = dispute.PlatformSettledAmount,
-            BalanceAfter = winnerWallet.Balance,
-            ReferenceId = dispute.Id,
-            IdempotencyKey = idempotencyKey,
-            Note = $"Bồi thường dispute #{dispute.Id} từ tiền cọc booking {booking.BookingCode}",
-            Status = "Completed",
-            CreatedAt = completedAt,
-        }, ct);
-
-        await _auditLog.LogAsync(null, "System", "Wallet.DisputePayout", "Wallet", winnerWallet.Id,
-            null, System.Text.Json.JsonSerializer.Serialize(new
-            {
-                bookingId = booking.Id,
-                disputeId = dispute.Id,
-                direction = dispute.CompensationDirection,
-                amount = dispute.PlatformSettledAmount,
-                completedAt,
-            }), ct: ct);
-
-        return dispute.PlatformSettledAmount;
+        return transferAmount;
     }
 }

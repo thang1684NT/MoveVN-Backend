@@ -100,6 +100,28 @@ public class BookingRepository : IBookingRepository
     public async Task<TrustScore?> GetTrustScoreByUserIdAsync(long userId, CancellationToken cancellationToken = default)
         => await _context.TrustScores.FirstOrDefaultAsync(s => s.UserId == userId, cancellationToken);
 
+    public async Task BumpTrustPenaltyAsync(long userId, int penaltyCount, CancellationToken cancellationToken = default)
+    {
+        var trust = await _context.TrustScores.FirstOrDefaultAsync(s => s.UserId == userId, cancellationToken);
+        if (trust is null)
+        {
+            _context.TrustScores.Add(new TrustScore
+            {
+                UserId = userId,
+                Score = 50m,
+                Tier = "New",
+                CancellationCount = Math.Max(penaltyCount, 1),
+                LastCalculatedAt = DateTime.UtcNow,
+            });
+        }
+        else
+        {
+            trust.CancellationCount += Math.Max(penaltyCount, 1);
+            trust.Score = Math.Max(trust.Score - 10m * Math.Max(penaltyCount, 1), 0m);
+            trust.LastCalculatedAt = DateTime.UtcNow;
+        }
+    }
+
     public async Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default)
     {
         var recentThreshold = DateTime.UtcNow.AddDays(-90);

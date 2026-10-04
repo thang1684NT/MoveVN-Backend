@@ -109,8 +109,9 @@ public class DisputeResolveTests
     {
         public FakeDisputeRepository Repository { get; } = new();
         public CapturingNotificationService Notifications { get; } = new();
+        public FakeDisputeBookingWalletService Wallet { get; } = new();
         public DisputeService Service { get; }
-        public Fixture() => Service = new DisputeService(Repository, Notifications, new FakeDisputeBookingWalletService());
+        public Fixture() => Service = new DisputeService(Repository, Notifications, Wallet);
     }
 
     private static Dispute DefaultDispute() => new()
@@ -312,5 +313,33 @@ public class DisputeResolveTests
         var result = DisputeSettlementCalculator.Calculate("CustomerPaysOwner", "ExternalOnly", 50000m, 70000m);
         result.PlatformAmount.Should().Be(0m);
         result.ExternalAmount.Should().Be(50000m);
+    }
+
+    [Fact]
+    public async Task UTCID22_ResolveCustomerPaysOwner_WhenPayerWalletInsufficient_ForcesExternalOnly()
+    {
+        var fx = new Fixture();
+        fx.Wallet.PayerWalletBalance = 0m;
+        var request = Request("CustomerPaysOwner", 100_000m);
+        request.SettlementMethod = "DepositThenExternal";
+
+        var result = await fx.Service.ResolveAsync(44, 501, "Staff", request, CancellationToken.None);
+
+        result.PlatformSettledAmount.Should().Be(0m);
+        result.ExternalSettlementAmount.Should().Be(100_000m);
+    }
+
+    [Fact]
+    public async Task UTCID23_ResolveCustomerPaysOwner_WhenPayerWalletHasBalance_UsesWalletFirst()
+    {
+        var fx = new Fixture();
+        fx.Wallet.PayerWalletBalance = 100_000m;
+        var request = Request("CustomerPaysOwner", 100_000m);
+        request.SettlementMethod = "DepositThenExternal";
+
+        var result = await fx.Service.ResolveAsync(44, 501, "Staff", request, CancellationToken.None);
+
+        result.PlatformSettledAmount.Should().Be(100_000m);
+        result.ExternalSettlementAmount.Should().Be(0m);
     }
 }

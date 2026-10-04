@@ -185,6 +185,15 @@ public class BookingsController : BaseApiController
     }
 
     [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/no-show/report")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ReportOwnerNoShow(long id, CancellationToken cancellationToken)
+    {
+        var customerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.ReportOwnerNoShowAsync(id, customerId, cancellationToken);
+        return Success(result, "Đã báo cáo chủ xe không giao xe. Booking bị hủy và tiền cọc được hoàn cho bạn.");
+    }
+
+    [Authorize(Roles = "Customer")]
     [HttpPost("{id:long}/check-out/report-return")]
     public async Task<ActionResult<ApiResponse<BookingResponse>>> ReportReturn(long id, CancellationToken cancellationToken)
     {

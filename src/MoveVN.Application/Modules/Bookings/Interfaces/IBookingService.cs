@@ -15,6 +15,7 @@ public interface IBookingService
     Task<BookingResponse> CancelByCustomerAsync(long bookingId, long customerId, CancelBookingRequest request, CancellationToken cancellationToken = default);
     Task<BookingResponse> CancelByOwnerAsync(long bookingId, long ownerId, CancelBookingRequest request, CancellationToken cancellationToken = default);
     Task<BookingResponse> CustomerReportReturnAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
+    Task<BookingResponse> ReportOwnerNoShowAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     Task<BookingResponse> OwnerCompleteAsync(long bookingId, long ownerId, CancellationToken cancellationToken = default);
     Task<int> AutoReleaseCompletedEscrowAsync(int batchSize, CancellationToken cancellationToken = default);
     Task<int> AutoConfirmOwnerReceiptAsync(int batchSize, CancellationToken cancellationToken = default);
