@@ -968,8 +968,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (booking.Status != "DepositPaid")
             throw new ValidationException(new[] { "Chỉ có thể tạo biên bản check-in cho booking đã đặt cọc." });
 
-        if (DateTime.UtcNow < booking.StartDate)
-            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể lập biên bản check-in." });
+        await EnsureCheckInAvailableAsync(booking, cancellationToken);
 
         if (await _repo.HasInspectionReportAsync(bookingId, "CheckIn", cancellationToken))
             throw new ValidationException(new[] { "Booking này đã có biên bản check-in." });
@@ -1028,6 +1027,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             Note = "Owner tao bien ban check-in, cho khach xac nhan nhan xe.",
         }, cancellationToken);
 
+        await AddInspectionAuditAsync("CreateCheckInReport", ownerId, "Owner", booking, report,
+            booking.Status, false, cancellationToken, uploadedUrls);
         await _repo.SaveChangesAsync(cancellationToken);
 
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
@@ -1109,6 +1110,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             Note = "Owner tao bien ban check-out, cho khach xac nhan tra xe.",
         }, cancellationToken);
 
+        await AddInspectionAuditAsync("CreateCheckOutReport", ownerId, "Owner", booking, report,
+            booking.Status, false, cancellationToken, uploadedUrls);
         await _repo.SaveChangesAsync(cancellationToken);
 
         await ApplyLateReturnSurchargeAsync(booking, report.CreatedAt, ownerId, cancellationToken);
@@ -1221,7 +1224,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             });
         }
 
-        return await ApplyCheckInAsync(booking, customerId, hasActiveContract, null, cancellationToken);
+        return await ApplyCheckInAsync(booking, report, customerId, hasActiveContract, null, cancellationToken);
     }
 
     public async Task<BookingResponse> StaffConfirmCheckInAsync(
@@ -1245,30 +1248,52 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         var hasActiveContract = await _contractService.HasActiveContractAsync(bookingId, cancellationToken);
 
-        await _auditLogRepository.AddAsync(new AuditLog
-        {
-            ActorId = staffId,
-            ActorRole = "Staff/Admin",
-            Action = "CheckInOverrideWithoutActiveContract",
-            EntityType = nameof(Booking),
-            EntityId = booking.Id,
-            OldValue = JsonSerializer.Serialize(new { hasActiveContract }),
-            NewValue = JsonSerializer.Serialize(new { overrideReason, status = booking.Status }),
-            CreatedAt = DateTime.UtcNow,
-        }, cancellationToken);
-
-        return await ApplyCheckInAsync(booking, staffId, hasActiveContract, overrideReason, cancellationToken);
+        return await ApplyCheckInAsync(booking, report, staffId, hasActiveContract, overrideReason, cancellationToken);
     }
 
     private async Task<BookingResponse> ApplyCheckInAsync(
         Booking booking,
+        InspectionReport report,
         long actorId,
         bool hasActiveContract,
         string? overrideReason,
         CancellationToken cancellationToken)
     {
-        if (DateTime.UtcNow < booking.StartDate)
-            throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể xác nhận check-in." });
+        // Use the same vehicle lock as booking creation so an early handover
+        // cannot race a new reservation for the otherwise free interval.
+        var handle = await _redisLockService.AcquireLockAsync(
+            $"booking:create:{booking.VehicleId}", TimeSpan.FromSeconds(30), cancellationToken);
+        if (handle is null) throw new AppException(ErrorCode.REDIS_LOCK_FAILED);
+        try
+        {
+            return await ApplyCheckInCoreAsync(booking, report, actorId, hasActiveContract, overrideReason, cancellationToken);
+        }
+        finally
+        {
+            await _redisLockService.ReleaseLockAsync(handle, CancellationToken.None);
+        }
+    }
+
+    private async Task<BookingResponse> ApplyCheckInCoreAsync(
+        Booking booking, InspectionReport report, long actorId, bool hasActiveContract,
+        string? overrideReason, CancellationToken cancellationToken)
+    {
+        await EnsureCheckInAvailableAsync(booking, cancellationToken);
+
+        if (overrideReason is not null)
+        {
+            await _auditLogRepository.AddAsync(new AuditLog
+            {
+                ActorId = actorId,
+                ActorRole = "Staff/Admin",
+                Action = "CheckInOverrideWithoutActiveContract",
+                EntityType = nameof(Booking),
+                EntityId = booking.Id,
+                OldValue = JsonSerializer.Serialize(new { hasActiveContract }),
+                NewValue = JsonSerializer.Serialize(new { overrideReason, status = booking.Status }),
+                CreatedAt = DateTime.UtcNow,
+            }, cancellationToken);
+        }
 
         var oldStatus = booking.Status;
         booking.Status = "InProgress";
@@ -1286,6 +1311,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 : $"Nhân viên xác nhận check-in (không có hợp đồng hiệu lực). Lý do: {overrideReason}",
         }, cancellationToken);
 
+        await AddInspectionAuditAsync("ConfirmCheckIn", actorId,
+            overrideReason is null ? "Customer" : "Staff/Admin", booking, report,
+            oldStatus, true, cancellationToken, hasActiveContract: hasActiveContract, overrideReason: overrideReason);
         await _repo.SaveChangesAsync(cancellationToken);
         return await MapAsync(booking, cancellationToken);
     }
@@ -1322,8 +1350,84 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             Note = "Khach hang xac nhan bien ban check-out va tra xe.",
         }, cancellationToken);
 
+        await AddInspectionAuditAsync("ConfirmCheckOut", customerId, "Customer", booking, report,
+            oldStatus, true, cancellationToken);
         await _repo.SaveChangesAsync(cancellationToken);
         return await MapAsync(booking, cancellationToken);
+    }
+
+    private Task AddInspectionAuditAsync(
+        string action,
+        long actorId,
+        string actorRole,
+        Booking booking,
+        InspectionReport report,
+        string oldStatus,
+        bool isCustomerConfirmed,
+        CancellationToken cancellationToken,
+        IReadOnlyCollection<string>? imageUrls = null,
+        bool? hasActiveContract = null,
+        string? overrideReason = null)
+    {
+        var occurredAt = DateTime.UtcNow;
+        return _auditLogRepository.AddAsync(new AuditLog
+        {
+            ActorId = actorId,
+            ActorRole = actorRole,
+            Action = action,
+            EntityType = nameof(Booking),
+            EntityId = booking.Id,
+            OldValue = JsonSerializer.Serialize(new
+            {
+                status = oldStatus,
+                inspectionReportId = isCustomerConfirmed ? (long?)report.Id : null,
+                isCustomerConfirmed = false,
+            }),
+            NewValue = JsonSerializer.Serialize(new
+            {
+                bookingCode = booking.BookingCode,
+                status = booking.Status,
+                inspectionReportId = report.Id,
+                inspectionType = report.Type,
+                odometerKm = report.OdometerKm,
+                fuelLevel = report.FuelLevel,
+                damageNoted = report.DamageNoted,
+                damageDescription = report.DamageDescription,
+                reportCreatedAt = report.CreatedAt,
+                scheduledStartDate = booking.StartDate,
+                performedBeforeScheduledPickup = report.Type == "CheckIn" && occurredAt < booking.StartDate,
+                imageUrls,
+                isCustomerConfirmed,
+                hasActiveContract,
+                overrideReason,
+            }),
+            CreatedAt = occurredAt,
+        }, cancellationToken);
+    }
+
+    private const int EarlyCheckInHours = 2;
+
+    private async Task<string?> GetCheckInUnavailableReasonAsync(Booking booking, CancellationToken ct)
+    {
+        if (booking.Status != "DepositPaid") return "Chỉ có thể check-in khi đơn thuê đã đặt cọc.";
+        var now = DateTime.UtcNow;
+        if (now >= booking.StartDate) return null;
+        if (now < booking.StartDate.AddHours(-EarlyCheckInHours))
+            return "Chưa đến giờ nhận xe. Chỉ có thể check-in sớm tối đa 2 giờ nếu xe trống.";
+
+        // A rental that has passed its scheduled return time still holds the
+        // vehicle until checkout is confirmed.
+        var activeRentals = await _repo.FindAsync(
+            b => b.VehicleId == booking.VehicleId && b.Id != booking.Id && b.Status == "InProgress", ct);
+        if (activeRentals.Count > 0 || await _repo.HasOverlapAsync(booking.VehicleId, now, booking.StartDate, booking.Id, ct))
+            return "Xe chưa trống hoặc đang bị khóa lịch trong khoảng nhận sớm. Vui lòng chờ đến giờ nhận xe hoặc liên hệ chủ xe.";
+        return null;
+    }
+
+    private async Task EnsureCheckInAvailableAsync(Booking booking, CancellationToken ct)
+    {
+        var reason = await GetCheckInUnavailableReasonAsync(booking, ct);
+        if (reason is not null) throw new ValidationException([reason]);
     }
 
     public async Task<List<InspectionReportResponse>> GetInspectionReportsAsync(
@@ -1533,6 +1637,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
     private async Task<BookingResponse> MapAsync(Booking b, CancellationToken cancellationToken)
     {
+        var checkInUnavailableReason = await GetCheckInUnavailableReasonAsync(b, cancellationToken);
         var history = await _repo.GetStatusHistoryAsync(b.Id, cancellationToken);
         var pricingDetails = await _repo.GetPricingDetailsAsync(b.Id, cancellationToken);
         var surchargeTerms = await _repo.GetSurchargeTermsAsync(b.Id, cancellationToken);
@@ -1580,6 +1685,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             ReturnAddress = b.ReturnAddress,
             CustomerNote = b.CustomerNote,
             Status = b.Status,
+            CanCheckInNow = checkInUnavailableReason is null,
+            CheckInOpensAt = b.StartDate.AddHours(-EarlyCheckInHours),
+            CheckInUnavailableReason = checkInUnavailableReason,
             RiskScore = risk.Score,
             RiskLevel = risk.Level,
             RiskFactors = risk.Factors,

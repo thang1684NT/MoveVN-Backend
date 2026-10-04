@@ -50,6 +50,9 @@ public class BookingResponse
     public string? ReturnAddress { get; set; }
     public string? CustomerNote { get; set; }
     public string Status { get; set; } = string.Empty;
+    public bool CanCheckInNow { get; set; }
+    public DateTime CheckInOpensAt { get; set; }
+    public string? CheckInUnavailableReason { get; set; }
     public decimal? RiskScore { get; set; }
     public string? RiskLevel { get; set; }
     public List<string> RiskFactors { get; set; } = new();

@@ -932,7 +932,15 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .ToListAsync(cancellationToken);
         var bookings = await RentalAvailabilityRules.BlockingBookings(_context.Bookings).AsNoTracking()
             .Where(b => b.VehicleId == vehicleId && b.EndDate > now)
-            .Select(b => new { b.StartDate, b.EndDate }).ToListAsync(cancellationToken);
+            .Select(b => new
+            {
+                StartDate = b.Status == "InProgress"
+                    ? (_context.BookingStatusHistory.Where(h => h.BookingId == b.Id
+                        && h.ToStatus == "InProgress" && h.CreatedAt < b.StartDate)
+                        .Select(h => (DateTime?)h.CreatedAt).Min() ?? b.StartDate)
+                    : b.StartDate,
+                b.EndDate,
+            }).ToListAsync(cancellationToken);
         foreach (var booking in bookings)
         {
             var (start, end) = RentalAvailabilityRules.OccupiedDates(booking.StartDate, booking.EndDate);
