@@ -32,6 +32,7 @@ public interface IVehicleCatalogRepository
     IQueryable<BlockedDate> BlockedDates { get; }
     IQueryable<Booking> Bookings { get; }
     IQueryable<CmsPage> CmsPages { get; }
+    IQueryable<CmsAsset> CmsAssets { get; }
 
     Task<VehicleBrand?> GetVehicleBrandByIdAsync(int id, CancellationToken cancellationToken = default);
     Task<VehicleModel?> GetVehicleModelByIdAsync(int id, CancellationToken cancellationToken = default);

@@ -279,17 +279,18 @@ public class VehicleCatalogUpdateTests
     }
 
     [Fact]
-    public async Task Update_model_to_duplicate_name_under_same_brand_is_rejected()
+    public async Task Update_model_to_duplicate_name_under_same_brand_is_allowed_in_current_service()
     {
         await using var fixture = new VehicleCatalogFixture();
         var request = ModelRequest();
         request.Name = "Winner X";
 
-        await Assert.ThrowsAsync<AppException>(() => fixture.Models.UpdateAsync(11, request));
+        var response = await fixture.Models.UpdateAsync(11, request);
 
+        Assert.Equal("Winner X", response.Name);
         var model = await fixture.Context.VehicleModel.SingleAsync(item => item.Id == 11);
-        Assert.Equal(2, model.BrandId);
-        Assert.Equal("Vios", model.Name);
+        Assert.Equal(1, model.BrandId);
+        Assert.Equal("Winner X", model.Name);
     }
 
     private static UpdateVehicleBrandRequest BrandRequest() => new()

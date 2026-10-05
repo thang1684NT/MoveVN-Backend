@@ -801,6 +801,101 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("AuditLogs");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.Banner", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("ClickAction")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Link")
+                        .HasColumnName("click_action");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<long>("CreatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("created_by");
+
+                    b.Property<int>("DisplayOrder")
+                        .HasColumnType("integer")
+                        .HasColumnName("display_order");
+
+                    b.Property<DateTime?>("EndAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("end_at");
+
+                    b.Property<string>("ImagePublicId")
+                        .HasColumnType("text")
+                        .HasColumnName("image_public_id");
+
+                    b.Property<string>("ImageUrl")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("image_url");
+
+                    b.Property<bool>("IsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_active");
+
+                    b.Property<string>("PopupCtaLabel")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("text")
+                        .HasDefaultValue("Nhận voucher")
+                        .HasColumnName("popup_cta_label");
+
+                    b.Property<string>("PopupCtaUrl")
+                        .HasColumnType("text")
+                        .HasColumnName("popup_cta_url");
+
+                    b.Property<string>("PopupDescription")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("popup_description");
+
+                    b.Property<string>("PopupTitle")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("popup_title");
+
+                    b.Property<long?>("PromotionId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("promotion_id");
+
+                    b.Property<DateTime?>("StartAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("start_at");
+
+                    b.Property<string>("TargetUrl")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("target_url");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("title");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("IsActive", "StartAt", "EndAt", "DisplayOrder");
+
+                    b.ToTable("Banners");
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.BlockedDate", b =>
                 {
                     b.Property<long>("Id")
@@ -1392,6 +1487,63 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("CheckInOutImages");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.CmsAsset", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("CmsPageId")
+                        .HasColumnType("integer")
+                        .HasColumnName("cms_page_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("PublicId")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("public_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(16)
+                        .HasColumnType("character varying(16)")
+                        .HasDefaultValue("ACTIVE")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("Url")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("url");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CmsPageId");
+
+                    b.HasIndex("PublicId")
+                        .IsUnique();
+
+                    b.HasIndex("Status");
+
+                    b.ToTable("CmsAssets");
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.CmsPage", b =>
                 {
                     b.Property<int>("Id")
@@ -1401,23 +1553,63 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<string>("BannerImagePublicId")
+                        .HasColumnType("text")
+                        .HasColumnName("banner_image_public_id");
+
+                    b.Property<string>("BannerImageUrl")
+                        .HasColumnType("text")
+                        .HasColumnName("banner_image_url");
+
+                    b.Property<string>("Category")
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("category");
+
                     b.Property<string>("Content")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("content");
 
+                    b.Property<string>("ContentType")
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("content_type");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<int>("DisplayOrder")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0)
+                        .HasColumnName("display_order");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("boolean")
                         .HasColumnName("is_active");
 
+                    b.Property<DateTime?>("PublishedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("published_at");
+
                     b.Property<string>("Slug")
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("slug");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .ValueGeneratedOnAdd()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasDefaultValue("PUBLISHED")
+                        .HasColumnName("status");
 
                     b.Property<string>("Title")
                         .IsRequired()
@@ -1437,6 +1629,9 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("version");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("Slug")
+                        .IsUnique();
 
                     b.ToTable("CmsPages");
                 });
@@ -4828,6 +5023,17 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Navigation("VehicleSurchargePolicy");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.CmsAsset", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.CmsPage", "CmsPage")
+                        .WithMany("Assets")
+                        .HasForeignKey("CmsPageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("CmsPage");
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.Contract", b =>
                 {
                     b.HasOne("MoveVN.Domain.Entities.Booking", null)
@@ -5051,6 +5257,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("MoveVN.Domain.Entities.Booking", b =>
                 {
                     b.Navigation("PricingDetails");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.CmsPage", b =>
+                {
+                    b.Navigation("Assets");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>

@@ -73,6 +73,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEncryptionService, AesEncryptionService>();
         services.AddScoped<IPasswordHasherService, PasswordHasherService>();
         services.AddScoped<IOtpService, OtpService>();
+        services.AddScoped<IImageDownloader, HttpImageDownloader>();
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IUserManagementAuditLogService, UserManagementAuditLogService>();
         services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
@@ -92,6 +93,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IRedisLockService, RedisLockService>();
         services.AddSingleton<IDynamicPricingCache, UpstashDynamicPricingCache>();
         services.AddSingleton<IDriverLicenseUploadAttemptLimiter, RedisDriverLicenseUploadAttemptLimiter>();
+        services.AddSingleton<INationalIdUploadAttemptLimiter, RedisNationalIdUploadAttemptLimiter>();
         services.AddSingleton<IVehicleDocumentUploadAttemptLimiter, RedisVehicleDocumentUploadAttemptLimiter>();
         services.AddSingleton<IVehicleDocumentVerificationReceiptStore, RedisVehicleDocumentVerificationReceiptStore>();
         services.AddScoped<IFptAiService, FptAiService>();
@@ -135,6 +137,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAiSystemRepository, AiSystemRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionRepository, MoveVN.Infrastructure.Persistence.Repositories.PromotionRepository>();
         services.AddScoped<MoveVN.Application.Modules.VoucherClaims.Interfaces.IVoucherClaimRepository, MoveVN.Infrastructure.Persistence.Repositories.VoucherClaimRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Banners.Interfaces.IBannerRepository, MoveVN.Infrastructure.Persistence.Repositories.BannerRepository>();
 
         // PayOS Payment Gateway
         services.Configure<PayOsSettings>(settings =>
