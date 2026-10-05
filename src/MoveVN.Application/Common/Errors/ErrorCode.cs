@@ -146,6 +146,10 @@ public sealed class ErrorCode
     public static readonly ErrorCode NOTIFICATION_NOT_FOUND = new("NOTIFICATION_10001", "Không tìm thấy thông báo.", HttpStatusCode.NotFound);
     public static readonly ErrorCode CMS_PAGE_NOT_FOUND = new("CMS_11001", "Không tìm thấy trang.", HttpStatusCode.NotFound);
     public static readonly ErrorCode CMS_PAGE_DUPLICATED = new("CMS_11002", "Slug đã tồn tại.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode CMS_PAGE_VERSION_CONFLICT = new("CMS_11003", "Trang đã được cập nhật bởi người khác. Vui lòng tải lại và thử lại.", HttpStatusCode.Conflict);
+    public static readonly ErrorCode CMS_IMAGE_INVALID = new("CMS_11004", "Ảnh CMS không hợp lệ. Chỉ chấp nhận JPG/PNG/WebP dưới 5MB.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode CMS_TOO_MANY_IMAGES = new("CMS_11005", "Trang CMS vượt quá số lượng ảnh cho phép trong một lần lưu.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode CMS_INVALID_COMBINATION = new("CMS_11006", "Category không hợp lệ với ContentType.", HttpStatusCode.BadRequest);
 
     public static readonly ErrorCode BANNER_NOT_FOUND = new("BANNER_12001", "Không tìm thấy banner.", HttpStatusCode.NotFound);
     public static readonly ErrorCode BANNER_PROMOTION_NOT_FOUND = new("BANNER_12002", "Không tìm thấy khuyến mãi.", HttpStatusCode.NotFound);
