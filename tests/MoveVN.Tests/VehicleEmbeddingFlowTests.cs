@@ -214,9 +214,15 @@ public class VehicleEmbeddingFlowTests
             LicensePlate = "59X1-12345",
             Address = "Test address",
             PricePerDay = 100_000,
-            DepositPercent = 20
+            DepositPercent = 20,
+            DeliveryFreeRadiusKm = 5,
+            DeliveryFeePerKm = 10000,
+            DeliveryMaxRadiusKm = 50
         }, adminUserId: 99);
 
+        Assert.Equal(5m, result.DeliveryFreeRadiusKm);
+        Assert.Equal(10000m, result.DeliveryFeePerKm);
+        Assert.Equal(50m, result.DeliveryMaxRadiusKm);
         Assert.Equal(VehicleStatus.Approved, result.Status);
         Assert.Equal([result.Id], scheduler.VehicleIds);
     }
@@ -264,6 +270,9 @@ public class VehicleEmbeddingFlowTests
             LicensePlate = "59X1-12345",
             Address = "Test address",
             Description = "New description",
+            DeliveryFreeRadiusKm = 5,
+            DeliveryFeePerKm = 10000,
+            DeliveryMaxRadiusKm = 50,
             DepositPercent = 20,
             PricingMode = "Fixed",
             FixedPricePerDay = 100_000,
@@ -274,14 +283,68 @@ public class VehicleEmbeddingFlowTests
         await service.UpdateVehicleAsync(10, request);
 
         Assert.Equal([10], scheduler.VehicleIds);
+        var updatedVehicle = await context.Vehicles.SingleAsync(item => item.Id == 10);
+        Assert.Equal(5m, updatedVehicle.DeliveryFreeRadiusKm);
+        Assert.Equal(10000m, updatedVehicle.DeliveryFeePerKm);
+        Assert.Equal(50m, updatedVehicle.DeliveryMaxRadiusKm);
         var document = await context.VehicleDocuments.SingleAsync(item => item.Id == 30);
         Assert.False(document.Verified);
         Assert.Equal(MoveVN.Domain.Enums.VehicleDocumentVerificationStatus.ManualReview, document.VerificationStatus);
         Assert.Equal("AI_VERIFICATION", document.VerificationProvider);
 
+        request.DeliveryFreeRadiusKm = null;
+        request.DeliveryFeePerKm = null;
+        request.DeliveryMaxRadiusKm = null;
         request.DepositPercent = 30;
         await service.UpdateVehicleAsync(10, request);
         Assert.Equal([10], scheduler.VehicleIds);
+        Assert.Null(updatedVehicle.DeliveryFreeRadiusKm);
+        Assert.Null(updatedVehicle.DeliveryFeePerKm);
+        Assert.Null(updatedVehicle.DeliveryMaxRadiusKm);
+    }
+
+    [Fact]
+    public async Task Admin_update_persists_vehicle_images_and_preserves_them_when_omitted()
+    {
+        await using var context = CreateContext();
+        context.VehicleBrand.Add(new VehicleBrand { Id = 1, Name = "Honda", VehicleType = "Motorbike" });
+        context.VehicleModel.Add(new VehicleModel { Id = 2, BrandId = 1, Name = "Winner X" });
+        context.Vehicles.Add(new Vehicle
+        {
+            Id = 10, OwnerId = 20, BrandId = 1, ModelId = 2,
+            VehicleType = "Motorbike", Year = 2025, LicensePlate = "59X1-12345",
+            Address = "Test address", Status = VehicleStatus.Approved
+        });
+        context.VehicleImages.Add(new VehicleImage
+        {
+            VehicleId = 10, ImageUrl = "https://example.test/old.jpg",
+            IsPrimary = true, SortOrder = 0
+        });
+        await context.SaveChangesAsync();
+        var service = new AdminPostManagementService(
+            new VehicleCatalogRepository(context), new FakePricing(), null!, null!, new RecordingScheduler());
+        var request = new UpdateAdminVehicleRequest
+        {
+            BrandId = 1, ModelId = 2, VehicleType = "Motorbike", Year = 2025,
+            LicensePlate = "59X1-12345", Address = "Test address",
+            DepositPercent = 20, PricingMode = "Fixed", FixedPricePerDay = 100_000,
+            ImageUrls = ["https://example.test/new-1.jpg", "https://example.test/new-2.jpg"],
+            FeaturedImageIndex = 1
+        };
+
+        await service.UpdateVehicleAsync(10, request);
+        context.ChangeTracker.Clear();
+        var images = await context.VehicleImages.OrderBy(image => image.SortOrder).ToListAsync();
+        Assert.Equal(new[] { "https://example.test/new-1.jpg", "https://example.test/new-2.jpg" },
+            images.Select(image => image.ImageUrl).ToArray());
+        Assert.Equal(new[] { false, true }, images.Select(image => image.IsPrimary).ToArray());
+
+        request.ImageUrls = null;
+        await service.UpdateVehicleAsync(10, request);
+        context.ChangeTracker.Clear();
+        Assert.Equal(2, await context.VehicleImages.CountAsync());
+        Assert.Equal("https://example.test/new-2.jpg",
+            (await context.VehicleImages.SingleAsync(image => image.IsPrimary)).ImageUrl);
     }
 
     [Fact]
