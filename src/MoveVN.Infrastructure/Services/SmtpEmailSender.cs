@@ -170,12 +170,11 @@ public class SmtpEmailSender : IEmailSender
         if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(fromEmail))
         {
             _logger.LogWarning("==================================================");
-            _logger.LogWarning("SMTP HOST NOT CONFIG. SIMULATED OTP EMAIL SENDING:");
+            _logger.LogWarning("SMTP HOST NOT CONFIG. OTP email skipped (code redacted for security).");
             _logger.LogWarning("Email Target: {Email}", email);
             _logger.LogWarning("OTP Purpose: {Purpose}", purpose);
-            _logger.LogWarning("OTP CODE: {Otp}", otp);
             _logger.LogWarning("==================================================");
-            throw new EmailDeliverySkippedException("SMTP is not configured; OTP was written to the application log.");
+            throw new EmailDeliverySkippedException("SMTP is not configured; OTP was not written to the application log.");
         }
 
         var port = int.TryParse(_configuration["SMTP_PORT"], out var parsedPort) ? parsedPort : 587;
@@ -209,12 +208,11 @@ public class SmtpEmailSender : IEmailSender
         }
         catch (Exception exception)
         {
-            _logger.LogError(exception, "SMTP failed to send OTP to {Email}. Falling back to console log.", email);
+            _logger.LogError(exception, "SMTP failed to send OTP to {Email}. OTP code redacted.", email);
             _logger.LogWarning("==================================================");
-            _logger.LogWarning("SMTP FAILED — FALLBACK OTP (use this code for testing):");
+            _logger.LogWarning("SMTP FAILED — OTP delivery failed (code redacted for security).");
             _logger.LogWarning("Email Target: {Email}", email);
             _logger.LogWarning("OTP Purpose: {Purpose}", purpose);
-            _logger.LogWarning("OTP CODE: {Otp}", otp);
             _logger.LogWarning("==================================================");
             throw;
         }

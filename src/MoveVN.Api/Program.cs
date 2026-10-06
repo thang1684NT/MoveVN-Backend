@@ -44,6 +44,16 @@ builder.Configuration["Jwt:Audience"] = GetRequiredEnvironmentVariable("JWT_AUDI
 builder.Configuration["Jwt:ExpireMinutes"] = GetRequiredEnvironmentVariable("JWT_EXPIRE_MINUTES");
 builder.Configuration["AI_VERIFICATION_API_KEY"] = GetRequiredEnvironmentVariable("AI_VERIFICATION_API_KEY");
 
+// Chốt Google ClientId 1 lần lúc startup (đã chứng minh đọc được ở đây),
+// rồi inject qua singleton — không đọc IConfiguration lúc request nữa.
+// Dùng FirstNonEmpty thay vì ??: appsettings.json có sẵn "Google:ClientId": ""
+// (chuỗi rỗng, không phải null) sẽ làm ?? dừng lại sai chỗ.
+var googleClientId = FirstNonEmpty(
+    builder.Configuration["Google:ClientId"],
+    builder.Configuration["GOOGLE_CLIENT_ID"],
+    Environment.GetEnvironmentVariable("GOOGLE_CLIENT_ID"));
+builder.Services.AddSingleton(new MoveVN.Application.Modules.Auth.GoogleAuthOptions { ClientId = googleClientId });
+
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
 builder.Services.AddHangfire(configuration => configuration
@@ -205,6 +215,17 @@ builder.Services.AddHealthChecks().AddCheck<AssistantStorageHealthCheck>("assist
 
 var app = builder.Build();
 
+// Gán lại sau Build: builder.Configuration đọc TRƯỚC Build có thể chưa thấy env
+// (thực nghiệm: pre-Build null nhưng post-Build True), nên chốt giá trị tại đây.
+var googleOptions = app.Services.GetRequiredService<MoveVN.Application.Modules.Auth.GoogleAuthOptions>();
+if (string.IsNullOrWhiteSpace(googleOptions.ClientId))
+{
+    googleOptions.ClientId = FirstNonEmpty(
+        app.Configuration["Google:ClientId"],
+        app.Configuration["GOOGLE_CLIENT_ID"],
+        Environment.GetEnvironmentVariable("GOOGLE_CLIENT_ID"));
+}
+
 await app.ApplyDatabaseMigrationsAsync();
 
 var recurringJobManager = app.Services.GetRequiredService<IRecurringJobManager>();
@@ -257,19 +278,45 @@ static string GetRequiredEnvironmentVariable(string key)
         ?? throw new InvalidOperationException($"Required environment variable '{key}' is missing.");
 }
 
+static string? FirstNonEmpty(params string?[] values)
+{
+    return values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+}
+
 static string? FindEnvFile()
 {
-    var directory = new DirectoryInfo(Directory.GetCurrentDirectory());
-
-    while (directory is not null)
+    // Tìm .env từ nhiều điểm xuất phát: thư mục chạy lệnh + thư mục chứa binary.
+    // Trước đây chỉ dò từ CurrentDirectory nên start backend từ published folder /
+    // service / IDE với working dir khác là lặng lẽ mất toàn bộ env trong .env
+    // (đúng ca GOOGLE_CLIENT_ID có trong file nhưng process không thấy).
+    var candidates = new[]
     {
-        var envFile = Path.Combine(directory.FullName, ".env");
-        if (File.Exists(envFile))
+        Directory.GetCurrentDirectory(),
+        AppContext.BaseDirectory
+    };
+
+    foreach (var start in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+    {
+        DirectoryInfo? directory;
+        try
         {
-            return envFile;
+            directory = new DirectoryInfo(start);
+        }
+        catch
+        {
+            continue;
         }
 
-        directory = directory.Parent;
+        while (directory is not null)
+        {
+            var envFile = Path.Combine(directory.FullName, ".env");
+            if (File.Exists(envFile))
+            {
+                return envFile;
+            }
+
+            directory = directory.Parent;
+        }
     }
 
     return null;

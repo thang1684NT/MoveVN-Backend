@@ -66,13 +66,19 @@ public class RefreshTokenService : IRefreshTokenService
 
     public async Task RevokeAllByUserIdAsync(long userId, CancellationToken cancellationToken = default)
     {
+        // Quét mọi row chưa hết hạn (kể cả refresh đã revoked từ rotation trước):
+        // access-token của chúng có thể vẫn còn hạn JWT nên phải xóa nốt session Redis.
+        // Đóng lỗ hổng "R1 bị revoke nhưng A1 vẫn sống" của C4.
         var now = DateTime.UtcNow;
-        var tokens = await _refreshTokenRepository.GetActiveByUserIdAsync(userId, cancellationToken);
+        var tokens = await _refreshTokenRepository.GetUnexpiredByUserIdAsync(userId, cancellationToken);
 
         foreach (var token in tokens)
         {
-            token.RevokedAt = now;
-            _refreshTokenRepository.Update(token);
+            if (token.RevokedAt is null)
+            {
+                token.RevokedAt = now;
+                _refreshTokenRepository.Update(token);
+            }
 
             if (!string.IsNullOrWhiteSpace(token.AccessTokenJti))
             {

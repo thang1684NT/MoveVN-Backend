@@ -148,6 +148,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .IsUnique()
             .HasFilter("deduplication_key IS NOT NULL");
         builder.Entity<SystemConfig>().HasIndex(entity => entity.ConfigKey).IsUnique();
+        builder.Entity<RefreshToken>()
+            .HasIndex(entity => entity.AccessTokenJti)
+            .HasFilter("access_token_jti IS NOT NULL");
         builder.Entity<Booking>().Property(entity => entity.EscrowStatus).HasDefaultValue("None");
         builder.Entity<Booking>().HasIndex(entity => new { entity.Status, entity.PaymentDueAt });
         builder.Entity<Booking>().HasIndex(entity => new { entity.VehicleId, entity.StartDate, entity.EndDate, entity.Status });

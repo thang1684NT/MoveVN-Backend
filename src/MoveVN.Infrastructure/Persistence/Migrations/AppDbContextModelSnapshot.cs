@@ -494,6 +494,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasMaxLength(50)
                         .HasColumnType("character varying(50)")
                         .HasColumnName("response_format");
+
                     b.Property<string>("StepModel")
                         .HasColumnType("text")
                         .HasColumnName("step_model");
@@ -3176,6 +3177,9 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("user_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AccessTokenJti")
+                        .HasFilter("access_token_jti IS NOT NULL");
 
                     b.ToTable("RefreshTokens");
                 });

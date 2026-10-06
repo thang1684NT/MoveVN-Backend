@@ -7,6 +7,9 @@ public class GoogleLoginRequestValidator : AbstractValidator<GoogleLoginRequest>
 {
     public GoogleLoginRequestValidator()
     {
-        RuleFor(x => x.AccessToken).NotEmpty();
+        RuleFor(x => x.IdToken)
+            .NotEmpty()
+            .When(x => string.IsNullOrWhiteSpace(x.AccessToken))
+            .WithMessage("IdToken hoặc AccessToken là bắt buộc.");
     }
 }

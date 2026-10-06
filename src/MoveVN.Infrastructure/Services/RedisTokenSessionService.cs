@@ -3,6 +3,9 @@ using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using MoveVN.Application.Common.Errors;
+using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Auth.DTOs;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Infrastructure.Caching;
@@ -15,20 +18,32 @@ public class RedisTokenSessionService : ITokenSessionService
     private readonly IConfiguration _configuration;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<RedisTokenSessionService> _logger;
+    private readonly IRefreshTokenRepository _refreshTokenRepository;
 
     public RedisTokenSessionService(
         IConfiguration configuration,
         IHttpClientFactory httpClientFactory,
-        ILogger<RedisTokenSessionService> logger)
+        ILogger<RedisTokenSessionService> logger,
+        IRefreshTokenRepository refreshTokenRepository)
     {
         _configuration = configuration;
         _httpClientFactory = httpClientFactory;
         _logger = logger;
+        _refreshTokenRepository = refreshTokenRepository;
     }
 
     public async Task StoreAsync(AuthUserResponse user, TokenResponse token, CancellationToken cancellationToken = default)
     {
-        if (!IsConfigured() || string.IsNullOrWhiteSpace(token.AccessTokenJti))
+        if (string.IsNullOrWhiteSpace(token.AccessTokenJti))
+        {
+            return;
+        }
+
+        // Redis chỉ là lớp tăng tốc: row refresh-token trong DB (kèm AccessTokenJti,
+        // đã SaveChanges trước khi gọi tới đây) mới là source of truth.
+        // Redis chết/thiếu config thì bỏ qua lặng lẽ + log — login vẫn thành công,
+        // các check sau đó tự fallback sang DB.
+        if (!IsConfigured())
         {
             return;
         }
@@ -64,38 +79,53 @@ public class RedisTokenSessionService : ITokenSessionService
         }
         catch (Exception exception) when (IsUpstashFailure(exception, cancellationToken))
         {
+            // Không throw: row DB đã persist là lưới an toàn, IsActiveAsync sẽ fallback sang DB.
             _logger.LogWarning(
                 exception,
-                "Upstash Redis is unavailable. Access token session was not cached.");
+                "Upstash Redis is unavailable. Access token session was not cached; falling back to database-backed validation.");
         }
     }
 
     public async Task<bool> IsActiveAsync(string jti, CancellationToken cancellationToken = default)
     {
-        if (!IsConfigured())
+        // Đường nhanh (Redis khỏe): 0 query DB.
+        if (IsConfigured())
         {
-            return true;
+            try
+            {
+                var result = await SendCommandAsync(
+                    ["EXISTS", RedisKeys.Session(jti)],
+                    cancellationToken);
+
+                if (result.ValueKind == JsonValueKind.Number && result.GetInt32() > 0)
+                {
+                    return true;
+                }
+
+                // Key không tồn tại: hoặc chưa từng lưu (Redis chết lúc login),
+                // hoặc đã bị revoke/xóa. Rẽ sang DB để phân biệt — tránh 401 oan.
+            }
+            catch (Exception exception) when (IsUpstashFailure(exception, cancellationToken))
+            {
+                _logger.LogWarning(
+                    exception,
+                    "Upstash Redis is unavailable. Falling back to database-backed session validation.");
+            }
         }
 
-        try
-        {
-            var result = await SendCommandAsync(
-                ["EXISTS", RedisKeys.Session(jti)],
-                cancellationToken);
-
-            return result.ValueKind == JsonValueKind.Number && result.GetInt32() > 0;
-        }
-        catch (Exception exception) when (IsUpstashFailure(exception, cancellationToken))
-        {
-            _logger.LogWarning(
-                exception,
-                "Upstash Redis is unavailable. Falling back to normal JWT validation.");
-            return true;
-        }
+        return await IsActiveInDatabaseAsync(jti, cancellationToken);
     }
 
     public async Task RevokeAsync(string jti, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(jti))
+        {
+            return;
+        }
+
+        // Best-effort: việc đánh dấu RevokedAt trong DB do caller đảm nhiệm
+        // (Logout/rotation/RevokeAll đều SaveChanges sau bước này),
+        // nên DEL rớt cũng không tạo lỗ hổng — check sẽ đi đường DB.
         if (!IsConfigured())
         {
             return;
@@ -111,8 +141,21 @@ public class RedisTokenSessionService : ITokenSessionService
         {
             _logger.LogWarning(
                 exception,
-                "Upstash Redis is unavailable. Token session revoke was skipped.");
+                "Upstash Redis is unavailable. Token session revoke was not cached; database RevokedAt remains the source of truth.");
         }
+    }
+
+    private async Task<bool> IsActiveInDatabaseAsync(string jti, CancellationToken cancellationToken)
+    {
+        // Fallback khi Redis miss/chết/thiếu config: tra row refresh-token theo JTI (có index).
+        // Hạn access-token 60p vẫn do JWT exp lo; ở đây chỉ cần row tồn tại + chưa revoke + refresh chưa hết hạn.
+        // Row AccessTokenJti null (token phát hành trước khi có cột này): không tra được → false, user login lại 1 lần.
+        // Lỗi DB ở đây cho bubble lên thành 500 (fail-closed) thay vì 401 gây nhầm lẫn.
+        var stored = await _refreshTokenRepository.GetByAccessTokenJtiAsync(jti, cancellationToken);
+
+        return stored is not null
+            && stored.RevokedAt is null
+            && stored.ExpiresAt > DateTime.UtcNow;
     }
 
     private bool IsConfigured()
