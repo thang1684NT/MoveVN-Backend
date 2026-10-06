@@ -30,6 +30,8 @@ public class MongoDbContext
     public IMongoCollection<DriverLicenseVerificationLogDocument> DriverLicenseVerificationLogs => Database.GetCollection<DriverLicenseVerificationLogDocument>("driver_license_verification_logs");
     public IMongoCollection<NationalIdVerificationLogDocument> NationalIdVerificationLogs => Database.GetCollection<NationalIdVerificationLogDocument>("national_id_verification_logs");
     public IMongoCollection<UserActivityLogDocument> UserActivityLogs => Database.GetCollection<UserActivityLogDocument>("user_activity_logs");
+    public IMongoCollection<UserDailyActivityDocument> UserDailyActivities => Database.GetCollection<UserDailyActivityDocument>("user_daily_activities");
+    public IMongoCollection<UserDailyActivityCoverageDocument> UserDailyActivityCoverage => Database.GetCollection<UserDailyActivityCoverageDocument>("user_daily_activity_coverage");
     public IMongoCollection<SearchLogDocument> SearchLogs => Database.GetCollection<SearchLogDocument>("search_logs");
     public IMongoCollection<UserManagementAuditLogDocument> UserManagementAuditLogs => Database.GetCollection<UserManagementAuditLogDocument>("user_management_audit_logs");
     public IMongoCollection<BroadcastNotificationLogDocument> BroadcastNotificationLogs => Database.GetCollection<BroadcastNotificationLogDocument>("broadcast_notification_logs");
