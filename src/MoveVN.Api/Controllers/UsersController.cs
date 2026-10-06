@@ -15,11 +15,16 @@ public class UsersController : BaseApiController
 {
     private readonly IUserService _userService;
     private readonly IPublicUserProfileService _publicProfileService;
+    private readonly ICurrentUserContext _currentUser;
 
-    public UsersController(IUserService userService, IPublicUserProfileService publicProfileService)
+    public UsersController(
+        IUserService userService,
+        IPublicUserProfileService publicProfileService,
+        ICurrentUserContext currentUser)
     {
         _userService = userService;
         _publicProfileService = publicProfileService;
+        _currentUser = currentUser;
     }
 
     [AllowAnonymous]
@@ -71,6 +76,9 @@ public class UsersController : BaseApiController
     [HttpGet("{id:long}")]
     public async Task<ActionResult<ApiResponse<UserResponse>>> GetById(long id, CancellationToken cancellationToken)
     {
+        if (_currentUser.UserId != id)
+            return Forbid();
+
         var result = await _userService.GetByIdAsync(id, cancellationToken);
         return Ok(ApiResponse<UserResponse>.Succeeded(result));
     }}
