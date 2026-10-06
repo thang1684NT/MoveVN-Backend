@@ -80,12 +80,17 @@ public class AiSystemRepository : IAiSystemRepository
             .Include(x => x.Provider)
             .Include(x => x.Model)
             .Include(x => x.ProviderKey)
+            .Include(x => x.PromptTemplate)
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
     }
 
     public async Task<AiTaskConfig?> GetActiveTaskConfigAsync(string taskCode, CancellationToken cancellationToken = default)
+        => (await GetActiveTaskConfigsAsync(taskCode, cancellationToken)).FirstOrDefault();
+
+    public async Task<IReadOnlyList<AiTaskConfig>> GetActiveTaskConfigsAsync(string taskCode, CancellationToken cancellationToken = default)
     {
         return await _context.AiTaskConfigs
+            .AsNoTracking()
             .Include(x => x.Task)
             .Include(x => x.Provider)
             .Include(x => x.Model)
@@ -94,7 +99,8 @@ public class AiSystemRepository : IAiSystemRepository
             .Where(x => x.IsActive && x.Task != null && x.Task.Code == taskCode && x.Task.IsEnabled && x.Provider != null && x.Provider.IsEnabled && x.Model != null && x.Model.IsEnabled)
             .OrderBy(x => x.Priority)
             .ThenBy(x => x.FallbackOrder)
-            .FirstOrDefaultAsync(cancellationToken);
+            .ThenBy(x => x.Id)
+            .ToListAsync(cancellationToken);
     }
 
     public async Task<AiProviderKey?> FindActiveProviderKeyAsync(long providerId, CancellationToken cancellationToken = default)

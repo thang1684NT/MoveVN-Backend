@@ -34,6 +34,7 @@ public class AdminUserService : IAdminUserService
     private readonly IDriverLicenseVerificationClient _driverLicenseVerificationClient;
     private readonly ICustomerDriverLicenseRepository _customerDriverLicenseRepository;
     private readonly IEncryptionService _encryption;
+    private readonly IRefreshTokenService _refreshTokenService;
 
     public AdminUserService(
         IUserRepository userRepository,
@@ -48,7 +49,8 @@ public class AdminUserService : IAdminUserService
         INationalIdVerificationClient nationalIdVerificationClient,
         IDriverLicenseVerificationClient driverLicenseVerificationClient,
         ICustomerDriverLicenseRepository customerDriverLicenseRepository,
-        IEncryptionService encryption)
+        IEncryptionService encryption,
+        IRefreshTokenService refreshTokenService)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
@@ -63,6 +65,7 @@ public class AdminUserService : IAdminUserService
         _driverLicenseVerificationClient = driverLicenseVerificationClient;
         _customerDriverLicenseRepository = customerDriverLicenseRepository;
         _encryption = encryption;
+        _refreshTokenService = refreshTokenService;
     }
 
     public async Task<PagedResult<AdminUserListItem>> GetUsersAsync(string? keyword, string? sortBy, string? role, string? status, bool? isOnline, int page, int pageSize, CancellationToken cancellationToken = default)
@@ -226,6 +229,11 @@ public class AdminUserService : IAdminUserService
         user.UpdatedAt = DateTime.UtcNow;
         _userRepository.Update(user);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Đổi vai trò phải đá phiên ngay: token cũ vẫn mang role cũ trong claim
+        // và session Redis còn hiệu lực tới hết hạn.
+        await _refreshTokenService.RevokeAllByUserIdAsync(userId, cancellationToken);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
     public async Task UpdateUserStatusAsync(long userId, UpdateUserStatusRequest request, CancellationToken cancellationToken = default)
@@ -242,6 +250,11 @@ public class AdminUserService : IAdminUserService
         user.UpdatedAt = DateTime.UtcNow;
 
         _userRepository.Update(user);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        // Khóa/mở khóa đổi trạng thái phải đá phiên ngay: Suspended/Deleted mà giữ
+        // token cũ thì access-token vẫn lọt qua tới hết hạn (EnsureCanLogin chỉ chặn login/refresh mới).
+        await _refreshTokenService.RevokeAllByUserIdAsync(userId, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
@@ -396,6 +409,7 @@ public class AdminUserService : IAdminUserService
                 NationalId = _encryption.Encrypt(request.NationalId.Trim()),
                 NationalIdHash = HashNationalId(request.NationalId.Trim()),
                 NationalIdMasked = MaskNationalId(request.NationalId.Trim()),
+                VerifiedFullName = nationalOcrResult?.FullName is { Length: > 0 } ? nationalOcrResult.FullName.Trim() : null,
                 NationalIdVerified = true,
                 DriverLicenseVerified = true,
                 PreferredVehicleType = request.DriverLicenseVehicleType

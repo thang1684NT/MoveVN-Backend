@@ -40,6 +40,11 @@ public class MongoIndexInitializer
             new CreateIndexModel<UserActivityLogDocument>(Builders<UserActivityLogDocument>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.SessionId).Descending(x => x.Timestamp))
         ], cancellationToken: cancellationToken);
 
+        await _context.UserDailyActivities.Indexes.CreateManyAsync([
+            new CreateIndexModel<UserDailyActivityDocument>(Builders<UserDailyActivityDocument>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.Day), new CreateIndexOptions { Unique = true }),
+            new CreateIndexModel<UserDailyActivityDocument>(Builders<UserDailyActivityDocument>.IndexKeys.Ascending(x => x.Day))
+        ], cancellationToken: cancellationToken);
+
         await _context.SearchLogs.Indexes.CreateOneAsync(
             new CreateIndexModel<SearchLogDocument>(Builders<SearchLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(30) }),
             cancellationToken: cancellationToken);
@@ -94,6 +99,12 @@ public class MongoIndexInitializer
         await _context.BroadcastNotificationLogs.Indexes.CreateManyAsync([
             new CreateIndexModel<BroadcastNotificationLogDocument>(Builders<BroadcastNotificationLogDocument>.IndexKeys.Ascending(x => x.SenderId).Descending(x => x.Timestamp)),
             new CreateIndexModel<BroadcastNotificationLogDocument>(Builders<BroadcastNotificationLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
+        ], cancellationToken);
+
+        await _context.WithdrawalAuditLogs.Indexes.CreateManyAsync([
+            new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.WithdrawalId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
         ], cancellationToken);
     }
 

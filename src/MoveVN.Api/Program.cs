@@ -5,6 +5,7 @@ using MoveVN.Application;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Infrastructure.Extensions;
+using MoveVN.Infrastructure.Persistence;
 using DotNetEnv;
 using FluentValidation.AspNetCore;
 using Hangfire;
@@ -36,12 +37,22 @@ builder.Services.AddDataProtection()
     .PersistKeysToFileSystem(new DirectoryInfo(dataProtectionKeysPath));
 
 builder.Configuration["ConnectionStrings:DefaultConnection"] =
-    GetRequiredEnvironmentVariable("DB_CONNECTION");
+    PostgresConnectionSettings.Normalize(GetRequiredEnvironmentVariable("DB_CONNECTION"));
 builder.Configuration["Jwt:Key"] = GetRequiredEnvironmentVariable("JWT_KEY");
 builder.Configuration["Jwt:Issuer"] = GetRequiredEnvironmentVariable("JWT_ISSUER");
 builder.Configuration["Jwt:Audience"] = GetRequiredEnvironmentVariable("JWT_AUDIENCE");
 builder.Configuration["Jwt:ExpireMinutes"] = GetRequiredEnvironmentVariable("JWT_EXPIRE_MINUTES");
 builder.Configuration["AI_VERIFICATION_API_KEY"] = GetRequiredEnvironmentVariable("AI_VERIFICATION_API_KEY");
+
+// Chốt Google ClientId 1 lần lúc startup (đã chứng minh đọc được ở đây),
+// rồi inject qua singleton — không đọc IConfiguration lúc request nữa.
+// Dùng FirstNonEmpty thay vì ??: appsettings.json có sẵn "Google:ClientId": ""
+// (chuỗi rỗng, không phải null) sẽ làm ?? dừng lại sai chỗ.
+var googleClientId = FirstNonEmpty(
+    builder.Configuration["Google:ClientId"],
+    builder.Configuration["GOOGLE_CLIENT_ID"],
+    Environment.GetEnvironmentVariable("GOOGLE_CLIENT_ID"));
+builder.Services.AddSingleton(new MoveVN.Application.Modules.Auth.GoogleAuthOptions { ClientId = googleClientId });
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
@@ -57,6 +68,14 @@ builder.Services.AddHangfireServer(options =>
     options.WorkerCount = 2;
 });
 builder.Services.AddScoped<BookingAutoCancelJob>();
+builder.Services.AddScoped<VehicleEmbeddingJob>();
+builder.Services.AddScoped<AssistantIndexJob>();
+builder.Services.AddScoped<AssistantJob>();
+builder.Services.AddSingleton<AssistantScheduler>();
+builder.Services.AddSingleton<MoveVN.Application.Modules.Assistant.IAssistantScheduler>(sp => sp.GetRequiredService<AssistantScheduler>());
+builder.Services.AddHostedService<AssistantWorker>();
+builder.Services.AddSingleton<MoveVN.Application.Modules.Assistant.IAssistantEvents, AssistantEvents>();
+builder.Services.AddScoped<IVehicleEmbeddingScheduler, HangfireVehicleEmbeddingScheduler>();
 
 builder.Services.AddFluentValidationAutoValidation(config => config.DisableDataAnnotationsValidation = true);
 builder.Services.AddFluentValidationClientsideAdapters();
@@ -73,6 +92,7 @@ builder.Services.AddSignalR();
 builder.Services.AddHostedService<PresenceCleanupService>();
 builder.Services.AddHostedService<EmailDeliveryBackgroundService>();
 builder.Services.AddHostedService<BookingReminderBackgroundService>();
+    builder.Services.AddHostedService<ContractLifecycleBackgroundService>();
 
 const string frontendCorsPolicy = "Frontend";
 var allowedOrigins = builder.Configuration
@@ -185,13 +205,34 @@ builder.Services.AddRateLimiter(options =>
 {
     options.AddAuthPolicies();
     options.AddMiscPolicies();
+    options.AddPolicy("AssistantWrite", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+            ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
+builder.Services.AddHealthChecks().AddCheck<AssistantStorageHealthCheck>("assistant-storage");
+
 var app = builder.Build();
+
+// Gán lại sau Build: builder.Configuration đọc TRƯỚC Build có thể chưa thấy env
+// (thực nghiệm: pre-Build null nhưng post-Build True), nên chốt giá trị tại đây.
+var googleOptions = app.Services.GetRequiredService<MoveVN.Application.Modules.Auth.GoogleAuthOptions>();
+if (string.IsNullOrWhiteSpace(googleOptions.ClientId))
+{
+    googleOptions.ClientId = FirstNonEmpty(
+        app.Configuration["Google:ClientId"],
+        app.Configuration["GOOGLE_CLIENT_ID"],
+        Environment.GetEnvironmentVariable("GOOGLE_CLIENT_ID"));
+}
 
 await app.ApplyDatabaseMigrationsAsync();
 
 var recurringJobManager = app.Services.GetRequiredService<IRecurringJobManager>();
+recurringJobManager.AddOrUpdate<AssistantIndexJob>("assistant-policy-index", job => job.RunAsync(CancellationToken.None), "*/10 * * * *");
+recurringJobManager.AddOrUpdate<AssistantIndexJob>("assistant-vehicle-index", job => job.ReconcileVehiclesAsync(CancellationToken.None), "0 * * * *");
+recurringJobManager.AddOrUpdate<AssistantJob>("assistant-pending-work", job => job.RunAsync(CancellationToken.None),
+    "* * * * *", new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 recurringJobManager.AddOrUpdate<BookingAutoCancelJob>(
     "booking-auto-cancel",
     job => job.RunAsync(CancellationToken.None),
@@ -199,6 +240,18 @@ recurringJobManager.AddOrUpdate<BookingAutoCancelJob>(
     new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
 app.UseGlobalExceptionMiddleware();
+app.Use(async (context, next) =>
+{
+    if (app.Configuration.GetValue<bool>("Assistant:StorageMaintenance") &&
+        (context.Request.Path.StartsWithSegments("/api/assistant") ||
+         context.Request.Path.StartsWithSegments("/api/support-tickets") && !HttpMethods.IsGet(context.Request.Method)))
+    {
+        context.Response.StatusCode = StatusCodes.Status503ServiceUnavailable;
+        await context.Response.WriteAsJsonAsync(new { code = "ASSISTANT_MAINTENANCE", message = "Assistant storage maintenance in progress." });
+        return;
+    }
+    await next();
+});
 
 if (app.Environment.IsDevelopment())
 {
@@ -208,10 +261,11 @@ if (app.Environment.IsDevelopment())
 
 app.UseHttpsRedirection();
 app.UseCors(frontendCorsPolicy);
-app.UseRateLimiter();
 app.UseAuthentication();
+app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
+app.MapHealthChecks("/health/assistant");
 app.MapHub<PresenceHub>("/hubs/presence");
 app.MapHub<NotificationHub>("/hubs/notifications");
 app.MapHub<ChatHub>("/hubs/chat");
@@ -224,19 +278,45 @@ static string GetRequiredEnvironmentVariable(string key)
         ?? throw new InvalidOperationException($"Required environment variable '{key}' is missing.");
 }
 
+static string? FirstNonEmpty(params string?[] values)
+{
+    return values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+}
+
 static string? FindEnvFile()
 {
-    var directory = new DirectoryInfo(Directory.GetCurrentDirectory());
-
-    while (directory is not null)
+    // Tìm .env từ nhiều điểm xuất phát: thư mục chạy lệnh + thư mục chứa binary.
+    // Trước đây chỉ dò từ CurrentDirectory nên start backend từ published folder /
+    // service / IDE với working dir khác là lặng lẽ mất toàn bộ env trong .env
+    // (đúng ca GOOGLE_CLIENT_ID có trong file nhưng process không thấy).
+    var candidates = new[]
     {
-        var envFile = Path.Combine(directory.FullName, ".env");
-        if (File.Exists(envFile))
+        Directory.GetCurrentDirectory(),
+        AppContext.BaseDirectory
+    };
+
+    foreach (var start in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+    {
+        DirectoryInfo? directory;
+        try
         {
-            return envFile;
+            directory = new DirectoryInfo(start);
+        }
+        catch
+        {
+            continue;
         }
 
-        directory = directory.Parent;
+        while (directory is not null)
+        {
+            var envFile = Path.Combine(directory.FullName, ".env");
+            if (File.Exists(envFile))
+            {
+                return envFile;
+            }
+
+            directory = directory.Parent;
+        }
     }
 
     return null;

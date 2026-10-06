@@ -125,6 +125,21 @@ public class AiVehicleSearchResponse
 
 public class AiModelTestRequest
 {
+    [JsonPropertyName("runtime_config")]
+    public AiRuntimeTaskConfigResponse? RuntimeConfig { get; set; }
+    [JsonPropertyName("simulate_primary_failure")]
+    public bool SimulatePrimaryFailure { get; set; }
+    [JsonPropertyName("output_schema")]
+    public string? OutputSchema { get; set; }
+    [JsonPropertyName("timeout_seconds")]
+    public int TimeoutSeconds { get; set; } = 30;
+
+    [JsonPropertyName("system_prompt")]
+    public string? SystemPrompt { get; set; }
+
+    [JsonPropertyName("user_prompt_template")]
+    public string? UserPromptTemplate { get; set; }
+
     [JsonPropertyName("purpose")]
     public string Purpose { get; set; } = string.Empty;
 
@@ -308,6 +323,7 @@ public class UpsertAiPromptTemplateRequest
 
 public class AiTaskConfigDto
 {
+    public string? StepModel { get; set; }
     public long Id { get; set; }
     public long TaskId { get; set; }
     public long ProviderId { get; set; }
@@ -328,6 +344,7 @@ public class AiTaskConfigDto
 
 public class UpsertAiTaskConfigRequest
 {
+    public string? StepModel { get; set; }
     public long TaskId { get; set; }
     public long ProviderId { get; set; }
     public long ModelId { get; set; }
@@ -357,6 +374,12 @@ public class AiSystemConfigResponse
 
 public class AiRuntimeTaskConfigResponse
 {
+    public bool IsAvailable { get; set; } = true;
+    // Internal runtime endpoint only. Admin DTOs never expose these credentials.
+    public List<AiRuntimeTaskConfigResponse> Configs { get; set; } = [];
+    public List<AiRuntimeProviderKey> ApiKeys { get; set; } = [];
+    public string? StepModel { get; set; }
+    public bool SupportsTools { get; set; }
     public long TaskConfigId { get; set; }
     public string TaskCode { get; set; } = string.Empty;
     public string TaskType { get; set; } = string.Empty;
@@ -381,6 +404,13 @@ public class AiRuntimeTaskConfigResponse
     public string? OutputSchema { get; set; }
 }
 
+public class AiRuntimeProviderKey
+{
+    public long Id { get; set; }
+    public string ApiKey { get; set; } = string.Empty;
+    public int Priority { get; set; }
+}
+
 public class AiVehicleReindexResponse
 {
     [JsonPropertyName("ok")]
@@ -399,6 +429,63 @@ public class AiVehicleReindexResponse
     public string Message { get; set; } = string.Empty;
 }
 
+public sealed class AiVehicleDescriptionSuggestionRequest
+{
+    [JsonPropertyName("brand_name")]
+    public string BrandName { get; set; } = string.Empty;
+
+    [JsonPropertyName("model_name")]
+    public string ModelName { get; set; } = string.Empty;
+
+    [JsonPropertyName("variant_name")]
+    public string? VariantName { get; set; }
+
+    [JsonPropertyName("vehicle_type")]
+    public string VehicleType { get; set; } = string.Empty;
+
+    [JsonPropertyName("year")]
+    public short Year { get; set; }
+
+    [JsonPropertyName("odometer_km")]
+    public int? OdometerKm { get; set; }
+
+    [JsonPropertyName("seat_count")]
+    public byte? SeatCount { get; set; }
+
+    [JsonPropertyName("transmission")]
+    public string? Transmission { get; set; }
+
+    [JsonPropertyName("fuel_type")]
+    public string? FuelType { get; set; }
+
+    [JsonPropertyName("body_type")]
+    public string? BodyType { get; set; }
+
+    [JsonPropertyName("bike_type")]
+    public string? BikeType { get; set; }
+
+    [JsonPropertyName("engine_capacity")]
+    public string? EngineCapacity { get; set; }
+
+    [JsonPropertyName("features")]
+    public List<string> Features { get; set; } = [];
+
+    [JsonPropertyName("address")]
+    public string? Address { get; set; }
+
+    [JsonPropertyName("area_name")]
+    public string? AreaName { get; set; }
+
+    [JsonPropertyName("existing_description")]
+    public string? ExistingDescription { get; set; }
+}
+
+public sealed class AiVehicleDescriptionSuggestionResponse
+{
+    [JsonPropertyName("description")]
+    public string Description { get; set; } = string.Empty;
+}
+
 public class AiVehicleBatchReindexRequest
 {
     [JsonPropertyName("vehicle_ids")]
@@ -406,6 +493,9 @@ public class AiVehicleBatchReindexRequest
 
     [JsonPropertyName("limit")]
     public int Limit { get; set; } = 100;
+
+    [JsonPropertyName("offset")]
+    public int Offset { get; set; }
 
     [JsonPropertyName("include_all_statuses")]
     public bool IncludeAllStatuses { get; set; }

@@ -27,6 +27,8 @@ public class VehicleListItemResponse
     public double AverageRating { get; set; }
     public int ReviewCount { get; set; }
     public double? DistanceKm { get; set; }
+    public decimal? Latitude { get; set; }
+    public decimal? Longitude { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateOnly? NextAvailableDate { get; set; }
 }

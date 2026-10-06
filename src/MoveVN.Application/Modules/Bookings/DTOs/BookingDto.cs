@@ -2,12 +2,21 @@ namespace MoveVN.Application.Modules.Bookings.DTOs;
 
 public class CreateBookingRequest
 {
+    // Set only by trusted server workflows after explicit customer confirmation.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? ExpectedTotal { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? ExpectedDeposit { get; set; }
     public string? QuoteId { get; set; }
     public long VehicleId { get; set; }
     public DateTime StartDate { get; set; }
     public DateTime EndDate { get; set; }
     public string PickupAddress { get; set; } = string.Empty;
     public string? ReturnAddress { get; set; }
+    public decimal? PickupLatitude { get; set; }
+    public decimal? PickupLongitude { get; set; }
+    public decimal? ReturnLatitude { get; set; }
+    public decimal? ReturnLongitude { get; set; }
     public string? CustomerNote { get; set; }
     public string? PromotionCode { get; set; }
 }
@@ -54,6 +63,8 @@ public class BookingResponse
     public long? PromotionId { get; set; }
     public string? PromotionCode { get; set; }
     public decimal PromotionDiscount { get; set; }
+    public decimal? DeliveryDistanceKm { get; set; }
+    public decimal DeliveryFee { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public List<BookingStatusHistoryDto> StatusHistory { get; set; } = new();
@@ -126,7 +137,16 @@ public class BookingListRequest
 
 public class CancelBookingRequest
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? ExpectedRefundAmount { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public decimal? ExpectedForfeitedAmount { get; set; }
     public string? Reason { get; set; }
+}
+
+public class StaffCheckInRequest
+{
+    public string Reason { get; set; } = string.Empty;
 }
 
 public class BookingCancellationQuote

@@ -111,6 +111,7 @@ public class DriverLicenseCooldownSubmitTests
         public IQueryable<BlockedDate> BlockedDates => Empty<BlockedDate>();
         public IQueryable<Booking> Bookings => Empty<Booking>();
         public IQueryable<CmsPage> CmsPages => Empty<CmsPage>();
+    public IQueryable<CmsAsset> CmsAssets => Empty<CmsAsset>();
         public IQueryable<OwnerProfile> OwnerProfiles => Empty<OwnerProfile>();
         public IQueryable<User> Users => Empty<User>();
 
@@ -236,6 +237,12 @@ public class DriverLicenseCooldownSubmitTests
                 : cipherTextBase64;
     }
 
+    private sealed class FakeImageDownloader : IImageDownloader
+    {
+        public Task<byte[]> DownloadAsync(string url, CancellationToken cancellationToken = default)
+            => Task.FromResult<byte[]>([1, 2, 3]);
+    }
+
     private sealed class Fixture : IDisposable
     {
         public AppDbContext Context { get; }
@@ -276,7 +283,8 @@ public class DriverLicenseCooldownSubmitTests
                 new TestUnitOfWork(Context),
                 NullLogger<DriverLicenseService>.Instance,
                 new FakeNotificationService(),
-                new FakeEncryption());
+                new FakeEncryption(),
+                new FakeImageDownloader());
         }
 
         public void Dispose() => Context.Dispose();

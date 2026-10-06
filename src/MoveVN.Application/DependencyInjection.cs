@@ -56,12 +56,16 @@ using MoveVN.Application.Modules.AuditLogs.Interfaces;
 using MoveVN.Application.Modules.AuditLogs.Services;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.Services;
+using MoveVN.Application.Modules.Banners.Interfaces;
+using MoveVN.Application.Modules.Banners.Services;
 using MoveVN.Application.Modules.Promotions.Interfaces;
 using MoveVN.Application.Modules.Promotions.Services;
 using MoveVN.Application.Modules.VoucherClaims.Interfaces;
 using MoveVN.Application.Modules.VoucherClaims.Services;
 using MoveVN.Application.Modules.UserSecurity.Interfaces;
 using MoveVN.Application.Modules.UserSecurity.Services;
+using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Application.Modules.Contracts.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using System.Reflection;
@@ -119,13 +123,16 @@ public static class DependencyInjection
         services.AddScoped<IReviewService, ReviewService>();
         services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IWithdrawalService, WithdrawalService>();
+        services.AddScoped<MoveVN.Application.Modules.Finance.Interfaces.IFinanceService, MoveVN.Application.Modules.Finance.Services.FinanceService>();
         services.AddScoped<MoveVN.Application.Modules.Wallets.Interfaces.IAdminWalletService, MoveVN.Application.Modules.Wallets.Services.AdminWalletService>();
         services.AddScoped<IDisputeService, DisputeService>();
         services.AddScoped<ICmsPageService, CmsPageService>();
         services.AddScoped<IPromotionService, PromotionService>();
+        services.AddScoped<IBannerService, BannerService>();
         services.AddScoped<IVoucherClaimService, VoucherClaimService>();
         services.AddScoped<IAiSystemService, AiSystemService>();
         services.AddScoped<IPinService, PinService>();
+        services.AddScoped<IContractService, ContractService>();
 
         return services;
     }

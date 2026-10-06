@@ -33,6 +33,11 @@ public class WalletRepository : IWalletRepository
         return await _context.Wallets.Where(predicate).ToListAsync(cancellationToken);
     }
 
+    public async Task<List<WalletTransaction>> FindTransactionsAsync(Expression<Func<WalletTransaction, bool>> predicate, CancellationToken cancellationToken = default)
+    {
+        return await _context.WalletTransactions.Where(predicate).ToListAsync(cancellationToken);
+    }
+
     public async Task<Wallet?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
     {
         return await _context.Wallets.FindAsync(new object[] { id }, cancellationToken);

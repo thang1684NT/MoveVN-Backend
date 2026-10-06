@@ -6,6 +6,7 @@ using MoveVN.Application.Modules.Ai.DTOs;
 using MoveVN.Application.Modules.DynamicPricing.DTOs;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.Vehicles.Services;
+using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
@@ -14,6 +15,84 @@ namespace MoveVN.Tests;
 
 public class PublicVehicleSearchTests
 {
+    [Fact]
+    public async Task Chatbot_Da_Nang_and_calendar_Da_Nang_return_identical_cars_for_October_3_to_4()
+    {
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        context.Area.AddRange(
+            new Area { Id = 1, Province = "Thành phố Đà Nẵng", District = "Phường Hải Châu", PricingRegionId = 1 },
+            new Area { Id = 2, Province = "Hà Nội", District = "Ba Đình", PricingRegionId = 1 });
+        context.Vehicles.AddRange(CreateVehicle(1, 1), CreateVehicle(2, 1), CreateVehicle(3, 2));
+        context.Bookings.Add(new() { Id = 1, VehicleId = 2, Status = "Confirmed",
+            StartDate = new DateTime(2026, 10, 3, 1, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 10, 3, 7, 0, 0, DateTimeKind.Utc) });
+        await context.SaveChangesAsync();
+        var service = new PublicVehicleService(new VehicleCatalogRepository(context), null!,
+            new CapturingDynamicPricingService(), new FakeAiVehicleSearchClient(), NullLogger<PublicVehicleService>.Instance);
+        var localStart = new DateTime(2026, 10, 3, 8, 0, 0, DateTimeKind.Unspecified);
+        var localEnd = localStart.AddDays(1);
+        var calendar = await service.GetAvailableVehiclesAsync("Car", null, null, 1, 20,
+            null, null, null, null, null, null, null, null,
+            searchStartDate: localStart, searchEndDate: localEnd, province: "Thành phố Đà Nẵng");
+        var chat = await service.SearchWithAiAsync(new() { Query = "", FiltersAreAuthoritative = true,
+            CurrentFilters = new() { Type = "Car", Province = "Da Nang",
+                StartDate = new DateTimeOffset(localStart, TimeSpan.FromHours(7)).UtcDateTime,
+                EndDate = new DateTimeOffset(localEnd, TimeSpan.FromHours(7)).UtcDateTime } });
+        calendar.Items.Select(x => x.Id).Should().Equal(1);
+        chat.Result.Items.Select(x => x.Id).Should().Equal(calendar.Items.Select(x => x.Id));
+    }
+
+    [Fact]
+    public async Task Undated_browsing_does_not_apply_an_invented_availability_period()
+    {
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        context.Vehicles.Add(CreateVehicle(1, 1));
+        context.Bookings.Add(new() { VehicleId = 1, Status = "Confirmed", StartDate = DateTime.UtcNow.AddDays(-1), EndDate = DateTime.UtcNow.AddDays(2) });
+        await context.SaveChangesAsync();
+        var service = new PublicVehicleService(new VehicleCatalogRepository(context), null!,
+            new CapturingDynamicPricingService(), new FakeAiVehicleSearchClient(), NullLogger<PublicVehicleService>.Instance);
+        var result = await service.SearchWithAiAsync(new() { Query = "", FiltersAreAuthoritative = true, CurrentFilters = new() { Type = "Car" } });
+        result.Result.Items.Should().ContainSingle(x => x.Id == 1);
+        result.AppliedFilters.StartDate.Should().BeNull();
+        result.AppliedFilters.EndDate.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Ai_map_search_allows_more_vehicles_than_the_regular_ai_page()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var context = new AppDbContext(options);
+
+        context.Area.Add(new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 });
+        context.Vehicles.AddRange(Enumerable.Range(1, 75).Select(id => CreateVehicle(id, 1, 16.05m, 108.2m)));
+        await context.SaveChangesAsync();
+
+        var service = new PublicVehicleService(
+            new VehicleCatalogRepository(context),
+            userRepository: null!,
+            dynamicPricingService: new CapturingDynamicPricingService(),
+            aiVehicleSearchClient: new FakeAiVehicleSearchClient(),
+            NullLogger<PublicVehicleService>.Instance);
+        var request = new PublicVehicleAiSearchRequest
+        {
+            Query = "xe tại Đà Nẵng",
+            Page = 1,
+            PageSize = 300,
+            CurrentFilters = new PublicVehicleAiSearchFilters { AreaId = 1 }
+        };
+
+        var list = await service.SearchWithAiAsync(request);
+        var map = await service.SearchWithAiAsync(request, maxPageSize: 300);
+
+        list.Result.Items.Should().HaveCount(50);
+        map.Result.Items.Should().HaveCount(75);
+        map.Result.TotalCount.Should().Be(75);
+    }
+
     [Fact]
     public async Task Search_normalizes_local_input_and_keeps_the_selected_area_filter()
     {
@@ -26,7 +105,7 @@ public class PublicVehicleSearchTests
             new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 },
             new Area { Id = 2, Province = "Hà Nội", District = "Ba Đình", PricingRegionId = 1 });
         context.Vehicles.AddRange(
-            CreateVehicle(1, 1),
+            CreateVehicle(1, 1, 16.047079m, 108.206230m),
             CreateVehicle(2, 2));
         await context.SaveChangesAsync();
 
@@ -60,11 +139,13 @@ public class PublicVehicleSearchTests
             district: "Hải Châu");
 
         result.Items.Should().ContainSingle(item => item.Id == 1);
+        result.Items[0].Latitude.Should().Be(16.047079m);
+        result.Items[0].Longitude.Should().Be(108.206230m);
         pricing.QuotedVehicleIds.Should().Equal(1);
         pricing.StartDateTime.Kind.Should().Be(DateTimeKind.Utc);
         pricing.EndDateTime.Kind.Should().Be(DateTimeKind.Utc);
-        pricing.StartDateTime.Should().Be(DateTime.SpecifyKind(start, DateTimeKind.Utc));
-        pricing.EndDateTime.Should().Be(DateTime.SpecifyKind(end, DateTimeKind.Utc));
+        pricing.StartDateTime.Should().Be(new DateTimeOffset(start, TimeSpan.FromHours(7)).UtcDateTime);
+        pricing.EndDateTime.Should().Be(new DateTimeOffset(end, TimeSpan.FromHours(7)).UtcDateTime);
     }
 
     [Fact]
@@ -158,11 +239,53 @@ public class PublicVehicleSearchTests
             radiusKm: 5);
 
         result.Items.Select(item => item.Id).Should().Equal(1, 2);
+        result.Items[0].Latitude.Should().Be(16.047079m);
+        result.Items[0].Longitude.Should().Be(108.206230m);
         result.Items.Should().OnlyContain(item => item.DistanceKm.HasValue && item.DistanceKm <= 5);
         result.Items[0].DistanceKm!.Value.Should().BeApproximately(0, 0.001);
         result.Items[1].DistanceKm!.Value.Should().BeGreaterThan(result.Items[0].DistanceKm!.Value);
         result.TotalCount.Should().Be(2);
         pricing.QuotedVehicleIds.Should().Equal(1, 2);
+    }
+
+    [Fact]
+    public async Task Ai_search_relaxes_price_then_area_instead_of_returning_empty()
+    {
+        var options = new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .Options;
+        await using var context = new AppDbContext(options);
+
+        context.Area.Add(new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 });
+        context.Vehicles.Add(CreateVehicle(1, 1));
+        await context.SaveChangesAsync();
+
+        var service = new PublicVehicleService(
+            new VehicleCatalogRepository(context),
+            userRepository: null!,
+            dynamicPricingService: new CapturingDynamicPricingService(),
+            aiVehicleSearchClient: new FakeAiVehicleSearchClient(),
+            NullLogger<PublicVehicleService>.Instance);
+
+        var response = await service.SearchWithAiAsync(
+            new MoveVN.Application.Modules.Vehicles.DTOs.PublicVehicleAiSearchRequest
+            {
+                Query = "oto dien tu dong",
+                CurrentFilters = new MoveVN.Application.Modules.Vehicles.DTOs.PublicVehicleAiSearchFilters
+                {
+                    Type = "Car",
+                    Province = "Hà Nội",
+                    PriceTo = 100m,
+                    StartDate = new DateTime(2026, 10, 6, 8, 0, 0, DateTimeKind.Utc),
+                    EndDate = new DateTime(2026, 10, 10, 8, 0, 0, DateTimeKind.Utc),
+                },
+                Page = 1,
+                PageSize = 5,
+            });
+
+        response.Result.Items.Should().ContainSingle(item => item.Id == 1);
+        response.RelaxedFilters.Should().Equal("giá", "khu vực");
+        response.FallbackReason.Should().Contain("nới");
     }
 
     private static Vehicle CreateVehicle(
@@ -246,10 +369,10 @@ public class PublicVehicleSearchTests
     private sealed class FakeAiVehicleSearchClient : IAiVehicleSearchClient
     {
         public Task<AiParsedVehicleQuery> ParseVehicleQueryAsync(string query, CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+            => Task.FromResult(new AiParsedVehicleQuery { SemanticQuery = query });
 
         public Task<AiVehicleSearchResponse> SearchVehiclesAsync(AiVehicleSearchRequest request, CancellationToken cancellationToken = default)
-            => throw new NotImplementedException();
+            => Task.FromResult(new AiVehicleSearchResponse());
 
         public Task<AiModelTestResponse> TestModelAsync(AiModelTestRequest request, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
@@ -258,6 +381,11 @@ public class PublicVehicleSearchTests
             => throw new NotImplementedException();
 
         public Task<AiVehicleBatchReindexResponse> ReindexVehiclesAsync(AiVehicleBatchReindexRequest request, CancellationToken cancellationToken = default)
+            => throw new NotImplementedException();
+
+        public Task<AiVehicleDescriptionSuggestionResponse> GenerateVehicleDescriptionAsync(
+            AiVehicleDescriptionSuggestionRequest request,
+            CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
 
         public Task<AiHealthResponse> GetHealthAsync(CancellationToken cancellationToken = default)

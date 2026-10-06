@@ -79,6 +79,16 @@ public class AiVehicleSearchClient : IAiVehicleSearchClient
             cancellationToken);
     }
 
+    public Task<AiVehicleDescriptionSuggestionResponse> GenerateVehicleDescriptionAsync(
+        AiVehicleDescriptionSuggestionRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        return PostAsync<AiVehicleDescriptionSuggestionRequest, AiVehicleDescriptionSuggestionResponse>(
+            "/ai/vehicles/description-suggestion",
+            request,
+            cancellationToken);
+    }
+
     public async Task<AiHealthResponse> GetHealthAsync(CancellationToken cancellationToken = default)
     {
         using var httpClient = CreateHttpClient();

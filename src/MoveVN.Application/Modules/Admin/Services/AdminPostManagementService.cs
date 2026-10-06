@@ -20,17 +20,20 @@ public class AdminPostManagementService : IAdminPostManagementService
     private readonly IPricingCalculatorService _pricingCalculator;
     private readonly IVehicleRegistrationVerificationService _vehicleRegistrationVerificationService;
     private readonly IVehicleVerificationLogService _vehicleVerificationLogService;
+    private readonly IVehicleEmbeddingScheduler _embeddingScheduler;
 
     public AdminPostManagementService(
         IVehicleCatalogRepository repository,
         IPricingCalculatorService pricingCalculator,
         IVehicleRegistrationVerificationService vehicleRegistrationVerificationService,
-        IVehicleVerificationLogService vehicleVerificationLogService)
+        IVehicleVerificationLogService vehicleVerificationLogService,
+        IVehicleEmbeddingScheduler embeddingScheduler)
     {
         _repository = repository;
         _pricingCalculator = pricingCalculator;
         _vehicleRegistrationVerificationService = vehicleRegistrationVerificationService;
         _vehicleVerificationLogService = vehicleVerificationLogService;
+        _embeddingScheduler = embeddingScheduler;
     }
 
     public async Task<AdminPostStatsResponse> GetPostStatsAsync(CancellationToken cancellationToken = default)
@@ -218,6 +221,7 @@ public class AdminPostManagementService : IAdminPostManagementService
 
         await ValidateFeaturesAsync(request.FeatureIds, request.VehicleType, cancellationToken);
         ValidateDeposit(request.DepositPercent, request.SecurityRequiresDeposit, request.SecurityDepositAmount);
+        ValidateDelivery(request.DeliveryFreeRadiusKm, request.DeliveryFeePerKm, request.DeliveryMaxRadiusKm);
 
         var pricingRequest = BuildPricingRequest(request);
         var vehicleForValidation = new Vehicle
@@ -247,6 +251,10 @@ public class AdminPostManagementService : IAdminPostManagementService
             DepositPercent = request.DepositPercent,
             SecurityRequiresDeposit = request.SecurityRequiresDeposit,
             SecurityDepositAmount = request.SecurityRequiresDeposit ? request.SecurityDepositAmount : 0,
+            DeliveryFreeRadiusKm = request.DeliveryFreeRadiusKm,
+            DeliveryFeePerKm = request.DeliveryFeePerKm,
+            DeliveryMaxRadiusKm = request.DeliveryMaxRadiusKm,
+
             Status = VehicleStatus.Approved,
             ApprovedBy = adminUserId,
             ApprovedAt = DateTime.UtcNow,
@@ -326,6 +334,8 @@ public class AdminPostManagementService : IAdminPostManagementService
             LastUpdatedAt = DateTime.UtcNow
         });
         await _repository.SaveChangesAsync(cancellationToken);
+
+        _embeddingScheduler.Enqueue(vehicle.Id);
 
         return await GetVehicleResponseAsync(vehicle, cancellationToken);
     }
@@ -505,6 +515,7 @@ public class AdminPostManagementService : IAdminPostManagementService
 
         await ValidateFeaturesAsync(request.FeatureIds, request.VehicleType, cancellationToken);
         ValidateDeposit(request.DepositPercent, request.SecurityRequiresDeposit, request.SecurityDepositAmount);
+        ValidateDelivery(request.DeliveryFreeRadiusKm, request.DeliveryFeePerKm, request.DeliveryMaxRadiusKm);
 
         var pricingRequest = BuildUpdatePricingRequest(request);
         var vehicleForValidation = new Vehicle
@@ -513,6 +524,21 @@ public class AdminPostManagementService : IAdminPostManagementService
             AreaId = request.AreaId
         };
         await _pricingCalculator.ValidatePricingAsync(vehicleForValidation, pricingRequest, cancellationToken);
+
+        var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
+        var existingFeatureIds = existingMappings.Select(mapping => mapping.FeatureId).Distinct().OrderBy(id => id).ToList();
+        var requestedFeatureIds = request.FeatureIds.Distinct().OrderBy(id => id).ToList();
+        var searchContentChanged = vehicle.BrandId != request.BrandId
+            || vehicle.ModelId != request.ModelId
+            || vehicle.VariantId != request.VariantId
+            || !SameText(vehicle.VehicleType, request.VehicleType)
+            || vehicle.Year != request.Year
+            || !SameText(vehicle.Description, request.Description)
+            || !SameText(vehicle.Address, request.Address)
+            || vehicle.AreaId != request.AreaId
+            || vehicle.Latitude != request.Latitude
+            || vehicle.Longitude != request.Longitude
+            || !existingFeatureIds.SequenceEqual(requestedFeatureIds);
 
         vehicle.BrandId = request.BrandId;
         vehicle.ModelId = request.ModelId;
@@ -529,22 +555,60 @@ public class AdminPostManagementService : IAdminPostManagementService
         vehicle.DepositPercent = request.DepositPercent;
         vehicle.SecurityRequiresDeposit = request.SecurityRequiresDeposit;
         vehicle.SecurityDepositAmount = request.SecurityRequiresDeposit ? request.SecurityDepositAmount : 0;
+        vehicle.DeliveryFreeRadiusKm = request.DeliveryFreeRadiusKm;
+        vehicle.DeliveryFeePerKm = request.DeliveryFeePerKm;
+        vehicle.DeliveryMaxRadiusKm = request.DeliveryMaxRadiusKm;
+
 
         await _repository.SaveChangesAsync(cancellationToken);
 
-        var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
         foreach (var mapping in existingMappings)
         {
             _repository.Remove(mapping);
         }
         if (request.FeatureIds.Count != 0)
         {
-            foreach (var featureId in request.FeatureIds)
+            foreach (var featureId in requestedFeatureIds)
             {
                 _repository.Add(new VehicleFeatureMapping { VehicleId = vehicle.Id, FeatureId = featureId });
             }
         }
         await _repository.SaveChangesAsync(cancellationToken);
+
+        if (request.ImageUrls is not null)
+        {
+            var requestedImageUrls = request.ImageUrls
+                .Where(url => !string.IsNullOrWhiteSpace(url))
+                .Select(url => url.Trim())
+                .ToList();
+            var existingImages = await _repository.VehicleImages
+                .Where(image => image.VehicleId == vehicle.Id)
+                .OrderBy(image => image.SortOrder)
+                .ThenBy(image => image.Id)
+                .ToListAsync(cancellationToken);
+            var primaryIndex = requestedImageUrls.Count == 0 ? -1
+                : request.FeaturedImageIndex is int requestedIndex && requestedIndex >= 0 && requestedIndex < requestedImageUrls.Count
+                    ? requestedIndex : 0;
+
+            if (!existingImages.Select(image => image.ImageUrl).SequenceEqual(requestedImageUrls, StringComparer.Ordinal)
+                || existingImages.FindIndex(image => image.IsPrimary) != primaryIndex)
+            {
+                foreach (var image in existingImages)
+                    _repository.Remove(image);
+
+                for (var index = 0; index < requestedImageUrls.Count; index++)
+                {
+                    _repository.Add(new VehicleImage
+                    {
+                        VehicleId = vehicle.Id,
+                        ImageUrl = requestedImageUrls[index],
+                        IsPrimary = index == primaryIndex,
+                        SortOrder = (byte)index
+                    });
+                }
+                await _repository.SaveChangesAsync(cancellationToken);
+            }
+        }
 
         await SyncSurchargePoliciesAsync(vehicle.Id, request.SurchargePolicies, cancellationToken);
 
@@ -599,20 +663,9 @@ public class AdminPostManagementService : IAdminPostManagementService
             _repository.Add(doc);
             await _repository.SaveChangesAsync(cancellationToken);
         }
-        else if (currentRegistration is not null)
-        {
-            currentRegistration.OcrLicensePlate = request.LicensePlate;
-            currentRegistration.OcrBrand = brand.Name;
-            currentRegistration.OcrModel = model.Name;
-            currentRegistration.OcrEngineNumber = request.EngineNumber;
-            currentRegistration.OcrChassisNumber = request.ChassisNumber;
-            currentRegistration.Verified = true;
-            currentRegistration.VerificationStatus = VehicleDocumentVerificationStatus.Verified;
-            currentRegistration.VerificationProvider = "ADMIN_MANUAL";
-            currentRegistration.OcrConfidence = 1.0m;
-            currentRegistration.ProcessedAt = DateTime.UtcNow;
-            await _repository.SaveChangesAsync(cancellationToken);
-        }
+
+        if (vehicle.Status == VehicleStatus.Approved && searchContentChanged)
+            _embeddingScheduler.Enqueue(vehicle.Id);
 
         return await GetVehicleResponseAsync(vehicle, cancellationToken);
     }
@@ -696,6 +749,10 @@ public class AdminPostManagementService : IAdminPostManagementService
             DepositPercent = vehicle.DepositPercent,
             SecurityRequiresDeposit = vehicle.SecurityRequiresDeposit,
             SecurityDepositAmount = vehicle.SecurityDepositAmount,
+            DeliveryFreeRadiusKm = vehicle.DeliveryFreeRadiusKm,
+            DeliveryFeePerKm = vehicle.DeliveryFeePerKm,
+            DeliveryMaxRadiusKm = vehicle.DeliveryMaxRadiusKm,
+
             PricingMode = pricing?.PricingMode,
             FixedPricePerDay = pricing?.FixedPricePerDay,
             AutoMinPrice = pricing?.AutoMinPrice,
@@ -794,6 +851,18 @@ public class AdminPostManagementService : IAdminPostManagementService
         var count = await _repository.CountActiveVehicleFeaturesAsync(ids, normalizedVehicleType, cancellationToken);
         if (count != ids.Count)
             throw new AppException(ErrorCode.VEHICLE_FEATURE_NOT_FOUND);
+    }
+
+    private static void ValidateDelivery(decimal? freeRadiusKm, decimal? feePerKm, decimal? maxRadiusKm)
+    {
+        if (freeRadiusKm.HasValue && (freeRadiusKm.Value < 0 || freeRadiusKm.Value > 1000))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Bán kính giao xe miễn phí phải từ 0 đến 1000 km."]);
+        if (feePerKm.HasValue && (feePerKm.Value < 0 || feePerKm.Value > 1000000))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Phí giao xe mỗi km phải từ 0 đến 1.000.000đ."]);
+        if (maxRadiusKm.HasValue && (maxRadiusKm.Value < 1 || maxRadiusKm.Value > 10000))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Bán kính giao xe tối đa phải từ 1 đến 10000 km."]);
+        if (freeRadiusKm.HasValue && maxRadiusKm.HasValue && maxRadiusKm.Value < freeRadiusKm.Value)
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Bán kính giao xe tối đa phải lớn hơn hoặc bằng bán kính miễn phí."]);
     }
 
     private static void ValidateDeposit(int depositPercent, bool securityRequiresDeposit, decimal securityDepositAmount)
@@ -897,6 +966,9 @@ public class AdminPostManagementService : IAdminPostManagementService
                 throw new AppException(ErrorCode.VALIDATION_ERROR, ["Giới hạn số tiền phụ phí không hợp lệ."]);
         }
     }
+
+    private static bool SameText(string? left, string? right)
+        => string.Equals(left?.Trim() ?? string.Empty, right?.Trim() ?? string.Empty, StringComparison.Ordinal);
 
     private static string NormalizeVehicleType(string value)
         => value.Equals("Motorcycle", StringComparison.OrdinalIgnoreCase) ? "Motorbike" : value;

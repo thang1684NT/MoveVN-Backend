@@ -1,0 +1,47 @@
+using System.ComponentModel.DataAnnotations;
+
+namespace MoveVN.Application.Modules.Reporting.DTOs;
+
+public sealed class ReportExplorerRequest
+{
+    public DateOnly? FromDate { get; set; }
+    public DateOnly? ToDate { get; set; }
+    public string Granularity { get; set; } = "day";
+    [Range(1, 100000)] public int Page { get; set; } = 1;
+    [Range(1, 50)] public int PageSize { get; set; } = 10;
+    [StringLength(100)] public string? Keyword { get; set; }
+    public string? Status { get; set; }
+    public bool OnlyWithoutBookings { get; set; }
+
+    public ReportPeriod Validate(DateTime utcNow)
+    {
+        if (Page is < 1 or > 100000 || PageSize is < 1 or > 50 || Keyword?.Length > 100)
+            throw new ArgumentException("Phân trang hoặc từ khóa không hợp lệ.");
+        if (!string.IsNullOrEmpty(Status) && !BookingReportSummary.Statuses.Contains(Status))
+            throw new ArgumentException("Trạng thái booking không hợp lệ.");
+        return ReportPeriod.Create(new() { FromDate = FromDate, ToDate = ToDate, Granularity = Granularity }, utcNow);
+    }
+}
+
+public sealed record ReportPage<T>(List<T> Items, int TotalCount, int Page, int PageSize);
+public sealed record BookingReportRow(long Id, string BookingCode, long VehicleId, string VehicleName,
+    string CustomerName, string OwnerName, string Status, DateTime CreatedAt, DateTime StartDate, DateTime EndDate, decimal TotalAmount);
+public sealed record BookingStatusMetric(string Status, int Count, decimal Percentage);
+public sealed record BookingReportSummary(int TotalCreated, List<BookingStatusMetric> StatusesInPeriod)
+{
+    public static readonly string[] Statuses = ["Pending", "Approved", "DepositPaid", "Confirmed", "InProgress", "Completed", "Cancelled", "Rejected"];
+}
+public sealed record BookingExplorerReport(BookingReportSummary Summary, ReportPage<BookingReportRow> History);
+public sealed record VehicleUsageRow(long VehicleId, string VehicleName, string LicensePlate,
+    string VehicleType, string Status, int Bookings, int BookedDays);
+public sealed record VehicleUsageDay(string Date, int VehiclesWithBookings, int Bookings);
+public sealed record VehicleExplorerReport(int TotalVehicles, int VehiclesWithBookings, int VehiclesWithoutBookings,
+    List<VehicleUsageDay> Daily, ReportPage<VehicleUsageRow> Vehicles);
+public sealed record NewUserReportRow(long UserId, string FullName, string Status, DateTime CreatedAt, List<string> Roles);
+public sealed record AccountCreationPoint(string Period, int NewAccounts);
+public sealed record AccountActivityPoint(string Period, long Events, int ActiveUsers);
+public sealed record AccountActivityReport(bool Available, long? TotalEvents, int? ActiveUsers,
+    List<AccountActivityPoint> Trend, List<ActivityEventCount> EventTypes);
+public sealed record ActivityEventCount(string Event, long Count);
+public sealed record UserExplorerReport(int NewAccounts, List<AccountCreationPoint> NewAccountTrend,
+    ReportPage<NewUserReportRow> Accounts, AccountActivityReport Activity);

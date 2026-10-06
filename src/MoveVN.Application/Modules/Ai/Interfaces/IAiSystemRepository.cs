@@ -20,6 +20,7 @@ public interface IAiSystemRepository
 
     Task<AiTaskConfig?> GetTaskConfigWithDetailsAsync(long id, CancellationToken cancellationToken = default);
     Task<AiTaskConfig?> GetActiveTaskConfigAsync(string taskCode, CancellationToken cancellationToken = default);
+    Task<IReadOnlyList<AiTaskConfig>> GetActiveTaskConfigsAsync(string taskCode, CancellationToken cancellationToken = default);
     Task<AiProviderKey?> FindActiveProviderKeyAsync(long providerId, CancellationToken cancellationToken = default);
 
     void AddProvider(AiProvider entity);

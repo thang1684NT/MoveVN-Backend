@@ -28,6 +28,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
+using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Infrastructure.Persistence.Repositories.Contracts;
 
 namespace MoveVN.Infrastructure.Extensions;
 
@@ -37,11 +39,17 @@ public static class ServiceCollectionExtensions
     {
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("DefaultConnection is not configured.");
+        connectionString = PostgresConnectionSettings.Normalize(connectionString);
 
         services.AddDbContext<AppDbContext>(options =>
             options.UseNpgsql(connectionString, npgsqlOptions =>
                 npgsqlOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
         services.AddMemoryCache();
+        services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
+        services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportExplorerService, ReportExplorerService>();
+        services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportActivityReader, ReportActivityReader>();
+        services.AddScoped<IAdminUserStatisticsService, AdminUserStatisticsService>();
+        services.AddScoped<IUserDailyActivityReader, UserDailyActivityReader>();
 
         services
             .AddIdentity<ApplicationUser, ApplicationRole>(options =>
@@ -69,9 +77,10 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IEncryptionService, AesEncryptionService>();
         services.AddScoped<IPasswordHasherService, PasswordHasherService>();
         services.AddScoped<IOtpService, OtpService>();
+        services.AddScoped<IImageDownloader, HttpImageDownloader>();
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IUserManagementAuditLogService, UserManagementAuditLogService>();
-        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
+        services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
         services.AddScoped<SmtpEmailSender>();
         services.AddScoped<IEmailSender, QueuedEmailSender>();
         services.AddScoped<ISystemConfigService, SystemConfigService>();
@@ -79,7 +88,8 @@ public static class ServiceCollectionExtensions
         {
             client.Timeout = TimeSpan.FromSeconds(3);
         });
-        services.AddSingleton<ITokenSessionService, RedisTokenSessionService>();
+        services.AddScoped<ITokenSessionService, RedisTokenSessionService>();
+        services.AddSingleton<IContractViewGrantService, RedisContractViewGrantService>();
         services.AddScoped<IJwtTokenService, JwtTokenService>();
         services.AddScoped<DbInitializer>();
 
@@ -87,7 +97,9 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<IRedisLockService, RedisLockService>();
         services.AddSingleton<IDynamicPricingCache, UpstashDynamicPricingCache>();
         services.AddSingleton<IDriverLicenseUploadAttemptLimiter, RedisDriverLicenseUploadAttemptLimiter>();
+        services.AddSingleton<INationalIdUploadAttemptLimiter, RedisNationalIdUploadAttemptLimiter>();
         services.AddSingleton<IVehicleDocumentUploadAttemptLimiter, RedisVehicleDocumentUploadAttemptLimiter>();
+        services.AddSingleton<IVehicleDocumentVerificationReceiptStore, RedisVehicleDocumentVerificationReceiptStore>();
         services.AddScoped<IFptAiService, FptAiService>();
         services.AddScoped<IPresenceService, RedisPresenceService>();
         services.AddScoped<IVehicleRegistrationVerificationService, VehicleRegistrationVerificationService>();
@@ -101,7 +113,27 @@ public static class ServiceCollectionExtensions
         services.AddScoped<INationalIdVerificationLogService, NationalIdVerificationLogService>();
         services.AddScoped<IGoongPlaceService, GoongPlaceService>();
         services.AddScoped<IBookingRepository, BookingRepository>();
+        services.AddScoped<IContractRepository, ContractRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractPdfGenerator, Services.ContractPdfGenerator>();
         services.AddScoped<ISupportTicketRepository, SupportTicketRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantService, Services.Assistant.AssistantService>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantProcessor, Services.Assistant.AssistantProcessor>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantTools, Services.Assistant.AssistantTools>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantTicketGuard, Services.Assistant.AssistantTicketGuard>();
+        services.AddScoped<Services.Assistant.HttpAssistantClient>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantAgentClient>(sp => sp.GetRequiredService<Services.Assistant.HttpAssistantClient>());
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAgentOrchestrator, Services.Assistant.AgentOrchestrator>();
+        services.AddScoped<Services.Assistant.ConversationContextStore>();
+        services.AddScoped<Services.Assistant.BookingDraftService>();
+        services.AddScoped<Services.Assistant.ToolRegistry>();
+        services.AddScoped<Services.Assistant.AssistantCaseMiner>();
+        services.AddScoped<Services.Assistant.AssistantDocumentSession>();
+        services.AddSingleton<MongoAssistantDocuments>();
+        services.AddSingleton<IAssistantDocuments>(sp => sp.GetRequiredService<MongoAssistantDocuments>());
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantAiClient>(sp =>
+            sp.GetRequiredService<Services.Assistant.HttpAssistantClient>());
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantRetrievalClient, Services.Assistant.PythonAssistantRetrievalClient>();
+        services.AddHttpClient("Assistant").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<IWalletRepository, WalletRepository>();
         services.AddScoped<IWithdrawalRepository, WithdrawalRepository>();
@@ -109,6 +141,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAiSystemRepository, AiSystemRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionRepository, MoveVN.Infrastructure.Persistence.Repositories.PromotionRepository>();
         services.AddScoped<MoveVN.Application.Modules.VoucherClaims.Interfaces.IVoucherClaimRepository, MoveVN.Infrastructure.Persistence.Repositories.VoucherClaimRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Banners.Interfaces.IBannerRepository, MoveVN.Infrastructure.Persistence.Repositories.BannerRepository>();
 
         // PayOS Payment Gateway
         services.Configure<PayOsSettings>(settings =>

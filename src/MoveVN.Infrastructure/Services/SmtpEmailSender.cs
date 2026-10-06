@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Mail;
+using System.Text.RegularExpressions;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
@@ -169,12 +170,11 @@ public class SmtpEmailSender : IEmailSender
         if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(fromEmail))
         {
             _logger.LogWarning("==================================================");
-            _logger.LogWarning("SMTP HOST NOT CONFIG. SIMULATED OTP EMAIL SENDING:");
+            _logger.LogWarning("SMTP HOST NOT CONFIG. OTP email skipped (code redacted for security).");
             _logger.LogWarning("Email Target: {Email}", email);
             _logger.LogWarning("OTP Purpose: {Purpose}", purpose);
-            _logger.LogWarning("OTP CODE: {Otp}", otp);
             _logger.LogWarning("==================================================");
-            throw new EmailDeliverySkippedException("SMTP is not configured; OTP was written to the application log.");
+            throw new EmailDeliverySkippedException("SMTP is not configured; OTP was not written to the application log.");
         }
 
         var port = int.TryParse(_configuration["SMTP_PORT"], out var parsedPort) ? parsedPort : 587;
@@ -186,7 +186,7 @@ public class SmtpEmailSender : IEmailSender
         using var message = new MailMessage
         {
             From = new MailAddress(fromEmail, fromName),
-            Subject = $"MoveVN OTP - {purpose}",
+            Subject = $"MoveVN OTP - {OtpPurposeLabels.GetLabel(purpose)}",
             Body = BuildOtpEmailBody(otp, purpose),
             IsBodyHtml = true
         };
@@ -208,12 +208,11 @@ public class SmtpEmailSender : IEmailSender
         }
         catch (Exception exception)
         {
-            _logger.LogError(exception, "SMTP failed to send OTP to {Email}. Falling back to console log.", email);
+            _logger.LogError(exception, "SMTP failed to send OTP to {Email}. OTP code redacted.", email);
             _logger.LogWarning("==================================================");
-            _logger.LogWarning("SMTP FAILED — FALLBACK OTP (use this code for testing):");
+            _logger.LogWarning("SMTP FAILED — OTP delivery failed (code redacted for security).");
             _logger.LogWarning("Email Target: {Email}", email);
             _logger.LogWarning("OTP Purpose: {Purpose}", purpose);
-            _logger.LogWarning("OTP CODE: {Otp}", otp);
             _logger.LogWarning("==================================================");
             throw;
         }
@@ -243,7 +242,7 @@ public class SmtpEmailSender : IEmailSender
             <div style="padding:22px 0">
                 <p>Xin chao <strong>{{WebUtility.HtmlEncode(safeName)}}</strong>,</p>
                 <h3 style="margin:12px 0;color:#111827">{{WebUtility.HtmlEncode(title)}}</h3>
-                <p style="white-space:pre-line">{{WebUtility.HtmlEncode(body)}}</p>
+                <p style="white-space:pre-line">{{Linkify(WebUtility.HtmlEncode(body))}}</p>
                 <p>Vui long dang nhap MoveVN de xem chi tiet va thuc hien cac thao tac can thiet.</p>
             </div>
             <p style="border-top:1px solid #e5e7eb;padding-top:14px;color:#6b7280;font-size:12px">
@@ -252,6 +251,12 @@ public class SmtpEmailSender : IEmailSender
         </div>
         """;
     }
+
+    private static string Linkify(string htmlEncodedText) => Regex.Replace(
+        htmlEncodedText,
+        @"https?://[^\s&lt;]+",
+        match => $"<a href=\"{match.Value}\" style=\"color:#4c1d95;font-weight:600\">{match.Value}</a>",
+        RegexOptions.CultureInvariant);
 
     private static string BuildDepositEmailBody(string customerName, string bookingCode, string vehicleName, decimal depositAmount)
     {
@@ -277,7 +282,7 @@ public class SmtpEmailSender : IEmailSender
         return $$"""
         <div style="font-family:Arial,sans-serif;line-height:1.5;color:#111827">
             <h2>MoveVN verification code</h2>
-            <p>Your OTP for <strong>{{WebUtility.HtmlEncode(purpose)}}</strong> is:</p>
+            <p>Your OTP for <strong>{{WebUtility.HtmlEncode(OtpPurposeLabels.GetLabel(purpose))}}</strong> is:</p>
             <p style="font-size:28px;font-weight:700;letter-spacing:4px">{{WebUtility.HtmlEncode(otp)}}</p>
             <p>This code is valid for 10 minutes. If it expires, request a new OTP.</p>
         </div>

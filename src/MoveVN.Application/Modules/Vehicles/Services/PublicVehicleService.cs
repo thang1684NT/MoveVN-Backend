@@ -4,6 +4,7 @@ using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
@@ -51,8 +52,12 @@ public class PublicVehicleService : IPublicVehicleService
         // ASP.NET binds them as DateTimeKind.Unspecified. Npgsql rejects that kind
         // when it is used against the timestamptz booking columns, so normalize the
         // effective range before both the availability query and pricing calculation.
-        var start = AsUtc(searchStartDate ?? DateTime.UtcNow);
-        var end = AsUtc(searchEndDate ?? start.AddDays(1));
+        var start = RentalAvailabilityRules.InputToUtc(searchStartDate ?? DateTime.UtcNow);
+        var end = RentalAvailabilityRules.InputToUtc(searchEndDate ?? start.AddDays(1));
+        // Undated browsing may use a provisional pricing period, but must not hide
+        // cars based on an invented availability period.
+        DateTime? availabilityStart = searchStartDate.HasValue && searchEndDate.HasValue ? start : null;
+        DateTime? availabilityEnd = availabilityStart.HasValue ? end : null;
 
         var requiresFullPricing = priceFrom.HasValue
             || priceTo.HasValue
@@ -61,7 +66,7 @@ public class PublicVehicleService : IPublicVehicleService
         {
             var result = await _repository.GetAvailableVehiclesAsync(type, keyword, sortBy, page, pageSize,
                 brandId, modelId, fuelType, seatCount, transmission, bodyType, bikeType, engineCapacity,
-                null, null, featureIds, start, end,
+                null, null, featureIds, availabilityStart, availabilityEnd,
                 brandIds, transmissions, fuelTypes, bodyTypes, bikeTypes, areaId,
                 province, district, customerLatitude, customerLongitude, radiusKm, cancellationToken);
             await ApplyDynamicPricingAsync(result.Items, start, end, cancellationToken);
@@ -76,7 +81,7 @@ public class PublicVehicleService : IPublicVehicleService
         {
             var batch = await _repository.GetAvailableVehiclesAsync(type, keyword, null, batchPage, batchSize,
                 brandId, modelId, fuelType, seatCount, transmission, bodyType, bikeType, engineCapacity,
-                null, null, featureIds, start, end,
+                null, null, featureIds, availabilityStart, availabilityEnd,
                 brandIds, transmissions, fuelTypes, bodyTypes, bikeTypes, areaId,
                 province, district, customerLatitude, customerLongitude, radiusKm, cancellationToken);
             candidates.AddRange(batch.Items);
@@ -143,6 +148,9 @@ public class PublicVehicleService : IPublicVehicleService
             AreaId = vehicle.AreaId,
             Latitude = vehicle.Latitude,
             Longitude = vehicle.Longitude,
+            DeliveryFreeRadiusKm = vehicle.DeliveryFreeRadiusKm,
+            DeliveryFeePerKm = vehicle.DeliveryFeePerKm,
+            DeliveryMaxRadiusKm = vehicle.DeliveryMaxRadiusKm,
             AreaName = vehicle.Area is not null ? $"{vehicle.Area.Province} - {vehicle.Area.District}" : null,
             PricingRegionId = vehicle.Area?.PricingRegionId,
             PricingRegionCode = vehicle.Area?.PricingRegion?.Code,
@@ -183,9 +191,18 @@ PlatformFeeType = feeRule?.FeeType,
             return;
 
         var quotes = await _dynamicPricingService.CreateQuotesBulkAsync(ids, start, end, cancellationToken);
+        var rentalDays = Math.Max(1, (int)Math.Ceiling((end - start).TotalDays));
         foreach (var vehicle in vehicles)
         {
-            var quote = quotes[vehicle.Id];
+            if (!quotes.TryGetValue(vehicle.Id, out var quote))
+            {
+                _logger.LogWarning("Missing pricing quote for vehicle {VehicleId}; using base price fallback.", vehicle.Id);
+                var fallback = vehicle.PricePerDay > 0m ? vehicle.PricePerDay : 0m;
+                vehicle.TotalDynamicPrice = fallback * rentalDays;
+                vehicle.RentalDays = rentalDays;
+                vehicle.AverageDailyPrice = fallback;
+                continue;
+            }
             vehicle.TotalDynamicPrice = quote.TotalDynamicPrice;
             vehicle.RentalDays = quote.RentalDays;
             vehicle.AverageDailyPrice = quote.AverageDailyPrice;
@@ -195,23 +212,38 @@ PlatformFeeType = feeRule?.FeeType,
 
     public async Task<PublicVehicleAiSearchResponse> SearchWithAiAsync(
         PublicVehicleAiSearchRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int maxPageSize = 50)
     {
         var page = Math.Max(1, request.Page);
-        var pageSize = Math.Clamp(request.PageSize, 1, 50);
+        var pageSize = Math.Clamp(request.PageSize, 1, Math.Clamp(maxPageSize, 1, 300));
         var current = request.CurrentFilters ?? new PublicVehicleAiSearchFilters();
 
-        var parsed = await _aiVehicleSearchClient.ParseVehicleQueryAsync(
-            request.Query.Trim(),
-            cancellationToken);
+        MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery parsed;
+        try
+        {
+            parsed = request.FiltersAreAuthoritative
+                ? new MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery { SemanticQuery = request.Query.Trim() }
+                : await _aiVehicleSearchClient.ParseVehicleQueryAsync(request.Query.Trim(), cancellationToken);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
+        catch (Exception)
+        {
+            _logger.LogWarning("AI query parsing unavailable; using explicit public filters.");
+            parsed = new MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery { SemanticQuery = request.Query.Trim() };
+        }
         var applied = MergeAiFilters(current, parsed.Filters);
 
         var candidateIds = new List<long>();
         var aiSearchSucceeded = false;
         var aiMatched = false;
         string? fallbackReason = null;
+        var filtersSufficient = request.FiltersAreAuthoritative || (!string.IsNullOrWhiteSpace(applied.Province)
+            && applied.StartDate.HasValue && applied.EndDate.HasValue && !string.IsNullOrWhiteSpace(applied.Type));
         try
         {
+            if (!filtersSufficient)
+            {
             var semanticQuery = string.IsNullOrWhiteSpace(parsed.SemanticQuery)
                 ? request.Query
                 : parsed.SemanticQuery;
@@ -235,7 +267,9 @@ PlatformFeeType = feeRule?.FeeType,
                 cancellationToken);
             candidateIds = aiCandidates.Items.Select(item => item.VehicleId).Distinct().ToList();
             aiSearchSucceeded = true;
+            }
         }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception ex)
         {
             _logger.LogWarning(ex, "AI vector candidate search failed; falling back to public filter search.");
@@ -246,7 +280,7 @@ PlatformFeeType = feeRule?.FeeType,
         var fetchPageSize = candidateIds.Count > 0 ? 500 : pageSize;
         var result = await GetAvailableVehiclesAsync(
             applied.Type,
-            keyword: null,
+            keyword: request.FiltersAreAuthoritative ? request.Query : null,
             request.SortBy,
             fetchPage,
             fetchPageSize,
@@ -257,7 +291,7 @@ PlatformFeeType = feeRule?.FeeType,
             applied.Transmission,
             applied.BodyType,
             applied.BikeType,
-            engineCapacity: null,
+            engineCapacity: applied.EngineCapacity,
             applied.PriceFrom,
             applied.PriceTo,
             applied.FeatureIds,
@@ -310,6 +344,23 @@ PlatformFeeType = feeRule?.FeeType,
             fallbackReason = "AI search returned no candidates.";
         }
 
+        // Soft relaxation: strict filters found nothing, so automatically widen
+        // the search instead of returning empty. Dates are hard (availability);
+        // price, location and vehicle specs are soft. The relaxed list is
+        // disclosed so the assistant can say what was widened.
+        var relaxed = new List<string>();
+        if (result.Items.Count == 0 && page == 1 && !request.FiltersAreAuthoritative)
+        {
+            var widened = await RelaxAsync(applied, relaxed,
+                "Không có xe đúng 100% điều kiện, đã tự nới: ", cancellationToken);
+            if (widened != null)
+            {
+                result = widened;
+                fallbackReason = (fallbackReason == null ? "" : fallbackReason + " ")
+                    + "Không có xe đúng 100% điều kiện, đã tự nới: " + string.Join(", ", relaxed) + ".";
+            }
+        }
+
         return new PublicVehicleAiSearchResponse
         {
             AppliedFilters = applied,
@@ -320,15 +371,64 @@ PlatformFeeType = feeRule?.FeeType,
             AiMatched = aiMatched,
             AiCandidateCount = candidateIds.Count,
             FallbackReason = fallbackReason,
+            RelaxedFilters = relaxed,
             Result = result
         };
     }
 
-    private static DateTime AsUtc(DateTime value) => value.Kind switch
+    private async Task<PagedResult<VehicleListItemResponse>?> RelaxAsync(
+        PublicVehicleAiSearchFilters applied, List<string> relaxed, string _prefix,
+        CancellationToken cancellationToken)
     {
-        DateTimeKind.Utc => value,
-        DateTimeKind.Local => value.ToUniversalTime(),
-        _ => DateTime.SpecifyKind(value, DateTimeKind.Utc),
+        var steps = new List<(string Label, Action<PublicVehicleAiSearchFilters> Widen)>();
+        if (applied.PriceFrom.HasValue || applied.PriceTo.HasValue)
+            steps.Add(("giá", f => { f.PriceFrom = null; f.PriceTo = null; }));
+        if (!string.IsNullOrWhiteSpace(applied.Province) || !string.IsNullOrWhiteSpace(applied.District)
+            || applied.AreaId.HasValue || applied.CustomerLat.HasValue)
+            steps.Add(("khu vực", f => { f.Province = null; f.District = null; f.AreaId = null;
+                f.CustomerLat = null; f.CustomerLng = null; f.RadiusKm = null; }));
+        if (!string.IsNullOrWhiteSpace(applied.Type) || !string.IsNullOrWhiteSpace(applied.FuelType)
+            || !string.IsNullOrWhiteSpace(applied.SeatCount) || !string.IsNullOrWhiteSpace(applied.Transmission)
+            || !string.IsNullOrWhiteSpace(applied.BodyType) || !string.IsNullOrWhiteSpace(applied.BikeType)
+            || !string.IsNullOrWhiteSpace(applied.FeatureIds))
+            steps.Add(("loại xe", f => { f.Type = null; f.FuelType = null; f.SeatCount = null; f.Transmission = null;
+                f.BodyType = null; f.BikeType = null; f.Transmissions = null; f.FuelTypes = null;
+                f.BodyTypes = null; f.BikeTypes = null; f.FeatureIds = null; f.BrandIds = null; }));
+        // Accumulate widening: step N keeps step N-1's relaxation.
+        var trial = applied;
+        foreach (var (label, widen) in steps)
+        {
+            trial = CloneFilters(trial);
+            widen(trial);
+            var attempt = await GetAvailableVehiclesAsync(
+                trial.Type, keyword: null, sortBy: null, page: 1, pageSize: 12,
+                trial.BrandId, trial.ModelId, trial.FuelType, trial.SeatCount, trial.Transmission,
+                trial.BodyType, trial.BikeType, engineCapacity: null, priceFrom: null, priceTo: null,
+                trial.FeatureIds, trial.StartDate, trial.EndDate, trial.BrandIds, trial.Transmissions,
+                trial.FuelTypes, trial.BodyTypes, trial.BikeTypes, trial.AreaId, trial.Province,
+                trial.District, trial.CustomerLat, trial.CustomerLng, trial.RadiusKm, cancellationToken);
+            relaxed.Add(label);
+            if (attempt.Items.Count > 0)
+            {
+                _logger.LogInformation("Assistant search relaxed {Filters} and found {Count} vehicles.",
+                    string.Join(",", relaxed), attempt.TotalCount);
+                return attempt;
+            }
+        }
+        relaxed.Clear();
+        return null;
+    }
+
+    private static PublicVehicleAiSearchFilters CloneFilters(PublicVehicleAiSearchFilters source) => new()
+    {
+        Type = source.Type, BrandId = source.BrandId, ModelId = source.ModelId,
+        FuelType = source.FuelType, SeatCount = source.SeatCount, Transmission = source.Transmission,
+        BodyType = source.BodyType, BikeType = source.BikeType, PriceFrom = source.PriceFrom,
+        PriceTo = source.PriceTo, FeatureIds = source.FeatureIds, StartDate = source.StartDate,
+        EndDate = source.EndDate, BrandIds = source.BrandIds, Transmissions = source.Transmissions,
+        FuelTypes = source.FuelTypes, BodyTypes = source.BodyTypes, BikeTypes = source.BikeTypes,
+        AreaId = source.AreaId, Province = source.Province, District = source.District,
+        CustomerLat = source.CustomerLat, CustomerLng = source.CustomerLng, RadiusKm = source.RadiusKm
     };
 
     private static PublicVehicleAiSearchFilters MergeAiFilters(
@@ -350,7 +450,8 @@ PlatformFeeType = feeRule?.FeeType,
             SeatCount = GetInt(parsed, "seats_min")?.ToString() ?? current.SeatCount,
             Transmission = NormalizeTransmission(GetString(parsed, "transmission")) ?? current.Transmission,
             BodyType = current.BodyType,
-            BikeType = current.BikeType,
+            BikeType = GetString(parsed, "bike_type") ?? current.BikeType,
+            EngineCapacity = GetString(parsed, "engine_capacity") ?? current.EngineCapacity,
             PriceFrom = GetDecimal(parsed, "price_min") ?? GetDecimal(parsed, "price_from") ?? current.PriceFrom,
             PriceTo = GetDecimal(parsed, "price_max") ?? GetDecimal(parsed, "price_to") ?? current.PriceTo,
             FeatureIds = current.FeatureIds,
@@ -428,8 +529,9 @@ PlatformFeeType = feeRule?.FeeType,
     {
         if (string.IsNullOrWhiteSpace(value))
             return null;
-        if (value.Contains("auto", StringComparison.OrdinalIgnoreCase) || value.Contains("tự động", StringComparison.OrdinalIgnoreCase))
-            return "Automatic";
+        if (value.Contains("auto", StringComparison.OrdinalIgnoreCase) || value.Contains("tự động", StringComparison.OrdinalIgnoreCase)
+            || value.Equals("cvt", StringComparison.OrdinalIgnoreCase) || value.Equals("dct", StringComparison.OrdinalIgnoreCase))
+            return "Automatic,CVT,DCT";
         if (value.Contains("manual", StringComparison.OrdinalIgnoreCase) || value.Contains("sàn", StringComparison.OrdinalIgnoreCase))
             return "Manual";
         return value;

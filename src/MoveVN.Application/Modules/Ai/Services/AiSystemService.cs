@@ -2,6 +2,7 @@ using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Ai.DTOs;
 using MoveVN.Application.Modules.Ai.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Application.Common.Exceptions;
 
 namespace MoveVN.Application.Modules.Ai.Services;
 
@@ -38,21 +39,43 @@ public class AiSystemService : IAiSystemService
 
     public async Task<AiRuntimeTaskConfigResponse?> GetRuntimeConfigAsync(string taskCode, CancellationToken cancellationToken = default)
     {
-        var config = await _repository.GetActiveTaskConfigAsync(taskCode, cancellationToken);
-        if (config is null || config.Task is null || config.Provider is null || config.Model is null)
-            return null;
+        var configs = await _repository.GetActiveTaskConfigsAsync(taskCode, cancellationToken);
+        var keys = await _repository.GetProviderKeysAsync(cancellationToken);
+        var chain = new List<AiRuntimeTaskConfigResponse>();
+        foreach (var config in configs)
+        {
+            var candidates = keys.Where(k => k.ProviderId == config.ProviderId && k.IsActive
+                    && !string.IsNullOrWhiteSpace(k.ApiKeyEncrypted))
+                .OrderBy(k => k.Id == config.ProviderKeyId ? 0 : 1)
+                .ThenBy(k => k.Priority).ThenBy(k => k.Id).ToList();
+            var runtime = ToRuntime(config, candidates.FirstOrDefault());
+            runtime.ApiKeys = candidates.Select(k => new AiRuntimeProviderKey
+                { Id = k.Id, ApiKey = k.ApiKeyEncrypted, Priority = k.Priority }).ToList();
+            chain.Add(runtime);
+        }
+        if (chain.Count == 0 || chain.All(c => c.ApiKeys.Count == 0 || !c.IsAvailable)) return null;
+        // Preserve the original single-config contract for existing consumers.
+        var primary = ToRuntime(configs[0], keys.FirstOrDefault(k => k.Id == chain[0].ProviderKeyId));
+        primary.ApiKeys = chain[0].ApiKeys;
+        primary.Configs = chain;
+        return primary;
+    }
 
-        var providerKey = config.ProviderKey ?? await _repository.FindActiveProviderKeyAsync(config.ProviderId, cancellationToken);
-        var providerKeyAutoSelected = config.ProviderKey is null;
-
+    private static AiRuntimeTaskConfigResponse ToRuntime(AiTaskConfig config, AiProviderKey? providerKey)
+    {
+        var taskCode = config.Task!.Code;
+        var providerKeyAutoSelected = config.ProviderKeyId is null;
         return new AiRuntimeTaskConfigResponse
         {
+            IsAvailable = taskCode != "vehicle_chatbot" || ChatbotConfiguration.Errors(config, providerKey).Count == 0,
             TaskConfigId = config.Id,
             TaskCode = config.Task.Code,
             TaskType = config.Task.TaskType,
-            Provider = config.Provider.Code,
+            Provider = config.Provider!.Code,
             BaseUrl = config.Provider.BaseUrl,
-            Model = config.Model.ModelCode,
+            Model = config.Model!.ModelCode,
+            StepModel = config.StepModel,
+            SupportsTools = config.Model.SupportsTools,
             ProviderKeyId = providerKey?.Id,
             ProviderKeyName = providerKey?.Name,
             ProviderKeyAutoSelected = providerKeyAutoSelected,
@@ -60,7 +83,7 @@ public class AiSystemService : IAiSystemService
             Temperature = config.Temperature,
             TopP = config.TopP,
             TopK = config.TopK,
-            MaxTokens = config.MaxTokens,
+            MaxTokens = config.MaxTokens ?? (taskCode == "vehicle_chatbot" ? Math.Min(config.Model.MaxOutputTokens ?? 2500, 2500) : null),
             StopSequences = config.StopSequences,
             ResponseFormat = config.ResponseFormat,
             Priority = config.Priority,
@@ -166,6 +189,7 @@ public class AiSystemService : IAiSystemService
     {
         var entity = new AiTaskConfig();
         ApplyTaskConfig(entity, request);
+        await ValidateChatbotAsync(entity, request.IsActive, cancellationToken);
         _repository.AddTaskConfig(entity);
         await _repository.SaveChangesAsync(cancellationToken);
         return ToDto(entity);
@@ -175,6 +199,9 @@ public class AiSystemService : IAiSystemService
     {
         var entity = await _repository.GetTaskConfigByIdAsync(id, cancellationToken);
         if (entity is null) return null;
+        var candidate = new AiTaskConfig();
+        ApplyTaskConfig(candidate, request);
+        await ValidateChatbotAsync(candidate, request.IsActive, cancellationToken);
         ApplyTaskConfig(entity, request);
         await _repository.SaveChangesAsync(cancellationToken);
         return ToDto(entity);
@@ -188,6 +215,11 @@ public class AiSystemService : IAiSystemService
 
         var providerKey = config.ProviderKey ?? await _repository.FindActiveProviderKeyAsync(config.ProviderId, cancellationToken);
 
+        if (config.Task.Code == "vehicle_chatbot")
+        {
+            await ValidateChatbotAsync(config, true, cancellationToken);
+        }
+
         return await _aiVehicleSearchClient.TestModelAsync(new AiModelTestRequest
         {
             Purpose = config.Task.Code,
@@ -197,10 +229,30 @@ public class AiSystemService : IAiSystemService
             Temperature = (double)config.Temperature,
             TopP = (double)config.TopP,
             TopK = config.TopK,
-            MaxTokens = config.MaxTokens,
+            MaxTokens = config.MaxTokens ?? (config.Task.Code == "vehicle_chatbot" ? Math.Min(config.Model.MaxOutputTokens ?? 2500, 2500) : null),
             StopSequences = config.StopSequences,
             ApiKey = providerKey?.ApiKeyEncrypted,
-            BaseUrl = config.Provider.BaseUrl
+            BaseUrl = config.Provider.BaseUrl,
+            TimeoutSeconds = config.TimeoutSeconds,
+            SystemPrompt = config.PromptTemplate?.SystemPrompt,
+            UserPromptTemplate = config.PromptTemplate?.UserPromptTemplate,
+            OutputSchema = config.PromptTemplate?.OutputSchema
+        }, cancellationToken);
+    }
+
+    public async Task<AiModelTestResponse?> TestFallbackAsync(long id, string? prompt, CancellationToken cancellationToken = default)
+    {
+        var config = await _repository.GetTaskConfigWithDetailsAsync(id, cancellationToken);
+        if (config?.Task is null) return null;
+        if (config.Task.Code != "vehicle_chatbot")
+            throw new ValidationException(["Fallback test is available for vehicle_chatbot."]);
+        var runtime = await GetRuntimeConfigAsync(config.Task.Code, cancellationToken);
+        if (runtime is null || runtime.TaskConfigId != id || runtime.Configs.Count < 2)
+            throw new ValidationException(["Select the primary config and add at least one active backup config."]);
+        return await _aiVehicleSearchClient.TestModelAsync(new AiModelTestRequest
+        {
+            Purpose = config.Task.Code, Provider = runtime.Provider, Model = runtime.Model,
+            Prompt = prompt, RuntimeConfig = runtime, SimulatePrimaryFailure = true
         }, cancellationToken);
     }
 
@@ -211,6 +263,27 @@ public class AiSystemService : IAiSystemService
         entity.BaseUrl = request.BaseUrl?.Trim();
         entity.IsEnabled = request.IsEnabled;
         entity.UpdatedAt = DateTime.UtcNow;
+    }
+
+    private async Task ValidateChatbotAsync(AiTaskConfig config, bool requireKey, CancellationToken ct)
+    {
+        config.Task = await _repository.GetTaskByIdAsync(config.TaskId, ct);
+        if (config.Task?.Code != "vehicle_chatbot") return;
+        config.Provider = await _repository.GetProviderByIdAsync(config.ProviderId, ct);
+        config.Model = await _repository.GetModelByIdAsync(config.ModelId, ct);
+        config.ProviderKey = config.ProviderKeyId.HasValue ? await _repository.GetProviderKeyByIdAsync(config.ProviderKeyId.Value, ct) : null;
+        config.PromptTemplate = config.PromptTemplateId.HasValue ? await _repository.GetPromptTemplateByIdAsync(config.PromptTemplateId.Value, ct) : null;
+        var key = config.ProviderKeyId.HasValue ? config.ProviderKey : await _repository.FindActiveProviderKeyAsync(config.ProviderId, ct);
+        var errors = ChatbotConfiguration.Errors(config, key, requireKey);
+        if (errors.Count > 0) throw new ValidationException(errors);
+        if (config.StepModel != null)
+        {
+            var models = await _repository.GetModelsAsync(ct);
+            if (!models.Any(x => x.ProviderId == config.ProviderId && x.ModelCode == config.StepModel && x.IsEnabled && x.ModelType == "chat" && x.SupportsTools))
+                throw new ValidationException(["Model lập bước phải hỗ trợ tools, được bật và thuộc cùng provider."]);
+            if (config.Model?.SupportsTools != true)
+                throw new ValidationException(["Model hoàn tất phải hỗ trợ tools khi cấu hình agent."]);
+        }
     }
 
     private static void ApplyProviderKey(AiProviderKey entity, UpsertAiProviderKeyRequest request)
@@ -265,6 +338,7 @@ public class AiSystemService : IAiSystemService
 
     private static void ApplyTaskConfig(AiTaskConfig entity, UpsertAiTaskConfigRequest request)
     {
+        entity.StepModel = string.IsNullOrWhiteSpace(request.StepModel) ? null : request.StepModel.Trim();
         entity.TaskId = request.TaskId;
         entity.ProviderId = request.ProviderId;
         entity.ModelId = request.ModelId;
@@ -346,6 +420,7 @@ public class AiSystemService : IAiSystemService
 
     private static AiTaskConfigDto ToDto(AiTaskConfig entity) => new()
     {
+        StepModel = entity.StepModel,
         Id = entity.Id,
         TaskId = entity.TaskId,
         ProviderId = entity.ProviderId,

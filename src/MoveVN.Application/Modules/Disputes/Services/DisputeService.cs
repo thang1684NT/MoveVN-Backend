@@ -2,6 +2,7 @@ using System.Text.Json;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Models;
+using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Disputes.DTOs;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
@@ -15,14 +16,17 @@ public class DisputeService : IDisputeService
     private const int MaxPageSize = 50;
     private static readonly string[] ReportTypes = ["Damage", "Payment", "LateReturn", "Accident", "TrafficFine", "Other"];
     private static readonly string[] EvidenceTargets = ["Customer", "Owner", "Both"];
+    private static readonly string[] SettlementMethods = ["ExternalOnly", "DepositThenExternal"];
 
     private readonly IDisputeRepository _repository;
     private readonly INotificationService _notificationService;
+    private readonly IBookingWalletService _walletService;
 
-    public DisputeService(IDisputeRepository repository, INotificationService notificationService)
+    public DisputeService(IDisputeRepository repository, INotificationService notificationService, IBookingWalletService walletService)
     {
         _repository = repository;
         _notificationService = notificationService;
+        _walletService = walletService;
     }
 
     public async Task<DisputeDetailResponse> CreateAsync(CreateDisputeRequest request, long userId, string actorRole, CancellationToken cancellationToken = default)
@@ -264,15 +268,20 @@ public class DisputeService : IDisputeService
             EnsureStatus(dispute, ["Investigating", "NeedMoreEvidence"], "Cần bắt đầu điều tra trước khi ghi nhận kết quả.");
         var report = dispute.ReportId.HasValue ? await _repository.GetReportByIdAsync(dispute.ReportId.Value, cancellationToken) : null;
         DisputeWorkflowRules.ValidateResolution(report?.ReportType ?? "Other", request.CompensationDirection, request.CompensationAmount, request.PaymentAdjustmentNote);
+        var settlementMethod = Normalize(request.SettlementMethod, SettlementMethods, "ExternalOnly");
+        var settlementBreakdown = await ComputeSettlementBreakdownAsync(dispute, request.CompensationDirection, settlementMethod, request.CompensationAmount, cancellationToken);
+        var booking = await _repository.GetBookingByIdAsync(dispute.BookingId, cancellationToken)
+            ?? throw new NotFoundException("Booking not found.");
         var oldStatus = dispute.Status;
         await _repository.ExecuteInTransactionAsync(async ct =>
         {
-            ApplyDecision(dispute, request, actorId, actorRole == "Admin");
+            ApplyDecision(dispute, request, actorId, actorRole == "Admin", settlementMethod, settlementBreakdown);
             dispute.AssignedStaffId ??= actorId;
+            await SettleResolvedDisputeAsync(dispute, booking, ct);
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(id, actorId, actorRole, "DisputeDecisionIssued", oldStatus, JsonSerializer.Serialize(new {
-                dispute.Status, dispute.Resolution, dispute.CompensationDirection, dispute.CompensationAmount, dispute.PaymentAdjustmentNote
+                dispute.Status, dispute.Resolution, dispute.CompensationDirection, dispute.CompensationAmount, dispute.SettlementMethod, dispute.PlatformSettledAmount, dispute.ExternalSettlementAmount, dispute.PaymentAdjustmentNote
             }), ct);
         }, cancellationToken);
         await NotifyParticipantsAsync(dispute, "Kết quả xử lý tranh chấp", dispute.Resolution!, cancellationToken);
@@ -340,6 +349,7 @@ public class DisputeService : IDisputeService
         dispute.UpdatedAt = now;
         await _repository.ExecuteInTransactionAsync(async ct =>
         {
+            await SettleResolvedDisputeAsync(dispute, booking, ct);
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(id, userId, actorRole, "DisputeResultAccepted", oldStatus, dispute.Status, ct);
@@ -402,6 +412,7 @@ public class DisputeService : IDisputeService
                 CloseDispute(dispute, userId, null, now);
             }
             dispute.UpdatedAt = now;
+            await SettleResolvedDisputeAsync(dispute, booking, ct);
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(dispute.Id, userId, confirmationRole, "ExternalSettlementConfirmed", oldStatus, dispute.Status, ct);
@@ -425,6 +436,7 @@ public class DisputeService : IDisputeService
         {
             var now = DateTime.UtcNow;
             CloseDispute(dispute, adminId, reason, now);
+            await SettleResolvedDisputeAsync(dispute, booking, ct);
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(dispute.Id, adminId, "Admin", "DisputeAdminClosed", oldStatus, reason, ct);
@@ -527,17 +539,64 @@ public class DisputeService : IDisputeService
         }, cancellationToken);
     }
 
-    private static void ApplyDecision(Dispute dispute, ResolveDisputeRequest request, long actorId, bool isAdmin)
+    private async Task<DisputeSettlementBreakdown> ComputeSettlementBreakdownAsync(Dispute dispute, string direction, string settlementMethod, decimal? compensationAmount, CancellationToken cancellationToken)
+    {
+        var decisionAmount = Math.Max(compensationAmount ?? 0m, 0m);
+        if (dispute.BookingId == 0)
+        {
+            return new DisputeSettlementBreakdown(0m, decisionAmount);
+        }
+
+        var booking = await _repository.GetBookingByIdAsync(dispute.BookingId, cancellationToken);
+        if (booking is null)
+        {
+            return new DisputeSettlementBreakdown(0m, decisionAmount);
+        }
+
+        var escrowAmount = booking.EscrowAmount > 0m ? booking.EscrowAmount : booking.DepositAmount;
+        var completedDisputePayouts = await _repository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
+        var completedDepositRefunds = await _repository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
+        var availablePlatformAmount = DisputeDepositCalculator.GetAvailableAmount(escrowAmount, booking.PlatformFee, completedDisputePayouts, completedDepositRefunds);
+        return DisputeSettlementCalculator.Calculate(direction, settlementMethod, decisionAmount, availablePlatformAmount);
+    }
+
+    private async Task SettleResolvedDisputeAsync(Dispute dispute, Booking booking, CancellationToken cancellationToken)
+    {
+        if (dispute.Status != "Resolved")
+        {
+            return;
+        }
+
+        var now = DateTime.UtcNow;
+        var previousDisputePayouts = await _repository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
+        var completedDepositRefunds = await _repository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
+
+        if (dispute.PlatformSettledAmount > 0m)
+        {
+            await _walletService.CreditDisputePayoutAsync(booking, dispute, now, cancellationToken);
+        }
+
+        // Phần cọc còn lại sau phí nền tảng và các khoản bồi thường được hoàn về cho khách,
+        // tránh tình trạng tiền "bốc hơi" (escrow lại trừ completedDepositRefunds khi release).
+        await _walletService.RefundDepositToCustomerAsync(
+            booking,
+            previousDisputePayouts + dispute.PlatformSettledAmount,
+            completedDepositRefunds,
+            now,
+            cancellationToken);
+    }
+
+    private static void ApplyDecision(Dispute dispute, ResolveDisputeRequest request, long actorId, bool isAdmin, string settlementMethod, DisputeSettlementBreakdown settlementBreakdown)
     {
         var now = DateTime.UtcNow;
         dispute.Resolution = RequireText(request.Resolution, "Vui lòng nhập nội dung kết quả xử lý.");
         dispute.CompensationDirection = request.CompensationDirection;
         dispute.PaymentAdjustmentNote = NormalizeNullable(request.PaymentAdjustmentNote);
-        dispute.SettlementMethod = "ExternalOnly";
+        dispute.SettlementMethod = settlementMethod;
         dispute.CompensationAmount = request.CompensationDirection == "NoCompensation" ? null : request.CompensationAmount;
         dispute.AdminApprovedAmount = isAdmin ? dispute.CompensationAmount : null;
-        dispute.PlatformSettledAmount = 0;
-        dispute.ExternalSettlementAmount = dispute.CompensationAmount ?? 0;
+        dispute.PlatformSettledAmount = settlementBreakdown.PlatformAmount;
+        dispute.ExternalSettlementAmount = settlementBreakdown.ExternalAmount;
         dispute.CustomerAccepted = dispute.OwnerAccepted = false;
         dispute.CustomerAcceptedAt = dispute.OwnerAcceptedAt = null;
         dispute.CustomerExternalConfirmed = dispute.OwnerExternalConfirmed = false;
@@ -574,6 +633,10 @@ public class DisputeService : IDisputeService
         dispute.ClosedBy = actorId;
         dispute.AdminCloseReason = adminReason;
         dispute.UpdatedAt = now;
+        if (dispute.PlatformSettledAmount > 0m && !dispute.PlatformSettlementCompletedAt.HasValue)
+        {
+            dispute.PlatformSettlementCompletedAt = now;
+        }
     }
 
     private static void EnsureNotResolved(Dispute dispute)

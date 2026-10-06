@@ -101,6 +101,53 @@ public class PublicVehiclesController : BaseApiController
         return Success(result);
     }
 
+    [HttpGet("map")]
+    public async Task<ActionResult<ApiResponse<PagedResult<VehicleListItemResponse>>>> GetMapVehicles(
+        [FromQuery] PublicVehicleMapSearchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var start = request.SearchStartDate ?? request.StartDate;
+        var end = request.SearchEndDate ?? request.EndDate;
+        if (start.HasValue && end.HasValue && start >= end)
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_DATE_RANGE", "Start date must be before end date"));
+        if (request.CustomerLat is < -90 or > 90)
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_CUSTOMER_LATITUDE", "customerLat must be between -90 and 90"));
+        if (request.CustomerLng is < -180 or > 180)
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_CUSTOMER_LONGITUDE", "customerLng must be between -180 and 180"));
+        if (request.RadiusKm is <= 0 or > 200)
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_RADIUS_KM", "radiusKm must be greater than 0 and less than or equal to 200"));
+        if ((request.CustomerLat.HasValue || request.CustomerLng.HasValue || request.RadiusKm.HasValue)
+            && !(request.CustomerLat.HasValue && request.CustomerLng.HasValue))
+            return BadRequest(ApiResponse<PagedResult<VehicleListItemResponse>>.Failed("INVALID_LOCATION_FILTER", "customerLat and customerLng are required when filtering by location"));
+
+        var result = await _publicVehicleService.GetAvailableVehiclesAsync(
+            request.Type, request.Keyword, request.SortBy, 1, 300,
+            request.BrandId, request.ModelId, request.FuelType, request.SeatCount,
+            request.Transmission, request.BodyType, request.BikeType, request.EngineCapacity,
+            request.PriceFrom ?? request.MinPrice, request.PriceTo ?? request.MaxPrice, request.FeatureIds,
+            start, end, request.BrandIds, request.Transmissions, request.FuelTypes,
+            request.BodyTypes, request.BikeTypes, request.AreaId, request.Province,
+            request.District, request.CustomerLat, request.CustomerLng, request.RadiusKm, cancellationToken);
+        return Success(result);
+    }
+
+    [HttpPost("ai-filter-map")]
+    public async Task<ActionResult<ApiResponse<PublicVehicleAiSearchResponse>>> AiFilterMap(
+        PublicVehicleAiSearchRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(request.Query))
+            return BadRequest(ApiResponse<PublicVehicleAiSearchResponse>.Failed("INVALID_QUERY", "Query is required."));
+        if (request.CurrentFilters.StartDate.HasValue
+            && request.CurrentFilters.EndDate.HasValue
+            && request.CurrentFilters.StartDate >= request.CurrentFilters.EndDate)
+            return BadRequest(ApiResponse<PublicVehicleAiSearchResponse>.Failed("INVALID_DATE_RANGE", "Start date must be before end date."));
+
+        request.Page = 1;
+        request.PageSize = 300;
+        return Success(await _publicVehicleService.SearchWithAiAsync(request, cancellationToken, maxPageSize: 300));
+    }
+
     [HttpPost("ai-filter-search")]
     public async Task<ActionResult<ApiResponse<PublicVehicleAiSearchResponse>>> AiFilterSearch(
         PublicVehicleAiSearchRequest request,
