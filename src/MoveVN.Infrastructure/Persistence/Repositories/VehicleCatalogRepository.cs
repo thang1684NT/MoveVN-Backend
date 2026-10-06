@@ -39,6 +39,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
     public IQueryable<BlockedDate> BlockedDates => _context.BlockedDates.AsQueryable();
     public IQueryable<Booking> Bookings => _context.Bookings.AsQueryable();
     public IQueryable<CmsPage> CmsPages => _context.CmsPages.AsQueryable();
+    public IQueryable<CmsAsset> CmsAssets => _context.CmsAssets.AsQueryable();
 
     public IQueryable<OwnerProfile> OwnerProfiles => _context.OwnerProfiles.AsQueryable();
 

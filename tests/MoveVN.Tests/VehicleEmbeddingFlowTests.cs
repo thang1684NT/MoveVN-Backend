@@ -42,8 +42,20 @@ public class VehicleEmbeddingFlowTests
             Assert.Equal(VehicleStatus.Approved, context.Vehicles.Single(vehicle => vehicle.Id == id).Status);
         });
         var notifications = new RecordingNotificationService();
+        var imageDownloader = new FakeImageDownloader();
+
         var service = new VehicleModerationService(
-            new VehicleCatalogRepository(context), null!, null!, null!, null!, new CurrentUser(99), scheduler, notifications);
+            new VehicleCatalogRepository(context),
+            null!,
+            null!,
+            null!,
+            null!,
+            new CurrentUser(99),
+            scheduler,
+            notifications,
+            imageDownloader,
+            null!,
+            NullLogger<VehicleModerationService>.Instance);
 
         await service.ApproveListingAsync(10, allowOverride: true);
 
@@ -78,9 +90,20 @@ public class VehicleEmbeddingFlowTests
         await context.SaveChangesAsync();
         var notifications = new RecordingNotificationService();
         var scheduler = new RecordingScheduler();
+        var imageDownloader = new FakeImageDownloader();
+
         var service = new VehicleModerationService(
-            new VehicleCatalogRepository(context), null!, null!, null!, null!, new CurrentUser(99),
-            scheduler, notifications);
+            new VehicleCatalogRepository(context),
+            null!,
+            null!,
+            null!,
+            null!,
+            new CurrentUser(99),
+            scheduler,
+            notifications,
+            imageDownloader,
+            null!,
+            NullLogger<VehicleModerationService>.Instance);
 
         await service.ApproveListingAsync(10, allowOverride: true);
         await service.ApproveListingAsync(10, allowOverride: true);
@@ -123,6 +146,8 @@ public class VehicleEmbeddingFlowTests
         await context.SaveChangesAsync();
 
         var notifications = new RecordingNotificationService();
+        var imageDownloader = new FakeImageDownloader();
+
         var service = new VehicleModerationService(
             new VehicleCatalogRepository(context),
             null!,
@@ -131,7 +156,10 @@ public class VehicleEmbeddingFlowTests
             new RecordingUploadAttemptLimiter(),
             new CurrentUser(99),
             new RecordingScheduler(),
-            notifications);
+            notifications,
+            imageDownloader,
+            null!,
+            NullLogger<VehicleModerationService>.Instance);
 
         await service.ApproveDocumentAsync(10, 30);
         await service.RejectDocumentAsync(10, 30, "Ảnh bị mờ");
@@ -320,6 +348,14 @@ public class VehicleEmbeddingFlowTests
     private sealed class CurrentUser(long userId) : ICurrentUserContext
     {
         public long? UserId { get; } = userId;
+    }
+
+    private sealed class FakeImageDownloader : IImageDownloader
+    {
+        public Task<byte[]> DownloadAsync(
+            string url,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult<byte[]>([1, 2, 3]);
     }
 
     private sealed class RecordingNotificationService : INotificationService

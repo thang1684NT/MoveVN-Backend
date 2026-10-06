@@ -16,8 +16,11 @@ public class CmsPagesController : BaseApiController
     }
 
     [HttpGet("navigation")]
-    public async Task<ActionResult<ApiResponse<List<CmsPageNavigationItem>>>> GetNavigation(CancellationToken cancellationToken = default)
-        => Success(await _service.GetNavigationAsync(cancellationToken));
+    public async Task<ActionResult<ApiResponse<List<CmsPageNavigationItem>>>> GetNavigation(
+        [FromQuery] string? contentType,
+        [FromQuery] string? category,
+        CancellationToken cancellationToken = default)
+        => Success(await _service.GetNavigationAsync(contentType, category, cancellationToken));
 
     [HttpGet("{slug}")]
     public async Task<ActionResult<ApiResponse<CmsPageResponse?>>> GetBySlug(string slug, CancellationToken cancellationToken = default)

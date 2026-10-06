@@ -27,8 +27,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<AiTask> AiTasks => Set<AiTask>();
     public DbSet<AiTaskConfig> AiTaskConfigs => Set<AiTaskConfig>();
     public DbSet<AiPromptTemplate> AiPromptTemplates => Set<AiPromptTemplate>();
+    public DbSet<Banner> Banners => Set<Banner>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<CmsPage> CmsPages => Set<CmsPage>();
+    public DbSet<CmsAsset> CmsAssets => Set<CmsAsset>();
     public DbSet<BlockedDate> BlockedDates => Set<BlockedDate>();
     public DbSet<Booking> Bookings => Set<Booking>();
     public DbSet<BookingPricingDetail> BookingPricingDetails => Set<BookingPricingDetail>();
@@ -245,6 +247,24 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
+        builder.Entity<Banner>().HasIndex(b => new { b.IsActive, b.StartAt, b.EndAt, b.DisplayOrder });
+        builder.Entity<Banner>().Property(b => b.ClickAction).HasDefaultValue("Link");
+        builder.Entity<Banner>().Property(b => b.PopupCtaLabel).HasDefaultValue("Nhận voucher");
+        builder.Entity<CmsPage>().HasIndex(entity => entity.Slug).IsUnique();
+        builder.Entity<CmsPage>().Property(entity => entity.ContentType).HasMaxLength(20);
+        builder.Entity<CmsPage>().Property(entity => entity.Category).HasMaxLength(50);
+        builder.Entity<CmsPage>().Property(entity => entity.Status).HasMaxLength(20).HasDefaultValue(CmsPageStatus.Published);
+        builder.Entity<CmsPage>().Property(entity => entity.DisplayOrder).HasDefaultValue(0);
+        builder.Entity<CmsAsset>()
+            .HasOne(asset => asset.CmsPage)
+            .WithMany(page => page.Assets)
+            .HasForeignKey(asset => asset.CmsPageId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<CmsAsset>().HasIndex(asset => asset.PublicId).IsUnique();
+        builder.Entity<CmsAsset>().HasIndex(asset => asset.CmsPageId);
+        builder.Entity<CmsAsset>().HasIndex(asset => asset.Status);
+        builder.Entity<CmsAsset>().Property(asset => asset.Kind).HasMaxLength(16);
+        builder.Entity<CmsAsset>().Property(asset => asset.Status).HasMaxLength(16).HasDefaultValue(CmsAssetStatus.Active);
         builder.Entity<DriverLicenseClass>().HasIndex(entity => entity.Code).IsUnique();
         builder.Entity<VehicleBrand>().HasIndex(entity => new { entity.Name, entity.VehicleType }).IsUnique();
         builder.Entity<DriverLicenseClassCompatibility>().HasKey(entity => new { entity.LicenseClassId, entity.AllowedRequiredLicenseClassId });
