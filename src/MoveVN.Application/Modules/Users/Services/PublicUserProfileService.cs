@@ -80,8 +80,6 @@ public class PublicUserProfileService : IPublicUserProfileService
         {
             UserId = user.Id,
             FullName = user.FullName,
-            Email = user.Email,
-            Phone = user.Phone,
             AvatarUrl = user.AvatarUrl,
             IsOnline = user.IsOnline,
             CreatedAt = user.CreatedAt,
