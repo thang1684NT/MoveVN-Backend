@@ -141,7 +141,9 @@ public class BannerPopupTests
 
         result.Should().ContainSingle();
         var item = result[0];
-        item.PopupTitle.Should().Be("FPT Student Deal - Giảm 50%");
+        // Linked promotion: title/description are live from the promotion;
+        // custom banner text only survives when the promotion field is empty.
+        item.PopupTitle.Should().Be("Deal 50");
         item.PopupDescription.Should().Be("Line 1\nLine 2\nLine 3");
         item.PopupCtaLabel.Should().Be("Nhận voucher");
         item.PromotionCode.Should().Be("DEAL50");
@@ -153,6 +155,37 @@ public class BannerPopupTests
         typeof(HomepageBannerItem).GetProperty("ClickAction").Should().BeNull();
         typeof(HomepageBannerItem).GetProperty("TargetUrl").Should().BeNull();
         typeof(HomepageBannerItem).GetProperty("PopupCtaUrl").Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Homepage_LinkedPromotionContent_IsLiveFromPromotion()
+    {
+        await using var context = CreateContext();
+        context.Promotions.Add(new Promotion
+        {
+            Id = 2,
+            Code = "LIVE",
+            Name = "Live promo name",
+            Description = "Live promo description",
+            DiscountType = "Fixed",
+            DiscountValue = 10000,
+            VehicleType = "All",
+            StartAt = DateTime.UtcNow.AddDays(-1),
+            EndAt = DateTime.UtcNow.AddDays(5),
+            MaxUsageCount = 100,
+            IsActive = true,
+            ApprovalStatus = "Approved",
+            CreatedByRole = "Admin",
+        });
+        await context.SaveChangesAsync();
+        var service = CreateService(context);
+        var request = PopupRequest();
+        request.PromotionId = 2;
+        await service.CreateAsync(request, createdBy: 1);
+
+        var item = (await service.GetHomepageAsync()).Should().ContainSingle().Subject;
+        item.PopupTitle.Should().Be("Live promo name");
+        item.PopupDescription.Should().Be("Live promo description");
     }
 
     [Fact]
