@@ -244,8 +244,8 @@ public class BannerService : IBannerService
                 DiscountValue = promotion?.DiscountValue,
                 VehicleType = promotion?.VehicleType,
                 EndAt = promotion?.EndAt,
-                PopupTitle = item.PopupTitle,
-                PopupDescription = item.PopupDescription,
+                PopupTitle = !string.IsNullOrWhiteSpace(promotion?.Name) ? promotion!.Name : item.PopupTitle,
+                PopupDescription = !string.IsNullOrWhiteSpace(promotion?.Description) ? promotion!.Description : item.PopupDescription,
                 PopupCtaLabel = item.PopupCtaLabel,
                 DisplayOrder = item.DisplayOrder,
             });
