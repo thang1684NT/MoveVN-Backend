@@ -31,6 +31,20 @@ public class RefreshTokenRepository : IRefreshTokenRepository
             .ToListAsync(cancellationToken);
     }
 
+    public Task<RefreshToken?> GetByAccessTokenJtiAsync(string accessTokenJti, CancellationToken cancellationToken = default)
+    {
+        return _context.RefreshTokens.FirstOrDefaultAsync(x => x.AccessTokenJti == accessTokenJti, cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<RefreshToken>> GetUnexpiredByUserIdAsync(long userId, CancellationToken cancellationToken = default)
+    {
+        // Gồm cả row đã revoked: access-token của chúng có thể vẫn còn hạn JWT
+        // nên revoke-all phải quét và xóa nốt session Redis của chúng.
+        var now = DateTime.UtcNow;
+        return await _context.RefreshTokens
+            .Where(x => x.UserId == userId && x.ExpiresAt > now && x.AccessTokenJti != null)
+            .ToListAsync(cancellationToken);
+    }
     public void Update(RefreshToken refreshToken)
     {
         _context.RefreshTokens.Update(refreshToken);

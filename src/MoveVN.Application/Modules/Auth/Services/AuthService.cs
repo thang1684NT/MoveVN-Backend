@@ -1,5 +1,8 @@
 using System.Net.Http.Json;
 using AutoMapper;
+using Google.Apis.Auth;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Interfaces;
@@ -23,6 +26,9 @@ public class AuthService : IAuthService
     private readonly IAuthActivityLogger _activityLogger;
     private readonly IUnitOfWork _unitOfWork;
     private readonly IMapper _mapper;
+    private readonly IConfiguration _configuration;
+    private readonly GoogleAuthOptions _googleAuthOptions;
+    private readonly ILogger<AuthService> _logger;
 
     public AuthService(
         IUserRepository userRepository,
@@ -35,7 +41,10 @@ public class AuthService : IAuthService
         ICurrentUserContext currentUserContext,
         IAuthActivityLogger activityLogger,
         IUnitOfWork unitOfWork,
-        IMapper mapper)
+        IMapper mapper,
+        IConfiguration configuration,
+        GoogleAuthOptions googleAuthOptions,
+        ILogger<AuthService> logger)
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
@@ -48,6 +57,9 @@ public class AuthService : IAuthService
         _activityLogger = activityLogger;
         _unitOfWork = unitOfWork;
         _mapper = mapper;
+        _configuration = configuration;
+        _googleAuthOptions = googleAuthOptions;
+        _logger = logger;
     }
 
     public async Task<AuthResponse> RegisterAsync(RegisterRequest request, CancellationToken cancellationToken = default)
@@ -151,20 +163,17 @@ public class AuthService : IAuthService
 
     public async Task<AuthResponse> GoogleLoginAsync(GoogleLoginRequest request, CancellationToken cancellationToken = default)
     {
-        GoogleUserInfo googleUser;
-        try
+        // Ưu tiên luồng chuẩn IdToken (JWT verify). AccessToken chỉ là fallback tương thích cũ.
+        GoogleAccountInfo googleUser;
+        if (!string.IsNullOrWhiteSpace(request.IdToken))
         {
-            using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            googleUser = await httpClient.GetFromJsonAsync<GoogleUserInfo>(
-                $"https://www.googleapis.com/oauth2/v3/userinfo?access_token={request.AccessToken}",
-                cancellationToken) ?? throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
-
-            if (string.IsNullOrWhiteSpace(googleUser.Email))
-            {
-                throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
-            }
+            googleUser = await VerifyGoogleIdTokenAsync(request.IdToken, cancellationToken);
         }
-        catch
+        else if (!string.IsNullOrWhiteSpace(request.AccessToken))
+        {
+            googleUser = await VerifyGoogleAccessTokenLegacyAsync(request.AccessToken, cancellationToken);
+        }
+        else
         {
             throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
         }
@@ -215,9 +224,19 @@ public class AuthService : IAuthService
                 throw new AppException(ErrorCode.USER_DELETED);
             }
 
+            // Chặn gộp nhầm: email đã gắn với 1 Google Sub khác thì từ chối,
+            // tránh tài khoản Google lạ chiếm email có sẵn.
+            if (!string.IsNullOrWhiteSpace(user.ExternalId) && user.ExternalId != googleUser.Sub)
+            {
+                _logger.LogWarning("GoogleLogin rejected: reason=SubjectMismatch.");
+                throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
+            }
+
             user.ExternalId ??= googleUser.Sub;
             user.AuthProvider ??= "Google";
             user.AvatarUrl ??= googleUser.Picture;
+            // Google đã xác thực email (check ở Verify*) nên đánh dấu verified.
+            user.IsEmailVerified = true;
         }
 
         user.LastLoginAt = DateTime.UtcNow;
@@ -232,12 +251,101 @@ public class AuthService : IAuthService
         return response;
     }
 
-    private record GoogleUserInfo
+    private static string? FirstNonEmpty(params string?[] values)
+    {
+        return values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+    }
+
+    private sealed record GoogleAccountInfo(string Sub, string? Name, string Email, string? Picture);
+
+    private async Task<GoogleAccountInfo> VerifyGoogleIdTokenAsync(string idToken, CancellationToken cancellationToken)
+    {
+        // ClientId đã chốt lúc startup (GoogleAuthOptions). Fallback đọc trực tiếp
+        // giữ lại để đề phòng, nhưng nguồn chính là singleton.
+        // Dùng FirstNonEmpty thay vì ??: appsettings.json có "Google:ClientId": ""
+        // (chuỗi rỗng, không phải null) sẽ làm ?? dừng lại sai chỗ.
+        var clientId = FirstNonEmpty(
+            _googleAuthOptions.ClientId,
+            _configuration["Google:ClientId"],
+            _configuration["GOOGLE_CLIENT_ID"],
+            Environment.GetEnvironmentVariable("GOOGLE_CLIENT_ID"));
+        if (string.IsNullOrWhiteSpace(clientId))
+        {
+            _logger.LogError("GoogleLogin rejected: reason=MissingClientId.");
+            throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
+        }
+
+        GoogleJsonWebSignature.Payload payload;
+        try
+        {
+            payload = await GoogleJsonWebSignature.ValidateAsync(
+                idToken,
+                new GoogleJsonWebSignature.ValidationSettings
+                {
+                    Audience = new[] { clientId }
+                });
+        }
+        catch (AppException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            // ValidateAsync cần internet để tải Google certs + check chữ ký/aud/iss/exp.
+            // Log reason server-side, client vẫn chỉ nhận 401 chung.
+            _logger.LogWarning(ex, "GoogleLogin rejected: reason=InvalidIdToken.");
+            throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
+        }
+
+        // ValidateAsync đã check chữ ký + iss + aud + exp. Chỉ cần thêm email_verified.
+        if (string.IsNullOrWhiteSpace(payload.Email) || payload.EmailVerified != true)
+        {
+            _logger.LogWarning("GoogleLogin rejected: reason=EmailNotVerifiedOrMissing.");
+            throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        return new GoogleAccountInfo(payload.Subject, payload.Name, payload.Email, payload.Picture);
+    }
+
+    private static async Task<GoogleAccountInfo> VerifyGoogleAccessTokenLegacyAsync(string accessToken, CancellationToken cancellationToken)
+    {
+        // Fallback cho FE/Mobile cũ chưa chuyển sang IdToken. Vẫn check email_verified
+        // để không nhận email chưa xác thực. Luồng này sẽ bị xóa sau khi FE xong.
+        try
+        {
+            using var httpClient = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
+            var info = await httpClient.GetFromJsonAsync<GoogleUserInfoLegacy>(
+                $"https://www.googleapis.com/oauth2/v3/userinfo?access_token={Uri.EscapeDataString(accessToken)}",
+                cancellationToken) ?? throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
+
+            if (string.IsNullOrWhiteSpace(info.Email) || (info.EmailVerified != true && info.VerifiedEmail != true))
+            {
+                throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
+            }
+
+            return new GoogleAccountInfo(info.Sub, info.Name, info.Email, info.Picture);
+        }
+        catch (AppException)
+        {
+            throw;
+        }
+        catch
+        {
+            throw new AppException(ErrorCode.GOOGLE_AUTH_FAILED);
+        }
+    }
+
+    private sealed record GoogleUserInfoLegacy
     {
         public string Sub { get; init; } = string.Empty;
         public string? Name { get; init; }
         public string? Email { get; init; }
         public string? Picture { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("email_verified")]
+        public bool? EmailVerified { get; init; }
+        [System.Text.Json.Serialization.JsonPropertyName("verified_email")]
+        public bool? VerifiedEmail { get; init; }
     }
 
     public async Task<AuthResponse> LoginAsync(LoginRequest request, CancellationToken cancellationToken = default)
@@ -272,6 +380,14 @@ public class AuthService : IAuthService
         EnsureCanLogin(user);
         oldToken.RevokedAt = DateTime.UtcNow;
 
+        // Thu hồi access-token cũ ngay khi rotation: R1 đã mark revoked trong DB,
+        // xóa nốt key Redis của A1 để 2 đường check đồng thuận (trước đây A1 sống tới hết hạn).
+        // Best-effort: DB mark là lưới an toàn nếu Redis rớt.
+        if (!string.IsNullOrWhiteSpace(oldToken.AccessTokenJti))
+        {
+            await _tokenSessionService.RevokeAsync(oldToken.AccessTokenJti, cancellationToken);
+        }
+
         var sessionId = string.IsNullOrWhiteSpace(oldToken.SessionId)
             ? Guid.NewGuid().ToString("N")
             : oldToken.SessionId;
@@ -285,6 +401,14 @@ public class AuthService : IAuthService
 
     public async Task LogoutAsync(LogoutRequest request, CancellationToken cancellationToken = default)
     {
+        // Thu hồi cả access-token (jti trong Redis) lẫn refresh-token.
+        // Thứ tự: lấy jti từ refresh-token trước, revoke jti, rồi mới revoke refresh.
+        var stored = await _refreshTokenService.ValidateAsync(request.RefreshToken, cancellationToken);
+        if (!string.IsNullOrWhiteSpace(stored.AccessTokenJti))
+        {
+            await _tokenSessionService.RevokeAsync(stored.AccessTokenJti, cancellationToken);
+        }
+
         await _refreshTokenService.RevokeAsync(request.RefreshToken, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
@@ -359,6 +483,9 @@ public class AuthService : IAuthService
         user.PasswordHash = _passwordHasherService.Hash(request.NewPassword);
         user.UpdatedAt = DateTime.UtcNow;
         _userRepository.Update(user);
+        // Admin cưỡng chế đổi mật khẩu (nghi lộ pass) -> đá toàn bộ session cũ,
+        // gồm refresh-token DB + access-token jti trong Redis.
+        await _refreshTokenService.RevokeAllByUserIdAsync(user.Id, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
         await _activityLogger.LogAsync(user.Id, user.Email, AuthEventType.PasswordForceReset, null, null, cancellationToken: cancellationToken);
     }
