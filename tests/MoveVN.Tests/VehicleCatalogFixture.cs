@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.VehicleBrands.Services;
 using MoveVN.Application.Modules.VehicleModels.Services;
 using MoveVN.Application.Modules.VehicleModelVariants.Services;
@@ -14,6 +15,7 @@ internal sealed class VehicleCatalogFixture : IAsyncDisposable
     public VehicleBrandService Brands { get; }
     public VehicleModelService Models { get; }
     public VehicleModelVariantService Variants { get; }
+    public List<long> EnqueuedVehicleIds { get; } = [];
 
     public VehicleCatalogFixture()
     {
@@ -45,8 +47,13 @@ internal sealed class VehicleCatalogFixture : IAsyncDisposable
         var repository = new VehicleCatalogRepository(Context);
         Brands = new VehicleBrandService(repository);
         Models = new VehicleModelService(repository);
-        Variants = new VehicleModelVariantService(repository);
+        Variants = new VehicleModelVariantService(repository, new RecordingEmbeddingScheduler(EnqueuedVehicleIds));
     }
 
     public ValueTask DisposeAsync() => Context.DisposeAsync();
+
+    private sealed class RecordingEmbeddingScheduler(List<long> vehicleIds) : IVehicleEmbeddingScheduler
+    {
+        public void Enqueue(long vehicleId) => vehicleIds.Add(vehicleId);
+    }
 }

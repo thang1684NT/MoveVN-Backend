@@ -494,6 +494,9 @@ public class AiVehicleBatchReindexRequest
     [JsonPropertyName("limit")]
     public int Limit { get; set; } = 100;
 
+    [JsonPropertyName("offset")]
+    public int Offset { get; set; }
+
     [JsonPropertyName("include_all_statuses")]
     public bool IncludeAllStatuses { get; set; }
 

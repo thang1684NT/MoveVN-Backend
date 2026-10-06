@@ -23,6 +23,7 @@ public class PublicVehicleAiSearchFilters
     public string? Transmission { get; set; }
     public string? BodyType { get; set; }
     public string? BikeType { get; set; }
+    public string? EngineCapacity { get; set; }
     public decimal? PriceFrom { get; set; }
     public decimal? PriceTo { get; set; }
     public string? FeatureIds { get; set; }
