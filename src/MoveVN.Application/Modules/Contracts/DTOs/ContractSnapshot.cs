@@ -43,6 +43,7 @@ public class ContractSnapshotSource
 
 public class ContractSnapshot
 {
+    public string? PreviousContractStatus { get; set; }
     public string ContractNumber { get; set; } = string.Empty;
     public string Version { get; set; } = "1.0";
     public string SignMethod { get; set; } = "OTP";
@@ -95,6 +96,10 @@ public class ContractScheduleInfo
 
 public class ContractMoneyInfo
 {
+    public decimal DeliveryFee { get; set; }
+    public decimal? RentalDiscountPercent { get; set; }
+    public string? PlatformFeeType { get; set; }
+    public decimal? PlatformFeeValue { get; set; }
     public decimal BasePrice { get; set; }
     public decimal PlatformFee { get; set; }
     public decimal PromotionDiscount { get; set; }

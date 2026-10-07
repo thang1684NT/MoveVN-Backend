@@ -20,15 +20,38 @@ using Xunit;
 
 namespace MoveVN.Tests;
 
-public class BookingWalletServiceTests
+public partial class BookingWalletServiceTests
 {
     private const long CustomerId = 601;
     private const long OwnerId = 602;
 
+    [Fact]
+    public async Task CheckoutSurcharge_OnlyAcceptedFeesAreCollected_AndStatusSurvivesReload()
+    {
+        var (service, db) = CreateService(Guid.NewGuid().ToString());
+        var booking = await SeedDepositPaidBookingAsync(db, DateTime.UtcNow.AddDays(5));
+        booking.Status = "Returned";
+        db.Wallets.Add(new Wallet { UserId = OwnerId });
+        db.BookingSurcharges.AddRange(
+            new BookingSurcharge { BookingId = booking.Id, FeeType = "LateReturn", Status = "PendingConfirmation", Amount = 20_000m },
+            new BookingSurcharge { BookingId = booking.Id, FeeType = "LateReturn", Status = "Unpaid", Amount = 30_000m });
+        await db.SaveChangesAsync();
+        (await service.TryCollectUnpaidSurchargesAsync(booking, DateTime.UtcNow)).Should().Be(30_000m);
+        db.ChangeTracker.Clear();
+        (await db.BookingSurcharges.SingleAsync(s => s.Amount == 30_000m)).Status.Should().Be("Charged");
+        (await db.BookingSurcharges.SingleAsync(s => s.Amount == 20_000m)).Status.Should().Be("PendingConfirmation");
+        booking = await db.Bookings.SingleAsync();
+        (await service.TryCollectUnpaidSurchargesAsync(booking, DateTime.UtcNow)).Should().Be(0m);
+        (await db.Wallets.SingleAsync(w => w.UserId == CustomerId)).Balance.Should().Be(70_000m);
+        (await db.Wallets.SingleAsync(w => w.UserId == OwnerId)).Balance.Should().Be(30_000m);
+        (await db.WalletTransactions.CountAsync()).Should().Be(2);
+    }
+
     private sealed class ThrowingUserRepository : IUserRepository
     {
+        public OwnerProfile? BankProfile { get; set; }
         public Task<User?> GetByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<OwnerProfile?> GetOwnerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OwnerProfile?> GetOwnerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => Task.FromResult(BankProfile);
         public Task<User?> GetByIdTrackedAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> ExistsByEmailAsync(string email, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -83,19 +106,88 @@ public class BookingWalletServiceTests
         return new AppDbContext(options);
     }
 
-    private static (BookingWalletService Service, AppDbContext Ctx) CreateService(string dbName)
+    private static (BookingWalletService Service, AppDbContext Ctx) CreateService(string dbName, bool queuePayout = false)
     {
         var ctx = CreateContext(dbName);
+        var disputeRepo = new DisputeRepository(ctx);
+        var platformWallet = new MoveVN.Application.Modules.Payments.Services.PlatformWalletService(
+            new WalletRepository(ctx),
+            disputeRepo,
+            NullLogger<MoveVN.Application.Modules.Payments.Services.PlatformWalletService>.Instance,
+            new NoopAuditLogService());
         var service = new BookingWalletService(
             new WalletRepository(ctx),
             new PaymentRepository(ctx),
-            new DisputeRepository(ctx),
-            new ThrowingUserRepository(),
+            disputeRepo,
+            new ThrowingUserRepository { BankProfile = queuePayout ? new OwnerProfile
+                { UserId = OwnerId, BankName = "VIETCOMBANK", BankAccountNumber = "123456789" } : null },
             new ThrowingPayOsService(),
             new BookingRepository(ctx),
+            platformWallet,
+            new FakeSettleLockService(),
             NullLogger<BookingWalletService>.Instance,
-            new NoopAuditLogService());
+            new NoopAuditLogService(),
+            queuePayout ? new WithdrawalRepository(ctx) : null);
         return (service, ctx);
+    }
+
+    [Fact]
+    public async Task AutoPayout_QueuesReservedWithdrawalExactlyOnce_WithoutBankCall()
+    {
+        var (service, ctx) = CreateService(Guid.NewGuid().ToString(), queuePayout: true);
+        var booking = await SeedDepositPaidBookingAsync(ctx, DateTime.UtcNow.AddDays(5));
+        ctx.Wallets.Add(new Wallet { UserId = OwnerId, Balance = 450_000m });
+        await ctx.SaveChangesAsync();
+        // ThrowingPayOsService makes any bank call fail this test.
+        await service.AutoPayoutToOwnerAsync(booking, 450_000m);
+        await ctx.SaveChangesAsync();
+        await service.AutoPayoutToOwnerAsync(booking, 450_000m);
+        await ctx.SaveChangesAsync();
+        var request = await ctx.WithdrawalRequests.SingleAsync();
+        request.Status.Should().Be("Pending");
+        request.Amount.Should().Be(450_000m);
+        request.WalletTransactionId.Should().BeGreaterThan(0);
+        var tx = await ctx.WalletTransactions.SingleAsync();
+        tx.Id.Should().Be(request.WalletTransactionId);
+        tx.Status.Should().Be("Pending");
+        tx.Amount.Should().Be(-450_000m);
+        ctx.Wallets.Single(w => w.UserId == OwnerId).Balance.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task PaidDeposit_UsesOnlyHeldEscrow_ExcludingReturnedOrSettledReceipts()
+    {
+        var (service, ctx) = CreateService(Guid.NewGuid().ToString());
+        var booking = await SeedDepositPaidBookingAsync(ctx, DateTime.UtcNow.AddDays(5));
+        booking.EscrowAmount = 200_000m;
+        await ctx.SaveChangesAsync();
+        (await service.GetPaidDepositAmountAsync(booking.Id)).Should().Be(200_000m);
+        booking.EscrowStatus = "Released";
+        booking.EscrowSettledAt = DateTime.UtcNow;
+        await ctx.SaveChangesAsync();
+        (await service.GetPaidDepositAmountAsync(booking.Id)).Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task Completion_WithZeroEscrow_CannotReleaseQuotedDeposit()
+    {
+        var (service, ctx) = CreateService(Guid.NewGuid().ToString());
+        var booking = await SeedDepositPaidBookingAsync(ctx, DateTime.UtcNow.AddDays(5));
+        booking.Status = "Completed";
+        booking.EscrowAmount = 0m;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<MoveVN.Application.Common.Exceptions.ValidationException>(() =>
+            service.ReleaseCompletedEscrowAsync(booking, DateTime.UtcNow));
+        ctx.WalletTransactions.Should().BeEmpty();
+        booking.EscrowStatus.Should().Be("Held");
+    }
+
+    private sealed class FakeSettleLockService : MoveVN.Application.Common.Interfaces.IRedisLockService
+    {
+        public Task<MoveVN.Application.Common.Interfaces.RedisLock?> AcquireLockAsync(string lockKey, TimeSpan expiry, CancellationToken cancellationToken = default)
+            => Task.FromResult<MoveVN.Application.Common.Interfaces.RedisLock?>(new MoveVN.Application.Common.Interfaces.RedisLock(lockKey, "test", DateTime.UtcNow));
+        public Task ReleaseLockAsync(MoveVN.Application.Common.Interfaces.RedisLock lockObj, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
     }
 
     private static async Task<Booking> SeedDepositPaidBookingAsync(AppDbContext ctx, DateTime startDate)

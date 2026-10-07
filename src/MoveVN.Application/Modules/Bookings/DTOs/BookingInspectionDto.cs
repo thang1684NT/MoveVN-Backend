@@ -2,6 +2,7 @@ namespace MoveVN.Application.Modules.Bookings.DTOs;
 
 public class CreateInspectionReportRequest
 {
+    public DateTime? ActualReturnAt { get; set; }
     public int? OdometerKm { get; set; }
     public string? FuelLevel { get; set; }
     public bool DamageNoted { get; set; }
@@ -17,6 +18,8 @@ public class InspectionImageUpload
 
 public class InspectionReportResponse
 {
+    public DateTime? ActualReturnAt { get; set; }
+    public decimal? LateReturnFee { get; set; }
     public long Id { get; set; }
     public long BookingId { get; set; }
     public string Type { get; set; } = string.Empty;

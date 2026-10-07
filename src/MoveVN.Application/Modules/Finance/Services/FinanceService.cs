@@ -31,16 +31,28 @@ public class FinanceService : IFinanceService
             t => t.Type == WalletTransactionType.PlatformFeeRevenue && t.Status == "Completed", ct);
         var allTxs = await _walletRepo.FindTransactionsAsync(t => t.Status == "Completed", ct);
         var held = await _bookingRepo.FindAsync(b => b.EscrowStatus == "Held", ct);
+        var released = await _bookingRepo.FindAsync(b => b.EscrowStatus == "Released", ct);
+        var refunded = await _bookingRepo.FindAsync(
+            b => b.EscrowStatus == "Refunded" || b.EscrowStatus == "PartiallyForfeited" || b.EscrowStatus == "Forfeited", ct);
         var paidOut = await _withdrawalRepo.FindAsync(w => w.Status == "Completed", ct);
+        var pendingWithdrawals = await _withdrawalRepo.FindAsync(
+            w => w.Status == "Pending" || w.Status == "Approved" || w.Status == "NeedsManualReview", ct);
 
         return new FinanceOverviewResponse
         {
             SystemRevenue = feeTxs.Sum(t => t.Amount),
             HeldAmount = held.Sum(b => b.EscrowAmount),
             HeldCount = held.Count,
+            ReleasedAmount = released.Sum(b => b.EscrowAmount),
+            ReleasedCount = released.Count,
+            RefundedAmount = refunded.Sum(b => b.CancellationRefundAmount),
+            RefundedCount = refunded.Count,
+            PendingWithdrawalAmount = pendingWithdrawals.Sum(w => w.Amount),
+            PendingWithdrawalCount = pendingWithdrawals.Count,
             PaidOutAmount = paidOut.Sum(w => w.Amount),
             TransactionCount = allTxs.Count,
             TransactionVolume = allTxs.Sum(t => Math.Abs(t.Amount)),
+            ReconciliationNote = $"Merchant PayOS ≈ Held({held.Sum(b => b.EscrowAmount):N0}) + Treo rút({pendingWithdrawals.Sum(w => w.Amount):N0}) + tồn ví user. Đã release {released.Count} booking, hoàn {refunded.Count} booking. So với PayOS dashboard (Collect - Payout) nếu lệch kiểm tra Withdrawal NeedsManualReview + auto_payout_booking_*.",
         };
     }
 

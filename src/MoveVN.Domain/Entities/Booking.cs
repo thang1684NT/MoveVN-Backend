@@ -2,6 +2,7 @@
 
 public class Booking
 {
+    public int Revision { get; set; } = 1;
     public long Id { get; set; }
     public string BookingCode { get; set; } = string.Empty;
     public long CustomerId { get; set; }

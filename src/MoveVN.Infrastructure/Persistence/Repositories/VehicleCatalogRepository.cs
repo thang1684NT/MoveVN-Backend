@@ -837,59 +837,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         => _context.SaveChangesAsync(cancellationToken);
 
     private static HashSet<string> ExpandLicenseClassCodes(IEnumerable<string> licenseClassCodes)
-    {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var code in licenseClassCodes.Select(NormalizeLicenseClassCode).Where(code => !string.IsNullOrWhiteSpace(code)))
-        {
-            result.Add(code);
-
-            switch (code)
-            {
-                case "A1":
-                    result.Add("A1_LEGACY");
-                    break;
-                case "A2":
-                    result.Add("A2_LEGACY");
-                    break;
-                case "A3":
-                    result.Add("A3_LEGACY");
-                    break;
-                case "A4":
-                    result.Add("A4_LEGACY");
-                    break;
-                case "B1":
-                    result.Add("B1_LEGACY");
-                    result.Add("B1_AUTO_LEGACY");
-                    break;
-                case "B2":
-                    result.Add("B2_LEGACY");
-                    break;
-                case "C":
-                    result.Add("C_LEGACY");
-                    break;
-                case "D":
-                    result.Add("D_LEGACY");
-                    break;
-                case "E":
-                    result.Add("E_LEGACY");
-                    break;
-                case "FB2":
-                    result.Add("FB2_LEGACY");
-                    break;
-                case "FC":
-                    result.Add("FC_LEGACY");
-                    break;
-                case "FD":
-                    result.Add("FD_LEGACY");
-                    break;
-                case "FE":
-                    result.Add("FE_LEGACY");
-                    break;
-            }
-        }
-
-        return result;
-    }
+        => DriverLicenseClassCodes.Expand(licenseClassCodes);
 
     private static IEnumerable<string> InferVehicleTypesFromLicenseCode(string code)
     {
@@ -916,7 +864,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
     }
 
     private static string NormalizeLicenseClassCode(string value)
-        => value.Trim().ToUpperInvariant().Replace("-", string.Empty).Replace(" ", string.Empty);
+        => DriverLicenseClassCodes.Normalize(value);
 
     private static string NormalizeVehicleType(string value)
         => value.Trim().Equals("Motorcycle", StringComparison.OrdinalIgnoreCase) ? "Motorbike" : value.Trim();

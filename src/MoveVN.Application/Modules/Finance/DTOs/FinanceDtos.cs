@@ -12,6 +12,15 @@ public class FinanceOverviewResponse
     /// <summary>Tổng giao dịch ví (số lượng + tổng tiền luân chuyển).</summary>
     public int TransactionCount { get; set; }
     public decimal TransactionVolume { get; set; }
+    /// <summary>Đối soát escrow vật lý: đã giải ngân / đã hoàn-hủy / rút đang treo.</summary>
+    public decimal ReleasedAmount { get; set; }
+    public int ReleasedCount { get; set; }
+    public decimal RefundedAmount { get; set; }
+    public int RefundedCount { get; set; }
+    public decimal PendingWithdrawalAmount { get; set; }
+    public int PendingWithdrawalCount { get; set; }
+    /// <summary>Công thức đối soát: số dư PayOS merchant kỳ vọng ≈ HeldAmount + PendingWithdrawalAmount + tồn ví user (kiểm tra tay với PayOS dashboard).</summary>
+    public string ReconciliationNote { get; set; } = string.Empty;
 }
 
 public class RevenuePoint

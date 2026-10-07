@@ -24,11 +24,13 @@ public interface IBookingRepository
     Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default);
     Task<TrustScore?> GetTrustScoreByUserIdAsync(long userId, CancellationToken cancellationToken = default);
     Task BumpTrustPenaltyAsync(long userId, int penaltyCount, CancellationToken cancellationToken = default);
+    Task ReturnPromotionUsageAsync(long bookingId, CancellationToken cancellationToken = default);
     Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default);
     Task<int> CountActiveBookingsByCustomerAsync(long customerId, long? excludeBookingId = null, CancellationToken cancellationToken = default);
     Task<int> CountRecentBookingsByCustomerAsync(long customerId, DateTime since, long? excludeBookingId = null, CancellationToken cancellationToken = default);
     Task<VehicleModelVariant?> GetVariantByIdAsync(int variantId, CancellationToken cancellationToken = default);
     Task<bool> IsLicenseClassCompatibleAsync(string licenseClassCode, int requiredLicenseClassId, CancellationToken cancellationToken = default);
+    Task<string?> GetLicenseClassCodeByIdAsync(int licenseClassId, CancellationToken cancellationToken = default);
     Task AddStatusHistoryAsync(BookingStatusHistory history, CancellationToken cancellationToken = default);
     Task<List<BookingStatusHistoryDto>> GetStatusHistoryAsync(long bookingId, CancellationToken cancellationToken = default);
     Task AddInspectionReportAsync(InspectionReport report, CancellationToken cancellationToken = default);

@@ -44,4 +44,6 @@ public interface IBookingWalletService
         string note,
         DateTime occurredAt,
         CancellationToken ct = default);
+
+    Task<decimal> TryCollectUnpaidSurchargesAsync(Booking booking, DateTime now, CancellationToken ct = default);
 }

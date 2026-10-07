@@ -1,8 +1,8 @@
 ﻿using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Common.Encryption;
 using MoveVN.Application.Common.Security;
 using MoveVN.Application.Common.Interfaces;
@@ -464,6 +464,10 @@ public class DriverLicenseService : IDriverLicenseService
 
         var previousPublicId = existing?.FrontImagePublicId;
         var previousRequestId = existing?.VerificationRequestId;
+        var issueDate = A1GrandfatherRule.ParseIssueDate(result.Extracted.IssueDate);
+        var expiryStatus = string.IsNullOrWhiteSpace(result.Extracted.ExpiryStatus)
+            ? null
+            : result.Extracted.ExpiryStatus.Trim();
 
         if (existing is null)
         {
@@ -473,6 +477,8 @@ public class DriverLicenseService : IDriverLicenseService
                 VehicleType = requestedVehicleType,
                 LicenseNumber = _encryption.Encrypt(result.Extracted.DriverLicenseNumber),
                 LicenseClass = result.Extracted.LicenseClass,
+                LicenseIssueDate = issueDate,
+                LicenseExpiryStatus = expiryStatus,
                 FrontImageUrl = request.FrontImageUrl,
                 FrontImagePublicId = request.FrontImagePublicId,
                 VerificationRequestId = request.Id,
@@ -485,6 +491,15 @@ public class DriverLicenseService : IDriverLicenseService
         {
             existing.LicenseNumber = _encryption.Encrypt(result.Extracted.DriverLicenseNumber);
             existing.LicenseClass = result.Extracted.LicenseClass;
+            if (issueDate.HasValue)
+            {
+                existing.LicenseIssueDate = issueDate;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expiryStatus))
+            {
+                existing.LicenseExpiryStatus = expiryStatus;
+            }
             existing.FrontImageUrl = request.FrontImageUrl;
             existing.FrontImagePublicId = request.FrontImagePublicId;
             existing.VerificationRequestId = request.Id;
@@ -646,6 +661,8 @@ public class DriverLicenseService : IDriverLicenseService
             VehicleType = license.VehicleType,
             DriverLicenseNumber = DocumentMask.Mask(_encryption.Decrypt(license.LicenseNumber)),
             LicenseClass = license.LicenseClass,
+            LicenseIssueDate = license.LicenseIssueDate,
+            LicenseExpiryStatus = license.LicenseExpiryStatus,
             FrontImageUrl = license.FrontImageUrl,
             VerificationRequestId = license.VerificationRequestId,
             OcrConfidence = license.OcrConfidence,
@@ -750,18 +767,7 @@ public class DriverLicenseService : IDriverLicenseService
     }
 
     private static List<string> ExtractLicenseClassCodes(string? licenseClass)
-    {
-        if (string.IsNullOrWhiteSpace(licenseClass))
-        {
-            return [];
-        }
-
-        return Regex.Matches(licenseClass.ToUpperInvariant(), @"[A-Z]{1,3}[0-9]?(?:E)?")
-            .Select(match => match.Value.Trim())
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
+        => Common.Helpers.DriverLicenseClassCodes.Extract(licenseClass);
 
     private static string NormalizeRequestedVehicleType(string value)
     {

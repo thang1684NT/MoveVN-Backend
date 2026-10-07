@@ -223,6 +223,7 @@ public class DisputeRepository : IDisputeRepository
         catch
         {
             await transaction.RollbackAsync(cancellationToken);
+            _context.ChangeTracker.Clear();
             throw;
         }
     }
@@ -364,6 +365,7 @@ public class DisputeRepository : IDisputeRepository
             BookingId = report.BookingId,
             Type = report.Type,
             CreatedByUserId = report.StaffId,
+            ActualReturnAt = report.ActualReturnAt,
             OdometerKm = report.OdometerKm,
             FuelLevel = report.FuelLevel,
             DamageNoted = report.DamageNoted,

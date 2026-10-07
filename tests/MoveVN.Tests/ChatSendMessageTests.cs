@@ -147,11 +147,13 @@ public class ChatSendMessageTests
         public Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<TrustScore?> GetTrustScoreByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task BumpTrustPenaltyAsync(long userId, int penaltyCount, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ReturnPromotionUsageAsync(long bookingId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<int> CountActiveBookingsByCustomerAsync(long customerId, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<int> CountRecentBookingsByCustomerAsync(long customerId, DateTime since, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<VehicleModelVariant?> GetVariantByIdAsync(int variantId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> IsLicenseClassCompatibleAsync(string licenseClassCode, int requiredLicenseClassId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<string?> GetLicenseClassCodeByIdAsync(int licenseClassId, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
         public Task AddStatusHistoryAsync(BookingStatusHistory history, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<BookingStatusHistoryDto>> GetStatusHistoryAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddInspectionReportAsync(InspectionReport report, CancellationToken cancellationToken = default) => throw new NotImplementedException();

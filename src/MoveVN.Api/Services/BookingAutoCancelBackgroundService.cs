@@ -2,6 +2,7 @@ using System.Text.Json;
 using Hangfire;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
@@ -130,6 +131,7 @@ public class BookingAutoCancelJob
                     }),
                     CreatedAt = now
                 }, ct);
+                await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
                 await bookingRepository.SaveChangesAsync(ct);
             }, cancellationToken);
         }
@@ -206,6 +208,8 @@ public class BookingAutoCancelJob
                 }),
                 CreatedAt = now
             }, cancellationToken);
+
+            await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, cancellationToken);
         }
 
         await bookingRepository.SaveChangesAsync(cancellationToken);
@@ -267,7 +271,7 @@ public class BookingAutoCancelJob
             _logger.LogInformation("Auto-cancelled {Count} pending extension(s) after top-up payment deadline.", cancelled);
     }
 
-    private async Task AutoCancelOverdueBookingsAsync(
+    internal async Task AutoCancelOverdueBookingsAsync(
         IServiceProvider serviceProvider,
         ISystemConfigService systemConfig,
         CancellationToken cancellationToken)
@@ -302,12 +306,18 @@ public class BookingAutoCancelJob
                 continue;
 
             var paidDeposit = await walletService.GetPaidDepositAmountAsync(reloaded.Id, cancellationToken);
-            var quote = walletService.BuildCancellationQuote(reloaded, paidDeposit, now);
-            var reason = $"Khách không thực hiện nhận xe sau hơn {overdueHours:0} giờ. Hệ thống tự động hủy booking quá hạn.";
+            var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, reloaded, now, cancellationToken);
+            var quote = pickupDelayed
+                ? walletService.BuildContractOverdueQuote(reloaded, paidDeposit, now, "Xe từ chuyến trước trả muộn: hoàn toàn bộ cọc cho khách bị ảnh hưởng.")
+                : walletService.BuildCancellationQuote(reloaded, paidDeposit, now);
+            var reason = pickupDelayed
+                ? "Xe không sẵn sàng đúng giờ do chuyến trước trả muộn. Hủy và hoàn toàn bộ cọc, không phạt khách."
+                : $"Khách không thực hiện nhận xe sau hơn {overdueHours:0} giờ. Hệ thống tự động hủy booking quá hạn.";
 
             await disputeRepository.ExecuteInTransactionAsync(async ct =>
             {
-                await walletService.ApplyCancellationWalletSettlementAsync(reloaded, quote, now, ct);
+                await walletService.ApplyCancellationWalletSettlementAsync(reloaded, quote, now, ct,
+                    pickupDelayed ? "PreviousBookingLateReturn" : "OverdueNoShow");
                 await contractService.CancelLiveForBookingAsync(reloaded.Id, reason, null, ct);
 
                 var previousStatus = reloaded.Status;
@@ -315,7 +325,7 @@ public class BookingAutoCancelJob
                 reloaded.CancelReason = reason;
                 reloaded.CancelledAt = now;
                 reloaded.UpdatedAt = now;
-                reloaded.CancellationSource = "OverdueNoShow";
+                reloaded.CancellationSource = pickupDelayed ? "PreviousBookingLateReturn" : "OverdueNoShow";
                 if (!quote.HasPaidDeposit)
                     reloaded.CancellationPolicyTier = "UnpaidFree";
                 bookingRepository.Update(reloaded);
@@ -348,6 +358,7 @@ public class BookingAutoCancelJob
                     CreatedAt = now
                 }, ct);
 
+                await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
                 await bookingRepository.SaveChangesAsync(ct);
             }, cancellationToken);
         }

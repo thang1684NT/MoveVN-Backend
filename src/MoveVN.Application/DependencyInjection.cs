@@ -111,6 +111,7 @@ public static class DependencyInjection
         services.AddScoped<IBookingRiskScorer, RuleBasedBookingRiskScorer>();
         services.AddScoped<IBookingService, BookingService>();
         services.AddScoped<IBookingWalletService, BookingWalletService>();
+        services.AddScoped<MoveVN.Application.Modules.Payments.Services.IPlatformWalletService, MoveVN.Application.Modules.Payments.Services.PlatformWalletService>();
         services.AddScoped<IChatService, ChatService>();
         services.AddScoped<MoveVN.Application.Modules.Payments.Interfaces.IPaymentService, MoveVN.Application.Modules.Payments.Services.PaymentService>();
         services.AddScoped<MoveVN.Application.Modules.Payments.Interfaces.IPayoutManagementService, MoveVN.Application.Modules.Payments.Services.PayoutManagementService>();

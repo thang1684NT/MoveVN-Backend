@@ -19,7 +19,7 @@ using Xunit;
 
 namespace MoveVN.Tests;
 
-public class BookingServiceStaffCheckInTests
+public partial class BookingServiceStaffCheckInTests
 {
     private const long BookingId = 51;
     private const long OwnerId = 462;
@@ -98,10 +98,13 @@ public class BookingServiceStaffCheckInTests
         bool hasInspectionReport,
         bool hasActiveContract,
         int startDateOffsetDays = -1,
-        bool seedCheckOut = false)
+        bool seedCheckOut = false,
+        FakeDisputeBookingWalletService? wallet = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            // These are workflow tests; transaction rollback requires the PostgreSQL suite.
+            .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
             .Options;
         var context = new AppDbContext(options);
 
@@ -171,9 +174,9 @@ public class BookingServiceStaffCheckInTests
             new FakeNotificationService(),
             null!,
             null!,
-            null!,
+            wallet ?? new FakeDisputeBookingWalletService(),
             new DisputeRepository(context),
-            null!,
+            new CheckoutCloudinary(),
             null!,
             null!,
             null!,

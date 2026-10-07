@@ -1008,6 +1008,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("returned_at");
 
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
                     b.Property<decimal?>("RiskScore")
                         .HasColumnType("numeric")
                         .HasColumnName("risk_score");
@@ -1539,6 +1544,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("owner_signed_by_ip");
 
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
+
                     b.Property<DateTime?>("SentAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("sent_at");
@@ -1611,6 +1621,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<string>("LicenseClass")
                         .HasColumnType("text")
                         .HasColumnName("license_class");
+
+                    b.Property<string>("LicenseExpiryStatus")
+                        .HasColumnType("text")
+                        .HasColumnName("license_expiry_status");
+
+                    b.Property<DateOnly?>("LicenseIssueDate")
+                        .HasColumnType("date")
+                        .HasColumnName("license_issue_date");
 
                     b.Property<string>("LicenseNumber")
                         .HasColumnType("text")
@@ -2168,6 +2186,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
 
+                    b.Property<DateTime?>("ActualReturnAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("actual_return_at");
+
                     b.Property<long>("BookingId")
                         .HasColumnType("bigint")
                         .HasColumnName("booking_id");
@@ -2538,6 +2560,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("booking_id");
 
+                    b.Property<string>("ContractVersion")
+                        .HasColumnType("text")
+                        .HasColumnName("contract_version");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -2584,6 +2610,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("RefundedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("refunded_at");
+
+                    b.Property<int>("Revision")
+                        .IsConcurrencyToken()
+                        .HasColumnType("integer")
+                        .HasColumnName("revision");
 
                     b.Property<string>("Status")
                         .IsRequired()

@@ -116,6 +116,7 @@ public class BookingsController : BaseApiController
     [HttpPost("{id:long}/check-out")]
     public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> CreateCheckOutReport(
         long id,
+        [FromForm] DateTime? actualReturnAt,
         [FromForm] int? odometerKm,
         [FromForm] string? fuelLevel,
         [FromForm] bool damageNoted,
@@ -139,6 +140,7 @@ public class BookingsController : BaseApiController
 
             var request = new CreateInspectionReportRequest
             {
+                ActualReturnAt = actualReturnAt,
                 OdometerKm = odometerKm,
                 FuelLevel = fuelLevel,
                 DamageNoted = damageNoted,
@@ -334,13 +336,26 @@ public class BookingsController : BaseApiController
 
     [Authorize(Roles = "Owner")]
     [HttpPut("{id:long}/owner-complete")]
+    [Obsolete("Dùng POST {id}/settlement (giải ngân escrow) để rõ nghĩa. Giữ lại để tương thích client cũ.")]
     public async Task<ActionResult<ApiResponse<BookingResponse>>> OwnerComplete(
         long id,
         CancellationToken cancellationToken)
     {
         var ownerId = _currentUser.UserId!.Value;
-        var result = await _bookingService.OwnerCompleteAsync(id, ownerId, cancellationToken);
-        return Success(result, "Da hoan thanh booking.");
+        var result = await _bookingService.RequestSettlementAsync(id, ownerId, cancellationToken);
+        return Success(result, "Da giai ngan escrow booking.");
+    }
+
+    /// <summary>Giải ngân escrow sau Completed + 48h (tên rõ nghĩa, thay OwnerComplete dễ nhầm với xác nhận trả xe).</summary>
+    [Authorize(Roles = "Owner")]
+    [HttpPost("{id:long}/settlement")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> RequestSettlement(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var ownerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.RequestSettlementAsync(id, ownerId, cancellationToken);
+        return Success(result, "Da giai ngan escrow booking.");
     }
 
     private bool IsStaffOrAdmin()

@@ -1,0 +1,24 @@
+#!/bin/sh
+# Pre-commit: chặn commit secret (PayOS key, JWT, connection string, ENCRYPTION_KEY).
+# Cài gitleaks 1 lần:  winget install --id Gitleaks.Gitleaks -e
+# Kích hoạt hook:      git config core.hooksPath .githooks   (chạy trong MoveVN-Backend)
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "❌ [pre-commit] Chưa cài gitleaks nên KHÔNG cho commit (repo này từng lộ PayOS key)."
+  echo "   Cài 1 lần:  winget install --id Gitleaks.Gitleaks -e"
+  echo "   (Mở terminal mới sau khi cài rồi commit lại.)"
+  exit 1
+fi
+
+gitleaks protect --staged --config .gitleaks.toml --verbose
+status=$?
+
+if [ $status -ne 0 ]; then
+  echo ""
+  echo "❌ [pre-commit] Phát hiện secret trong staged changes. Xử lý:"
+  echo "   1. Gỡ secret ra khỏi file, chuyển vào .env (đã gitignore) hoặc biến môi trường."
+  echo "   2. File appsettings*.json trong repo chỉ giữ giá trị rỗng làm mẫu."
+  echo "   3. Nếu là false-positive, dùng '//gitleaks:allow' kèm lý do rồi commit lại."
+fi
+
+exit $status

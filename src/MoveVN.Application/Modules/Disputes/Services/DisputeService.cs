@@ -51,7 +51,9 @@ public class DisputeService : IDisputeService
         var reportType = Normalize(request.ReportType, ReportTypes, "");
         if (reportType.Length == 0)
             throw new ValidationException(["Loại vấn đề không hợp lệ."]);
-        if (booking.Status != "Completed" && booking.Status != "Returned")
+        var pendingCheckout = booking.Status == "Returning"
+            && await _repository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken) is not null;
+        if (booking.Status != "Completed" && booking.Status != "Returned" && !pendingCheckout)
             throw new ValidationException(["Chỉ có thể tạo tranh chấp cho booking đã hoàn tất hoặc đã trả xe."]);
         if (reportType == "Payment" && (request.PaymentScope is not ("BookingDeposit" or "PlatformCommission")
             || !await _repository.HasPlatformPaymentAsync(booking.Id, request.PaymentScope, cancellationToken)))
@@ -61,7 +63,7 @@ public class DisputeService : IDisputeService
             var checkOut = await _repository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken)
                 ?? throw new ValidationException(["Tranh chấp hư hại xe cần có biên bản trả xe."]);
             var completionAnchor = booking.CompletedAt ?? booking.ReturnedAt ?? checkOut.CreatedAt;
-            if (!DisputeWorkflowRules.IsDamageDisputeWindowOpen(checkOut.CreatedAt, completionAnchor, now))
+            if (!pendingCheckout && !DisputeWorkflowRules.IsDamageDisputeWindowOpen(checkOut.CreatedAt, completionAnchor, now))
             {
                 throw new ValidationException(["Đã quá 48 giờ kể từ khi hoàn tất trả xe, không thể tạo tranh chấp hư hại."]);
             }
@@ -80,6 +82,7 @@ public class DisputeService : IDisputeService
         Dispute dispute = null!;
         await _repository.ExecuteInTransactionAsync(async ct =>
         {
+            booking.UpdatedAt = now; // Tracked revision serializes checkout/settlement with dispute creation.
             await _repository.AddReportAsync(report, ct);
             await _repository.SaveChangesAsync(ct);
 

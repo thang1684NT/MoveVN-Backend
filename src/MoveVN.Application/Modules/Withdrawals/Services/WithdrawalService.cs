@@ -60,8 +60,62 @@ public class WithdrawalService : IWithdrawalService
         _logger = logger;
     }
 
+    public async Task<WithdrawalRequestDto> ReconcileAsync(long withdrawalId, long actorId, CancellationToken ct = default, string actorRole = "System")
+    {
+        var withdrawal = await _withdrawalRepo.GetByIdAsync(withdrawalId, ct)
+            ?? throw new NotFoundException("Yêu cầu rút tiền không tồn tại.");
+        if (withdrawal.Status is not ("Approved" or "NeedsManualReview"))
+            return MapToDto(withdrawal);
+
+        var info = string.IsNullOrWhiteSpace(withdrawal.ExternalTransactionRef)
+            ? await _payOsService.FindPayoutByReferenceAsync(BuildPayoutReferenceId(withdrawal.Id))
+            : await _payOsService.GetPayoutInfoAsync(withdrawal.ExternalTransactionRef);
+        // Absence is not proof that the bank did not receive the instruction.
+        if (info is null) return MapToDto(withdrawal);
+        EnsureMatchingPayout(withdrawal, info);
+        if (string.Equals(info.State, "SUCCEEDED", StringComparison.OrdinalIgnoreCase))
+            return await CompleteAsync(withdrawalId, actorId, new ProcessWithdrawalRequest
+                { ExternalTransactionRef = info.PayoutId, Note = "Đối soát tự động: ngân hàng xác nhận thành công." }, ct, actorRole);
+        if (string.Equals(info.State, "FAILED", StringComparison.OrdinalIgnoreCase))
+            return await RejectAsync(withdrawalId, actorId, new RejectWithdrawalRequest
+                { Reason = "Đối soát tự động: ngân hàng xác nhận lệnh chuyển thất bại." }, ct, actorRole);
+
+        if (string.IsNullOrWhiteSpace(withdrawal.ExternalTransactionRef))
+        {
+            withdrawal.ExternalTransactionRef = info.PayoutId;
+            _withdrawalRepo.Update(withdrawal);
+            await _unitOfWork.SaveChangesAsync(ct);
+        }
+        return MapToDto(withdrawal);
+    }
+
+    private static void EnsureMatchingPayout(WithdrawalRequest withdrawal, PayoutInfo info)
+    {
+        if (string.IsNullOrWhiteSpace(info.PayoutId)
+            || (!string.IsNullOrWhiteSpace(withdrawal.ExternalTransactionRef) && info.PayoutId != withdrawal.ExternalTransactionRef)
+            || info.ReferenceId != BuildPayoutReferenceId(withdrawal.Id) || info.Amount != withdrawal.Amount
+            || info.ToAccountNumber != withdrawal.BankAccountNumber
+            || info.ToBin != ResolveBankBin(withdrawal.BankBin, withdrawal.BankName))
+            throw new ValidationException(["Thông tin lệnh PayOS không khớp yêu cầu. Tiền tiếp tục được giữ để đối soát."]);
+    }
+
     private static string ResolveBankBin(string? bankBin, string? bankName)
         => BankBinResolver.Resolve(bankBin, bankName);
+
+    private async Task<(Wallet Wallet, WalletTransaction Transaction)> GetVerifiedReservationAsync(
+        WithdrawalRequest withdrawal, CancellationToken ct)
+    {
+        var wallet = (await _walletRepo.FindAsync(w => w.UserId == withdrawal.UserId, ct)).SingleOrDefault()
+            ?? throw new ValidationException(["Không tìm thấy ví của yêu cầu rút tiền; cần đối soát."]);
+        var transaction = (await _walletRepo.FindTransactionsAsync(
+            t => t.Id == withdrawal.WalletTransactionId, ct)).SingleOrDefault();
+        if (transaction is null || transaction.WalletId != wallet.Id
+            || transaction.Amount != -withdrawal.Amount || transaction.Status != "Pending"
+            || transaction.Type is not (WalletTransactionType.Withdrawal or WalletTransactionType.AutoPayout)
+            || wallet.TotalSpent < withdrawal.Amount)
+            throw new ValidationException(["Bút toán giữ tiền không khớp yêu cầu rút; không được thay đổi số dư trước khi đối soát."]);
+        return (wallet, transaction);
+    }
 
     /// <summary>
     /// Đọc thông tin ngân hàng nhận tiền theo hồ sơ của user. Ưu tiên hồ sơ chủ xe
@@ -99,6 +153,8 @@ public class WithdrawalService : IWithdrawalService
     // ──────────────────────────────────────────────
     public async Task<WithdrawalRequestDto> CreateAsync(long userId, CreateWithdrawalRequest request, CancellationToken ct = default)
     {
+        if (request.Amount <= 0m || request.Amount != decimal.Truncate(request.Amount) || request.Amount > int.MaxValue)
+            throw new ValidationException(["Số tiền rút phải là số nguyên VND hợp lệ."]);
         var minAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMinAmount, 5000m, ct);
         var maxAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMaxAmount, 100_000_000m, ct);
         if (request.Amount < minAmount)
@@ -152,6 +208,9 @@ public class WithdrawalService : IWithdrawalService
                 wallet.Balance -= request.Amount;
                 wallet.TotalSpent += request.Amount;
                 _walletRepo.Update(wallet);
+
+                // Persist the generated transaction id inside the same DB transaction.
+                await _unitOfWork.SaveChangesAsync(innerCt);
 
                 withdrawal = new WithdrawalRequest
                 {
@@ -280,30 +339,28 @@ public class WithdrawalService : IWithdrawalService
             throw new ValidationException(new[] { "Bạn không có quyền hủy yêu cầu này." });
 
         // Chỉ hủy được khi tiền chưa được chuyển (Pending) hoặc đã duyệt nhưng chưa phát sinh payout.
-        if (withdrawal.Status != "Pending"
-            && (withdrawal.Status != "Approved" || !string.IsNullOrEmpty(withdrawal.ExternalTransactionRef)))
+        if (withdrawal.Status != "Pending" || !string.IsNullOrEmpty(withdrawal.ExternalTransactionRef))
             throw new ValidationException(new[] { "Không thể hủy yêu cầu đã được xử lý chuyển tiền." });
 
         // Refund the frozen amount back to wallet
-        var wallets = await _walletRepo.FindAsync(w => w.UserId == userId, ct);
-        var wallet = wallets.FirstOrDefault();
-        if (wallet != null)
+        var (wallet, reservedTransaction) = await GetVerifiedReservationAsync(withdrawal, ct);
+        var refundTx = new WalletTransaction
         {
-            var refundTx = new WalletTransaction
-            {
-                WalletId = wallet.Id,
-                Type = WalletTransactionType.PayoutReversal,
-                Amount = withdrawal.Amount,
-                BalanceAfter = wallet.Balance + withdrawal.Amount,
-                IdempotencyKey = $"withdrawal_cancel_refund_{withdrawalId}",
-                Note = $"Hoàn tiền do hủy yêu cầu rút tiền #{withdrawalId}",
-                Status = "Completed"
-            };
-            await _walletRepo.AddTransactionAsync(refundTx, ct);
-            wallet.Balance += withdrawal.Amount;
-            wallet.TotalSpent -= withdrawal.Amount;
-            _walletRepo.Update(wallet);
-        }
+            WalletId = wallet.Id,
+            Type = WalletTransactionType.PayoutReversal,
+            Amount = withdrawal.Amount,
+            BalanceAfter = wallet.Balance + withdrawal.Amount,
+            // Chung key với Reject (withdrawal_refund_): cùng trạng thái cuối Rejected + cùng số tiền,
+            // nên Cancel||Reject song song cũng chỉ hoàn 1 lần (lớp chống trùng độc lập với concurrency token).
+            IdempotencyKey = $"withdrawal_refund_{withdrawalId}",
+            Note = $"Hoàn tiền do hủy yêu cầu rút tiền #{withdrawalId}",
+            Status = "Completed"
+        };
+        await _walletRepo.AddTransactionAsync(refundTx, ct);
+        wallet.Balance += withdrawal.Amount;
+        wallet.TotalSpent -= withdrawal.Amount;
+        _walletRepo.Update(wallet);
+        reservedTransaction.Status = "Reversed";
 
         withdrawal.Status = "Rejected";
         withdrawal.ProcessNote = "Chủ yêu cầu tự hủy";
@@ -370,6 +427,25 @@ public class WithdrawalService : IWithdrawalService
         if (withdrawal.Status != "Pending")
             throw new ValidationException(new[] { "Chỉ có thể duyệt yêu cầu đang ở trạng thái Chờ xử lý." });
 
+        if (withdrawal.Amount <= 0m || withdrawal.Amount != decimal.Truncate(withdrawal.Amount)
+            || withdrawal.Amount > int.MaxValue)
+            throw new ValidationException(["Số tiền chuyển phải là số nguyên VND hợp lệ; cần đối soát yêu cầu."]);
+
+        // Reserve the instruction durably before making the external call.
+        withdrawal.Status = "NeedsManualReview";
+        withdrawal.ProcessedBy = staffId;
+        withdrawal.ProcessedAt = DateTime.UtcNow;
+        withdrawal.ProcessNote = $"Payout {BuildPayoutReferenceId(withdrawal.Id)} awaiting confirmation. {request.Note}";
+        _withdrawalRepo.Update(withdrawal);
+        try
+        {
+            await _unitOfWork.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new ValidationException(["Yêu cầu đang được xử lý đồng thời. Vui lòng tải lại để kiểm tra."]);
+        }
+
         var payosNote = "";
 
         PayoutResult? payoutResult = null;
@@ -385,12 +461,14 @@ public class WithdrawalService : IWithdrawalService
             };
 
             payoutResult = await _payOsService.CreatePayoutAsync(payoutInput);
+            if (payoutResult is null || string.IsNullOrWhiteSpace(payoutResult.PayoutId))
+                throw new InvalidOperationException("PayOS returned no payout identifier.");
         }
         catch (Exception ex)
         {
-            // Chưa tạo được payout → tiền chưa rời hệ thống, an toàn để duyệt thủ công.
-            _logger.LogWarning(ex, "PayOS payout failed for withdrawal #{WithdrawalId}, proceeding with manual approval", withdrawalId);
-            payosNote = $"PayOS auto-payout thất bại ({ex.Message}). Chuyển xử lý thủ công. ";
+            _logger.LogError(ex, "Payout outcome unknown for withdrawal {WithdrawalId}; funds remain reserved", withdrawalId);
+            // A timeout is not evidence of failure. Do not create a second transfer.
+            throw new PayoutOutcomeUnknownException(withdrawal.Id, BuildPayoutReferenceId(withdrawal.Id));
         }
 
         if (payoutResult != null)
@@ -420,7 +498,7 @@ public class WithdrawalService : IWithdrawalService
             throw new ValidationException(new[] { "Yêu cầu đang được xử lý đồng thời, vui lòng thử lại." });
         }
 
-        await _auditLog.LogAsync(staffId, "Staff", "Withdrawal.Approve", "WithdrawalRequest", withdrawalId,
+        await _auditLog.LogAsync(staffId, actorRole, "Withdrawal.Approve", "WithdrawalRequest", withdrawalId,
             new { OldStatus = "Pending" }, new { NewStatus = "Approved", request.Note }, ct: ct);
 
         await LogWithdrawalAuditAsync(withdrawalId, staffId, actorRole, "Approve", "Pending", "Approved", request.Note, ct);
@@ -442,48 +520,43 @@ public class WithdrawalService : IWithdrawalService
         if (withdrawal.Status != "Approved" && withdrawal.Status != "NeedsManualReview")
             throw new ValidationException(new[] { "Chỉ có thể hoàn tất yêu cầu đã được duyệt hoặc đang chờ xác minh thủ công." });
 
-        // If no payout was done during approval, try now
-        var payosNote = "";
-        if (string.IsNullOrEmpty(withdrawal.ExternalTransactionRef))
+        // Reconcile an existing instruction; completion never creates a new payout.
+        var payoutId = withdrawal.ExternalTransactionRef;
+        if (string.IsNullOrWhiteSpace(payoutId))
+            payoutId = request.ExternalTransactionRef?.Trim();
+        else if (!string.IsNullOrWhiteSpace(request.ExternalTransactionRef)
+            && request.ExternalTransactionRef.Trim() != payoutId)
+            throw new ValidationException(["Không được thay thế mã payout đã lưu."]);
+        var info = string.IsNullOrWhiteSpace(payoutId)
+            ? await _payOsService.FindPayoutByReferenceAsync(BuildPayoutReferenceId(withdrawal.Id))
+            : await _payOsService.GetPayoutInfoAsync(payoutId);
+        if (info is null)
+            throw new ValidationException(["Chưa tìm thấy lệnh chuyển tiền. Tiền tiếp tục được giữ để đối soát."]);
+        if (string.IsNullOrWhiteSpace(payoutId))
+            payoutId = info.PayoutId;
+        EnsureMatchingPayout(withdrawal, info);
+        if (info.PayoutId != payoutId || info.ReferenceId != BuildPayoutReferenceId(withdrawal.Id)
+            || info.Amount != withdrawal.Amount || info.ToAccountNumber != withdrawal.BankAccountNumber
+            || info.ToBin != ResolveBankBin(withdrawal.BankBin, withdrawal.BankName))
+            throw new ValidationException(["Thông tin lệnh PayOS không khớp yêu cầu. Tiền tiếp tục được giữ để đối soát."]);
+        if (string.IsNullOrWhiteSpace(withdrawal.ExternalTransactionRef))
         {
-            // Trạng thái CẦN XÁC MINH: cấm tự động gọi payout. Staff phải đối chiếu PayOS
-            // rồi cung cấp mã giao dịch để chốt — tiền có thể đã rời hệ thống khi ref rơi rớt.
-            if (withdrawal.Status == "NeedsManualReview")
-                throw new ValidationException(new[] { "Yêu cầu đang chờ xác minh thủ công (payout có thể đã được tạo nhưng chưa lưu mã giao dịch). Vui lòng đối chiếu PayOS và cung cấp ExternalTransactionRef để hoàn tất." });
-
-            PayoutResult? payoutResult = null;
-            try
-            {
-                var payoutInput = new CreatePayoutInput
-                {
-                    ReferenceId = BuildPayoutReferenceId(withdrawal.Id),
-                    Amount = (int)withdrawal.Amount,
-                    Description = $"WITHDRAW {withdrawal.Id}",
-                    ToBin = ResolveBankBin(withdrawal.BankBin, withdrawal.BankName),
-                    ToAccountNumber = withdrawal.BankAccountNumber
-                };
-
-                payoutResult = await _payOsService.CreatePayoutAsync(payoutInput);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogWarning(ex, "PayOS payout FAILED during CompleteAsync for withdrawal #{WithdrawalId}. Staff will transfer manually.", withdrawalId);
-                payosNote = $"PayOS payout thất bại ({ex.Message}). Staff chuyển khoản thủ công. ";
-            }
-
-            if (payoutResult != null)
-            {
-                withdrawal.ExternalTransactionRef = payoutResult.PayoutId;
-                if (!await PersistPayoutReferenceAsync(withdrawal, payoutResult.PayoutId, ct))
-                    await FailOpenForManualVerificationAsync(withdrawal, payoutResult.PayoutId, ct);
-                payosNote = $"PayOS payout (from Complete): ID={payoutResult.PayoutId}, State={payoutResult.State}. ";
-            }
+            withdrawal.ExternalTransactionRef = payoutId;
+            _withdrawalRepo.Update(withdrawal);
+            await _unitOfWork.SaveChangesAsync(ct);
         }
+        if (!string.Equals(info.State, "SUCCEEDED", StringComparison.OrdinalIgnoreCase))
+            throw new ValidationException(["Lệnh chuyển tiền chưa thành công; tiền tiếp tục được giữ để đối soát."]);
+        withdrawal.ExternalTransactionRef = payoutId;
+        var payosNote = $"PayOS verified: {payoutId}. ";
+        var (_, reservedTransaction) = await GetVerifiedReservationAsync(withdrawal, ct);
+        reservedTransaction.Status = "Completed";
+        reservedTransaction.ExternalReference = payoutId;
 
         var previousStatus = withdrawal.Status;
         withdrawal.Status = "Completed";
         withdrawal.ProcessedBy = staffId;
-        withdrawal.ExternalTransactionRef = request.ExternalTransactionRef ?? withdrawal.ExternalTransactionRef;
+
         withdrawal.ProcessNote = $"{payosNote}{request.Note}";
         withdrawal.ProcessedAt = DateTime.UtcNow;
         _withdrawalRepo.Update(withdrawal);
@@ -497,7 +570,7 @@ public class WithdrawalService : IWithdrawalService
             throw new ValidationException(new[] { "Yêu cầu đang được xử lý đồng thời, vui lòng thử lại." });
         }
 
-        await _auditLog.LogAsync(staffId, "Staff", "Withdrawal.Complete", "WithdrawalRequest", withdrawalId,
+        await _auditLog.LogAsync(staffId, actorRole, "Withdrawal.Complete", "WithdrawalRequest", withdrawalId,
             new { OldStatus = previousStatus },
             new { NewStatus = "Completed", request.ExternalTransactionRef, request.Note }, ct: ct);
 
@@ -528,32 +601,42 @@ public class WithdrawalService : IWithdrawalService
         var withdrawal = await _withdrawalRepo.GetByIdAsync(withdrawalId, ct)
             ?? throw new NotFoundException("Yêu cầu rút tiền không tồn tại.");
 
-        if (withdrawal.Status != "Pending"
-            && (withdrawal.Status != "Approved" || !string.IsNullOrEmpty(withdrawal.ExternalTransactionRef)))
-            throw new ValidationException(new[] { "Không thể từ chối yêu cầu đã được xử lý chuyển tiền." });
+        if (withdrawal.Status != "Pending" || !string.IsNullOrEmpty(withdrawal.ExternalTransactionRef))
+        {
+            if (withdrawal.Status is not ("Approved" or "NeedsManualReview"))
+                throw new ValidationException(["Không thể hoàn tiền cho yêu cầu ở trạng thái hiện tại."]);
+            var info = string.IsNullOrWhiteSpace(withdrawal.ExternalTransactionRef)
+                ? await _payOsService.FindPayoutByReferenceAsync(BuildPayoutReferenceId(withdrawal.Id))
+                : await _payOsService.GetPayoutInfoAsync(withdrawal.ExternalTransactionRef);
+            if (info is null || !string.Equals(info.State, "FAILED", StringComparison.OrdinalIgnoreCase)
+                || info.ReferenceId != BuildPayoutReferenceId(withdrawal.Id) || info.Amount != withdrawal.Amount
+                || info.ToAccountNumber != withdrawal.BankAccountNumber
+                || info.ToBin != ResolveBankBin(withdrawal.BankBin, withdrawal.BankName))
+                throw new ValidationException(["Chỉ hoàn tiền khi ngân hàng xác nhận đúng lệnh đã thất bại. Tiền tiếp tục được giữ để đối soát."]);
+            EnsureMatchingPayout(withdrawal, info);
+            withdrawal.ExternalTransactionRef = info.PayoutId;
+        }
 
         var oldStatus = withdrawal.Status;
 
         // Refund the frozen amount back to wallet
-        var wallets = await _walletRepo.FindAsync(w => w.UserId == withdrawal.UserId, ct);
-        var wallet = wallets.FirstOrDefault();
-        if (wallet != null)
+        var (wallet, reservedTransaction) = await GetVerifiedReservationAsync(withdrawal, ct);
+        var refundTx = new WalletTransaction
         {
-            var refundTx = new WalletTransaction
-            {
-                WalletId = wallet.Id,
-                Type = WalletTransactionType.PayoutReversal,
-                Amount = withdrawal.Amount,
-                BalanceAfter = wallet.Balance + withdrawal.Amount,
-                IdempotencyKey = $"withdrawal_refund_{withdrawalId}",
-                Note = $"Hoàn tiền do yêu cầu rút bị từ chối: {request.Reason}",
-                Status = "Completed"
-            };
-            await _walletRepo.AddTransactionAsync(refundTx, ct);
-            wallet.Balance += withdrawal.Amount;
-            wallet.TotalSpent -= withdrawal.Amount;
-            _walletRepo.Update(wallet);
-        }
+            WalletId = wallet.Id,
+            Type = WalletTransactionType.PayoutReversal,
+            Amount = withdrawal.Amount,
+            BalanceAfter = wallet.Balance + withdrawal.Amount,
+            IdempotencyKey = $"withdrawal_refund_{withdrawalId}",
+            Note = $"Hoàn tiền do yêu cầu rút bị từ chối: {request.Reason}",
+            Status = "Completed"
+        };
+        await _walletRepo.AddTransactionAsync(refundTx, ct);
+        wallet.Balance += withdrawal.Amount;
+        wallet.TotalSpent -= withdrawal.Amount;
+        _walletRepo.Update(wallet);
+        reservedTransaction.Status = "Reversed";
+        reservedTransaction.ExternalReference = withdrawal.ExternalTransactionRef;
 
         withdrawal.Status = "Rejected";
         withdrawal.ProcessedBy = staffId;
@@ -570,7 +653,7 @@ public class WithdrawalService : IWithdrawalService
             throw new ValidationException(new[] { "Giao dịch ví đang bận, vui lòng thử lại." });
         }
 
-        await _auditLog.LogAsync(staffId, "Staff", "Withdrawal.Reject", "WithdrawalRequest", withdrawalId,
+        await _auditLog.LogAsync(staffId, actorRole, "Withdrawal.Reject", "WithdrawalRequest", withdrawalId,
             new { OldStatus = oldStatus }, new { NewStatus = "Rejected", request.Reason }, ct: ct);
 
         await LogWithdrawalAuditAsync(withdrawalId, staffId, actorRole, "Reject", oldStatus, "Rejected", request.Reason, ct);

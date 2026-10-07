@@ -29,6 +29,8 @@ if (envFilePath is not null)
     Env.Load(envFilePath);
 }
 
+Console.WriteLine($"[Startup] CWD={Directory.GetCurrentDirectory()} Env={Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")} EnvFile={envFilePath ?? "(none)"} HasPayOsKeys={!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ClientId")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ApiKey")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ChecksumKey"))}");
+
 var builder = WebApplication.CreateBuilder(args);
 
 builder.Logging.ClearProviders();
@@ -110,6 +112,7 @@ builder.Services.AddSignalR();
 builder.Services.AddHostedService<PresenceCleanupService>();
 builder.Services.AddHostedService<EmailDeliveryBackgroundService>();
 builder.Services.AddHostedService<BookingReminderBackgroundService>();
+builder.Services.AddHostedService<BookingPayoutBackgroundService>();
     builder.Services.AddHostedService<ContractLifecycleBackgroundService>();
 
 const string frontendCorsPolicy = "Frontend";
@@ -315,17 +318,30 @@ static string GetRequiredEnvironmentVariable(string key)
 
 static string? FindEnvFile()
 {
-    var directory = new DirectoryInfo(Directory.GetCurrentDirectory());
-
-    while (directory is not null)
+    // Thử từ nhiều gốc: thư mục chạy lệnh + thư mục chứa binary (dotnet run/VS/exe
+    // đặt CWD khác nhau). Lấy file .env đầu tiên tìm thấy để không phụ thuộc CWD.
+    // Ưu tiên thư mục chứa binary (luôn nằm dưới src/MoveVN.Api nên chắc chắn
+    // tìm thấy .env của backend); CWD chỉ là dự phòng vì terminal có thể đứng ở
+    // bất kỳ đâu (root monorepo, thư mục khác...). Tránh đọc nhầm .env của frontend.
+    var starters = new[]
     {
-        var envFile = Path.Combine(directory.FullName, ".env");
-        if (File.Exists(envFile))
-        {
-            return envFile;
-        }
+        AppContext.BaseDirectory,
+        Directory.GetCurrentDirectory(),
+    };
 
-        directory = directory.Parent;
+    foreach (var start in starters)
+    {
+        var directory = new DirectoryInfo(start);
+        while (directory is not null)
+        {
+            var envFile = Path.Combine(directory.FullName, ".env");
+            if (File.Exists(envFile))
+            {
+                return envFile;
+            }
+
+            directory = directory.Parent;
+        }
     }
 
     return null;

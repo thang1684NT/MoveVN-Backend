@@ -16,7 +16,10 @@ public interface IBookingService
     Task<BookingResponse> CancelByOwnerAsync(long bookingId, long ownerId, CancelBookingRequest request, CancellationToken cancellationToken = default);
     Task<BookingResponse> CustomerReportReturnAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     Task<BookingResponse> ReportOwnerNoShowAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
+    [System.Obsolete("Dùng RequestSettlementAsync (giải ngân escrow) để rõ nghĩa. Giữ lại để tương thích client cũ.")]
     Task<BookingResponse> OwnerCompleteAsync(long bookingId, long ownerId, CancellationToken cancellationToken = default);
+    /// <summary>Giải ngân escrow sau khi cả 2 bên đã xác nhận + qua 48h chờ tranh chấp. Tên cũ OwnerComplete dễ nhầm với xác nhận trả xe.</summary>
+    Task<BookingResponse> RequestSettlementAsync(long bookingId, long ownerId, CancellationToken cancellationToken = default);
     Task<int> AutoReleaseCompletedEscrowAsync(int batchSize, CancellationToken cancellationToken = default);
     Task<int> AutoConfirmOwnerReceiptAsync(int batchSize, CancellationToken cancellationToken = default);
     Task<InspectionReportResponse> CreateCheckInReportAsync(long bookingId, long ownerId, CreateInspectionReportRequest request, CancellationToken cancellationToken = default);

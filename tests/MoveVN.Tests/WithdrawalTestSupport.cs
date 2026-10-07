@@ -54,6 +54,7 @@ internal sealed class WithdrawalFixture
     {
         Id = 10,
         UserId = 1,
+        WalletTransactionId = 99,
         Amount = 100000m,
         BankAccountNumber = "123456789",
         BankName = "MB Bank",
@@ -92,8 +93,13 @@ internal sealed class FakeWithdrawalRepository : IWithdrawalRepository
 
 internal sealed class FakeWalletRepository : IWalletRepository
 {
-    public List<Wallet> Wallets { get; } = [new Wallet { Id = 7, UserId = 1, Balance = 200000m, TotalSpent = 0m }];
+    public List<Wallet> Wallets { get; } = [new Wallet { Id = 7, UserId = 1, Balance = 200000m, TotalSpent = 100000m }];
     public List<WalletTransaction> Transactions { get; } = [];
+    public WalletTransaction ReservedTransaction { get; } = new()
+    {
+        Id = 99, WalletId = 7, Type = WalletTransactionType.Withdrawal,
+        Amount = -100000m, BalanceAfter = 200000m, IdempotencyKey = "withdrawal_freeze_test", Status = "Pending"
+    };
     public Wallet? Updated { get; private set; }
 
     public Task<Wallet?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
@@ -103,7 +109,7 @@ internal sealed class FakeWalletRepository : IWalletRepository
         => Task.FromResult<IReadOnlyList<Wallet>>(Wallets.AsQueryable().Where(predicate).ToList());
 
     public Task<List<WalletTransaction>> FindTransactionsAsync(Expression<Func<WalletTransaction, bool>> predicate, CancellationToken cancellationToken = default)
-        => Task.FromResult(Transactions.AsQueryable().Where(predicate).ToList());
+        => Task.FromResult(Transactions.Append(ReservedTransaction).AsQueryable().Where(predicate).ToList());
 
     public Task AddAsync(Wallet wallet, CancellationToken cancellationToken = default)
     {

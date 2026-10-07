@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Payments.DTOs;
@@ -76,10 +77,13 @@ public class PaymentsController : BaseApiController
     /// Nếu PayOS xác nhận PAID → hệ thống tự động xử lý (tương đương webhook).
     /// </summary>
     [HttpGet("check/{orderCode:long}")]
+    [EnableRateLimiting("PaymentCheck")]
     public async Task<ActionResult<ApiResponse<PaymentStatusResponse>>> CheckPaymentStatus(
         long orderCode, CancellationToken cancellationToken)
     {
-        var response = await _paymentService.CheckPaymentStatusAsync(orderCode, cancellationToken);
+        var userId = _currentUser.UserId!.Value;
+        var isStaffOrAdmin = User.IsInRole("Staff") || User.IsInRole("Admin");
+        var response = await _paymentService.CheckPaymentStatusAsync(orderCode, userId, isStaffOrAdmin, cancellationToken);
         return Success(response, response.Message);
     }
 }

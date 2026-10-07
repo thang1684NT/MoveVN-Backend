@@ -167,8 +167,23 @@ public class DbInitializer
         AddAllowed(pairs, "FE_LEGACY", "B", "D1", "D2", "D", "E_LEGACY", "FE_LEGACY", "D1E", "D2E", "DE");
 
         AddAllowed(pairs, "A", "A1");
-        AddAllowed(pairs, "B1", "A1");
+        AddAllowed(pairs, "A", "A1_LEGACY");
         AddAllowed(pairs, "B", "B1");
+        AddAllowed(pairs, "B", "B1_LEGACY");
+        AddAllowed(pairs, "B", "B1_AUTO_LEGACY");
+        AddAllowed(pairs, "B", "B2_LEGACY");
+        AddAllowed(pairs, "C", "C_LEGACY");
+        AddAllowed(pairs, "BE", "FB2_LEGACY");
+        // Hạng cũ do admin bổ sung sau (không có trong seed classes): giấy A1 giấy
+        // (A1_CŨ, mô tô đến 175cm3) bao toàn bộ phạm vi A1 mới; A2 cũ (>175cm3) lái mọi mô tô.
+        AddAllowed(pairs, "A1_CŨ", "A1_CŨ");
+        AddAllowed(pairs, "A1_CŨ", "A1");
+        AddAllowed(pairs, "A1_CŨ", "A1_LEGACY");
+        AddAllowed(pairs, "A2", "A2");
+        AddAllowed(pairs, "A2", "A");
+        AddAllowed(pairs, "A2", "A2_LEGACY");
+        AddAllowed(pairs, "A2", "A1");
+        AddAllowed(pairs, "A2", "A1_LEGACY");
         AddAllowed(pairs, "C1", "B");
         AddAllowed(pairs, "C", "B", "C1");
         AddAllowed(pairs, "D1", "B");

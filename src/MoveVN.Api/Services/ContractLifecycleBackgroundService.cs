@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
@@ -84,6 +85,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
                     cancellationToken);
             }
 
+            await AutoExpireUnsignedExtensionsAsync(dbContext, contractService, config, now, cancellationToken);
+
             await SendSignRemindersAsync(dbContext, notificationService, config, now, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -96,41 +99,55 @@ public class ContractLifecycleBackgroundService : BackgroundService
         }
     }
 
-    private async Task<List<(long BookingId, string OwnerSignStatus, string CustomerSignStatus)>> MarkOverdueContractsAsync(
+    internal async Task<List<(long BookingId, string OwnerSignStatus, string CustomerSignStatus)>> MarkOverdueContractsAsync(
         AppDbContext dbContext,
         DateTime now,
         CancellationToken cancellationToken)
     {
-        var contracts = await dbContext.Contracts
+        var candidateIds = await dbContext.Contracts
             .Where(contract => contract.Status == ContractStatus.PendingSigning)
             .Join(
-                dbContext.Bookings.AsNoTracking(),
+                dbContext.Bookings,
                 contract => contract.BookingId,
                 booking => booking.Id,
-                (contract, booking) => new { contract, booking })
-            .Where(row => row.booking.StartDate <= now)
-            .OrderBy(row => row.booking.StartDate)
-            .Take(BatchSize)
+                (contract, booking) => new { contract.Id, contract.BookingId, contract.ContractNumber, booking.StartDate })
+            .Where(row => row.StartDate <= now)
+            .Select(row => row.Id)
             .ToListAsync(cancellationToken);
 
-        foreach (var row in contracts)
+        var overdueContracts = new List<Contract>();
+        foreach (var id in candidateIds)
         {
-            var contract = row.contract;
-            contract.Status = ContractStatus.Overdue;
-            contract.UpdatedAt = now;
+            var contract = await dbContext.Contracts.FirstAsync(c => c.Id == id, cancellationToken);
+            var hasSupersededSibling = await dbContext.Contracts.AnyAsync(c =>
+                c.BookingId == contract.BookingId
+                && c.ContractNumber == contract.ContractNumber
+                && c.Status == ContractStatus.Superseded,
+                cancellationToken);
+            if (hasSupersededSibling)
+            {
+                continue;
+            }
+
+            if (contract.Status == ContractStatus.PendingSigning)
+            {
+                contract.Status = ContractStatus.Overdue;
+                contract.UpdatedAt = now;
+                overdueContracts.Add(contract);
+            }
         }
 
-        if (contracts.Count > 0)
+        if (overdueContracts.Count > 0)
         {
             await dbContext.SaveChangesAsync(cancellationToken);
-            _logger.LogInformation("Marked {Count} contract(s) as Overdue.", contracts.Count);
+            _logger.LogInformation("Marked {Count} contract(s) as Overdue.", overdueContracts.Count);
         }
 
-        return contracts
-            .Select(row => (
-                row.contract.BookingId,
-                row.contract.OwnerSignStatus,
-                row.contract.CustomerSignStatus))
+        return overdueContracts
+            .Select(contract => (
+                contract.BookingId,
+                contract.OwnerSignStatus,
+                contract.CustomerSignStatus))
             .Distinct()
             .ToList();
     }
@@ -167,11 +184,12 @@ public class ContractLifecycleBackgroundService : BackgroundService
             // Lỗi thuộc về khách: khách chưa ký (kể cả khi chủ xe cũng chưa ký) → bỏ tiền cọc theo chính sách hủy.
             var ownerFault = overdue.CustomerSignStatus == ContractSignStatus.Signed
                 && overdue.OwnerSignStatus != ContractSignStatus.Signed;
+            var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, booking, now, cancellationToken);
 
             var paidDeposit = await walletService.GetPaidDepositAmountAsync(booking.Id, cancellationToken);
-            var reason = ownerFault ? ownerFaultReason : customerFaultReason;
-            var quote = ownerFault
-                ? walletService.BuildContractOverdueQuote(booking, paidDeposit, now, "Chủ xe không ký hợp đồng đúng hạn: hoàn 100% tiền cọc cho khách, trừ điểm uy tín chủ xe.")
+            var reason = pickupDelayed ? "Xe chưa sẵn sàng do chuyến trước trả muộn: hoàn toàn bộ cọc, không phạt khách." : ownerFault ? ownerFaultReason : customerFaultReason;
+            var quote = ownerFault || pickupDelayed
+                ? walletService.BuildContractOverdueQuote(booking, paidDeposit, now, reason)
                 // Tại thời điểm quá hạn luôn có now >= StartDate nên chính sách theo ngày trả 0% → bỏ toàn bộ cọc.
                 : walletService.BuildCancellationQuote(booking, paidDeposit, now);
             var previousStatus = booking.Status;
@@ -179,15 +197,15 @@ public class ContractLifecycleBackgroundService : BackgroundService
             await disputeRepository.ExecuteInTransactionAsync(async ct =>
             {
                 await walletService.ApplyCancellationWalletSettlementAsync(
-                    booking, quote, now, ct, cancellationSource: "ContractOverdue");
+                    booking, quote, now, ct, cancellationSource: pickupDelayed ? "PreviousBookingLateReturn" : "ContractOverdue");
                 await contractService.CancelLiveForBookingAsync(booking.Id, reason, null, ct);
 
                 booking.Status = "Cancelled";
                 booking.CancelReason = reason;
                 booking.CancelledAt = now;
                 booking.UpdatedAt = now;
-                booking.CancellationSource = "ContractOverdue";
-                booking.CancellationPolicyTier = ownerFault
+                booking.CancellationSource = pickupDelayed ? "PreviousBookingLateReturn" : "ContractOverdue";
+                booking.CancellationPolicyTier = ownerFault || pickupDelayed
                     ? quote.HasPaidDeposit ? "ContractOverdueFullRefund" : "UnpaidFree"
                     : quote.HasPaidDeposit ? "ContractOverdueCustomerForfeit" : "UnpaidFree";
                 bookingRepository.Update(booking);
@@ -225,6 +243,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
                     CreatedAt = now
                 }, ct);
 
+                await bookingRepository.ReturnPromotionUsageAsync(booking.Id, ct);
                 await dbContext.SaveChangesAsync(ct);
             }, cancellationToken);
 
@@ -243,6 +262,64 @@ public class ContractLifecycleBackgroundService : BackgroundService
             _logger.LogInformation(
                 "Auto-cancelled {Count} booking(s) whose contracts were overdue (unsigned by start).",
                 cancelledBookings.Count);
+        }
+    }
+
+    /// <summary>
+    /// Hết thời hạn ký hợp đồng gia hạn: hủy bản gia hạn còn PendingSigning (không ký đủ, không còn
+    /// hạn thanh toán cọc bổ sung), trả hợp đồng trước (Superseded) về Active và khôi phục booking.
+    /// Tránh trạng thái kẹt: bản gia hạn nằm mãi ở PendingSigning và bản cũ nằm mãi ở Superseded.
+    /// </summary>
+    internal async Task AutoExpireUnsignedExtensionsAsync(
+        AppDbContext dbContext,
+        IContractService contractService,
+        ISystemConfigService config,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var extSignWindowHours = await config.GetIntAsync(SystemConfigKeys.ExtSignWindowHours, 48, cancellationToken);
+        var windowDeadline = now.AddHours(-Math.Max(1, extSignWindowHours));
+
+        var pendingExtensions = await dbContext.Contracts
+            .AsNoTracking()
+            .Where(contract => contract.Status == ContractStatus.PendingSigning)
+            .Join(
+                dbContext.Bookings.AsNoTracking(),
+                contract => contract.BookingId,
+                booking => booking.Id,
+                (contract, booking) => new { contract, booking })
+            // Chỉ xét bản gia hạn: có bản cũ hơn cùng số hợp đồng đang Superseded.
+            .Where(row => dbContext.Contracts.Any(c =>
+                c.BookingId == row.contract.BookingId
+                && c.ContractNumber == row.contract.ContractNumber
+                && c.Status == ContractStatus.Superseded))
+            .OrderBy(row => row.contract.SentAt ?? row.contract.CreatedAt)
+            .Take(BatchSize)
+            .ToListAsync(cancellationToken);
+
+        var expired = new List<Contract>();
+        foreach (var row in pendingExtensions)
+        {
+            var sentAt = row.contract.SentAt ?? row.contract.CreatedAt;
+            if (sentAt > windowDeadline)
+                continue;
+            // Nếu còn hạn thanh toán cọc bổ sung trong tương lai thì chờ hết hạn thanh toán trước
+            // (AutoCancelExpiredExtensionTopUpsAsync xử lý), tránh huy nhầm khi khách chưa kịp pay.
+            if (row.booking.PaymentDueAt.HasValue && row.booking.PaymentDueAt.Value > now)
+                continue;
+
+            if (await contractService.CancelPendingExtensionAsync(
+                    row.contract.Id,
+                    $"Qua han ky hop dong gia han {row.contract.ContractNumber} (v{row.contract.Version}). He thong tu dong huy gia han va khoi phuc hop dong truoc.",
+                    cancellationToken))
+            {
+                expired.Add(row.contract);
+            }
+        }
+
+        if (expired.Count > 0)
+        {
+            _logger.LogInformation("Auto-cancelled {Count} unsigned extension contract(s) after the signing window.", expired.Count);
         }
     }
 

@@ -18,7 +18,7 @@ public class WithdrawalCreateTests
         fx.Wallets.Wallets.Single().Balance.Should().Be(100000m);
         fx.Wallets.Transactions.Should().ContainSingle();
         fx.Withdrawals.Items.Should().ContainSingle();
-        fx.UnitOfWork.SaveChangesCallCount.Should().Be(1);
+        fx.UnitOfWork.SaveChangesCallCount.Should().Be(2);
     }
 
     [Fact]

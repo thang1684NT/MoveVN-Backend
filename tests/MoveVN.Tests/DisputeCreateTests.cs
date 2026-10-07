@@ -136,6 +136,24 @@ public class DisputeCreateTests
 
     private static Booking DefaultBooking() => new() { Id = 77, BookingCode = "BK77", CustomerId = 10, OwnerId = 20, Status = "Completed" };
 
+    [Fact]
+    public async Task PendingCheckout_CanDisputeBeforeAcceptingEvenWhenReportIsOld()
+    {
+        var fx = new Fixture();
+        fx.Repository.Booking!.Status = "Returning";
+        fx.Repository.CheckOutReport!.CreatedAt = DateTime.UtcNow.AddDays(-4);
+        (await fx.Service.CreateAsync(Request("Damage"), 10, "Customer")).Status.Should().Be("Open");
+    }
+
+    [Fact]
+    public async Task PendingCheckout_WithoutReportCannotOpenCheckoutDispute()
+    {
+        var fx = new Fixture();
+        fx.Repository.Booking!.Status = "Returning";
+        fx.Repository.CheckOutReport = null;
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.CreateAsync(Request("Damage"), 10, "Customer"));
+    }
+
     private static CreateDisputeRequest Request(string reportType = "Other") => new()
     {
         BookingId = 77,

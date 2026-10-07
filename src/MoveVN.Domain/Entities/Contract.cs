@@ -20,6 +20,7 @@ public static class ContractSignStatus
 
 public class Contract
 {
+    public int Revision { get; set; } = 1;
     public long Id { get; set; }
     public long BookingId { get; set; }
     public string ContractNumber { get; set; } = string.Empty;

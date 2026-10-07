@@ -139,27 +139,39 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionRepository, MoveVN.Infrastructure.Persistence.Repositories.PromotionRepository>();
         services.AddScoped<MoveVN.Application.Modules.VoucherClaims.Interfaces.IVoucherClaimRepository, MoveVN.Infrastructure.Persistence.Repositories.VoucherClaimRepository>();
 
-        // PayOS Payment Gateway
+        // PayOS Payment Gateway.
+        // Lưu ý: KHÔNG để key PayOS trong appsettings*.json (kể cả chuỗi rỗng),
+        // vì key JSON trùng tên theo nghĩa đen sẽ che mất biến môi trường khi lookup.
+        // Chuỗi rỗng cũng coi như thiếu để env luôn thắng placeholder.
+        static string PayOsValue(IConfiguration configuration, string configKey, string envName, string fallback = "")
+        {
+            var fromConfig = configuration[configKey];
+            if (!string.IsNullOrWhiteSpace(fromConfig))
+            {
+                return fromConfig;
+            }
+
+            var fromEnv = Environment.GetEnvironmentVariable(envName);
+            if (!string.IsNullOrWhiteSpace(fromEnv))
+            {
+                return fromEnv;
+            }
+
+            return fallback;
+        }
+
         services.Configure<PayOsSettings>(settings =>
         {
-            settings.ClientId = configuration["PAYOS__ClientId"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__ClientId") ?? "";
-            settings.ApiKey = configuration["PAYOS__ApiKey"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__ApiKey") ?? "";
-            settings.ChecksumKey = configuration["PAYOS__ChecksumKey"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__ChecksumKey") ?? "";
-            settings.ReturnUrl = configuration["PAYOS__ReturnUrl"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__ReturnUrl") ?? "http://localhost:5173/payment/result";
-            settings.CancelUrl = configuration["PAYOS__CancelUrl"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__CancelUrl") ?? "http://localhost:5173/payment/cancel";
+            settings.ClientId = PayOsValue(configuration, "PAYOS__ClientId", "PAYOS__ClientId");
+            settings.ApiKey = PayOsValue(configuration, "PAYOS__ApiKey", "PAYOS__ApiKey");
+            settings.ChecksumKey = PayOsValue(configuration, "PAYOS__ChecksumKey", "PAYOS__ChecksumKey");
+            settings.ReturnUrl = PayOsValue(configuration, "PAYOS__ReturnUrl", "PAYOS__ReturnUrl", "http://localhost:5173/payment/result");
+            settings.CancelUrl = PayOsValue(configuration, "PAYOS__CancelUrl", "PAYOS__CancelUrl", "http://localhost:5173/payment/cancel");
 
             // Payout keys (separate channel)
-            settings.PayoutClientId = configuration["PAYOS_PAYOUT__ClientId"]
-                ?? Environment.GetEnvironmentVariable("PAYOS_PAYOUT__ClientId") ?? settings.ClientId;
-            settings.PayoutApiKey = configuration["PAYOS_PAYOUT__ApiKey"]
-                ?? Environment.GetEnvironmentVariable("PAYOS_PAYOUT__ApiKey") ?? settings.ApiKey;
-            settings.PayoutChecksumKey = configuration["PAYOS_PAYOUT__ChecksumKey"]
-                ?? Environment.GetEnvironmentVariable("PAYOS_PAYOUT__ChecksumKey") ?? settings.ChecksumKey;
+            settings.PayoutClientId = PayOsValue(configuration, "PAYOS_PAYOUT__ClientId", "PAYOS_PAYOUT__ClientId", settings.ClientId);
+            settings.PayoutApiKey = PayOsValue(configuration, "PAYOS_PAYOUT__ApiKey", "PAYOS_PAYOUT__ApiKey", settings.ApiKey);
+            settings.PayoutChecksumKey = PayOsValue(configuration, "PAYOS_PAYOUT__ChecksumKey", "PAYOS_PAYOUT__ChecksumKey", settings.ChecksumKey);
         });
         services.AddScoped<IPayOsService, PayOsService>();
         services.AddScoped<IDisputeRepository, DisputeRepository>();
