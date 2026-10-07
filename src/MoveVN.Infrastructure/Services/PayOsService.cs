@@ -23,12 +23,43 @@ public class PayOsService : IPayOsService
     {
         _settings = settings.Value;
         _logger = logger;
+        // KHÔNG throw ở ctor: PayOsService được inject rộng (booking/ví/hợp đồng/job),
+        // thiếu key chỉ được chặn đúng thao tác PayOS (degraded mode), còn lại chạy bình thường.
+        // Key lấy từ biến môi trường / .env (PAYOS__ClientId/ApiKey/ChecksumKey), KHÔNG để trong appsettings.
+        if (string.IsNullOrWhiteSpace(_settings.ClientId)
+            || string.IsNullOrWhiteSpace(_settings.ApiKey)
+            || string.IsNullOrWhiteSpace(_settings.ChecksumKey))
+        {
+            _logger.LogWarning("PayOS chưa được cấu hình (thiếu ClientId/ApiKey/ChecksumKey). Các thao tác PayOS sẽ báo lỗi rõ ràng, các chức năng khác vẫn chạy.");
+        }
+
         _payOS = new PayOSClient(_settings.ClientId, _settings.ApiKey, _settings.ChecksumKey);
         _payOSPayout = new PayOSClient(_settings.PayoutClientId, _settings.PayoutApiKey, _settings.PayoutChecksumKey);
     }
 
+    private void EnsureConfigured(string operation)
+    {
+        if (string.IsNullOrWhiteSpace(_settings.ClientId)
+            || string.IsNullOrWhiteSpace(_settings.ApiKey)
+            || string.IsNullOrWhiteSpace(_settings.ChecksumKey))
+        {
+            throw new InvalidOperationException(
+                $"Không thể {operation} vì thiếu cấu hình PayOS (ClientId/ApiKey/ChecksumKey). " +
+                "Bổ sung PAYOS__ClientId, PAYOS__ApiKey, PAYOS__ChecksumKey vào file .env rồi khởi động lại API.");
+        }
+    }
+
+    private void EnsurePayoutConfigured()
+    {
+        if (string.IsNullOrWhiteSpace(_settings.PayoutClientId)
+            || string.IsNullOrWhiteSpace(_settings.PayoutApiKey)
+            || string.IsNullOrWhiteSpace(_settings.PayoutChecksumKey))
+            throw new InvalidOperationException("Thiếu cấu hình PayOS chi hộ (PayoutClientId/PayoutApiKey/PayoutChecksumKey).");
+    }
+
     public async Task<PaymentLinkResult> CreatePaymentLinkAsync(CreatePaymentLinkInput input)
     {
+        EnsureConfigured("tạo link thanh toán");
         var items = input.Items?.Select(i => new PaymentLinkItem { Name = i.Name, Quantity = i.Quantity, Price = i.Price }).ToList()
                     ?? new List<PaymentLinkItem> { new PaymentLinkItem { Name = "Thanh toan dat xe", Quantity = 1, Price = input.Amount } };
 
@@ -63,6 +94,7 @@ public class PayOsService : IPayOsService
 
     public async Task<PaymentLinkInfo> GetPaymentLinkInfoAsync(long orderCode)
     {
+        EnsureConfigured("tra cứu trạng thái thanh toán");
         var response = await _payOS.PaymentRequests.GetAsync(orderCode);
 
         return new PaymentLinkInfo
@@ -76,6 +108,7 @@ public class PayOsService : IPayOsService
 
     public async Task CancelPaymentLinkAsync(long orderCode, string reason)
     {
+        EnsureConfigured("hủy link thanh toán");
         _logger.LogInformation("Cancelling PayOS payment link: OrderCode={OrderCode}, Reason={Reason}",
             orderCode, reason);
 
@@ -84,6 +117,7 @@ public class PayOsService : IPayOsService
 
     public async Task<PayoutResult> CreatePayoutAsync(CreatePayoutInput input)
     {
+        EnsurePayoutConfigured();
         _logger.LogInformation("Creating PayOS payout: Ref={ReferenceId}, Amount={Amount}, Bank={BankBin}/{Account}",
             input.ReferenceId, input.Amount, input.ToBin, input.ToAccountNumber);
 
@@ -101,7 +135,7 @@ public class PayOsService : IPayOsService
 
         try
         {
-            var response = await _payOSPayout.Payouts.CreateAsync(payoutRequest);
+            var response = await _payOSPayout.Payouts.CreateAsync(payoutRequest, input.ReferenceId);
 
             _logger.LogInformation("PayOS payout success: PayoutId={PayoutId}, State={State}",
                 response.Id, response.ApprovalState);
@@ -126,20 +160,34 @@ public class PayOsService : IPayOsService
 
     public async Task<PayoutInfo> GetPayoutInfoAsync(string payoutId)
     {
+        EnsurePayoutConfigured();
         var response = await _payOSPayout.Payouts.GetAsync(payoutId);
 
+        var transaction = response.Transactions?.SingleOrDefault();
         return new PayoutInfo
         {
             PayoutId = response.Id,
-            State = response.ApprovalState.ToString(),
+            ReferenceId = response.ReferenceId,
+            ToBin = transaction?.ToBin ?? "",
+            ToAccountNumber = transaction?.ToAccountNumber ?? "",
+            State = transaction?.State.ToString() ?? "UNKNOWN",
             Amount = response.Transactions != null && response.Transactions.Count > 0 
                 ? (int)response.Transactions[0].Amount 
                 : 0
         };
     }
 
+    public async Task<PayoutInfo?> FindPayoutByReferenceAsync(string referenceId)
+    {
+        EnsurePayoutConfigured();
+        var result = await _payOSPayout.Payouts.ListAsync(new GetPayoutListParam { ReferenceId = referenceId, Limit = 2 });
+        var payout = result.Data.SingleOrDefault();
+        return payout is null ? null : await GetPayoutInfoAsync(payout.Id);
+    }
+
     public async Task<decimal> GetPayoutBalanceAsync()
     {
+        EnsurePayoutConfigured();
         try
         {
             _logger.LogInformation("Calling PayOS payout balance API...");
@@ -161,6 +209,12 @@ public class PayOsService : IPayOsService
 
     public bool VerifyWebhookSignature(string rawBody, string signature)
     {
+        if (string.IsNullOrWhiteSpace(_settings.ChecksumKey))
+        {
+            _logger.LogWarning("PayOS webhook signature cannot be verified: missing ChecksumKey. Rejecting webhook.");
+            return false;
+        }
+
         try
         {
             var webhook = JsonSerializer.Deserialize<Webhook>(rawBody);

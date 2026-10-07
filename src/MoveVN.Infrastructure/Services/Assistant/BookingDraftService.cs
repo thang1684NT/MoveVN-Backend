@@ -274,7 +274,7 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
         var payment = await db.Payments.AsNoTracking().Where(x => x.BookingId == bookingId && x.PayerId == userId)
             .OrderByDescending(x => x.CreatedAt).FirstOrDefaultAsync(ct);
         if (payment?.OrderCode == null) return new { bookingId, status = "NotStarted" };
-        var status = await payments.CheckPaymentStatusAsync(payment.OrderCode.Value, ct);
+        var status = await payments.CheckPaymentStatusAsync(payment.OrderCode.Value, userId, false, ct);
         if (status.IsConfirmed)
         {
             var snapshot = await documents.FindAsync<AssistantBookingDraft>(x => x.BookingId == bookingId && x.UserId == userId, ct);

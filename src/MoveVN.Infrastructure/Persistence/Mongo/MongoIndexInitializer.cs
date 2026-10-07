@@ -101,10 +101,22 @@ public class MongoIndexInitializer
             new CreateIndexModel<BroadcastNotificationLogDocument>(Builders<BroadcastNotificationLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
         ], cancellationToken);
 
+        await _context.AuditLogs.Indexes.CreateManyAsync([
+            new CreateIndexModel<AuditLogDocument>(Builders<AuditLogDocument>.IndexKeys.Ascending(x => x.EntityType).Ascending(x => x.EntityId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<AuditLogDocument>(Builders<AuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<AuditLogDocument>(Builders<AuditLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
+        ], cancellationToken);
+
         await _context.WithdrawalAuditLogs.Indexes.CreateManyAsync([
             new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.WithdrawalId).Descending(x => x.Timestamp)),
             new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
             new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
+        ], cancellationToken);
+
+        await _context.ContractAuditLogs.Indexes.CreateManyAsync([
+            new CreateIndexModel<ContractAuditLogDocument>(Builders<ContractAuditLogDocument>.IndexKeys.Ascending(x => x.ContractId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<ContractAuditLogDocument>(Builders<ContractAuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<ContractAuditLogDocument>(Builders<ContractAuditLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
         ], cancellationToken);
     }
 

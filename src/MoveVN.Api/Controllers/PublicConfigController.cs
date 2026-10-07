@@ -27,6 +27,8 @@ public class PublicConfigController : BaseApiController
             DeliveryFreeRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFreeRadiusKm, 5m, cancellationToken),
             DeliveryFeePerKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFeePerKm, 10000m, cancellationToken),
             DeliveryMaxRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken),
+            WithdrawalMinAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMinAmount, 5000m, cancellationToken),
+            WithdrawalMaxAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMaxAmount, 100_000_000m, cancellationToken),
         };
         return Success(response);
     }
@@ -39,4 +41,6 @@ public class PublicConfigResponse
     public decimal DeliveryFreeRadiusKm { get; set; }
     public decimal DeliveryFeePerKm { get; set; }
     public decimal DeliveryMaxRadiusKm { get; set; }
+    public decimal WithdrawalMinAmount { get; set; }
+    public decimal WithdrawalMaxAmount { get; set; }
 }

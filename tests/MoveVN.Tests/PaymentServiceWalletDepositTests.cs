@@ -303,4 +303,69 @@ public class PaymentServiceWalletDepositTests
         ctx.BookingStatusHistory.Should().Contain(h => h.BookingId == overlapId && h.ToStatus == "Cancelled" && h.Note.Contains("trùng lịch"));
         notifications.Created.Should().Contain(n => n.UserId == 703 && n.Title.Contains("trùng lịch"));
     }
+
+    [Fact]
+    public async Task ExtensionWebhook_AllocatesOnceAndClearsDeadline()
+    {
+        var (service, ctx, _, _) = CreateService(Guid.NewGuid().ToString());
+        var (_, _, bookingId) = await SeedApprovedBookingWithWalletAsync(ctx, 50_000m, 300_000m);
+        var booking = await ctx.Bookings.SingleAsync();
+        booking.Status = "InProgress";
+        booking.EscrowStatus = "Held";
+        booking.EscrowAmount = 200_000m;
+        booking.PaymentDueAt = DateTime.UtcNow.AddHours(1);
+        ctx.Payments.Add(new Payment { BookingId = bookingId, PayerId = 701, Type = "BookingDepositTopUp",
+            Amount = 100_000m, OrderCode = 123, Status = "Pending", ContractVersion = "1.1" });
+        await ctx.SaveChangesAsync();
+        var data = new WebhookPaymentData(123, 100_000, "bank-ref", "link");
+        await service.HandlePaymentConfirmedAsync(data);
+        await service.HandlePaymentConfirmedAsync(data);
+        Assert.Equal(300_000m, booking.EscrowAmount);
+        Assert.Null(booking.PaymentDueAt);
+        Assert.Equal(50_000m, ctx.Wallets.Single().Balance);
+        Assert.Equal("Paid", ctx.Payments.Single().Status);
+        Assert.Equal(2, ctx.WalletTransactions.Count());
+    }
+
+    [Theory]
+    [InlineData("Pending")]
+    [InlineData("Cancelled")]
+    [InlineData("Expired")]
+    [InlineData("Failed")]
+    public async Task LateDeposit_IsReturnedToWalletOnceAndNeverCountedAsHeldDeposit(string paymentStatus)
+    {
+        var (service, ctx, _, _) = CreateService(Guid.NewGuid().ToString());
+        var (_, _, bookingId) = await SeedApprovedBookingWithWalletAsync(ctx, 0m, 200_000m);
+        var booking = await ctx.Bookings.SingleAsync();
+        booking.Status = "DepositPaid";
+        booking.EscrowStatus = "Held";
+        booking.EscrowAmount = 200_000m;
+        ctx.Payments.Add(new Payment { BookingId = bookingId, PayerId = 701, Type = "BookingDeposit",
+            Amount = 200_000m, OrderCode = 456, Status = paymentStatus });
+        await ctx.SaveChangesAsync();
+        var data = new WebhookPaymentData(456, 200_000, "bank-ref", "link");
+        await service.HandlePaymentConfirmedAsync(data);
+        await service.HandlePaymentConfirmedAsync(data);
+        Assert.Equal(200_000m, booking.EscrowAmount);
+        Assert.Equal(200_000m, ctx.Wallets.Single().Balance);
+        Assert.Equal("Refunded", ctx.Payments.Single().Status);
+        Assert.Equal(200_000m, ctx.Payments.Single().RefundedAmount);
+        Assert.Single(ctx.WalletTransactions);
+    }
+
+    [Fact]
+    public async Task MismatchedDeposit_CreditsActualReceiptWithoutFundingBooking()
+    {
+        var (service, ctx, _, _) = CreateService(Guid.NewGuid().ToString());
+        var (_, _, bookingId) = await SeedApprovedBookingWithWalletAsync(ctx, 0m, 200_000m);
+        ctx.Payments.Add(new Payment { BookingId = bookingId, PayerId = 701, Type = "BookingDeposit",
+            Amount = 200_000m, OrderCode = 789, Status = "Pending" });
+        await ctx.SaveChangesAsync();
+        await service.HandlePaymentConfirmedAsync(new WebhookPaymentData(789, 190_000, "ref", "link"));
+        Assert.Equal(190_000m, ctx.Wallets.Single().Balance);
+        Assert.Equal(0m, ctx.Bookings.Single().EscrowAmount);
+        Assert.Equal("Approved", ctx.Bookings.Single().Status);
+        Assert.Equal("Refunded", ctx.Payments.Single().Status);
+    }
+
 }

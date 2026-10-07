@@ -23,11 +23,14 @@ public interface IBookingRepository
     Task<Vehicle?> GetVehicleByIdAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default);
     Task<TrustScore?> GetTrustScoreByUserIdAsync(long userId, CancellationToken cancellationToken = default);
+    Task BumpTrustPenaltyAsync(long userId, int penaltyCount, CancellationToken cancellationToken = default);
+    Task ReturnPromotionUsageAsync(long bookingId, CancellationToken cancellationToken = default);
     Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default);
     Task<int> CountActiveBookingsByCustomerAsync(long customerId, long? excludeBookingId = null, CancellationToken cancellationToken = default);
     Task<int> CountRecentBookingsByCustomerAsync(long customerId, DateTime since, long? excludeBookingId = null, CancellationToken cancellationToken = default);
     Task<VehicleModelVariant?> GetVariantByIdAsync(int variantId, CancellationToken cancellationToken = default);
     Task<bool> IsLicenseClassCompatibleAsync(string licenseClassCode, int requiredLicenseClassId, CancellationToken cancellationToken = default);
+    Task<string?> GetLicenseClassCodeByIdAsync(int licenseClassId, CancellationToken cancellationToken = default);
     Task AddStatusHistoryAsync(BookingStatusHistory history, CancellationToken cancellationToken = default);
     Task<List<BookingStatusHistoryDto>> GetStatusHistoryAsync(long bookingId, CancellationToken cancellationToken = default);
     Task AddInspectionReportAsync(InspectionReport report, CancellationToken cancellationToken = default);
@@ -43,6 +46,7 @@ public interface IBookingRepository
     Task<List<Booking>> GetExpiredApprovedAsync(DateTime now, CancellationToken cancellationToken = default);
     Task<List<Booking>> GetOverdueDepositPaidAsync(DateTime threshold, CancellationToken cancellationToken = default);
     Task<List<Booking>> GetCompletedWithHeldEscrowAsync(int batchSize, CancellationToken cancellationToken = default);
+        Task<List<Booking>> GetReturnedAwaitingReceiptAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default);
     Task AddReviewAsync(Review review, CancellationToken cancellationToken = default);
     Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default);
     Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default);

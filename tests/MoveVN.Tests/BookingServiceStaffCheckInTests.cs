@@ -2,11 +2,14 @@ using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Application.Modules.Notifications.DTOs;
+using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
@@ -16,7 +19,7 @@ using Xunit;
 
 namespace MoveVN.Tests;
 
-public class BookingServiceStaffCheckInTests
+public partial class BookingServiceStaffCheckInTests
 {
     private const long BookingId = 51;
     private const long OwnerId = 462;
@@ -27,6 +30,22 @@ public class BookingServiceStaffCheckInTests
     {
         public BookingRiskResult Calculate(BookingRiskContext context)
             => new() { Score = 0, Level = "Low", Factors = [] };
+    }
+
+    private sealed class FakeNotificationService : INotificationService
+    {
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<NotificationResponse> CreateAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default)
+            => Task.FromResult(new NotificationResponse());
+        public Task<BroadcastNotificationResponse> BroadcastAsync(BroadcastNotificationRequest request, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
     }
 
     private sealed class FakeContractService : IContractService
@@ -79,10 +98,13 @@ public class BookingServiceStaffCheckInTests
         bool hasInspectionReport,
         bool hasActiveContract,
         int startDateOffsetDays = -1,
-        bool seedCheckOut = false)
+        bool seedCheckOut = false,
+        FakeDisputeBookingWalletService? wallet = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
+            // These are workflow tests; transaction rollback requires the PostgreSQL suite.
+            .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
             .Options;
         var context = new AppDbContext(options);
 
@@ -149,19 +171,20 @@ public class BookingServiceStaffCheckInTests
             null!,
             new UserRepository(context, null!),
             new FakeBookingRiskScorer(),
+            new FakeNotificationService(),
             null!,
             null!,
-            null!,
-            null!,
+            wallet ?? new FakeDisputeBookingWalletService(),
             new DisputeRepository(context),
-            null!,
+            new CheckoutCloudinary(),
             null!,
             null!,
             null!,
             NullLogger<BookingService>.Instance,
             null!,
             contractService,
-            new AuditLogRepository(context));
+            new AuditLogRepository(context),
+            new NoopAuditLogService());
 
         return (service, context, contractService);
     }
@@ -281,11 +304,11 @@ public class BookingServiceStaffCheckInTests
     }
 
     [Fact]
-    public async Task CustomerComplete_BeforePickupDate_Throws()
+    public async Task CustomerReportReturn_BeforePickupDate_Throws()
     {
-        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3);
 
-        var act = async () => await service.CompleteAsync(BookingId, CustomerId);
+        var act = async () => await service.CustomerReportReturnAsync(BookingId, CustomerId);
 
         (await act.Should().ThrowAsync<ValidationException>()).Which
             .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
@@ -294,7 +317,7 @@ public class BookingServiceStaffCheckInTests
     [Fact]
     public async Task ConfirmCheckOut_BeforePickupDate_Throws()
     {
-        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
+        var (service, _, _) = CreateService("Returning", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
 
         var act = async () => await service.ConfirmCheckOutAsync(BookingId, CustomerId);
 
@@ -305,11 +328,53 @@ public class BookingServiceStaffCheckInTests
     [Fact]
     public async Task OwnerComplete_BeforePickupDate_Throws()
     {
-        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
+        var (service, _, _) = CreateService("Completed", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 3, seedCheckOut: true);
 
         var act = async () => await service.OwnerCompleteAsync(BookingId, OwnerId);
 
         (await act.Should().ThrowAsync<ValidationException>()).Which
             .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+    }
+
+    [Fact]
+    public async Task ConfirmCheckOut_SetsReturned_WaitingOwnerReceipt()
+    {
+        var (service, _, _) = CreateService("Returning", hasInspectionReport: true, hasActiveContract: true, seedCheckOut: true);
+
+        var response = await service.ConfirmCheckOutAsync(BookingId, CustomerId);
+
+        response.Status.Should().Be("Returned");
+    }
+
+    [Fact]
+    public async Task OwnerConfirmReceipt_Succeeds_FromReturned()
+    {
+        var (service, _, _) = CreateService("Returned", hasInspectionReport: true, hasActiveContract: true, seedCheckOut: true);
+
+        var response = await service.OwnerConfirmReceiptAsync(BookingId, OwnerId);
+
+        response.Status.Should().Be("Completed");
+    }
+
+    [Fact]
+    public async Task OwnerConfirmReceipt_RequiresReturned()
+    {
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, seedCheckOut: true);
+
+        var act = async () => await service.OwnerConfirmReceiptAsync(BookingId, OwnerId);
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("khách đã trả xe"));
+    }
+
+    [Fact]
+    public async Task OwnerComplete_RequiresCompleted()
+    {
+        var (service, _, _) = CreateService("InProgress", hasInspectionReport: true, hasActiveContract: true, seedCheckOut: true);
+
+        var act = async () => await service.OwnerCompleteAsync(BookingId, OwnerId);
+
+        (await act.Should().ThrowAsync<ValidationException>()).Which
+            .Errors.Should().Contain(e => e.Contains("cả hai bên"));
     }
 }

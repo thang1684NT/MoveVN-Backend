@@ -32,6 +32,7 @@ public class GlobalExceptionMiddleware
 
     private static Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
+        var traceId = System.Diagnostics.Activity.Current?.Id ?? context.TraceIdentifier;
         var response = exception switch
         {
             AppException appException => new ApiResponse<object>
@@ -40,32 +41,37 @@ public class GlobalExceptionMiddleware
                 Code = appException.ErrorCode.Code,
                 Message = appException.ErrorCode.Message,
                 Errors = appException.Errors?.ToList(),
-                Data = appException.Data
+                Data = appException.Data,
+                TraceId = traceId,
             },
             ValidationException validationException => new ApiResponse<object>
             {
                 Status = false,
                 Code = "400",
-                Message = validationException.Message,
-                Errors = validationException.Errors
+                Message = validationException.Errors.FirstOrDefault() ?? validationException.Message,
+                Errors = validationException.Errors,
+                TraceId = traceId,
             },
             NotFoundException => new ApiResponse<object>
             {
                 Status = false,
                 Code = "404",
-                Message = exception.Message
+                Message = exception.Message,
+                TraceId = traceId,
             },
             PayoutOutcomeUnknownException payoutOutcomeUnknown => new ApiResponse<object>
             {
                 Status = false,
                 Code = "PAYOUT_REF_UNPERSISTED",
-                Message = $"Payout {payoutOutcomeUnknown.PayoutId} có thể đã được tạo nhưng hệ thống chưa lưu được mã giao dịch. Yêu cầu #{payoutOutcomeUnknown.WithdrawalId} đã bị khóa để xác minh thủ công."
+                Message = $"Payout {payoutOutcomeUnknown.PayoutId} có thể đã được tạo nhưng hệ thống chưa lưu được mã giao dịch. Yêu cầu #{payoutOutcomeUnknown.WithdrawalId} đã bị khóa để xác minh thủ công.",
+                TraceId = traceId,
             },
             _ => new ApiResponse<object>
             {
                 Status = false,
                 Code = "500",
-                Message = "An unexpected error occurred."
+                Message = "An unexpected error occurred.",
+                TraceId = traceId,
             }
         };
 

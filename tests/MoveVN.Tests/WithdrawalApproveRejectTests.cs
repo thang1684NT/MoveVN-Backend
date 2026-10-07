@@ -19,14 +19,13 @@ public class WithdrawalApproveRejectTests
     }
 
     [Fact]
-    public async Task UTCID02_ApproveWithdrawal_WhenPayOsFails_StillApprovesManual()
+    public async Task UTCID02_ApproveWithdrawal_WhenPayOsOutcomeUnknown_KeepsFundsReserved()
     {
         var fx = new WithdrawalFixture();
         fx.PayOs.ThrowOnPayout = true;
         fx.Withdrawals.Item = WithdrawalFixture.Withdrawal("Pending");
-        var result = await fx.Service.ApproveAsync(10, 99, new ProcessWithdrawalRequest { Note = "manual" });
-        result.Status.Should().Be("Approved");
-        result.ProcessNote.Should().Contain("PayOS");
+        await Assert.ThrowsAsync<PayoutOutcomeUnknownException>(() => fx.Service.ApproveAsync(10, 99, new ProcessWithdrawalRequest { Note = "manual" }));
+        fx.Withdrawals.Item!.Status.Should().Be("NeedsManualReview");
     }
 
     [Fact]
@@ -57,12 +56,12 @@ public class WithdrawalApproveRejectTests
     }
 
     [Fact]
-    public async Task UTCID06_RejectWithdrawal_WithApprovedRequest_RefundsWalletRejectsAndNotifies()
+    public async Task UTCID06_RejectWithdrawal_WithApprovedRequest_DoesNotRefundUnverifiedTransfer()
     {
         var fx = new WithdrawalFixture();
         fx.Withdrawals.Item = WithdrawalFixture.Withdrawal("Approved");
-        var result = await fx.Service.RejectAsync(10, 99, new RejectWithdrawalRequest { Reason = "manual reject" });
-        result.Status.Should().Be("Rejected");
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.RejectAsync(10, 99, new RejectWithdrawalRequest { Reason = "manual reject" }));
+        fx.Wallets.Transactions.Should().BeEmpty();
     }
 
     [Fact]
@@ -81,13 +80,13 @@ public class WithdrawalApproveRejectTests
     }
 
     [Fact]
-    public async Task UTCID09_RejectWithdrawal_WhenWalletMissing_StillRejectsAndNotifies()
+    public async Task UTCID09_RejectWithdrawal_WhenWalletMissing_KeepsRequestPending()
     {
         var fx = new WithdrawalFixture();
         fx.Withdrawals.Item = WithdrawalFixture.Withdrawal("Pending");
         fx.Wallets.Wallets.Clear();
-        var result = await fx.Service.RejectAsync(10, 99, new RejectWithdrawalRequest { Reason = "no wallet" });
-        result.Status.Should().Be("Rejected");
-        fx.Notifications.Created.Should().ContainSingle();
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.RejectAsync(10, 99, new RejectWithdrawalRequest { Reason = "no wallet" }));
+        fx.Withdrawals.Item.Status.Should().Be("Pending");
+        fx.Notifications.Created.Should().BeEmpty();
     }
 }

@@ -243,6 +243,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasForeignKey(entity => entity.VehicleId)
             .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Wallet>().Property(w => w.Version).IsConcurrencyToken();
+        builder.Entity<Booking>().Property(b => b.Revision).IsConcurrencyToken();
+        builder.Entity<Payment>().Property(p => p.Revision).IsConcurrencyToken();
+        builder.Entity<Contract>().Property(c => c.Revision).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>().Property(w => w.Version).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>()
             .HasIndex(w => w.UserId)
@@ -462,14 +465,39 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         return builder.ToString();
     }
 
-    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         ApplyAuditInformation();
-        return await base.SaveChangesAsync(cancellationToken);
+        return base.SaveChanges(acceptAllChangesOnSuccess);
+    }
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        => SaveChangesAsync(true, cancellationToken);
+
+    public override Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        ApplyAuditInformation();
+        return base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
     }
 
     private void ApplyAuditInformation()
     {
+        ChangeTracker.DetectChanges();
+        foreach (var entry in ChangeTracker.Entries().Where(e => e.State == EntityState.Modified))
+        {
+            var propertyName = entry.Entity switch
+            {
+                Wallet or WithdrawalRequest => "Version",
+                Booking or Payment or Contract => "Revision",
+                _ => null
+            };
+            if (propertyName is not null)
+            {
+                var version = entry.Property(propertyName);
+                version.CurrentValue = checked((int)version.OriginalValue! + 1);
+            }
+        }
+
         var entries = ChangeTracker.Entries<BaseEntity>();
 
         foreach (var entry in entries)

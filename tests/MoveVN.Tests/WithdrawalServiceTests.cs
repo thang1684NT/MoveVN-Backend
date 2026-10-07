@@ -12,10 +12,13 @@ using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Owner.DTOs;
 using MoveVN.Application.Modules.Payments.Interfaces;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.DTOs;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.Services;
 using MoveVN.Domain.Entities;
+using MoveVN.Domain.Documents;
 using MoveVN.Domain.Enums;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
@@ -75,11 +78,33 @@ public class WithdrawalServiceTests
     private sealed class FakeAuditLogService : IAuditLogService
     {
         public List<string> Actions { get; } = [];
-        public Task LogAsync(long actorId, string actorRole, string action, string entityType, long? entityId, object? oldValue = null, object? newValue = null, string? ipAddress = null, CancellationToken ct = default)
+        public Task LogAsync(long? actorId, string actorRole, string action, string entityType, long? entityId, object? oldValue = null, object? newValue = null, string? ipAddress = null, CancellationToken ct = default)
         {
             Actions.Add(action);
             return Task.CompletedTask;
         }
+        public Task<(List<AuditLogDocument> Items, int TotalCount)> GetPagedAsync(string? entityType, string? action, DateTime? from, DateTime? to, int page, int pageSize, CancellationToken ct = default)
+            => Task.FromResult((new List<AuditLogDocument>(), 0));
+    }
+
+    private sealed class FakeSystemConfigService : ISystemConfigService
+    {
+        public decimal MinWithdrawal { get; set; } = 5000m;
+        public decimal MaxWithdrawal { get; set; } = 100_000_000m;
+
+        public Task<IReadOnlyList<SystemConfigResponse>> GetAllAsync(CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<SystemConfigResponse>>([]);
+        public Task<IReadOnlyList<SystemConfigResponse>> UpdateAsync(UpdateSystemConfigRequest request, long? updatedBy, CancellationToken cancellationToken = default)
+            => Task.FromResult<IReadOnlyList<SystemConfigResponse>>([]);
+        public Task<string> GetStringAsync(string key, string fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(fallback);
+        public Task<int> GetIntAsync(string key, int fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(fallback);
+        public Task<decimal> GetDecimalAsync(string key, decimal fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(key == SystemConfigKeys.WithdrawalMinAmount ? MinWithdrawal
+                : key == SystemConfigKeys.WithdrawalMaxAmount ? MaxWithdrawal : fallback);
+        public Task<bool> GetBoolAsync(string key, bool fallback, CancellationToken cancellationToken = default)
+            => Task.FromResult(fallback);
     }
 
     private sealed class FakeWithdrawalAuditLogService : IWithdrawalAuditLogService
@@ -132,26 +157,36 @@ public class WithdrawalServiceTests
         public CreatePayoutInput? LastPayoutInput { get; private set; }
         public int CreateCallCount { get; private set; }
         public Exception? ThrowOnCreate { get; set; }
+        public string TransferState { get; set; } = "SUCCEEDED";
+        public Func<Task>? DuringCreate { get; set; }
 
-        public Task<PayoutResult> CreatePayoutAsync(CreatePayoutInput input)
+        public async Task<PayoutResult> CreatePayoutAsync(CreatePayoutInput input)
         {
+            if (DuringCreate is not null) await DuringCreate();
             if (ThrowOnCreate != null)
                 throw ThrowOnCreate;
 
             CreateCallCount++;
             LastPayoutInput = input;
-            return Task.FromResult(new PayoutResult
+            return new PayoutResult
             {
                 PayoutId = $"PO_{input.ReferenceId}",
                 ReferenceId = input.ReferenceId,
                 State = "PENDING"
-            });
+            };
         }
 
         public Task<PaymentLinkResult> CreatePaymentLinkAsync(CreatePaymentLinkInput input) => throw new NotImplementedException();
         public Task<PaymentLinkInfo> GetPaymentLinkInfoAsync(long orderCode) => throw new NotImplementedException();
         public Task CancelPaymentLinkAsync(long orderCode, string reason) => throw new NotImplementedException();
-        public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotImplementedException();
+        public async Task<PayoutInfo?> FindPayoutByReferenceAsync(string referenceId)
+            => LastPayoutInput?.ReferenceId == referenceId ? await GetPayoutInfoAsync($"PO_{referenceId}") : null;
+        public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => Task.FromResult(new PayoutInfo
+        {
+            PayoutId = payoutId, ReferenceId = LastPayoutInput!.ReferenceId,
+            Amount = LastPayoutInput.Amount, ToBin = LastPayoutInput.ToBin,
+            ToAccountNumber = LastPayoutInput.ToAccountNumber, State = TransferState
+        });
         public Task<decimal> GetPayoutBalanceAsync() => throw new NotImplementedException();
         public bool VerifyWebhookSignature(string rawBody, string signature) => throw new NotImplementedException();
     }
@@ -180,6 +215,7 @@ public class WithdrawalServiceTests
             new FakeOtpService(),
             payOs,
             new FakeWithdrawalAuditLogService(),
+            new FakeSystemConfigService(),
             NullLogger<WithdrawalService>.Instance);
         return (service, ctx, users, payOs);
     }
@@ -263,6 +299,37 @@ public class WithdrawalServiceTests
 
         ctx.Wallets.Single().Balance.Should().Be(1_000_000_000m);
         ctx.WithdrawalRequests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CreateAsync_RespectsConfiguredMinMax()
+    {
+        const string db = "wd-limits-config";
+        var ctx = CreateContext(db);
+        var users = new FakeUserRepository(ctx);
+        var config = new FakeSystemConfigService { MinWithdrawal = 50_000m, MaxWithdrawal = 500_000m };
+        var service = new WithdrawalService(
+            new WithdrawalRepository(ctx),
+            new WalletRepository(ctx),
+            users,
+            new UnitOfWork(ctx),
+            new FakeAuditLogService(),
+            new FakeNotificationService(),
+            new FakeOtpService(),
+            new FakePayOsService(),
+            new FakeWithdrawalAuditLogService(),
+            config,
+            NullLogger<WithdrawalService>.Instance);
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+
+        var tooSmall = async () => await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 10_000m });
+        (await tooSmall.Should().ThrowAsync<ValidationException>()).Which.Errors.Should().ContainSingle(e => e.Contains("50.000"));
+
+        var tooLarge = async () => await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 600_000m });
+        (await tooLarge.Should().ThrowAsync<ValidationException>()).Which.Errors.Should().ContainSingle(e => e.Contains("500.000"));
+
+        var ok = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        ok.Status.Should().Be("Pending");
     }
 
     [Fact]
@@ -472,7 +539,7 @@ public class WithdrawalServiceTests
     }
 
     [Fact]
-    public async Task ApproveAsync_WhenPayoutFails_FallsBackToManualApproval()
+    public async Task ApproveAsync_WhenPayoutOutcomeUnknown_KeepsFundsReserved()
     {
         const string db = "wd-approve-payout-fail";
         var (service, ctx, _, payOs) = CreateService(db);
@@ -480,11 +547,12 @@ public class WithdrawalServiceTests
         var created = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
 
         payOs.ThrowOnCreate = new Exception("PayOS timeout");
-        var dto = await service.ApproveAsync(created.Id, staffId: 99, new ProcessWithdrawalRequest { Note = "Chuyển khoản thủ công" });
+        await Assert.ThrowsAsync<PayoutOutcomeUnknownException>(() => service.ApproveAsync(created.Id, 99, new ProcessWithdrawalRequest()));
+        ctx.WithdrawalRequests.Single().Status.Should().Be("NeedsManualReview");
+        ctx.Wallets.Single().Balance.Should().Be(900_000m);
+        await Assert.ThrowsAsync<ValidationException>(() => service.CancelAsync(userId, created.Id));
+        await Assert.ThrowsAsync<ValidationException>(() => service.RejectAsync(created.Id, 99, new RejectWithdrawalRequest { Reason = "unknown" }));
 
-        dto.Status.Should().Be("Approved");
-        dto.ExternalTransactionRef.Should().BeNull();
-        ctx.WithdrawalRequests.Single().ExternalTransactionRef.Should().BeNull();
     }
 
     [Fact]
@@ -507,6 +575,112 @@ public class WithdrawalServiceTests
     }
 
     [Fact]
+    public async Task CompleteAsync_WhenReservationDoesNotMatch_KeepsWithdrawalUnsettled()
+    {
+        var (service, ctx, _, _) = CreateService(Guid.NewGuid().ToString());
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+        var created = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        await service.ApproveAsync(created.Id, 99, new ProcessWithdrawalRequest());
+        var reserved = await ctx.WalletTransactions.SingleAsync();
+        reserved.Amount = -50_000m;
+        await ctx.SaveChangesAsync();
+
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            service.CompleteAsync(created.Id, 99, new ProcessWithdrawalRequest()));
+
+        ctx.WithdrawalRequests.Single().Status.Should().Be("Approved");
+        ctx.Wallets.Single().Balance.Should().Be(900_000m);
+        reserved.Status.Should().Be("Pending");
+    }
+
+    [Fact]
+    public async Task CompleteAsync_RecoversMissingReference_WithoutCreatingAnotherTransfer()
+    {
+        var (service, ctx, _, payOs) = CreateService(Guid.NewGuid().ToString());
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+        var created = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        await service.ApproveAsync(created.Id, 99, new ProcessWithdrawalRequest());
+        var row = await ctx.WithdrawalRequests.SingleAsync();
+        row.ExternalTransactionRef = null;
+        row.Status = "NeedsManualReview";
+        await ctx.SaveChangesAsync();
+        var completed = await service.CompleteAsync(created.Id, 99, new ProcessWithdrawalRequest());
+        completed.Status.Should().Be("Completed");
+        completed.ExternalTransactionRef.Should().Be($"PO_WD{created.Id}");
+        payOs.CreateCallCount.Should().Be(1);
+        ctx.Wallets.Single().Balance.Should().Be(900_000m);
+    }
+
+    [Fact]
+    public async Task RejectAsync_OnlyVerifiedFailedTransferReleasesFunds_ExactlyOnce()
+    {
+        var (service, ctx, _, payOs) = CreateService(Guid.NewGuid().ToString());
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+        var created = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        await service.ApproveAsync(created.Id, 99, new ProcessWithdrawalRequest());
+        payOs.TransferState = "PROCESSING";
+        await Assert.ThrowsAsync<ValidationException>(() => service.RejectAsync(created.Id, 99, new RejectWithdrawalRequest { Reason = "pending" }));
+        ctx.Wallets.Single().Balance.Should().Be(900_000m);
+        payOs.TransferState = "FAILED";
+        var rejected = await service.RejectAsync(created.Id, 99, new RejectWithdrawalRequest { Reason = "bank failed" });
+        rejected.Status.Should().Be("Rejected");
+        ctx.Wallets.Single().Balance.Should().Be(1_000_000m);
+        await Assert.ThrowsAsync<ValidationException>(() => service.RejectAsync(created.Id, 99, new RejectWithdrawalRequest { Reason = "retry" }));
+        ctx.WalletTransactions.Count(t => t.Type == WalletTransactionType.PayoutReversal).Should().Be(1);
+        payOs.CreateCallCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReconcileAsync_SucceededTransfer_CompletesWithoutCreatingAnotherPayout()
+    {
+        var (service, ctx, _, payOs) = CreateService(Guid.NewGuid().ToString());
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+        var created = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        await service.ApproveAsync(created.Id, 99, new ProcessWithdrawalRequest());
+        payOs.TransferState = "SUCCEEDED";
+
+        var result = await service.ReconcileAsync(created.Id, 99);
+
+        result.Status.Should().Be("Completed");
+        ctx.WalletTransactions.Single().Status.Should().Be("Completed");
+        payOs.CreateCallCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReconcileAsync_FailedTransfer_ReleasesReservedFundsWithoutCreatingAnotherPayout()
+    {
+        var (service, ctx, _, payOs) = CreateService(Guid.NewGuid().ToString());
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+        var created = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        await service.ApproveAsync(created.Id, 99, new ProcessWithdrawalRequest());
+        payOs.TransferState = "FAILED";
+
+        var result = await service.ReconcileAsync(created.Id, 99);
+
+        result.Status.Should().Be("Rejected");
+        ctx.Wallets.Single().Balance.Should().Be(1_000_000m);
+        ctx.WalletTransactions.Count(t => t.Type == WalletTransactionType.PayoutReversal).Should().Be(1);
+        payOs.CreateCallCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReconcileAsync_ProcessingTransfer_KeepsFundsReserved()
+    {
+        var (service, ctx, _, payOs) = CreateService(Guid.NewGuid().ToString());
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+        var created = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        await service.ApproveAsync(created.Id, 99, new ProcessWithdrawalRequest());
+        payOs.TransferState = "PROCESSING";
+
+        var result = await service.ReconcileAsync(created.Id, 99);
+
+        result.Status.Should().Be("Approved");
+        ctx.Wallets.Single().Balance.Should().Be(900_000m);
+        ctx.WalletTransactions.Single().Status.Should().Be("Pending");
+        payOs.CreateCallCount.Should().Be(1);
+    }
+
+    [Fact]
     public void Model_EnforcesUniqueActiveWithdrawalPerUser_AndWalletConcurrencyToken()
     {
         using var ctx = CreateContext("wd-model-metadata");
@@ -520,4 +694,54 @@ public class WithdrawalServiceTests
         var walletEntity = ctx.Model.FindEntityType(typeof(Wallet));
         walletEntity!.FindProperty(nameof(Wallet.Version))!.IsConcurrencyToken.Should().BeTrue();
     }
+
+    [Fact]
+    public async Task ApprovingWithdrawal_IsNonRefundableBeforeBankCall()
+    {
+        var (service, ctx, _, payOs) = CreateService(Guid.NewGuid().ToString());
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+        var withdrawal = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        payOs.DuringCreate = async () =>
+        {
+            Assert.Equal("NeedsManualReview", (await ctx.WithdrawalRequests.AsNoTracking().SingleAsync()).Status);
+            await Assert.ThrowsAsync<ValidationException>(() => service.CancelAsync(userId, withdrawal.Id));
+            await Assert.ThrowsAsync<ValidationException>(() => service.RejectAsync(withdrawal.Id, 99, new RejectWithdrawalRequest { Reason = "race" }));
+        };
+        await service.ApproveAsync(withdrawal.Id, 99, new ProcessWithdrawalRequest());
+        Assert.Equal(900_000m, ctx.Wallets.Single().Balance);
+        Assert.Equal(1, payOs.CreateCallCount);
+    }
+
+    [Fact]
+    public async Task ProcessingPayout_CannotBeCompletedOrPaidAgain()
+    {
+        var (service, ctx, _, payOs) = CreateService(Guid.NewGuid().ToString());
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+        var withdrawal = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        await service.ApproveAsync(withdrawal.Id, 99, new ProcessWithdrawalRequest());
+        payOs.TransferState = "PROCESSING";
+        await Assert.ThrowsAsync<ValidationException>(() => service.CompleteAsync(withdrawal.Id, 99, new ProcessWithdrawalRequest()));
+        Assert.Equal("Approved", ctx.WithdrawalRequests.Single().Status);
+        Assert.Equal("Pending", ctx.WalletTransactions.Single().Status);
+        Assert.Equal(1, payOs.CreateCallCount);
+        payOs.TransferState = "SUCCEEDED";
+        await service.CompleteAsync(withdrawal.Id, 99, new ProcessWithdrawalRequest());
+        Assert.Equal("Completed", ctx.WalletTransactions.Single().Status);
+        Assert.Equal(1, payOs.CreateCallCount);
+    }
+
+    [Fact]
+    public async Task ApproveAsync_InvalidLegacyAmount_CannotBeTruncatedIntoBankTransfer()
+    {
+        var (service, ctx, _, payOs) = CreateService(Guid.NewGuid().ToString());
+        var userId = await SeedOwnerWithWalletAsync(ctx, 1_000_000m);
+        var created = await service.CreateAsync(userId, new CreateWithdrawalRequest { Amount = 100_000m });
+        var row = await ctx.WithdrawalRequests.SingleAsync();
+        row.Amount = 100_000.5m;
+        await ctx.SaveChangesAsync();
+        await Assert.ThrowsAsync<ValidationException>(() => service.ApproveAsync(created.Id, 99, new ProcessWithdrawalRequest()));
+        payOs.CreateCallCount.Should().Be(0);
+        row.Status.Should().Be("Pending");
+    }
+
 }

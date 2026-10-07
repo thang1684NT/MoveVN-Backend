@@ -37,6 +37,11 @@ public class UnitOfWork : IUnitOfWork
         Func<CancellationToken, Task> operation,
         CancellationToken cancellationToken = default)
     {
+        if (_context.Database.CurrentTransaction is not null)
+        {
+            await operation(cancellationToken);
+            return;
+        }
         await using var transaction = await _context.Database.BeginTransactionAsync(cancellationToken);
         try
         {
@@ -46,6 +51,7 @@ public class UnitOfWork : IUnitOfWork
         catch
         {
             await transaction.RollbackAsync(cancellationToken);
+            _context.ChangeTracker.Clear();
             throw;
         }
     }

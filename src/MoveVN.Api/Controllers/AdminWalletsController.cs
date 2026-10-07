@@ -49,7 +49,7 @@ public class AdminWalletsController : BaseApiController
         long userId, [FromBody] AdjustBalanceRequest request, CancellationToken ct)
     {
         var adminId = _currentUser.UserId!.Value;
-        var wallet = await _service.AdjustBalanceAsync(userId, request.Amount, request.Note, adminId, ct);
+        var wallet = await _service.AdjustBalanceAsync(userId, request.Amount, request.Note, request.IdempotencyKey, adminId, ct);
         return Success(wallet, "Đã điều chỉnh số dư.");
     }
 }

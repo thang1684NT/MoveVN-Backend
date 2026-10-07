@@ -8,6 +8,7 @@ using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Domain.Enums;
 
 namespace MoveVN.Application.Modules.Disputes.Services;
 
@@ -16,6 +17,8 @@ public class DisputeService : IDisputeService
     private const int MaxPageSize = 50;
     private static readonly string[] ReportTypes = ["Damage", "Payment", "LateReturn", "Accident", "TrafficFine", "Other"];
     private static readonly string[] EvidenceTargets = ["Customer", "Owner", "Both"];
+    // "DepositThenExternal" giữ tên cũ cho tương thích FE, nhưng nay nghĩa là "ví trước, ngoài sau"
+    // (bồi thường chuyển từ ví bên thua sang bên thắng, thiếu thì ra ngoài). Không còn dùng escrow.
     private static readonly string[] SettlementMethods = ["ExternalOnly", "DepositThenExternal"];
 
     private readonly IDisputeRepository _repository;
@@ -48,8 +51,10 @@ public class DisputeService : IDisputeService
         var reportType = Normalize(request.ReportType, ReportTypes, "");
         if (reportType.Length == 0)
             throw new ValidationException(["Loại vấn đề không hợp lệ."]);
-        if (booking.Status != "Completed")
-            throw new ValidationException(["Chỉ có thể tạo tranh chấp cho booking đã hoàn tất."]);
+        var pendingCheckout = booking.Status == "Returning"
+            && await _repository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken) is not null;
+        if (booking.Status != "Completed" && booking.Status != "Returned" && !pendingCheckout)
+            throw new ValidationException(["Chỉ có thể tạo tranh chấp cho booking đã hoàn tất hoặc đã trả xe."]);
         if (reportType == "Payment" && (request.PaymentScope is not ("BookingDeposit" or "PlatformCommission")
             || !await _repository.HasPlatformPaymentAsync(booking.Id, request.PaymentScope, cancellationToken)))
             throw new ValidationException(["Chỉ tiếp nhận khoản cọc booking hoặc phí đã ghi nhận qua nền tảng. Tiền thế chấp và tiền thuê còn lại do hai bên giải quyết trực tiếp."]);
@@ -57,9 +62,10 @@ public class DisputeService : IDisputeService
         {
             var checkOut = await _repository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken)
                 ?? throw new ValidationException(["Tranh chấp hư hại xe cần có biên bản trả xe."]);
-            if (!DisputeWorkflowRules.IsDamageDisputeWindowOpen(checkOut.CreatedAt, null, now))
+            var completionAnchor = booking.CompletedAt ?? booking.ReturnedAt ?? checkOut.CreatedAt;
+            if (!pendingCheckout && !DisputeWorkflowRules.IsDamageDisputeWindowOpen(checkOut.CreatedAt, completionAnchor, now))
             {
-                throw new ValidationException(["Đã quá 48 giờ kể từ biên bản trả xe, không thể tạo tranh chấp hư hại."]);
+                throw new ValidationException(["Đã quá 48 giờ kể từ khi hoàn tất trả xe, không thể tạo tranh chấp hư hại."]);
             }
         }
         var report = new Report
@@ -76,6 +82,7 @@ public class DisputeService : IDisputeService
         Dispute dispute = null!;
         await _repository.ExecuteInTransactionAsync(async ct =>
         {
+            booking.UpdatedAt = now; // Tracked revision serializes checkout/settlement with dispute creation.
             await _repository.AddReportAsync(report, ct);
             await _repository.SaveChangesAsync(ct);
 
@@ -553,11 +560,17 @@ public class DisputeService : IDisputeService
             return new DisputeSettlementBreakdown(0m, decisionAmount);
         }
 
-        var escrowAmount = booking.EscrowAmount > 0m ? booking.EscrowAmount : booking.DepositAmount;
-        var completedDisputePayouts = await _repository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
-        var completedDepositRefunds = await _repository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
-        var availablePlatformAmount = DisputeDepositCalculator.GetAvailableAmount(escrowAmount, booking.PlatformFee, completedDisputePayouts, completedDepositRefunds);
-        return DisputeSettlementCalculator.Calculate(direction, settlementMethod, decisionAmount, availablePlatformAmount);
+        // Cọc = tiền thuê trả trước: bồi thường tranh chấp KHÔNG lấy từ escrow (tiền đã thuộc
+        // owner). Với phương thức "DepositThenExternal" (nay = ví trước/ngoài sau), phần trả qua
+        // ví = min(quyết định, số dư ví của bên PHẢI TRẢ); phần còn lại ra ngoài nền tảng.
+        if (settlementMethod == "ExternalOnly")
+        {
+            return new DisputeSettlementBreakdown(0m, decisionAmount);
+        }
+
+        var payerUserId = direction == "CustomerPaysOwner" ? booking.CustomerId : booking.OwnerId;
+        var payerWalletBalance = await _walletService.GetUserWalletBalanceAsync(payerUserId, cancellationToken);
+        return DisputeSettlementCalculator.Calculate(direction, settlementMethod, decisionAmount, payerWalletBalance);
     }
 
     private async Task SettleResolvedDisputeAsync(Dispute dispute, Booking booking, CancellationToken cancellationToken)
@@ -568,22 +581,37 @@ public class DisputeService : IDisputeService
         }
 
         var now = DateTime.UtcNow;
-        var previousDisputePayouts = await _repository.GetCompletedPlatformSettlementForBookingAsync(booking.Id, cancellationToken);
-        var completedDepositRefunds = await _repository.GetCompletedDepositRefundForBookingAsync(booking.Id, cancellationToken);
-
-        if (dispute.PlatformSettledAmount > 0m)
+        if (dispute.PlatformSettledAmount <= 0m)
         {
-            await _walletService.CreditDisputePayoutAsync(booking, dispute, now, cancellationToken);
+            return;
         }
 
-        // Phần cọc còn lại sau phí nền tảng và các khoản bồi thường được hoàn về cho khách,
-        // tránh tình trạng tiền "bốc hơi" (escrow lại trừ completedDepositRefunds khi release).
-        await _walletService.RefundDepositToCustomerAsync(
+        var payerUserId = dispute.CompensationDirection == "CustomerPaysOwner" ? booking.CustomerId : booking.OwnerId;
+        var payeeUserId = dispute.CompensationDirection == "CustomerPaysOwner" ? booking.OwnerId : booking.CustomerId;
+        var note = $"Bồi thường tranh chấp #{dispute.Id} (booking {booking.BookingCode}): {dispute.PlatformSettledAmount:N0}đ";
+        var transferred = await _walletService.TransferBetweenUsersAsync(
             booking,
-            previousDisputePayouts + dispute.PlatformSettledAmount,
-            completedDepositRefunds,
+            dispute.PlatformSettledAmount,
+            payerUserId,
+            payeeUserId,
+            WalletTransactionType.DisputeCompensation,
+            $"dispute_transfer_{dispute.Id}",
+            note,
             now,
             cancellationToken);
+
+        // Ví đổi giữa lúc ra quyết định và lúc quyết toán: phần thiếu chuyển thành thanh toán
+        // ngoài, đưa hồ sơ về chờ xác nhận ngoài để không "in tiền" vào ví người thắng.
+        if (transferred < dispute.PlatformSettledAmount)
+        {
+            var shortfall = dispute.PlatformSettledAmount - transferred;
+            dispute.PlatformSettledAmount = transferred;
+            dispute.ExternalSettlementAmount = Math.Max(dispute.ExternalSettlementAmount + shortfall, 0m);
+            dispute.PlatformSettlementCompletedAt = transferred > 0m ? now : null;
+            dispute.Status = "AwaitingExternalSettlement";
+            dispute.UpdatedAt = now;
+            _repository.Update(dispute);
+        }
     }
 
     private static void ApplyDecision(Dispute dispute, ResolveDisputeRequest request, long actorId, bool isAdmin, string settlementMethod, DisputeSettlementBreakdown settlementBreakdown)

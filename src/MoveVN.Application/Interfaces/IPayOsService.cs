@@ -26,6 +26,7 @@ public interface IPayOsService
     /// Gets payout status from PayOS.
     /// </summary>
     Task<PayoutInfo> GetPayoutInfoAsync(string payoutId);
+    Task<PayoutInfo?> FindPayoutByReferenceAsync(string referenceId) => Task.FromResult<PayoutInfo?>(null);
 
     /// <summary>
     /// Gets the current payout account balance from PayOS.
@@ -90,6 +91,9 @@ public record PayoutResult
 
 public record PayoutInfo
 {
+    public string ReferenceId { get; init; } = "";
+    public string ToBin { get; init; } = "";
+    public string ToAccountNumber { get; init; } = "";
     public string PayoutId { get; init; } = "";
     public string State { get; init; } = "";
     public int Amount { get; init; }

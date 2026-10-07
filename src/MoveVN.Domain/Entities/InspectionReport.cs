@@ -12,6 +12,7 @@ public class InspectionReport
     public string? DamageDescription { get; set; }
     public string? ReportPdfUrl { get; set; }
     public string? CustomerSignatureUrl { get; set; }
+    public DateTime? ActualReturnAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

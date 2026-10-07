@@ -53,7 +53,6 @@ using MoveVN.Application.Modules.VehiclePricings.Services;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
 using MoveVN.Application.Modules.Vehicles.Services;
 using MoveVN.Application.Modules.AuditLogs.Interfaces;
-using MoveVN.Application.Modules.AuditLogs.Services;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.Services;
 using MoveVN.Application.Modules.Banners.Interfaces;
@@ -114,6 +113,7 @@ public static class DependencyInjection
         services.AddScoped<IBookingRiskScorer, RuleBasedBookingRiskScorer>();
         services.AddScoped<IBookingService, BookingService>();
         services.AddScoped<IBookingWalletService, BookingWalletService>();
+        services.AddScoped<MoveVN.Application.Modules.Payments.Services.IPlatformWalletService, MoveVN.Application.Modules.Payments.Services.PlatformWalletService>();
         services.AddScoped<IChatService, ChatService>();
         services.AddScoped<MoveVN.Application.Modules.Payments.Interfaces.IPaymentService, MoveVN.Application.Modules.Payments.Services.PaymentService>();
         services.AddScoped<MoveVN.Application.Modules.Payments.Interfaces.IPayoutManagementService, MoveVN.Application.Modules.Payments.Services.PayoutManagementService>();
@@ -121,7 +121,6 @@ public static class DependencyInjection
         services.AddScoped<IBlockedDateService, BlockedDateService>();
         services.AddScoped<ISupportTicketService, SupportTicketService>();
         services.AddScoped<IReviewService, ReviewService>();
-        services.AddScoped<IAuditLogService, AuditLogService>();
         services.AddScoped<IWithdrawalService, WithdrawalService>();
         services.AddScoped<MoveVN.Application.Modules.Finance.Interfaces.IFinanceService, MoveVN.Application.Modules.Finance.Services.FinanceService>();
         services.AddScoped<MoveVN.Application.Modules.Wallets.Interfaces.IAdminWalletService, MoveVN.Application.Modules.Wallets.Services.AdminWalletService>();
