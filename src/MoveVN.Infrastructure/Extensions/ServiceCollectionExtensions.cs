@@ -49,6 +49,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportExplorerService, ReportExplorerService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportActivityReader, ReportActivityReader>();
+        services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportVerificationService, ReportVerificationService>();
         services.AddScoped<IAdminUserStatisticsService, AdminUserStatisticsService>();
         services.AddScoped<IUserDailyActivityReader, UserDailyActivityReader>();
 
