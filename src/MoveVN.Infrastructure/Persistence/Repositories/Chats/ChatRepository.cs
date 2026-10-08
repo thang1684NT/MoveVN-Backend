@@ -120,13 +120,28 @@ public class ChatRepository : IChatRepository
             message => message.RoomId == roomId && !message.IsDeleted,
             cancellationToken: cancellationToken);
 
-    public async Task MarkMessagesReadAsync(string roomId, long readerUserId, CancellationToken cancellationToken = default)
+    public async Task<ChatRoomDocument?> MarkRoomReadAsync(string roomId, long readerUserId, DateTime readThrough, CancellationToken cancellationToken = default)
+    {
+        var builder = Builders<ChatRoomDocument>.Filter;
+        var filter = builder.And(
+            builder.Eq(room => room.Id, roomId),
+            builder.Eq(room => room.IsActive, true),
+            builder.Or(builder.Eq(room => room.LastMessage, null), builder.Lte("LastMessage.SentAt", readThrough)));
+        var update = Builders<ChatRoomDocument>.Update.Set($"UnreadCount.{readerUserId}", 0);
+        var updated = await _context.ChatRooms.FindOneAndUpdateAsync(filter, update,
+            new FindOneAndUpdateOptions<ChatRoomDocument> { ReturnDocument = ReturnDocument.After }, cancellationToken);
+        // A newer message was received after the read started: preserve its unread count.
+        return updated ?? await GetRoomByIdAsync(roomId, cancellationToken);
+    }
+
+    public async Task MarkMessagesReadAsync(string roomId, long readerUserId, DateTime readThrough, CancellationToken cancellationToken = default)
     {
         var reader = readerUserId.ToString();
         var builder = Builders<ChatMessageDocument>.Filter;
         var filter = builder.And(
             builder.Eq(message => message.RoomId, roomId),
             builder.Ne(message => message.SenderId, reader),
+            builder.Lte(message => message.SentAt, readThrough),
             builder.Eq(message => message.IsDeleted, false),
             builder.Not(builder.ElemMatch(message => message.ReadBy, receipt => receipt.UserId == reader)));
 
