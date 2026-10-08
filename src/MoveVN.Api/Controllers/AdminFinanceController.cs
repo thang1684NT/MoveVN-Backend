@@ -22,9 +22,9 @@ public class AdminFinanceController : BaseApiController
     }
 
     [HttpGet("overview")]
-    public async Task<ActionResult<ApiResponse<FinanceOverviewResponse>>> GetOverview(CancellationToken ct)
+    public async Task<ActionResult<ApiResponse<FinanceOverviewResponse>>> GetOverview([FromQuery] DateTime? from, [FromQuery] DateTime? to, CancellationToken ct)
     {
-        return Success(await _financeService.GetOverviewAsync(ct));
+        return Success(await _financeService.GetOverviewAsync(from, to, ct));
     }
 
     [HttpGet("revenue")]
@@ -34,7 +34,7 @@ public class AdminFinanceController : BaseApiController
         [FromQuery] string granularity = "day",
         CancellationToken ct = default)
     {
-        var toDate = (to ?? DateTime.UtcNow).Date;
+        var toDate = (to ?? DateTime.UtcNow.AddHours(7)).Date;
         var fromDate = (from ?? toDate.AddDays(-29)).Date;
         return Success(await _financeService.GetRevenueReportAsync(fromDate, toDate, granularity, ct));
     }
@@ -44,4 +44,8 @@ public class AdminFinanceController : BaseApiController
     {
         return Success(await _auditLogService.GetByWithdrawalIdAsync(id, ct: ct));
     }
+
+    [HttpGet("details")]
+    public async Task<ActionResult<ApiResponse<FinanceDetailResponse>>> GetDetails([FromQuery] FinanceDetailRequest request, CancellationToken ct)
+        => Success(await _financeService.GetDetailsAsync(request, ct));
 }

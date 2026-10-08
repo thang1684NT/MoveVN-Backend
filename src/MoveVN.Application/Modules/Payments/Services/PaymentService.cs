@@ -67,6 +67,8 @@ public class PaymentService : IPaymentService
             throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
         if (booking.StartDate <= now)
             throw new ValidationException(new[] { "Đã đến giờ nhận xe, không thể tạo giao dịch đặt cọc." });
+        if (await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken))
+            throw new ValidationException(["Lịch xe không còn khả dụng, cần cách booking khác ít nhất 60 phút để kiểm tra và vệ sinh."]);
             
         // Check if there is already a Pending payment
         var existingPayments = await _paymentRepo.FindAsync(p => p.BookingId == bookingId && p.Status == PaymentStatus.Pending, cancellationToken);
@@ -204,6 +206,8 @@ public class PaymentService : IPaymentService
             throw new ValidationException(["Khoản cọc gia hạn không còn hợp lệ hoặc cần đối soát phiên bản."]);
         if (booking.PaymentDueAt.HasValue && booking.PaymentDueAt <= now)
             throw new ValidationException(new[] { "Đã hết hạn thanh toán cọc bổ sung. Yêu cầu gia hạn đã bị hủy, vui lòng thực hiện lại." });
+        if (await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken))
+            throw new ValidationException(["Không thể thanh toán gia hạn: lịch xe bị trùng hoặc không đủ khoảng đệm 60 phút."]);
 
         var amount = pendingPayment.Amount;
         long orderCode = 0;
@@ -476,7 +480,8 @@ public class PaymentService : IPaymentService
                     || payment.ContractVersion is null
                     || booking.Status is not ("DepositPaid" or "InProgress")
                     || !booking.PaymentDueAt.HasValue || booking.PaymentDueAt <= DateTime.UtcNow
-                    || data.Amount != booking.DepositAmount - booking.EscrowAmount)
+                    || data.Amount != booking.DepositAmount - booking.EscrowAmount
+                    || await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken))
                 {
                     payment.Status = PaymentStatus.Refunded;
                     payment.RefundedAmount = data.Amount;
@@ -554,12 +559,13 @@ public class PaymentService : IPaymentService
             var now = DateTime.UtcNow;
             if (booking.Status != "Approved"
                 || booking.StartDate <= now
-                || (booking.PaymentDueAt.HasValue && booking.PaymentDueAt <= now))
+                || (booking.PaymentDueAt.HasValue && booking.PaymentDueAt <= now)
+                || await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken))
             {
                 payment.Status = PaymentStatus.Refunded;
                 payment.RefundedAmount = data.Amount;
                 payment.RefundedAt = DateTime.UtcNow;
-                payment.Note = "Tiền đã nhận qua PayOS nhưng booking không còn hiệu lực; số tiền đã hoàn vào ví khách.";
+                payment.Note = "Booking hết hiệu lực hoặc lịch xe không đáp ứng khoảng đệm 60 phút; tiền đã hoàn vào ví khách.";
                 _paymentRepo.Update(payment);
                 _walletRepo.Update(customerWallet);
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -649,6 +655,8 @@ public class PaymentService : IPaymentService
             || (booking.PaymentDueAt.HasValue && booking.PaymentDueAt <= now)
             || (booking.StartDate <= now))
             throw new ValidationException(new[] { "Booking không còn hiệu lực để nhận cọc (đã hết hạn thanh toán hoặc đã đến giờ nhận xe)." });
+        if (await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, ct))
+            throw new ValidationException(["Xe đã có chuyến khác hoặc không đủ khoảng đệm 60 phút."]);
 
         var settledAt = DateTime.UtcNow;
         var oldStatus = booking.Status;
@@ -746,6 +754,8 @@ public class PaymentService : IPaymentService
                     throw new ValidationException(new[] { "Booking không còn ở trạng thái chờ thanh toán cọc." });
                 if (liveBooking.DepositAmount <= 0)
                     throw new ValidationException(new[] { "Booking không có tiền cọc." });
+                if (await _bookingRepo.HasCommittedOverlapAsync(liveBooking.VehicleId, liveBooking.StartDate, liveBooking.EndDate, liveBooking.Id, innerCt))
+                    throw new ValidationException(["Lịch xe bị trùng hoặc không đủ khoảng đệm 60 phút. Chưa trừ tiền ví."]);
 
                 var wallets = await _walletRepo.FindAsync(w => w.UserId == customerId, innerCt);
                 var wallet = wallets.FirstOrDefault()

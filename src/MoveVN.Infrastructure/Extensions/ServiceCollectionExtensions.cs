@@ -76,7 +76,14 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IOtpService, OtpService>();
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IUserManagementAuditLogService, UserManagementAuditLogService>();
+        services.AddScoped<AuditExecutionContext>();
+        services.AddScoped<AuditFeedReader>();
+        services.AddScoped<IAuditEventStore, MongoAuditEventStore>();
+        services.AddScoped<AuditOutboxDispatcher>();
+        services.AddScoped<IAuditDeliveryMonitor, AuditDeliveryMonitor>();
         services.AddScoped<IAuditLogService, MongoAuditLogService>();
+        services.AddScoped<IAuditLogTargetResolver, AuditLogTargetResolver>();
+        services.AddScoped<MoveVN.Application.Modules.Finance.Interfaces.IFinanceReadRepository, FinanceReadRepository>();
         services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();
         services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractAuditLogService, ContractAuditLogService>();        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
         services.AddScoped<SmtpEmailSender>();
@@ -175,6 +182,7 @@ public static class ServiceCollectionExtensions
         });
         services.AddScoped<IPayOsService, PayOsService>();
         services.AddScoped<IDisputeRepository, DisputeRepository>();
+        services.AddScoped<ITrafficFineRepository, TrafficFineRepository>();
 
         var mongoConnection = configuration["MONGO_CONNECTION"];
         if (!string.IsNullOrWhiteSpace(mongoConnection))

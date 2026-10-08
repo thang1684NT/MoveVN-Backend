@@ -21,6 +21,8 @@ public class BookingPayoutBackgroundServiceTests
 
     private sealed class FakeWithdrawalService(AppDbContext db, Calls calls) : IWithdrawalService
     {
+        public Task<WithdrawalRequestDto> GetByIdAsync(long withdrawalId, CancellationToken ct = default)
+            => throw new NotSupportedException();
         public async Task<WithdrawalRequestDto> ApproveAsync(long id, long actorId, ProcessWithdrawalRequest request, CancellationToken ct = default, string actorRole = "Staff")
         {
             calls.Approved.Add(id);

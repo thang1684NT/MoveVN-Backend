@@ -138,7 +138,7 @@ public sealed class ErrorCode
 
     public static readonly ErrorCode BOOKING_NOT_FOUND = new("BOOK_10001", "Không tìm thấy booking.", HttpStatusCode.NotFound);
     public static readonly ErrorCode BOOKING_DATES_INVALID = new("BOOK_10002", "Ngày trả phải sau ngày nhận.", HttpStatusCode.BadRequest);
-    public static readonly ErrorCode BOOKING_OVERLAP = new("BOOK_10003", "Xe đã được đặt trong khoảng thời gian này.", HttpStatusCode.Conflict);
+    public static readonly ErrorCode BOOKING_OVERLAP = new("BOOK_10003", "Lịch xe bị trùng hoặc không đủ 60 phút kiểm tra, vệ sinh giữa hai booking.", HttpStatusCode.Conflict);
     public static readonly ErrorCode BOOKING_VEHICLE_NOT_AVAILABLE = new("BOOK_10004", "Xe không có sẵn để đặt.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode BOOKING_NOT_PENDING = new("BOOK_10005", "Booking không ở trạng thái chờ duyệt.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode BOOKING_NOT_OWNER = new("BOOK_10006", "Bạn không có quyền xử lý booking này.", HttpStatusCode.Forbidden);

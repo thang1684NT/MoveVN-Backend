@@ -19,6 +19,8 @@ public interface IBookingRepository
     Task<int> RemovePricingDetailsAfterAsync(long bookingId, DateOnly afterDate, CancellationToken cancellationToken = default);
     void Update(Booking booking);
     Task<bool> HasOverlapAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default);
+    Task<bool> HasCommittedOverlapAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default)
+        => HasOverlapAsync(vehicleId, startDate, endDate, excludeBookingId, cancellationToken);
     Task<List<Booking>> GetOverlappingBookingsAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default);
     Task<Vehicle?> GetVehicleByIdAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default);
@@ -34,6 +36,8 @@ public interface IBookingRepository
     Task AddStatusHistoryAsync(BookingStatusHistory history, CancellationToken cancellationToken = default);
     Task<List<BookingStatusHistoryDto>> GetStatusHistoryAsync(long bookingId, CancellationToken cancellationToken = default);
     Task AddInspectionReportAsync(InspectionReport report, CancellationToken cancellationToken = default);
+    Task AddInspectionRevisionAsync(InspectionReportRevision revision, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<List<InspectionReportRevision>> GetInspectionRevisionsAsync(long reportId, CancellationToken ct = default) => Task.FromResult(new List<InspectionReportRevision>());
     Task AddCheckInOutImageAsync(CheckInOutImage image, CancellationToken cancellationToken = default);
     Task<bool> HasInspectionReportAsync(long bookingId, string type, CancellationToken cancellationToken = default);
     Task<InspectionReport?> GetInspectionReportAsync(long bookingId, string type, CancellationToken cancellationToken = default);

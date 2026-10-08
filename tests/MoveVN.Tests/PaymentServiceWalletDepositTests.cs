@@ -21,7 +21,7 @@ using Xunit;
 
 namespace MoveVN.Tests;
 
-public class PaymentServiceWalletDepositTests
+public partial class PaymentServiceWalletDepositTests
 {
     private sealed class FakeRedisLockService : IRedisLockService
     {

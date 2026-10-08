@@ -151,10 +151,10 @@ public class ContractServiceTests
     }
 
     private sealed class FakeContractAuditLogService : IContractAuditLogService
-    {        public List<(long ContractId, long? ActorId, string ActorRole, string Action)> Entries { get; } = [];
+    {        public List<(long ContractId, long? ActorId, string ActorRole, string Action, string? Note)> Entries { get; } = [];
         public Task LogAsync(long contractId, long? actorId, string actorName, string actorRole, string action, string? oldStatus, string? newStatus, string? note = null, CancellationToken ct = default)
         {
-            Entries.Add((contractId, actorId, actorRole, action));
+            Entries.Add((contractId, actorId, actorRole, action, note));
             return Task.CompletedTask;
         }
         public Task<List<ContractAuditLogItem>> GetByContractIdAsync(long contractId, int limit = 100, CancellationToken ct = default)
@@ -500,6 +500,10 @@ public class ContractServiceTests
         await service.SendForSigningAsync(contract.Id, OwnerId);
 
         audit.Entries.Should().Contain(e => e.Action == "Contract.SendForSigning" && e.ContractId == contract.Id);
+        var sent = audit.Entries.Single(e => e.Action == "Contract.SendForSigning");
+        using var note = JsonDocument.Parse(sent.Note!);
+        note.RootElement.GetProperty("ContractNumber").GetString().Should().Be(contract.ContractNumber);
+        note.RootElement.GetProperty("Version").GetString().Should().Be(contract.Version);
     }
 
     [Fact]

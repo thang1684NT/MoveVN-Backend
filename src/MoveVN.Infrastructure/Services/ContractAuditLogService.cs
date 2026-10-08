@@ -4,6 +4,8 @@ using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Domain.Documents;
 using MoveVN.Infrastructure.Persistence.Mongo;
+using MoveVN.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 
 namespace MoveVN.Infrastructure.Services;
 
@@ -11,11 +13,13 @@ public class ContractAuditLogService : IContractAuditLogService
 {
     private readonly MongoDbContext _context;
     private readonly IUserRepository _userRepo;
+    private readonly AppDbContext _sql;
 
-    public ContractAuditLogService(MongoDbContext context, IUserRepository userRepo)
+    public ContractAuditLogService(MongoDbContext context, IUserRepository userRepo, AppDbContext sql)
     {
         _context = context;
         _userRepo = userRepo;
+        _sql = sql;
     }
 
     public async Task LogAsync(
@@ -42,14 +46,12 @@ public class ContractAuditLogService : IContractAuditLogService
             Timestamp = DateTime.UtcNow
         };
 
-        try
-        {
-            await _context.ContractAuditLogs.InsertOneAsync(doc, cancellationToken: ct);
-        }
-        catch
-        {
-            // silently fail - logging should never break the main operation
-        }
+        var name = !string.IsNullOrWhiteSpace(actorName) ? actorName : actorId.HasValue ? (await _userRepo.GetByIdAsync(actorId.Value, ct))?.FullName : null;
+        var contract = await _sql.Contracts.AsNoTracking().Where(c => c.Id == contractId).Select(c => new { c.BookingId, c.ContractNumber, c.Version }).FirstOrDefaultAsync(ct);
+        _sql.Enqueue(new AuditLogDocument { ActorId = actorId, ActorName = name, ActorRole = actorRole,
+            Action = action, EntityType = "Contract", EntityId = contractId, OldValue = oldStatus,
+            NewValue = System.Text.Json.JsonSerializer.Serialize(new { Status = newStatus, Note = note, contract?.BookingId, contract?.ContractNumber, contract?.Version }) });
+        await _sql.SaveChangesAsync(ct);
     }
 
     public async Task<List<ContractAuditLogItem>> GetByContractIdAsync(long contractId, int limit = 100, CancellationToken ct = default)
@@ -63,6 +65,8 @@ public class ContractAuditLogService : IContractAuditLogService
             .Limit(Math.Clamp(limit, 1, 200))
             .ToListAsync(ct);
 
+        var canonical = await _context.AuditLogs.Find(d => d.EntityType == "Contract" && d.EntityId == contractId && d.Source != null)
+            .SortByDescending(d => d.Timestamp).ThenByDescending(d => d.Id).Limit(Math.Clamp(limit, 1, 200)).ToListAsync(ct);
         var items = docs.Select(d => new ContractAuditLogItem
         {
             ContractId = d.ContractId,
@@ -74,7 +78,11 @@ public class ContractAuditLogService : IContractAuditLogService
             NewStatus = d.NewStatus,
             Note = d.Note,
             Timestamp = d.Timestamp,
-        }).ToList();
+        }).Concat(canonical.Select(d => new ContractAuditLogItem {
+            ContractId = contractId, ActorId = d.ActorId, ActorName = d.ActorName ?? "", ActorRole = d.ActorRole, Action = d.Action,
+            OldStatus = AuditHistoryValues.Read(d.OldValue, "Status"), NewStatus = AuditHistoryValues.Read(d.NewValue, "Status"),
+            Note = AuditHistoryValues.Read(d.NewValue, "Note"), Timestamp = d.Timestamp,
+        })).OrderByDescending(i => i.Timestamp).Take(Math.Clamp(limit, 1, 200)).ToList();
 
         // Enrich missing actor names (e.g. logs written before the name was stored).
         var missingIds = items

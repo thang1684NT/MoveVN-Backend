@@ -23,6 +23,7 @@ public partial class BookingServiceStaffCheckInTests
     private static CreateInspectionReportRequest CheckoutRequest(DateTime actualReturnAt) => new()
     {
         ActualReturnAt = actualReturnAt,
+        OdometerKm = 1200,
         Images = [new InspectionImageUpload { FileName = "return.jpg" }]
     };
 
@@ -116,7 +117,8 @@ public partial class BookingServiceStaffCheckInTests
     }
 
     [Theory]
-    [InlineData(-10, false)]
+    [InlineData(-60, false)]
+    [InlineData(-10, true)]
     [InlineData(10, true)]
     public async Task Checkout_HistoricalActualReturnDeterminesNextCustomerProtection(int minutesAfterPickup, bool delayed)
     {

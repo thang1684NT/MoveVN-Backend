@@ -19,3 +19,4 @@ TestResults/
 *-err.log
 api*.log
 **/.tmp-build/
+**/.traffic-fine-build/

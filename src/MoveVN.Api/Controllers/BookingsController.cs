@@ -206,12 +206,17 @@ public class BookingsController : BaseApiController
 
     [Authorize(Roles = "Customer")]
     [HttpPost("{id:long}/check-out/confirm")]
-    public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmCheckOut(long id, CancellationToken cancellationToken)
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmCheckOut(long id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] ConfirmCheckoutRequest? request, CancellationToken cancellationToken)
     {
         var customerId = _currentUser.UserId!.Value;
-        var result = await _bookingService.ConfirmCheckOutAsync(id, customerId, cancellationToken);
+        var result = await _bookingService.ConfirmCheckOutAsync(id, customerId, cancellationToken, request?.ExpectedVersion ?? 1);
         return Success(result, "Da xac nhan tra xe.");
     }
+
+    [Authorize(Roles = "Owner")]
+    [HttpPatch("{id:long}/check-out")]
+    public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> AmendCheckout(long id, [FromBody] AmendCheckoutRequest request, CancellationToken ct)
+        => Success(await _bookingService.AmendCheckoutAsync(id, _currentUser.UserId!.Value, request, ct), "Đã sửa biên bản, khách cần kiểm tra phiên bản mới.");
 
     [Authorize(Roles = "Owner")]
     [HttpPost("{id:long}/check-out/confirm-receipt")]

@@ -158,6 +158,13 @@ public class BookingService : IBookingService
 
         var (deliveryDistanceKm, deliveryFee) = await ResolveDeliveryAsync(vehicle, request, cancellationToken);
 
+        // Điểm trả: chặn ngoài phạm vi như điểm nhận; bỏ trống thì trả tại điểm nhận.
+        var (returnLatitude, returnLongitude) = await ResolveReturnAsync(vehicle, request, cancellationToken);
+        request.ReturnLatitude = returnLatitude;
+        request.ReturnLongitude = returnLongitude;
+        if (string.IsNullOrWhiteSpace(request.ReturnAddress))
+            request.ReturnAddress = request.PickupAddress;
+
         // Redis lock duy nhất theo xe cho cả tạo/duyệt/cọc (booking:vehicle:{id}):
         // chống race double-booking khi các luồng chạy song song trên cùng xe.
         var @lock = await _redisLockService.AcquireLockAsync(
@@ -1254,6 +1261,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var now = DateTime.UtcNow;
         if (now < booking.StartDate)
             throw new ValidationException(["Chưa đến ngày nhận xe, chưa thể lập biên bản check-out."]);
+        var checkIn = await _repo.GetInspectionReportAsync(bookingId, "CheckIn", cancellationToken);
+        CheckoutReportService.ValidateDetails(request.OdometerKm, request.DamageNoted, request.DamageDescription, checkIn);
         if (request.ActualReturnAt is null)
             throw new ValidationException(["Cần nhập thời điểm thực tế nhận lại xe."]);
         var actualReturnAt = RentalAvailabilityRules.InputToUtc(request.ActualReturnAt.Value);
@@ -1299,7 +1308,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 ChangedBy = ownerId, CreatedAt = now,
                 Note = "Chủ xe lập biên bản trả xe; chờ khách xác nhận giờ bàn giao và phụ phí."
             }, ct);
-            await CreatePendingLateReturnSurchargeAsync(booking, actualReturnAt, ownerId, ct);
+            var initialFee = await CreatePendingLateReturnSurchargeAsync(booking, actualReturnAt, ownerId, ct);
+            await _repo.AddInspectionRevisionAsync(CheckoutReportService.Snapshot(report, initialFee, ownerId, "Lập biên bản trả xe"), ct);
             await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
 
@@ -1310,14 +1320,28 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             .First(r => r.Type == "CheckOut");
     }
 
-    private async Task CreatePendingLateReturnSurchargeAsync(
+    public async Task<InspectionReportResponse> AmendCheckoutAsync(long bookingId, long ownerId, AmendCheckoutRequest request, CancellationToken ct = default)
+    {
+        var booking = await _repo.GetByIdAsync(bookingId, ct) ?? throw new NotFoundException("Booking không tồn tại.");
+        if (await _disputeRepository.HasOpenDisputeForBookingAsync(bookingId, ct))
+            throw new ValidationException(["Đang có tranh chấp; việc điều chỉnh biên bản phải theo quyết định xử lý."]);
+        await _disputeRepository.ExecuteInTransactionAsync(async innerCt =>
+        {
+            await new CheckoutReportService(_repo, _walletService).AmendAsync(booking, ownerId, request, innerCt);
+            await _repo.SaveChangesAsync(innerCt);
+        }, ct);
+        await NotifyUserAsync(booking.CustomerId, booking, "Biên bản trả xe đã được sửa", "Vui lòng kiểm tra giờ bàn giao và phụ phí của phiên bản mới trước khi xác nhận.", "customer", $"/customer/bookings/{bookingId}", "CheckoutAmended", ct);
+        return (await GetInspectionReportsAsync(bookingId, ownerId, false, ct)).Single(r => r.Type == "CheckOut");
+    }
+
+    private async Task<decimal> CreatePendingLateReturnSurchargeAsync(
         Booking booking, DateTime actualReturnAt, long ownerId, CancellationToken ct)
     {
         var term = (await _repo.GetSurchargeTermsAsync(booking.Id, ct))
             .FirstOrDefault(t => t.FeeType.Equals("LateReturn", StringComparison.OrdinalIgnoreCase));
-        if (term is null) return;
+        if (term is null) return 0m;
         var result = LateReturnSurchargeCalculator.Calculate(booking, actualReturnAt, term);
-        if (result is null) return;
+        if (result is null) return 0m;
         await _repo.AddSurchargeAsync(new BookingSurcharge
         {
             BookingId = booking.Id, BookingSurchargeTermId = term.Id, FeeType = "LateReturn",
@@ -1328,6 +1352,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow,
             EvidenceNote = $"Giờ bàn giao do chủ xe khai: {actualReturnAt:O}. Chưa thu tiền."
         }, ct);
+        return Math.Round(result.Amount, 0);
     }
 
     private static string BuildLicenseMismatchMessage(string heldCode, string requiredCode, int? engineCc, DateOnly? issueDate)
@@ -1382,6 +1407,43 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             throw new ValidationException(new[] { $"Điểm nhận xe cách vị trí xe {quote.DistanceKm:N1} km, vượt quá phạm vi giao xe ({maxRadiusKm:N0} km). Vui lòng chọn địa điểm nhận gần hơn." });
 
         return (quote.DistanceKm, quote.Fee);
+    }
+
+    /// <summary>
+    /// Chặn điểm trả xe ngoài phạm vi như điểm nhận xe (cùng chính sách free/perKm/max).
+    /// Không nhập điểm trả → mặc định trả tại điểm nhận. Chỉ kiểm tra phạm vi,
+    /// phí giao xe vẫn tính theo điểm nhận để không đổi dòng tiền.
+    /// </summary>
+    private async Task<(decimal Latitude, decimal Longitude)> ResolveReturnAsync(
+        Vehicle vehicle,
+        CreateBookingRequest request,
+        CancellationToken cancellationToken)
+    {
+        var latitude = request.ReturnLatitude ?? request.PickupLatitude!.Value;
+        var longitude = request.ReturnLongitude ?? request.PickupLongitude!.Value;
+
+        if (!vehicle.Latitude.HasValue || !vehicle.Longitude.HasValue)
+            return (latitude, longitude);
+
+        var (freeRadiusKm, feePerKm, maxRadiusKm) = DeliveryPricing.EffectivePolicy(
+            vehicle.DeliveryFreeRadiusKm,
+            vehicle.DeliveryFeePerKm,
+            vehicle.DeliveryMaxRadiusKm,
+            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFreeRadiusKm, 5m, cancellationToken),
+            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFeePerKm, 10000m, cancellationToken),
+            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken));
+
+        var rawKm = DeliveryPricing.HaversineKm(
+            (double)vehicle.Latitude.Value,
+            (double)vehicle.Longitude.Value,
+            (double)latitude,
+            (double)longitude);
+        var quote = DeliveryPricing.Calculate(rawKm, freeRadiusKm, feePerKm, maxRadiusKm);
+
+        if (quote.ExceedsMax)
+            throw new ValidationException(new[] { $"Điểm trả xe cách vị trí xe {quote.DistanceKm:N1} km, vượt quá phạm vi nhận xe ({maxRadiusKm:N0} km). Vui lòng chọn địa điểm trả gần hơn." });
+
+        return (latitude, longitude);
     }
 
     public async Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
@@ -1502,7 +1564,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         return await MapAsync(booking, cancellationToken);
     }
 
-    public async Task<BookingResponse> ConfirmCheckOutAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
+    public async Task<BookingResponse> ConfirmCheckOutAsync(long bookingId, long customerId, CancellationToken cancellationToken = default, int expectedVersion = 1)
     {
         var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
             ?? throw new NotFoundException("Booking khong ton tai.");
@@ -1520,6 +1582,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (report is null)
             throw new ValidationException(new[] { "Chua co bien ban check-out de xac nhan." });
 
+        if (report.Version != expectedVersion)
+            throw new ValidationException(["Biên bản đã thay đổi. Vui lòng tải lại và kiểm tra trước khi xác nhận."]);
         if (await _disputeRepository.HasOpenDisputeForBookingAsync(bookingId, cancellationToken))
             throw new ValidationException(["Biên bản đang có tranh chấp. Vui lòng chờ xử lý trước khi xác nhận và thu phụ phí."]);
         var now = DateTime.UtcNow;
@@ -1703,19 +1767,22 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
         var fees = await _repo.GetSurchargesAsync(bookingId, cancellationToken);
 
-        return reports
-            .Select(report =>
+        var responses = new List<InspectionReportResponse>();
+        foreach (var report in reports)
+        {
+            var confirmed = report.Type == "CheckIn"
+                ? booking.Status is "InProgress" or "Returning" or "Returned" or "Completed"
+                : booking.Status is "Returned" or "Completed";
+            var response = MapInspectionReport(report, images, confirmed);
+            if (report.Type == "CheckOut")
             {
-                var isCustomerConfirmed = report.Type == "CheckIn"
-                    ? booking.Status is "InProgress" or "Returning" or "Returned" or "Completed"
-                    : booking.Status is "Returned" or "Completed";
-                var response = MapInspectionReport(report, images, isCustomerConfirmed);
-                if (report.Type == "CheckOut")
-                    response.LateReturnFee = fees.Where(f => f.FeeType == "LateReturn" && f.Status != "Cancelled").Sum(f => f.Amount);
-                return response;
-            })
-            .ToList();
-    }
+                response.LateReturnFee = fees.Where(f => f.FeeType == "LateReturn" && f.Status != "Cancelled").Sum(f => f.Amount);
+                response.Revisions = await _repo.GetInspectionRevisionsAsync(report.Id, cancellationToken);
+            }
+            responses.Add(response);
+        }
+        return responses;
+   }
 
     private async Task NotifyUserAsync(
         long userId,
@@ -1868,6 +1935,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
     {
         return new InspectionReportResponse
         {
+            Version = report.Version,
             Id = report.Id,
             BookingId = report.BookingId,
             Type = report.Type,
@@ -1907,9 +1975,12 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
     private async Task<BookingResponse> MapAsync(Booking b, CancellationToken cancellationToken)
     {
+        var owner = await _userRepo.GetByIdAsync(b.OwnerId, cancellationToken);
+        var customer = await _userRepo.GetByIdAsync(b.CustomerId, cancellationToken);
         var history = await _repo.GetStatusHistoryAsync(b.Id, cancellationToken);
         var pricingDetails = await _repo.GetPricingDetailsAsync(b.Id, cancellationToken);
         var surchargeTerms = await _repo.GetSurchargeTermsAsync(b.Id, cancellationToken);
+        var outstanding = (await _repo.GetSurchargesAsync(b.Id, cancellationToken)).Where(f => f.Status == "Unpaid").Sum(f => f.Amount);
         var vehicle = await _repo.GetVehicleByIdAsync(b.VehicleId, cancellationToken);
         var risk = await CalculateBookingRiskAsync(
             b.CustomerId,
@@ -1928,12 +1999,15 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         return new BookingResponse
         {
+            OutstandingSurchargeAmount = outstanding,
             Id = b.Id,
             BookingCode = b.BookingCode,
             CustomerId = b.CustomerId,
+            CustomerName = customer?.FullName,
             VehicleId = b.VehicleId,
             VehicleName = vehicle is null ? null : await ResolveVehicleNameAsync(vehicle, cancellationToken),
             OwnerId = b.OwnerId,
+            OwnerName = owner?.FullName,
             StartDate = b.StartDate,
             EndDate = b.EndDate,
             TotalDays = b.TotalDays,

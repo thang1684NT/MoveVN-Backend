@@ -63,7 +63,6 @@ public class AdminWalletService : IAdminWalletService
         var key = $"admin_adjust_{adminId}_{requestId:N}";
         Wallet wallet = null!;
         var oldBalance = 0m;
-        var applied = false;
         await _unitOfWork.ExecuteInTransactionAsync(async innerCt =>
         {
             wallet = (await _walletRepo.FindAsync(w => w.UserId == userId, innerCt)).SingleOrDefault()!;
@@ -94,12 +93,9 @@ public class AdminWalletService : IAdminWalletService
             else wallet.TotalSpent += Math.Abs(amount);
             _walletRepo.Update(wallet);
             await _unitOfWork.SaveChangesAsync(innerCt);
-            applied = true;
-        }, ct);
-
-        if (applied)
             await _auditLog.LogAsync(adminId, "Admin", "Wallet.AdminAdjust", "Wallet", wallet.Id,
-                new { OldBalance = oldBalance }, new { NewBalance = wallet.Balance, Amount = amount, Note = note, RequestId = requestId }, ct: ct);
+                new { OldBalance = oldBalance }, new { NewBalance = wallet.Balance, Amount = amount, Note = note, RequestId = requestId }, ct: innerCt);
+        }, ct);
 
         return new WalletDto(wallet.Id, wallet.UserId, wallet.Balance, wallet.TotalEarned, wallet.TotalSpent, wallet.UpdatedAt);
     }

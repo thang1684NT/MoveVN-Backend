@@ -140,4 +140,9 @@ public class WithdrawalsController : BaseApiController
     }
 
     private string ActorRole => User.IsInRole("Admin") ? "Admin" : "Staff";
+
+    [HttpGet("{id:long}")]
+    [Authorize(Roles = "Staff,Admin")]
+    public async Task<ActionResult<ApiResponse<WithdrawalRequestDto>>> GetById(long id, CancellationToken ct)
+        => Success(await _service.GetByIdAsync(id, ct));
 }

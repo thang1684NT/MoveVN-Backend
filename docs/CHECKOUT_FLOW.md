@@ -17,6 +17,7 @@
 - Đến giờ nhận xe mà chưa được giao, khách đã cọc và chưa có biên bản nhận xe có nút xác nhận hủy/hoàn toàn bộ cọc vào ví qua API báo không giao xe hiện có. Khách có thể tiếp tục chờ theo thỏa thuận thay vì bấm hủy.
 - Tác vụ hủy quá hạn nhận xe và hủy hợp đồng quá hạn kiểm tra ảnh hưởng chuyến trước. Nếu xe chưa trả, hoặc giờ trả thực tế của chuyến trước muộn hơn giờ bắt đầu booking này, hoàn đủ escrow thực giữ; không áp dụng mất cọc của khách sau. Kiểm tra cả chuyến trước đã `Returned`/`Completed` để không mất bằng chứng khi xe đã về.
 - Không tự chuyển cọc giữa hai khách, không tự tạo khoản bồi thường thiệt hại. Phí trả trễ theo hợp đồng thuộc luồng khách trước–chủ xe; thiệt hại bổ sung cần chứng cứ, thỏa thuận/xử lý tranh chấp. Đổi xe hoặc đổi lịch cần được hai bên thống nhất qua quy trình phù hợp, chưa tự động thực hiện.
+- Khoảng đệm 60 phút đã triển khai: lịch mới phải cách cả booking trước và sau tối thiểu một giờ. Khi chuyến đã trả, giữ một giờ chuẩn bị từ giờ bàn giao thực tế (dữ liệu cũ thiếu giờ dùng EndDate). Tạo/xác nhận check-in cũng kiểm tra xe còn đang chuẩn bị. Chi tiết: [BOOKING_TURNAROUND.md](BOOKING_TURNAROUND.md).
 
 ## Triển khai và dữ liệu cũ
 
@@ -28,6 +29,8 @@
 - Những test dùng EF InMemory xác nhận nghiệp vụ và sổ ví; không chứng minh rollback/khóa trên PostgreSQL. Trước triển khai cần thử lỗi giữa các lần SaveChanges, checkout đồng thời với mở tranh chấp, hai lần tạo biên bản và xác nhận trùng trên PostgreSQL staging. Chưa chạy migration trên DB thật hoặc gọi PayOS trong đợt sửa này.
 
 ## Kết quả kiểm tra trong workspace
+
+Luồng sửa biên bản, quyết định phụ phí, lịch sử và khoản còn nợ đã được bổ sung; xem [CHECKOUT_REVISIONS.md](CHECKOUT_REVISIONS.md). Các số test dưới đây là kết quả đợt checkout ban đầu, không phải lần kiểm tra mới nhất.
 
 - 68 test liên quan checkout, phụ phí, dispute, lifecycle, ví và cảnh báo chạy đạt; bổ sung 13 test cho các trường hợp vừa sửa.
 - Toàn bộ backend: 705 đạt, 19 bỏ qua, 4 lỗi nền trước đó (3 test danh mục xe và 1 test múi giờ lịch thuê). Các test mới đều đạt.

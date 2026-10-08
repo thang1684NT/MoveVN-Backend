@@ -187,7 +187,7 @@ public class ContractService : IContractService
                 previous.BookingId,
                 cancellationToken);
             if (hasOverlap)
-                throw new ValidationException(["Không thể gia hạn: xe đã có booking/lịch chặn khác trong khoảng thời gian gia hạn."]);
+                throw new ValidationException(["Không thể gia hạn: lịch xe bị trùng hoặc không còn đủ 60 phút kiểm tra, vệ sinh trước chuyến kế tiếp."]);
 
             var now = DateTime.UtcNow;
             var nextVersionValue = decimal.Parse(previous.Version, CultureInfo.InvariantCulture) + 0.1m;
@@ -1367,10 +1367,8 @@ public class ContractService : IContractService
                 : "System";
         await _contractAuditLogService.LogAsync(
             contract.Id, actorId, string.Empty, actorRole, action,
-            oldStatus?.ToString(), newStatus?.ToString(), note?.ToString(), cancellationToken);
-        await _auditLogService.LogAsync(
-            actorId, actorRole, action, "Contract", contract.Id,
-            oldStatus?.ToString(), new { Status = newStatus?.ToString() }, ct: cancellationToken);
+            oldStatus?.ToString(), newStatus?.ToString(),
+            note is null ? null : note is string text ? text : JsonSerializer.Serialize(note), cancellationToken);
     }
 
     private static string? DecryptValue(IEncryptionService encryption, string? cipherText)    {

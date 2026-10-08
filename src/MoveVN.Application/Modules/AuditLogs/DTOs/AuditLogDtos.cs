@@ -10,4 +10,10 @@ public record AuditLogItem(
     string? OldValue,
     string? NewValue,
     string? IpAddress,
-    DateTime CreatedAt);
+    DateTime CreatedAt,
+    string? TargetUrl = null,
+    string? ActorName = null,
+    string? CorrelationId = null,
+    string? Source = null,
+    string? Outcome = null,
+    string? UserAgent = null);

@@ -2,6 +2,7 @@
 
 public class InspectionReport
 {
+    public int Version { get; set; } = 1;
     public long Id { get; set; }
     public long BookingId { get; set; }
     public string Type { get; set; } = string.Empty;
