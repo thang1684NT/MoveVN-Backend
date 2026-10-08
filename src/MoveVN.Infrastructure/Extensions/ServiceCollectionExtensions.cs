@@ -48,6 +48,10 @@ public static class ServiceCollectionExtensions
         services.AddMemoryCache();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportExplorerService, ReportExplorerService>();
+        services.AddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddScoped<MoveVN.Application.Modules.ReportCenter.IReportCenterService, Services.ReportCenter.ReportCenterService>();
+        services.AddScoped<MoveVN.Application.Modules.ReportCenter.IReportWorkbookBuilder, Services.ReportCenter.ReportWorkbookBuilder>();
+        services.AddScoped<MoveVN.Application.Modules.ReportCenter.IReportCenterProcessor, Services.ReportCenter.ReportCenterProcessor>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportActivityReader, ReportActivityReader>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportVerificationService, ReportVerificationService>();
         services.AddScoped<IAdminUserStatisticsService, AdminUserStatisticsService>();
