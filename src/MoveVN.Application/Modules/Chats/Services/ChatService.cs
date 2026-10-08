@@ -180,7 +180,8 @@ public class ChatService : IChatService
         await _realtimeDispatcher.SendMessageCreatedAsync(room.Id!, participantIds, new ChatMessageCreatedPayload
         {
             Message = messageResponse,
-            Room = roomResponse
+            Room = roomResponse,
+            RecipientUnreadCounts = new Dictionary<string, int>(room.UnreadCount)
         }, cancellationToken);
 
         await NotifyRecipientsAsync(room, message.Id!, senderId, content, cancellationToken);
@@ -190,10 +191,12 @@ public class ChatService : IChatService
     public async Task<ChatRoomResponse> MarkRoomAsReadAsync(string roomId, long readerUserId, CancellationToken cancellationToken = default)
     {
         var room = await GetAccessibleRoomAsync(roomId, readerUserId, cancellationToken);
-        await _chatRepository.MarkMessagesReadAsync(room.Id!, readerUserId, cancellationToken);
-        room.UnreadCount[readerUserId.ToString()] = 0;
-        room.UpdatedAt = DateTime.UtcNow;
-        await _chatRepository.ReplaceRoomAsync(room, cancellationToken);
+        var readThrough = room.LastMessage?.SentAt ?? DateTime.UtcNow;
+        await _chatRepository.MarkMessagesReadAsync(room.Id!, readerUserId, readThrough, cancellationToken);
+        // Update only the reader's counter. Replacing the room can overwrite a
+        // message arriving concurrently, and reading must not change its order.
+        room = await _chatRepository.MarkRoomReadAsync(room.Id!, readerUserId, readThrough, cancellationToken)
+            ?? throw new AppException(ErrorCode.NOT_FOUND, ["Chat room not found."]);
 
         var roomResponse = await MapRoomAsync(room, readerUserId, cancellationToken);
         await _realtimeDispatcher.SendRoomUpdatedAsync(room.Id!, [readerUserId], roomResponse, cancellationToken);
@@ -356,6 +359,7 @@ public class ChatService : IChatService
             .Select(group => SelectCanonicalRoom(group))
             .OfType<ChatRoomDocument>()
             .OrderByDescending(GetRoomActivityAt)
+            .ThenBy(room => room.Id, StringComparer.Ordinal)
             .ToList();
 
     private static ChatRoomDocument? SelectCanonicalRoom(IEnumerable<ChatRoomDocument> rooms)
@@ -372,7 +376,7 @@ public class ChatService : IChatService
             return sentAt;
         }
 
-        return room.UpdatedAt != default ? room.UpdatedAt : room.CreatedAt;
+        return room.CreatedAt;
     }
 
     private static List<long> GetParticipantIds(ChatRoomDocument room)

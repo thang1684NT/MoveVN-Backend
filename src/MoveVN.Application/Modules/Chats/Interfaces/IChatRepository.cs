@@ -16,5 +16,6 @@ public interface IChatRepository
     Task AddMessageAsync(ChatMessageDocument message, CancellationToken cancellationToken = default);
     Task<List<ChatMessageDocument>> GetMessagesAsync(string roomId, int page, int pageSize, CancellationToken cancellationToken = default);
     Task<int> CountMessagesAsync(string roomId, CancellationToken cancellationToken = default);
-    Task MarkMessagesReadAsync(string roomId, long readerUserId, CancellationToken cancellationToken = default);
+    Task MarkMessagesReadAsync(string roomId, long readerUserId, DateTime readThrough, CancellationToken cancellationToken = default);
+    Task<ChatRoomDocument?> MarkRoomReadAsync(string roomId, long readerUserId, DateTime readThrough, CancellationToken cancellationToken = default);
 }
