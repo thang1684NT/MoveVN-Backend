@@ -416,6 +416,16 @@ public class WithdrawalService : IWithdrawalService
         return (dtos, totalCount);
     }
 
+    public async Task<WithdrawalRequestDto> GetByIdAsync(long withdrawalId, CancellationToken ct = default)
+    {
+        var withdrawal = await _withdrawalRepo.GetByIdAsync(withdrawalId, ct)
+            ?? throw new NotFoundException("Yêu cầu rút tiền không tồn tại.");
+        var user = await _userRepo.GetByIdAsync(withdrawal.UserId, ct);
+        var processor = withdrawal.ProcessedBy.HasValue
+            ? await _userRepo.GetByIdAsync(withdrawal.ProcessedBy.Value, ct) : null;
+        return MapToDto(withdrawal, user?.FullName, user?.Email, processor?.FullName);
+    }
+
     // ──────────────────────────────────────────────
     //  STAFF: Duyệt yêu cầu rút tiền
     // ──────────────────────────────────────────────
@@ -498,9 +508,6 @@ public class WithdrawalService : IWithdrawalService
             throw new ValidationException(new[] { "Yêu cầu đang được xử lý đồng thời, vui lòng thử lại." });
         }
 
-        await _auditLog.LogAsync(staffId, actorRole, "Withdrawal.Approve", "WithdrawalRequest", withdrawalId,
-            new { OldStatus = "Pending" }, new { NewStatus = "Approved", request.Note }, ct: ct);
-
         await LogWithdrawalAuditAsync(withdrawalId, staffId, actorRole, "Approve", "Pending", "Approved", request.Note, ct);
 
         _logger.LogInformation("Staff #{StaffId} approved withdrawal #{WithdrawalId}", staffId, withdrawalId);
@@ -569,10 +576,6 @@ public class WithdrawalService : IWithdrawalService
         {
             throw new ValidationException(new[] { "Yêu cầu đang được xử lý đồng thời, vui lòng thử lại." });
         }
-
-        await _auditLog.LogAsync(staffId, actorRole, "Withdrawal.Complete", "WithdrawalRequest", withdrawalId,
-            new { OldStatus = previousStatus },
-            new { NewStatus = "Completed", request.ExternalTransactionRef, request.Note }, ct: ct);
 
         await LogWithdrawalAuditAsync(withdrawalId, staffId, actorRole, "Complete", previousStatus, "Completed", request.Note, ct);
 
@@ -652,9 +655,6 @@ public class WithdrawalService : IWithdrawalService
         {
             throw new ValidationException(new[] { "Giao dịch ví đang bận, vui lòng thử lại." });
         }
-
-        await _auditLog.LogAsync(staffId, actorRole, "Withdrawal.Reject", "WithdrawalRequest", withdrawalId,
-            new { OldStatus = oldStatus }, new { NewStatus = "Rejected", request.Reason }, ct: ct);
 
         await LogWithdrawalAuditAsync(withdrawalId, staffId, actorRole, "Reject", oldStatus, "Rejected", request.Reason, ct);
 
@@ -784,10 +784,10 @@ public class WithdrawalService : IWithdrawalService
         long withdrawalId, long staffId, string actorRole,
         string action, string? oldStatus, string newStatus, string? note, CancellationToken ct)
     {
-        var actor = await _userRepo.GetByIdAsync(staffId, ct);
-        await _withdrawalAuditLog.LogAsync(
-            withdrawalId, staffId, actor?.FullName ?? $"User #{staffId}", actorRole,
-            action, oldStatus, newStatus, note, ct);
+        var withdrawal = await _withdrawalRepo.GetByIdAsync(withdrawalId, ct);
+        await _auditLog.LogAsync(staffId, actorRole, $"Withdrawal.{action}", "WithdrawalRequest", withdrawalId,
+            new { Status = oldStatus }, new { Status = newStatus, Note = note, withdrawal?.Amount, withdrawal?.UserId,
+                withdrawal?.WalletTransactionId, withdrawal?.ExternalTransactionRef }, ct: ct);
     }
     private static WithdrawalRequestDto MapToDto(WithdrawalRequest w, string? userFullName = null, string? userEmail = null, string? processedByName = null)
     {

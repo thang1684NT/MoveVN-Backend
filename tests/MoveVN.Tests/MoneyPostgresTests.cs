@@ -57,12 +57,12 @@ internal sealed class MoneyPostgresFixture : IAsyncDisposable
     }
 }
 
-internal sealed class MoneyPostgresContext(DbContextOptions<AppDbContext> options) : AppDbContext(options)
+internal sealed class MoneyPostgresContext(DbContextOptions<AppDbContext> options, MoveVN.Infrastructure.Services.AuditExecutionContext? audit = null) : AppDbContext(options, audit)
 {
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
-        var keep = new[] { typeof(User), typeof(Wallet), typeof(WalletTransaction), typeof(WithdrawalRequest) };
+        var keep = new[] { typeof(User), typeof(Wallet), typeof(WalletTransaction), typeof(WithdrawalRequest), typeof(AuditOutboxEvent), typeof(AuditLog) };
         foreach (var type in builder.Model.GetEntityTypes().Select(x => x.ClrType).ToArray())
             if (!keep.Contains(type)) builder.Ignore(type);
     }

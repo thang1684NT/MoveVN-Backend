@@ -2,6 +2,9 @@
 
 public class Dispute
 {
+    public bool IsTrafficFine { get; set; }
+    public string? CheckoutAdjustmentJson { get; set; }
+    public DateTime? CheckoutAdjustmentAppliedAt { get; set; }
     public long Id { get; set; }
     public long BookingId { get; set; }
     public long? ReportId { get; set; }

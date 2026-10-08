@@ -883,13 +883,33 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .Where(bd => bd.VehicleId == vehicleId && bd.EndDate >= today)
             .Select(bd => new BusyPeriod { StartDate = bd.StartDate, EndDate = bd.EndDate, Type = "blocked" })
             .ToListAsync(cancellationToken);
-        var bookings = await RentalAvailabilityRules.BlockingBookings(_context.Bookings).AsNoTracking()
-            .Where(b => b.VehicleId == vehicleId && b.EndDate > now)
-            .Select(b => new { b.StartDate, b.EndDate }).ToListAsync(cancellationToken);
+        var preparationCutoff = now.AddMinutes(-RentalAvailabilityRules.TurnaroundMinutes);
+        var bookings = await _context.Bookings.AsNoTracking()
+            .Where(b => b.VehicleId == vehicleId
+                && (RentalAvailabilityRules.BlockingStatuses.Contains(b.Status)
+                    || RentalAvailabilityRules.ReturnedStatuses.Contains(b.Status)))
+            .Select(b => new
+            {
+                b.StartDate, b.EndDate, b.Status,
+                ReturnAt = _context.InspectionReports.Where(r => r.BookingId == b.Id && r.Type == "CheckOut")
+                    .Select(r => r.ActualReturnAt).FirstOrDefault() ?? b.EndDate
+            })
+            .Where(b => RentalAvailabilityRules.ReturnedStatuses.Contains(b.Status)
+                ? b.ReturnAt > preparationCutoff : b.EndDate > preparationCutoff)
+            .ToListAsync(cancellationToken);
         foreach (var booking in bookings)
         {
-            var (start, end) = RentalAvailabilityRules.OccupiedDates(booking.StartDate, booking.EndDate);
-            busyPeriods.Add(new BusyPeriod { StartDate = start, EndDate = end, Type = "booking" });
+            var returned = RentalAvailabilityRules.ReturnedStatuses.Contains(booking.Status);
+            var from = returned ? booking.ReturnAt : RentalAvailabilityRules.PreparationStart(booking.StartDate);
+            var until = RentalAvailabilityRules.ReadyAt(returned ? booking.ReturnAt : booking.EndDate);
+            var (start, end) = RentalAvailabilityRules.OccupiedDates(
+                returned ? booking.ReturnAt : booking.StartDate, returned ? until : booking.EndDate);
+            busyPeriods.Add(new BusyPeriod
+            {
+                StartDate = start, EndDate = end, Type = returned ? "preparation" : "booking",
+                StartAt = returned ? booking.ReturnAt : booking.StartDate, EndAt = returned ? booking.ReturnAt : booking.EndDate,
+                UnavailableFrom = from, UnavailableUntil = until
+            });
         }
         return busyPeriods;
     }

@@ -18,8 +18,8 @@ tags = ["key", "encryption"]
 
 [[rules]]
 id = "movevn-db-password-inline"
-description = "Connection string kèm password trong code/config tracked"
-regex = '''(?i)(Host|Server)=[^;]*;.*(Password|Pwd)=[^;\s"']{4,}'''
+description = "Connection string kèm password trong code/config tracked (bỏ qua dummy ngắn như Password=test trong test)"
+regex = '''(?i)(Host|Server)=[^;]*;.*(Password|Pwd)=[^;\s"']{8,}'''
 tags = ["password", "database"]
 
 [[rules]]
@@ -29,7 +29,7 @@ regex = '''"Key"\s*:\s*"[^"]{16,}"'''
 tags = ["key", "jwt"]
 
 [allowlist]
-description = "Bỏ qua file mẫu chỉ chứa placeholder rỗng và file của gitleaks"
+description = "Bỏ qua file mẫu chỉ chứa placeholder rỗng, giá trị giả trong test và file của gitleaks"
 paths = [
   '''\.gitleaks\.toml$''',
   '''\.githooks/''',
@@ -37,4 +37,5 @@ paths = [
 regexes = [
   '''"Key"\s*:\s*""''',
   '''PAYOS__\w+["']?\s*[:=]\s*["']?\s*["']''',
+  '''(?i)Password=(test|password|1234|changeme|example|xxx+)''',
 ]

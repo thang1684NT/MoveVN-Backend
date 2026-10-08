@@ -7,7 +7,7 @@ using MoveVN.Infrastructure.Persistence.Repositories.Bookings;
 
 namespace MoveVN.Tests;
 
-public class VehicleAvailabilityConsistencyTests
+public partial class VehicleAvailabilityConsistencyTests
 {
     private static DateTime Start => new(DateTime.UtcNow.Year + 1, 10, 3, 8, 0, 0, DateTimeKind.Unspecified);
     private static DateTime Utc(DateTime local) => new DateTimeOffset(local, TimeSpan.FromHours(7)).UtcDateTime;
@@ -51,6 +51,7 @@ public class VehicleAvailabilityConsistencyTests
     [InlineData("DepositPaid", true)]
     [InlineData("Confirmed", true)]
     [InlineData("InProgress", true)]
+    [InlineData("Returning", true)]
     [InlineData("Completed", false)]
     [InlineData("Rejected", false)]
     [InlineData("Cancelled", false)]
@@ -80,8 +81,11 @@ public class VehicleAvailabilityConsistencyTests
         calendar.Should().ContainSingle();
         calendar[0].StartDate.Should().Be(day);
         calendar[0].EndDate.Should().Be(day);
-        (await SearchFindsCar(db, end, end.AddDays(1))).Should().BeTrue();
-        (await new BookingRepository(db).HasOverlapAsync(1, end, end.AddDays(1))).Should().BeFalse();
+        calendar[0].UnavailableUntil.Should().Be(Utc(end).AddHours(1));
+        (await SearchFindsCar(db, end, end.AddDays(1))).Should().BeFalse();
+        (await new BookingRepository(db).HasOverlapAsync(1, end, end.AddDays(1))).Should().BeTrue();
+        (await SearchFindsCar(db, end.AddHours(1), end.AddDays(1))).Should().BeTrue();
+        (await new BookingRepository(db).HasOverlapAsync(1, end.AddHours(1), end.AddDays(1))).Should().BeFalse();
     }
 
     [Fact]

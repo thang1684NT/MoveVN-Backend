@@ -23,13 +23,16 @@ public class CreateBookingRequest
 
 public class BookingResponse
 {
+    public decimal OutstandingSurchargeAmount { get; set; }
     public long Id { get; set; }
     public string BookingCode { get; set; } = string.Empty;
     public long CustomerId { get; set; }
+    public string? CustomerName { get; set; }
     public long VehicleId { get; set; }
     public string? VehicleName { get; set; }
     public string? VehicleImage { get; set; }
     public long OwnerId { get; set; }
+    public string? OwnerName { get; set; }
     public DateTime StartDate { get; set; }
     public DateTime EndDate { get; set; }
     public int TotalDays { get; set; }

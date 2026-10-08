@@ -35,6 +35,8 @@ public class DisputeRepository : IDisputeRepository
     public Task<bool> HasOpenDisputeForBookingAsync(long bookingId, CancellationToken cancellationToken = default)
         => _context.Disputes.AnyAsync(dispute =>
             dispute.BookingId == bookingId
+            && !dispute.IsTrafficFine
+            && !_context.Reports.Any(r => r.Id == dispute.ReportId && r.ReportType == "TrafficFine")
             && dispute.Status != "Resolved", cancellationToken);
 
     public Task<decimal> GetCompletedPlatformSettlementForBookingAsync(long bookingId, CancellationToken cancellationToken = default)
@@ -98,9 +100,32 @@ public class DisputeRepository : IDisputeRepository
 
         var inspectionReports = await GetInspectionReportsAsync(item.BookingId, cancellationToken);
         var images = await GetCheckInOutImagesAsync(item.BookingId, cancellationToken);
+        var fees = await _context.BookingSurcharges.AsNoTracking()
+            .Where(f => f.BookingId == item.BookingId && f.FeeType == "LateReturn" && f.Status != "Cancelled")
+            .ToListAsync(cancellationToken);
+        var mappedReports = new List<MoveVN.Application.Modules.Bookings.DTOs.InspectionReportResponse>();
+        foreach (var report in inspectionReports)
+        {
+            var mapped = MapInspectionReport(report, images);
+            if (report.Type == "CheckOut")
+            {
+                mapped.LateReturnFee = fees.Sum(f => f.Amount);
+                mapped.Revisions = await _context.Set<InspectionReportRevision>().AsNoTracking()
+                    .Where(r => r.InspectionReportId == report.Id).OrderBy(r => r.Version).ToListAsync(cancellationToken);
+            }
+            mappedReports.Add(mapped);
+        }
 
+        var fine = await _context.Set<TrafficFineCase>().AsNoTracking().Include(f => f.PaymentProofs)
+            .SingleOrDefaultAsync(f => f.DisputeId == id, cancellationToken);
         return new DisputeDetailResponse
         {
+            TrafficFine = fine is null ? null : MoveVN.Application.Modules.Disputes.Services.TrafficFineService.Map(fine),
+            TrafficFineStatus = item.TrafficFineStatus,
+            TrafficFineAmount = item.TrafficFineAmount,
+            TrafficFineDueAt = item.TrafficFineDueAt,
+            CheckoutAdjustmentJson = await _context.Disputes.Where(d => d.Id == id).Select(d => d.CheckoutAdjustmentJson).FirstOrDefaultAsync(cancellationToken),
+            CheckoutAdjustmentAppliedAt = await _context.Disputes.Where(d => d.Id == id).Select(d => d.CheckoutAdjustmentAppliedAt).FirstOrDefaultAsync(cancellationToken),
             PaymentScope = item.PaymentScope,
             PaymentAdjustmentNote = item.PaymentAdjustmentNote,
             AdminManaged = item.AdminManaged,
@@ -152,9 +177,7 @@ public class DisputeRepository : IDisputeRepository
             UpdatedAt = item.UpdatedAt,
             AuditLogs = await GetAuditLogsAsync(id, cancellationToken),
             EvidenceSubmissions = await GetEvidenceSubmissionsAsync(id, cancellationToken),
-            InspectionReports = inspectionReports
-                .Select(report => MapInspectionReport(report, images))
-                .ToList()
+            InspectionReports = mappedReports
         };
     }
 
@@ -205,6 +228,10 @@ public class DisputeRepository : IDisputeRepository
         {
             throw new MoveVN.Application.Common.Exceptions.ValidationException(["Booking already has an active dispute."]);
         }
+        catch (DbUpdateException exception) when (exception.InnerException is Npgsql.PostgresException { SqlState: "23505", ConstraintName: "UX_TrafficFineCases_NoticeKey" })
+        {
+            throw new MoveVN.Application.Common.Exceptions.ValidationException(["Thông báo phạt nguội này đã có hồ sơ. Vui lòng kiểm tra hồ sơ hiện có."]);
+        }
     }
 
     public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken cancellationToken = default)
@@ -244,8 +271,14 @@ public class DisputeRepository : IDisputeRepository
            join reportRow in _context.Reports.AsNoTracking()
                on dispute.ReportId equals reportRow.Id into reportJoin
            from report in reportJoin.DefaultIfEmpty()
+           join fineRow in _context.Set<TrafficFineCase>().AsNoTracking()
+               on dispute.Id equals fineRow.DisputeId into fineJoin
+           from fine in fineJoin.DefaultIfEmpty()
            select new DisputeListItem
            {
+               TrafficFineStatus = fine == null ? null : fine.Status,
+               TrafficFineAmount = fine == null ? null : fine.Amount,
+               TrafficFineDueAt = fine == null ? null : fine.DueAt,
                PaymentScope = dispute.PaymentScope,
                PaymentAdjustmentNote = dispute.PaymentAdjustmentNote,
                AdminManaged = dispute.AdminManaged || dispute.EscalatedAt != null,
@@ -299,6 +332,10 @@ public class DisputeRepository : IDisputeRepository
 
     private static IQueryable<DisputeListItem> ApplyFilters(IQueryable<DisputeListItem> query, DisputeListRequest request)
     {
+        if (!string.IsNullOrWhiteSpace(request.ReportType))
+            query = query.Where(d => d.ReportType == request.ReportType.Trim());
+        if (!string.IsNullOrWhiteSpace(request.TrafficFineStatus))
+            query = query.Where(d => d.TrafficFineStatus == request.TrafficFineStatus.Trim());
         if (!string.IsNullOrWhiteSpace(request.Status))
         {
             var status = request.Status.Trim().ToLowerInvariant();
@@ -365,6 +402,7 @@ public class DisputeRepository : IDisputeRepository
             BookingId = report.BookingId,
             Type = report.Type,
             CreatedByUserId = report.StaffId,
+            Version = report.Version,
             ActualReturnAt = report.ActualReturnAt,
             OdometerKm = report.OdometerKm,
             FuelLevel = report.FuelLevel,

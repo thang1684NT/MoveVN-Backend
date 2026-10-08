@@ -802,6 +802,55 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("AuditLogs");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.AuditOutboxEvent", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Attempts")
+                        .HasColumnType("integer")
+                        .HasColumnName("attempts");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime?>("DeliveredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("delivered_at");
+
+                    b.Property<string>("LastError")
+                        .HasColumnType("text")
+                        .HasColumnName("last_error");
+
+                    b.Property<long?>("LegacyAuditId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("legacy_audit_id");
+
+                    b.Property<DateTime?>("NextAttemptAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("next_attempt_at");
+
+                    b.Property<string>("Payload")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("payload");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("LegacyAuditId")
+                        .IsUnique()
+                        .HasFilter("legacy_audit_id IS NOT NULL");
+
+                    b.HasIndex("DeliveredAt", "NextAttemptAt", "Id");
+
+                    b.ToTable("AuditOutboxEvents", (string)null);
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.Banner", b =>
                 {
                     b.Property<long>("Id")
@@ -1966,6 +2015,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("booking_id");
 
+                    b.Property<DateTime?>("CheckoutAdjustmentAppliedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("checkout_adjustment_applied_at");
+
+                    b.Property<string>("CheckoutAdjustmentJson")
+                        .HasColumnType("text")
+                        .HasColumnName("checkout_adjustment_json");
+
                     b.Property<DateTime?>("ClosedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("closed_at");
@@ -2041,6 +2098,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasDefaultValue(0m)
                         .HasColumnName("external_settlement_amount");
 
+                    b.Property<bool>("IsTrafficFine")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_traffic_fine");
+
                     b.Property<long>("OpenedBy")
                         .HasColumnType("bigint")
                         .HasColumnName("opened_by");
@@ -2112,7 +2173,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
                     b.HasIndex("BookingId")
                         .IsUnique()
-                        .HasFilter("status <> 'Resolved'");
+                        .HasFilter("status <> 'Resolved' AND is_traffic_fine = FALSE");
 
                     b.ToTable("Disputes");
                 });
@@ -2426,9 +2487,59 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("type");
 
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("version");
+
                     b.HasKey("Id");
 
                     b.ToTable("InspectionReports");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.InspectionReportRevision", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<long>("ChangedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("changed_by");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<long>("InspectionReportId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("inspection_report_id");
+
+                    b.Property<string>("Reason")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("reason");
+
+                    b.Property<string>("SnapshotJson")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("snapshot_json");
+
+                    b.Property<int>("Version")
+                        .HasColumnType("integer")
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("InspectionReportId", "Version")
+                        .IsUnique();
+
+                    b.ToTable("InspectionReportRevision");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Notification", b =>
@@ -3531,6 +3642,216 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.ToTable("TicketMessages");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.TrafficFineCase", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18)
+                        .HasColumnType("numeric(18,0)")
+                        .HasColumnName("amount");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime?>("CustomerRespondedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("customer_responded_at");
+
+                    b.Property<string>("CustomerResponse")
+                        .HasColumnType("text")
+                        .HasColumnName("customer_response");
+
+                    b.Property<long>("DisputeId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("dispute_id");
+
+                    b.Property<DateTime>("DueAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("due_at");
+
+                    b.Property<bool>("HasConfirmedRentalTimes")
+                        .HasColumnType("boolean")
+                        .HasColumnName("has_confirmed_rental_times");
+
+                    b.Property<string>("IssuingAuthority")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("issuing_authority");
+
+                    b.Property<string>("LicensePlate")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("license_plate");
+
+                    b.Property<bool>("MatchesRentalPeriod")
+                        .HasColumnType("boolean")
+                        .HasColumnName("matches_rental_period");
+
+                    b.Property<string>("NoticeKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("notice_key");
+
+                    b.Property<string>("NoticeNumber")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("notice_number");
+
+                    b.Property<DateTime?>("OwnerPaidAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("owner_paid_at");
+
+                    b.Property<string>("OwnerPaymentEvidenceUrls")
+                        .HasColumnType("text")
+                        .HasColumnName("owner_payment_evidence_urls");
+
+                    b.Property<string>("PaymentMode")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("payment_mode");
+
+                    b.Property<string>("RejectionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("rejection_reason");
+
+                    b.Property<DateTime>("RentalEndAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("rental_end_at");
+
+                    b.Property<DateTime>("RentalStartAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("rental_start_at");
+
+                    b.Property<DateTime?>("ResolvedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("resolved_at");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<string>("VerificationNote")
+                        .HasColumnType("text")
+                        .HasColumnName("verification_note");
+
+                    b.Property<DateTime?>("VerifiedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("verified_at");
+
+                    b.Property<long?>("VerifiedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("verified_by");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("version");
+
+                    b.Property<DateTime>("ViolationAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("violation_at");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DisputeId")
+                        .IsUnique();
+
+                    b.HasIndex("NoticeKey")
+                        .IsUnique()
+                        .HasDatabaseName("UX_TrafficFineCases_NoticeKey")
+                        .HasFilter("status <> 'Rejected'");
+
+                    b.ToTable("TrafficFineCases", (string)null);
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.TrafficFinePaymentProof", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<decimal>("Amount")
+                        .HasPrecision(18)
+                        .HasColumnType("numeric(18,0)")
+                        .HasColumnName("amount");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("EvidenceUrls")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("evidence_urls");
+
+                    b.Property<string>("Note")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("note");
+
+                    b.Property<DateTime?>("OwnerReceiptConfirmedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("owner_receipt_confirmed_at");
+
+                    b.Property<DateTime>("PaidAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("paid_at");
+
+                    b.Property<string>("ReviewNote")
+                        .HasColumnType("text")
+                        .HasColumnName("review_note");
+
+                    b.Property<DateTime?>("ReviewedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("reviewed_at");
+
+                    b.Property<long?>("ReviewedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("reviewed_by");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.Property<long>("SubmittedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("submitted_by");
+
+                    b.Property<long>("TrafficFineCaseId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("traffic_fine_case_id");
+
+                    b.Property<string>("TransactionReference")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("transaction_reference");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TrafficFineCaseId");
+
+                    b.ToTable("TrafficFinePaymentProofs", (string)null);
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.TrustScore", b =>
@@ -5147,6 +5468,15 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.InspectionReportRevision", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.InspectionReport", null)
+                        .WithMany()
+                        .HasForeignKey("InspectionReportId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.OwnerApplication", b =>
                 {
                     b.HasOne("MoveVN.Domain.Entities.VerificationRequest", null)
@@ -5183,6 +5513,24 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Navigation("Model");
 
                     b.Navigation("PricingRegion");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.TrafficFineCase", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.Dispute", null)
+                        .WithMany()
+                        .HasForeignKey("DisputeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.TrafficFinePaymentProof", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.TrafficFineCase", null)
+                        .WithMany("PaymentProofs")
+                        .HasForeignKey("TrafficFineCaseId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>
@@ -5309,6 +5657,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("MoveVN.Domain.Entities.CmsPage", b =>
                 {
                     b.Navigation("Assets");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.TrafficFineCase", b =>
+                {
+                    b.Navigation("PaymentProofs");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Vehicle", b =>

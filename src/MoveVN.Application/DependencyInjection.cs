@@ -113,6 +113,7 @@ public static class DependencyInjection
         services.AddScoped<IBookingRiskScorer, RuleBasedBookingRiskScorer>();
         services.AddScoped<IBookingService, BookingService>();
         services.AddScoped<IBookingWalletService, BookingWalletService>();
+        services.AddScoped<CheckoutReportService>();
         services.AddScoped<MoveVN.Application.Modules.Payments.Services.IPlatformWalletService, MoveVN.Application.Modules.Payments.Services.PlatformWalletService>();
         services.AddScoped<IChatService, ChatService>();
         services.AddScoped<MoveVN.Application.Modules.Payments.Interfaces.IPaymentService, MoveVN.Application.Modules.Payments.Services.PaymentService>();
@@ -125,6 +126,7 @@ public static class DependencyInjection
         services.AddScoped<MoveVN.Application.Modules.Finance.Interfaces.IFinanceService, MoveVN.Application.Modules.Finance.Services.FinanceService>();
         services.AddScoped<MoveVN.Application.Modules.Wallets.Interfaces.IAdminWalletService, MoveVN.Application.Modules.Wallets.Services.AdminWalletService>();
         services.AddScoped<IDisputeService, DisputeService>();
+        services.AddScoped<TrafficFineService>();
         services.AddScoped<ICmsPageService, CmsPageService>();
         services.AddScoped<IPromotionService, PromotionService>();
         services.AddScoped<IBannerService, BannerService>();
