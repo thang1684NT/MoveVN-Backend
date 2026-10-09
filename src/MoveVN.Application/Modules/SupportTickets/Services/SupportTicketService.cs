@@ -22,17 +22,20 @@ public class SupportTicketService : ISupportTicketService
     private readonly INotificationService _notificationService;
     private readonly ICloudinaryService _cloudinaryService;
     private readonly MoveVN.Application.Modules.Assistant.IAssistantTicketGuard? _assistantGuard;
+    private readonly MoveVN.Application.Modules.SupportQuality.ISupportQualityTracker? _quality;
 
     public SupportTicketService(
         ISupportTicketRepository repository,
         INotificationService notificationService,
         ICloudinaryService cloudinaryService,
-        MoveVN.Application.Modules.Assistant.IAssistantTicketGuard? assistantGuard = null)
+        MoveVN.Application.Modules.Assistant.IAssistantTicketGuard? assistantGuard = null,
+        MoveVN.Application.Modules.SupportQuality.ISupportQualityTracker? quality = null)
     {
         _repository = repository;
         _notificationService = notificationService;
         _cloudinaryService = cloudinaryService;
         _assistantGuard = assistantGuard;
+        _quality = quality;
     }
 
     public async Task<SupportTicketDetailResponse> CreateAsync(CreateSupportTicketRequest request, long customerId, CancellationToken cancellationToken = default)
@@ -51,6 +54,8 @@ public class SupportTicketService : ISupportTicketService
         await _repository.AddAsync(ticket, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
 
+        await using var qualityLease = _quality == null ? null : await _quality.BeginAsync(ticket.Id, cancellationToken);
+        if (_quality != null) await _quality.CreatedAsync(ticket, cancellationToken);
         await _repository.AddMessageAsync(new TicketMessage
         {
             TicketId = ticket.Id,
@@ -61,6 +66,7 @@ public class SupportTicketService : ISupportTicketService
         }, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
 
+        if (qualityLease != null) await qualityLease.CommitAsync(cancellationToken);
         await NotifyStaffAsync(ticket, "Support ticket mới", $"{ticket.TicketNumber}: {ticket.Subject}", cancellationToken);
 
         return await GetDetailOrThrowAsync(ticket.Id, cancellationToken);
@@ -96,6 +102,7 @@ public class SupportTicketService : ISupportTicketService
     public async Task<SupportTicketDetailResponse> AddMessageAsync(long ticketId, long senderId, bool isStaffOrAdmin, AddTicketMessageRequest request, CancellationToken cancellationToken = default)
     {
         await using var lease = _assistantGuard == null ? null : await _assistantGuard.BeginAsync(ticketId, senderId, isStaffOrAdmin, cancellationToken);
+        await using var qualityLease = _quality == null ? null : await _quality.BeginAsync(ticketId, cancellationToken);
         var ticket = await _repository.GetByIdAsync(ticketId, cancellationToken)
             ?? throw new NotFoundException("Support ticket not found.");
 
@@ -128,7 +135,9 @@ public class SupportTicketService : ISupportTicketService
         }, cancellationToken);
 
         _repository.Update(ticket);
+        if (_quality != null && isStaffOrAdmin) await _quality.HumanResponseAsync(ticket, senderId, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
+        if (qualityLease != null) await qualityLease.CommitAsync(cancellationToken);
 
         if (lease is { IsAssistantTicket: false }) await lease.CommitAsync(cancellationToken);
         if (isStaffOrAdmin)
@@ -153,15 +162,19 @@ public class SupportTicketService : ISupportTicketService
     public async Task<SupportTicketDetailResponse> UpdateStatusAsync(long ticketId, long staffId, UpdateSupportTicketStatusRequest request, CancellationToken cancellationToken = default)
     {
         await using var lease = _assistantGuard == null ? null : await _assistantGuard.BeginAsync(ticketId, staffId, true, cancellationToken);
+        await using var qualityLease = _quality == null ? null : await _quality.BeginAsync(ticketId, cancellationToken);
         var ticket = await _repository.GetByIdAsync(ticketId, cancellationToken)
             ?? throw new NotFoundException("Support ticket not found.");
 
+        var previousStatus = ticket.Status;
         ticket.Status = Normalize(request.Status, Statuses, "Open");
         ticket.AssignedStaffId ??= staffId;
         ticket.ResolvedAt = ticket.Status is "Resolved" or "Closed" ? DateTime.UtcNow : null;
 
         _repository.Update(ticket);
+        if (_quality != null) await _quality.StatusAsync(ticket, previousStatus, staffId, cancellationToken);
         await _repository.SaveChangesAsync(cancellationToken);
+        if (qualityLease != null) await qualityLease.CommitAsync(cancellationToken);
 
         if (lease is { IsAssistantTicket: false }) await lease.CommitAsync(cancellationToken);
         await NotifyUserAsync(

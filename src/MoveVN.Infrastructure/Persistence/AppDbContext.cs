@@ -79,6 +79,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<StaffProfile> StaffProfiles => Set<StaffProfile>();
     public DbSet<SupportTicket> SupportTickets => Set<SupportTicket>();
+    public DbSet<SupportSlaPolicy> SupportSlaPolicies => Set<SupportSlaPolicy>();
+    public DbSet<SupportSlaCycle> SupportSlaCycles => Set<SupportSlaCycle>();
+    public DbSet<SupportTicketFeedback> SupportTicketFeedback => Set<SupportTicketFeedback>();
+    public DbSet<SupportSlaReminder> SupportSlaReminders => Set<SupportSlaReminder>();
     public DbSet<SystemConfig> SystemConfig => Set<SystemConfig>();
     public DbSet<TicketMessage> TicketMessages => Set<TicketMessage>();
     public DbSet<TrustScore> TrustScores => Set<TrustScore>();
@@ -442,6 +446,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<VerificationRequest>().HasIndex(entity => new { entity.UserId, entity.Type, entity.RequestedVehicleType });
 
         ReportCenterEntityConfiguration.Configure(builder);
+        SupportQualityEntityConfiguration.Configure(builder);
         ApplySnakeCaseColumnNames(builder);
 
         foreach (var entityType in builder.Model.GetEntityTypes())
