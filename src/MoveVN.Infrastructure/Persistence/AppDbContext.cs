@@ -71,6 +71,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<PromotionUsage> PromotionUsages => Set<PromotionUsage>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Report> Reports => Set<Report>();
+    public DbSet<ReportTemplate> ReportTemplates => Set<ReportTemplate>();
+    public DbSet<ReportSchedule> ReportSchedules => Set<ReportSchedule>();
+    public DbSet<ReportExportJob> ReportExportJobs => Set<ReportExportJob>();
     public DbSet<Review> Reviews => Set<Review>();
     public new DbSet<Role> Roles => Set<Role>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
@@ -438,6 +441,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<VerificationRequest>().HasIndex(entity => new { entity.UserId, entity.Type, entity.CreatedAt });
         builder.Entity<VerificationRequest>().HasIndex(entity => new { entity.UserId, entity.Type, entity.RequestedVehicleType });
 
+        ReportCenterEntityConfiguration.Configure(builder);
         ApplySnakeCaseColumnNames(builder);
 
         foreach (var entityType in builder.Model.GetEntityTypes())
