@@ -160,7 +160,7 @@ public class PayOsService : IPayOsService
 
     public async Task<PayoutInfo> GetPayoutInfoAsync(string payoutId)
     {
-        EnsurePayoutConfigured();
+        EnsureConfigured("tra cứu lệnh chi hộ");
         var response = await _payOSPayout.Payouts.GetAsync(payoutId);
 
         var transaction = response.Transactions?.SingleOrDefault();
@@ -187,7 +187,7 @@ public class PayOsService : IPayOsService
 
     public async Task<decimal> GetPayoutBalanceAsync()
     {
-        EnsurePayoutConfigured();
+        EnsureConfigured("xem số dư chi hộ");
         try
         {
             _logger.LogInformation("Calling PayOS payout balance API...");

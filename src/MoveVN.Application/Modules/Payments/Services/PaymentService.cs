@@ -114,9 +114,10 @@ public class PaymentService : IPaymentService
             }
         }
 
-        // Generate unique OrderCode (PayOS requires Int64). bookingId + timestamp + random suffix
-        // avoids collisions when two links are created within the same second.
-        orderCode = long.Parse($"{bookingId}{DateTime.UtcNow:yyMMddHHmmss}{Random.Shared.Next(10, 99)}");
+        // Generate unique OrderCode (PayOS yêu cầu Int64 ≤ 2^53-1 = 9007199254740991).
+        // KHÔNG nhồi bookingId vào mã nữa (mã cũ {bookingId}{timestamp}{rand} tràn giới hạn
+        // khi bookingId lên 2-3 chữ số); booking đã lưu trên dòng Payment nên tra cứu đủ dùng.
+        orderCode = await GenerateUniqueOrderCodeAsync(cancellationToken);
 
         var amount = booking.DepositAmount; // Usually customer pays deposit first
 
@@ -266,7 +267,7 @@ public class PaymentService : IPaymentService
 
         if (orderCode <= 0)
         {
-            orderCode = long.Parse($"{bookingId}{DateTime.UtcNow:yyMMddHHmmss}{Random.Shared.Next(10, 99)}");
+            orderCode = await GenerateUniqueOrderCodeAsync(cancellationToken);
             payment.OrderCode = orderCode;
         }
 
@@ -955,6 +956,25 @@ public class PaymentService : IPaymentService
             orderCode,
             payOsResponse.PaymentLinkId
         );
+    }
+
+    // ──────────────────────────────────────────────
+    //  Sinh OrderCode an toàn cho PayOS (≤ 9007199254740991) + duy nhất trong DB.
+    // ──────────────────────────────────────────────
+    private async Task<long> GenerateUniqueOrderCodeAsync(CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var candidate = long.Parse($"{DateTime.UtcNow:yyMMddHHmmss}{Random.Shared.Next(100, 999)}");
+            if (!(await _paymentRepo.FindAsync(p => p.OrderCode == candidate, cancellationToken)).Any())
+            {
+                return candidate;
+            }
+        }
+
+        // Gần như không xảy ra (trùng cả giây lẫn random 5 lần): vẫn trả mã hợp lệ,
+        // PayOS sẽ báo trùng rõ ràng thay vì tràn số.
+        return long.Parse($"{DateTime.UtcNow:yyMMddHHmmss}{Random.Shared.Next(100, 999)}");
     }
 
     // ──────────────────────────────────────────────
