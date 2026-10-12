@@ -125,6 +125,7 @@ builder.Services.AddHostedService<BookingReminderBackgroundService>();
 builder.Services.AddHostedService<TrafficFineReminderBackgroundService>();
 builder.Services.AddHostedService<AuditOutboxBackgroundService>();
 builder.Services.AddHostedService<ReportCenterBackgroundService>();
+builder.Services.AddHostedService<SupportQualityBackgroundService>();
 builder.Services.AddHostedService<BookingPayoutBackgroundService>();
     builder.Services.AddHostedService<ContractLifecycleBackgroundService>();
 

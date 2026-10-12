@@ -49,6 +49,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportExplorerService, ReportExplorerService>();
         services.AddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddScoped<MoveVN.Application.Modules.SupportQuality.ISupportQualityService, Services.SupportQuality.SupportQualityService>();
+        services.AddScoped<MoveVN.Application.Modules.SupportQuality.ISupportQualityTracker, Services.SupportQuality.SupportQualityTracker>();
+        services.AddScoped<MoveVN.Application.Modules.SupportQuality.ISupportQualityProcessor, Services.SupportQuality.SupportQualityProcessor>();
         services.AddScoped<MoveVN.Application.Modules.ReportCenter.IReportCenterService, Services.ReportCenter.ReportCenterService>();
         services.AddScoped<MoveVN.Application.Modules.ReportCenter.IReportWorkbookBuilder, Services.ReportCenter.ReportWorkbookBuilder>();
         services.AddScoped<MoveVN.Application.Modules.ReportCenter.IReportCenterProcessor, Services.ReportCenter.ReportCenterProcessor>();
