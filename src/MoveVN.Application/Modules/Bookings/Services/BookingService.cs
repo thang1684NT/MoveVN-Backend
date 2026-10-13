@@ -1205,6 +1205,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (request.Images.Count > 12)
             throw new ValidationException(new[] { "Chỉ được tải tối đa 12 ảnh check-in." });
 
+        var captureError = InspectionPhotoRules.ValidateCaptureTimes(request.Images, DateTime.UtcNow);
+        if (captureError is not null) throw new ValidationException([captureError]);
+
         var uploadedUrls = new List<string>();
         foreach (var image in request.Images)
         {
@@ -1296,6 +1299,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             throw new ValidationException(["Giờ bàn giao phải nằm từ lúc bắt đầu thuê đến hiện tại."]);
         if (request.Images.Count is < 1 or > 12)
             throw new ValidationException(["Cần từ 1 đến 12 ảnh trả xe."]);
+
+        var checkOutCaptureError = InspectionPhotoRules.ValidateCaptureTimes(request.Images, DateTime.UtcNow);
+        if (checkOutCaptureError is not null) throw new ValidationException([checkOutCaptureError]);
 
         var uploadedUrls = new List<string>();
         foreach (var image in request.Images)

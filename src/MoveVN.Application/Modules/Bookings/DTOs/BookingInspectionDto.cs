@@ -16,6 +16,11 @@ public class InspectionImageUpload
 {
     public Stream Content { get; set; } = Stream.Null;
     public string FileName { get; set; } = string.Empty;
+    /// <summary>
+    /// Gio chup do client khai bao (ISO 8601, UTC). Bat buoc khi file khong con EXIF
+    /// (vd anh da qua xu ly watermark); backend doi chieu voi gio he thong.
+    /// </summary>
+    public DateTime? CapturedAt { get; set; }
 }
 
 public class InspectionReportResponse

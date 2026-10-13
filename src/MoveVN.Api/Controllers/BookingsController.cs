@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Globalization;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Bookings.DTOs;
@@ -70,6 +71,7 @@ public class BookingsController : BaseApiController
         [FromForm] bool damageNoted,
         [FromForm] string? damageDescription,
         [FromForm] List<IFormFile> images,
+        [FromForm] List<string>? capturedAts,
         CancellationToken cancellationToken)
     {
         var validationError = ValidateInspectionImages(images);
@@ -96,6 +98,7 @@ public class BookingsController : BaseApiController
                 {
                     Content = streams[index],
                     FileName = image.FileName,
+                    CapturedAt = ParseCapturedAt(capturedAts, index),
                 }).ToList(),
             };
 
@@ -122,6 +125,7 @@ public class BookingsController : BaseApiController
         [FromForm] bool damageNoted,
         [FromForm] string? damageDescription,
         [FromForm] List<IFormFile> images,
+        [FromForm] List<string>? capturedAts,
         CancellationToken cancellationToken)
     {
         var validationError = ValidateInspectionImages(images);
@@ -149,6 +153,7 @@ public class BookingsController : BaseApiController
                 {
                     Content = streams[index],
                     FileName = image.FileName,
+                    CapturedAt = ParseCapturedAt(capturedAts, index),
                 }).ToList(),
             };
 
@@ -401,6 +406,12 @@ public class BookingsController : BaseApiController
         }
 
         return null;
+    }
+
+    private static DateTime? ParseCapturedAt(List<string>? values, int index)
+    {
+        if (values is null || index >= values.Count) return null;
+        return DateTime.TryParse(values[index], null, DateTimeStyles.RoundtripKind, out var parsed) ? parsed : null;
     }
 }
 
