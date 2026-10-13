@@ -1165,8 +1165,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (booking.Status != "DepositPaid")
             throw new ValidationException(new[] { "Chỉ có thể tạo biên bản check-in cho booking đã đặt cọc." });
 
-        await EnsureCheckInAvailableAsync(booking, cancellationToken);
-
         await BookingReturnRules.EnsureVehicleReturnedAsync(_repo, booking, cancellationToken);
 
         if (await _repo.HasInspectionReportAsync(bookingId, "CheckIn", cancellationToken))
@@ -1226,8 +1224,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             Note = "Owner tao bien ban check-in, cho khach xac nhan nhan xe.",
         }, cancellationToken);
 
-        await AddInspectionAuditAsync("CreateCheckInReport", ownerId, "Owner", booking, report,
-            booking.Status, false, cancellationToken, uploadedUrls);
         await _repo.SaveChangesAsync(cancellationToken);
 
         await NotifyUserAsync(
@@ -1525,8 +1521,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         Booking booking, InspectionReport report, long actorId, bool hasActiveContract,
         string? overrideReason, CancellationToken cancellationToken)
     {
-        await EnsureCheckInAvailableAsync(booking, cancellationToken);
-
         if (overrideReason is not null)
         {
             await _auditLogRepository.AddAsync(new AuditLog
@@ -1681,8 +1675,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             Note = "Chu xe xac nhan da nhan xe, chuyen di hoan tat.",
         }, cancellationToken);
 
-        await AddInspectionAuditAsync("ConfirmCheckOut", customerId, "Customer", booking, report,
-            oldStatus, true, cancellationToken);
         await _repo.SaveChangesAsync(cancellationToken);
 
         await _auditLog.LogAsync(ownerId, "Owner", "Booking.OwnerReceipt", "Booking", booking.Id,
@@ -2056,9 +2048,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             ReturnAddress = b.ReturnAddress,
             CustomerNote = b.CustomerNote,
             Status = b.Status,
-            CanCheckInNow = checkInUnavailableReason is null,
-            CheckInOpensAt = b.StartDate.AddHours(-EarlyCheckInHours),
-            CheckInUnavailableReason = checkInUnavailableReason,
             RiskScore = risk.Score,
             RiskLevel = risk.Level,
             RiskFactors = risk.Factors,
