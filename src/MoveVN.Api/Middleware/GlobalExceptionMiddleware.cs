@@ -23,12 +23,47 @@ public class GlobalExceptionMiddleware
         {
             await _next(context);
         }
+        catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
+        {
+            // A disconnected client can cancel an in-flight Redis/database call.
+            // The request can no longer receive an error response, so do not report it as a server failure.
+            _logger.LogDebug("Request {Path} was cancelled by the client.", context.Request.Path);
+        }
         catch (Exception exception)
         {
-            _logger.LogError(exception, "Unhandled exception occurred while processing request {Path}.", context.Request.Path);
+            if (exception is PayoutOutcomeUnknownException)
+            {
+                // A payout may already have reached the bank; keep this high severity despite its 409 response.
+                _logger.LogCritical(exception, "Payout outcome requires reconciliation for request {Path}.", context.Request.Path);
+            }
+            else if (IsClientError(exception))
+            {
+                _logger.LogInformation("Request {Path} was rejected with {Code}: {Message}",
+                    context.Request.Path, GetErrorCode(exception), exception.Message);
+            }
+            else
+            {
+                _logger.LogError(exception, "Unhandled exception occurred while processing request {Path}.", context.Request.Path);
+            }
+
             await HandleExceptionAsync(context, exception);
         }
     }
+
+    private static bool IsClientError(Exception exception) => exception switch
+    {
+        AppException appException => (int)appException.ErrorCode.HttpCode is >= 400 and < 500,
+        ValidationException or NotFoundException => true,
+        _ => false
+    };
+
+    private static string GetErrorCode(Exception exception) => exception switch
+    {
+        AppException appException => appException.ErrorCode.Code,
+        ValidationException => "400",
+        NotFoundException => "404",
+        _ => "unknown"
+    };
 
     private static Task HandleExceptionAsync(HttpContext context, Exception exception)
     {
