@@ -22,6 +22,10 @@ public sealed class CreateAdminVehicleRequest
     public decimal? Longitude { get; set; }
     public decimal PricePerDay { get; set; }
     public int DepositPercent { get; set; }
+    public decimal? DeliveryFreeRadiusKm { get; set; }
+    public decimal? DeliveryFeePerKm { get; set; }
+    public decimal? DeliveryMaxRadiusKm { get; set; }
+
     public bool SecurityRequiresDeposit { get; set; }
     public decimal SecurityDepositAmount { get; set; }
     public string? PricingMode { get; set; }
@@ -54,6 +58,10 @@ public sealed class UpdateAdminVehicleRequest
     public decimal? Longitude { get; set; }
     public decimal PricePerDay { get; set; }
     public int DepositPercent { get; set; }
+    public decimal? DeliveryFreeRadiusKm { get; set; }
+    public decimal? DeliveryFeePerKm { get; set; }
+    public decimal? DeliveryMaxRadiusKm { get; set; }
+
     public bool SecurityRequiresDeposit { get; set; }
     public decimal SecurityDepositAmount { get; set; }
     public string? PricingMode { get; set; }
@@ -61,6 +69,8 @@ public sealed class UpdateAdminVehicleRequest
     public decimal? AutoMinPrice { get; set; }
     public decimal? AutoMaxPrice { get; set; }
     public List<int> FeatureIds { get; set; } = [];
+    public List<string>? ImageUrls { get; set; }
+    public int? FeaturedImageIndex { get; set; }
     public string? DocumentFileUrl { get; set; }
     public bool UseOcr { get; set; }
     public List<VehicleSurchargePolicyRequest> SurchargePolicies { get; set; } = [];

@@ -1,8 +1,8 @@
 ﻿using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Common.Encryption;
 using MoveVN.Application.Common.Security;
 using MoveVN.Application.Common.Interfaces;
@@ -34,6 +34,7 @@ public class DriverLicenseService : IDriverLicenseService
     private readonly ILogger<DriverLicenseService> _logger;
     private readonly INotificationService _notificationService;
     private readonly IEncryptionService _encryption;
+    private readonly IImageDownloader _imageDownloader;
 
     public DriverLicenseService(
         ICurrentUserContext currentUserContext,
@@ -48,7 +49,8 @@ public class DriverLicenseService : IDriverLicenseService
         IUnitOfWork unitOfWork,
         ILogger<DriverLicenseService> logger,
         INotificationService notificationService,
-        IEncryptionService encryption)
+        IEncryptionService encryption,
+        IImageDownloader imageDownloader)
     {
         _currentUserContext = currentUserContext;
         _userRepository = userRepository;
@@ -63,6 +65,7 @@ public class DriverLicenseService : IDriverLicenseService
         _logger = logger;
         _notificationService = notificationService;
         _encryption = encryption;
+        _imageDownloader = imageDownloader;
     }
 
     public async Task<DriverLicenseStatusResponse> GetCurrentAsync(CancellationToken cancellationToken = default)
@@ -328,6 +331,71 @@ public class DriverLicenseService : IDriverLicenseService
             ?? throw new AppException(ErrorCode.DRIVER_LICENSE_VERIFICATION_NOT_FOUND);
     }
 
+    /// <summary>
+    /// Re-runs OCR on the stored front image for diagnosis.
+    /// Read-only: never changes the verification request status.
+    /// </summary>
+    public async Task<DriverLicenseVerificationResult> TestOcrAsync(long id, CancellationToken cancellationToken = default)
+    {
+        var request = await _verificationRepository.GetByIdAsync(id, cancellationToken)
+            ?? throw new AppException(ErrorCode.DRIVER_LICENSE_VERIFICATION_NOT_FOUND);
+        if (request.Type != "DriverLicense")
+        {
+            throw new AppException(ErrorCode.DRIVER_LICENSE_REVIEW_INVALID_STATE);
+        }
+        if (string.IsNullOrWhiteSpace(request.FrontImageUrl))
+        {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Hồ sơ chưa có ảnh mặt trước để chạy OCR."]);
+        }
+
+        var imageBytes = await _imageDownloader.DownloadAsync(request.FrontImageUrl, cancellationToken);
+        try
+        {
+            return await _verificationClient.VerifyAsync(new DriverLicenseVerificationFileRequest
+            {
+                FileStream = new MemoryStream(imageBytes),
+                FileName = $"driver-license-{id}.jpg",
+            }, cancellationToken);
+        }
+        catch (AppException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "OCR test failed for driver license verification {Id}.", id);
+            throw new AppException(ErrorCode.FPT_AI_VERIFICATION_FAILED, ["Không kết nối được tới dịch vụ OCR."]);
+        }
+    }
+
+    /// <summary>
+    /// Runs OCR on an arbitrary uploaded image for diagnosis (staff tool).
+    /// Read-only: never creates a verification request. When fullName is
+    /// provided, it is forwarded to the AI for name matching; otherwise the
+    /// AI skips it (nameMatch.provided will be false).
+    /// </summary>
+    public async Task<DriverLicenseVerificationResult> TestOcrUploadAsync(byte[] imageBytes, string fileName, string? fullName, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await _verificationClient.VerifyAsync(new DriverLicenseVerificationFileRequest
+            {
+                FileStream = new MemoryStream(imageBytes),
+                FileName = fileName,
+                FullName = string.IsNullOrWhiteSpace(fullName) ? null : fullName.Trim(),
+            }, cancellationToken);
+        }
+        catch (AppException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "OCR upload test failed for file {FileName}.", fileName);
+            throw new AppException(ErrorCode.FPT_AI_VERIFICATION_FAILED, ["Không kết nối được tới dịch vụ OCR."]);
+        }
+    }
+
     public async Task ApproveAsync(long id, DriverLicenseApproveRequest approveRequest, CancellationToken cancellationToken = default)
     {
         approveRequest ??= new DriverLicenseApproveRequest();
@@ -464,6 +532,10 @@ public class DriverLicenseService : IDriverLicenseService
 
         var previousPublicId = existing?.FrontImagePublicId;
         var previousRequestId = existing?.VerificationRequestId;
+        var issueDate = A1GrandfatherRule.ParseIssueDate(result.Extracted.IssueDate);
+        var expiryStatus = string.IsNullOrWhiteSpace(result.Extracted.ExpiryStatus)
+            ? null
+            : result.Extracted.ExpiryStatus.Trim();
 
         if (existing is null)
         {
@@ -473,6 +545,8 @@ public class DriverLicenseService : IDriverLicenseService
                 VehicleType = requestedVehicleType,
                 LicenseNumber = _encryption.Encrypt(result.Extracted.DriverLicenseNumber),
                 LicenseClass = result.Extracted.LicenseClass,
+                LicenseIssueDate = issueDate,
+                LicenseExpiryStatus = expiryStatus,
                 FrontImageUrl = request.FrontImageUrl,
                 FrontImagePublicId = request.FrontImagePublicId,
                 VerificationRequestId = request.Id,
@@ -485,6 +559,15 @@ public class DriverLicenseService : IDriverLicenseService
         {
             existing.LicenseNumber = _encryption.Encrypt(result.Extracted.DriverLicenseNumber);
             existing.LicenseClass = result.Extracted.LicenseClass;
+            if (issueDate.HasValue)
+            {
+                existing.LicenseIssueDate = issueDate;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expiryStatus))
+            {
+                existing.LicenseExpiryStatus = expiryStatus;
+            }
             existing.FrontImageUrl = request.FrontImageUrl;
             existing.FrontImagePublicId = request.FrontImagePublicId;
             existing.VerificationRequestId = request.Id;
@@ -646,6 +729,8 @@ public class DriverLicenseService : IDriverLicenseService
             VehicleType = license.VehicleType,
             DriverLicenseNumber = DocumentMask.Mask(_encryption.Decrypt(license.LicenseNumber)),
             LicenseClass = license.LicenseClass,
+            LicenseIssueDate = license.LicenseIssueDate,
+            LicenseExpiryStatus = license.LicenseExpiryStatus,
             FrontImageUrl = license.FrontImageUrl,
             VerificationRequestId = license.VerificationRequestId,
             OcrConfidence = license.OcrConfidence,
@@ -750,18 +835,7 @@ public class DriverLicenseService : IDriverLicenseService
     }
 
     private static List<string> ExtractLicenseClassCodes(string? licenseClass)
-    {
-        if (string.IsNullOrWhiteSpace(licenseClass))
-        {
-            return [];
-        }
-
-        return Regex.Matches(licenseClass.ToUpperInvariant(), @"[A-Z]{1,3}[0-9]?(?:E)?")
-            .Select(match => match.Value.Trim())
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
+        => Common.Helpers.DriverLicenseClassCodes.Extract(licenseClass);
 
     private static string NormalizeRequestedVehicleType(string value)
     {

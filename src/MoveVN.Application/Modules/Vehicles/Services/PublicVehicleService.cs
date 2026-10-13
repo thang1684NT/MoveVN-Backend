@@ -212,10 +212,11 @@ PlatformFeeType = feeRule?.FeeType,
 
     public async Task<PublicVehicleAiSearchResponse> SearchWithAiAsync(
         PublicVehicleAiSearchRequest request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        int maxPageSize = 50)
     {
         var page = Math.Max(1, request.Page);
-        var pageSize = Math.Clamp(request.PageSize, 1, 50);
+        var pageSize = Math.Clamp(request.PageSize, 1, Math.Clamp(maxPageSize, 1, 300));
         var current = request.CurrentFilters ?? new PublicVehicleAiSearchFilters();
 
         MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery parsed;
@@ -290,7 +291,7 @@ PlatformFeeType = feeRule?.FeeType,
             applied.Transmission,
             applied.BodyType,
             applied.BikeType,
-            engineCapacity: null,
+            engineCapacity: applied.EngineCapacity,
             applied.PriceFrom,
             applied.PriceTo,
             applied.FeatureIds,
@@ -449,7 +450,8 @@ PlatformFeeType = feeRule?.FeeType,
             SeatCount = GetInt(parsed, "seats_min")?.ToString() ?? current.SeatCount,
             Transmission = NormalizeTransmission(GetString(parsed, "transmission")) ?? current.Transmission,
             BodyType = current.BodyType,
-            BikeType = current.BikeType,
+            BikeType = GetString(parsed, "bike_type") ?? current.BikeType,
+            EngineCapacity = GetString(parsed, "engine_capacity") ?? current.EngineCapacity,
             PriceFrom = GetDecimal(parsed, "price_min") ?? GetDecimal(parsed, "price_from") ?? current.PriceFrom,
             PriceTo = GetDecimal(parsed, "price_max") ?? GetDecimal(parsed, "price_to") ?? current.PriceTo,
             FeatureIds = current.FeatureIds,

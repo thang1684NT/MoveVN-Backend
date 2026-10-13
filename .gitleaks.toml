@@ -1,0 +1,41 @@
+# Gitleaks config cho MoveVN-Backend: chặn commit secret (PayOS, JWT, connection string, key mã hóa).
+# Chạy cục bộ qua pre-commit hook (.githooks/pre-commit). Toàn bộ secret thật phải nằm
+# trong .env (đã gitignore) hoặc biến môi trường/vault, KHÔNG trong file tracked.
+[extend]
+useDefault = true
+
+[[rules]]
+id = "payos-api-key"
+description = "PayOS API key / checksum key đi kèm chữ payos"
+regex = '''(?i)payos[^"'`\n]{0,30}(api[_-]?key|checksum[_-]?key|client[_-]?secret|secret)[^"'`\n]{0,10}[:=][^"'`\n]{0,5}["']?[0-9a-f]{8,}'''
+tags = ["key", "payos"]
+
+[[rules]]
+id = "movevn-encryption-key"
+description = "ENCRYPTION_KEY gán giá trị thật trong file tracked"
+regex = '''(?i)ENCRYPTION_KEY\s*=\s*["']?[^"'\s]{8,}["']?'''
+tags = ["key", "encryption"]
+
+[[rules]]
+id = "movevn-db-password-inline"
+description = "Connection string kèm password trong code/config tracked (bỏ qua dummy ngắn như Password=test trong test)"
+regex = '''(?i)(Host|Server)=[^;]*;.*(Password|Pwd)=[^;\s"']{8,}'''
+tags = ["password", "database"]
+
+[[rules]]
+id = "movevn-jwt-key-inline"
+description = "Jwt Key gán giá trị thật trong appsettings tracked"
+regex = '''"Key"\s*:\s*"[^"]{16,}"'''
+tags = ["key", "jwt"]
+
+[allowlist]
+description = "Bỏ qua file mẫu chỉ chứa placeholder rỗng, giá trị giả trong test và file của gitleaks"
+paths = [
+  '''\.gitleaks\.toml$''',
+  '''\.githooks/''',
+]
+regexes = [
+  '''"Key"\s*:\s*""''',
+  '''PAYOS__\w+["']?\s*[:=]\s*["']?\s*["']''',
+  '''(?i)Password=(test|password|1234|changeme|example|xxx+)''',
+]

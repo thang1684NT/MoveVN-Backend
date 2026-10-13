@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Models;
@@ -12,10 +13,12 @@ namespace MoveVN.Application.Modules.VehicleModelVariants.Services;
 public class VehicleModelVariantService : IVehicleModelVariantService
 {
     private readonly IVehicleCatalogRepository _repository;
+    private readonly IVehicleEmbeddingScheduler _embeddingScheduler;
 
-    public VehicleModelVariantService(IVehicleCatalogRepository repository)
+    public VehicleModelVariantService(IVehicleCatalogRepository repository, IVehicleEmbeddingScheduler embeddingScheduler)
     {
         _repository = repository;
+        _embeddingScheduler = embeddingScheduler;
     }
 
     public async Task<PagedResult<VehicleModelVariantResponse>> GetAllAsync(
@@ -232,6 +235,19 @@ public class VehicleModelVariantService : IVehicleModelVariantService
         var vehicleType = NormalizeVehicleType(request.VehicleType);
         await ValidateVariantReferencesAsync(model.BrandId, vehicleType, request.RequiredLicenseClassId, cancellationToken);
 
+        var searchContentChanged = entity.Name != request.Name.Trim()
+            || entity.SeatCount != request.SeatCount
+            || entity.Transmission != request.Transmission
+            || entity.FuelType != request.FuelType
+            || entity.BodyType != request.BodyType
+            || entity.Drivetrain != request.Drivetrain
+            || entity.BikeType != request.BikeType
+            || entity.EngineCapacity != request.EngineCapacity;
+        var vehicleIds = searchContentChanged
+            ? await _repository.Vehicles.Where(vehicle => vehicle.VariantId == id)
+                .Select(vehicle => vehicle.Id).ToListAsync(cancellationToken)
+            : [];
+
         entity.ModelId = request.ModelId;
         entity.Name = request.Name.Trim();
         entity.VehicleType = vehicleType;
@@ -247,6 +263,9 @@ public class VehicleModelVariantService : IVehicleModelVariantService
         entity.UpdatedAt = DateTime.UtcNow;
 
         await _repository.SaveChangesAsync(cancellationToken);
+
+        foreach (var vehicleId in vehicleIds)
+            _embeddingScheduler.Enqueue(vehicleId);
 
         return await GetByIdAsync(entity.Id, cancellationToken);
     }

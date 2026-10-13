@@ -14,6 +14,7 @@ public class MongoIndexInitializer
 
     public async Task CreateIndexesAsync(CancellationToken cancellationToken = default)
     {
+        await DisableAuditTtlAsync(cancellationToken);
         await EnsureUniqueActiveBookingRoomIndexAsync(cancellationToken);
 
         await _context.ChatRooms.Indexes.CreateManyAsync([
@@ -38,6 +39,11 @@ public class MongoIndexInitializer
         await _context.UserActivityLogs.Indexes.CreateManyAsync([
             new CreateIndexModel<UserActivityLogDocument>(Builders<UserActivityLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(90) }),
             new CreateIndexModel<UserActivityLogDocument>(Builders<UserActivityLogDocument>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.SessionId).Descending(x => x.Timestamp))
+        ], cancellationToken: cancellationToken);
+
+        await _context.UserDailyActivities.Indexes.CreateManyAsync([
+            new CreateIndexModel<UserDailyActivityDocument>(Builders<UserDailyActivityDocument>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.Day), new CreateIndexOptions { Unique = true }),
+            new CreateIndexModel<UserDailyActivityDocument>(Builders<UserDailyActivityDocument>.IndexKeys.Ascending(x => x.Day))
         ], cancellationToken: cancellationToken);
 
         await _context.SearchLogs.Indexes.CreateOneAsync(
@@ -88,7 +94,7 @@ public class MongoIndexInitializer
         await _context.UserManagementAuditLogs.Indexes.CreateManyAsync([
             new CreateIndexModel<UserManagementAuditLogDocument>(Builders<UserManagementAuditLogDocument>.IndexKeys.Ascending(x => x.TargetUserId).Descending(x => x.Timestamp)),
             new CreateIndexModel<UserManagementAuditLogDocument>(Builders<UserManagementAuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
-            new CreateIndexModel<UserManagementAuditLogDocument>(Builders<UserManagementAuditLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
+            new CreateIndexModel<UserManagementAuditLogDocument>(Builders<UserManagementAuditLogDocument>.IndexKeys.Descending(x => x.Timestamp).Descending(x => x.Id))
         ], cancellationToken);
 
         await _context.BroadcastNotificationLogs.Indexes.CreateManyAsync([
@@ -96,11 +102,40 @@ public class MongoIndexInitializer
             new CreateIndexModel<BroadcastNotificationLogDocument>(Builders<BroadcastNotificationLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
         ], cancellationToken);
 
+        await _context.AuditLogs.Indexes.CreateManyAsync([
+            new CreateIndexModel<AuditLogDocument>(Builders<AuditLogDocument>.IndexKeys.Ascending(x => x.EntityType).Ascending(x => x.EntityId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<AuditLogDocument>(Builders<AuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<AuditLogDocument>(Builders<AuditLogDocument>.IndexKeys.Descending(x => x.Timestamp).Descending(x => x.Id))
+        ], cancellationToken);
+
         await _context.WithdrawalAuditLogs.Indexes.CreateManyAsync([
             new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.WithdrawalId).Descending(x => x.Timestamp)),
             new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
-            new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(365) })
+            new CreateIndexModel<WithdrawalAuditLogDocument>(Builders<WithdrawalAuditLogDocument>.IndexKeys.Descending(x => x.Timestamp).Descending(x => x.Id))
         ], cancellationToken);
+
+        await _context.ContractAuditLogs.Indexes.CreateManyAsync([
+            new CreateIndexModel<ContractAuditLogDocument>(Builders<ContractAuditLogDocument>.IndexKeys.Ascending(x => x.ContractId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<ContractAuditLogDocument>(Builders<ContractAuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
+            new CreateIndexModel<ContractAuditLogDocument>(Builders<ContractAuditLogDocument>.IndexKeys.Descending(x => x.Timestamp).Descending(x => x.Id))
+        ], cancellationToken);
+    }
+
+    private async Task DisableAuditTtlAsync(CancellationToken ct)
+    {
+        foreach (var name in new[] { "audit_logs", "user_management_audit_logs", "contract_audit_logs", "withdrawal_audit_logs" })
+        {
+            var collection = _context.Database.GetCollection<MongoDB.Bson.BsonDocument>(name);
+            try
+            {
+                using var cursor = await collection.Indexes.ListAsync(ct);
+                foreach (var index in await cursor.ToListAsync(ct))
+                    if (index.Contains("expireAfterSeconds") && index["key"].AsBsonDocument.Names.Any(k => k.Equals("Timestamp", StringComparison.OrdinalIgnoreCase)))
+                        try { await collection.Indexes.DropOneAsync(index["name"].AsString, ct); }
+                        catch (MongoCommandException ex) when (ex.Code == 27) { }
+            }
+            catch (MongoCommandException ex) when (ex.Code == 26) { }
+        }
     }
 
     private async Task EnsureUniqueActiveBookingRoomIndexAsync(CancellationToken cancellationToken)

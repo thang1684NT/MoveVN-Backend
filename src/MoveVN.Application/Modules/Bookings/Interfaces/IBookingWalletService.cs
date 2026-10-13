@@ -7,17 +7,16 @@ public interface IBookingWalletService
 {
     Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default);
 
+    Task<decimal> GetUserWalletBalanceAsync(long userId, CancellationToken ct = default);
+
     BookingCancellationQuote BuildCancellationQuote(Booking booking, decimal paidDeposit, DateTime now);
 
-    BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now);
+    BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now, string? policyMessage = null);
 
     Task ReleaseCompletedEscrowAsync(
         Booking booking,
-        decimal completedDisputePayouts,
-        decimal completedDepositRefunds,
         DateTime settledAt,
-        CancellationToken ct = default,
-        decimal lateReturnFee = 0m);
+        CancellationToken ct = default);
 
     Task ApplyCancellationWalletSettlementAsync(
         Booking booking,
@@ -35,12 +34,16 @@ public interface IBookingWalletService
 
     Task AutoPayoutToOwnerAsync(Booking booking, decimal ownerAmount, CancellationToken ct = default);
 
-    Task<decimal> RefundDepositToCustomerAsync(
+    Task<decimal> TransferBetweenUsersAsync(
         Booking booking,
-        decimal completedDisputePayouts,
-        decimal completedDepositRefunds,
-        DateTime completedAt,
+        decimal amount,
+        long payerUserId,
+        long payeeUserId,
+        string transactionType,
+        string idempotencyKey,
+        string note,
+        DateTime occurredAt,
         CancellationToken ct = default);
 
-    Task<decimal> CreditDisputePayoutAsync(Booking booking, Dispute dispute, DateTime completedAt, CancellationToken ct = default);
+    Task<decimal> TryCollectUnpaidSurchargesAsync(Booking booking, DateTime now, CancellationToken ct = default);
 }

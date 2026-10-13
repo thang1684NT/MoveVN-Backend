@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Domain.Entities;
@@ -7,6 +8,11 @@ namespace MoveVN.Infrastructure.Persistence.Repositories.Bookings;
 
 public class BookingRepository : IBookingRepository
 {
+    public async Task AddInspectionRevisionAsync(InspectionReportRevision revision, CancellationToken ct = default)
+        => await _context.Set<InspectionReportRevision>().AddAsync(revision, ct);
+    public Task<List<InspectionReportRevision>> GetInspectionRevisionsAsync(long reportId, CancellationToken ct = default)
+        => _context.Set<InspectionReportRevision>().AsNoTracking().Where(r => r.InspectionReportId == reportId)
+            .OrderBy(r => r.Version).ToListAsync(ct);
     private readonly AppDbContext _context;
 
     public BookingRepository(AppDbContext context)
@@ -43,7 +49,6 @@ public class BookingRepository : IBookingRepository
     public async Task<List<BookingSurcharge>> GetSurchargesAsync(long bookingId, CancellationToken cancellationToken = default)
         => await _context.BookingSurcharges
             .Where(s => s.BookingId == bookingId)
-            .AsNoTracking()
             .ToListAsync(cancellationToken);
 
     public Task<List<BookingPricingDetail>> GetPricingDetailsAsync(long bookingId, CancellationToken cancellationToken = default)
@@ -79,6 +84,8 @@ public class BookingRepository : IBookingRepository
 
     public async Task<List<Booking>> GetOverlappingBookingsAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default)
     {
+        startDate = RentalAvailabilityRules.PreparationStart(RentalAvailabilityRules.InputToUtc(startDate));
+        endDate = RentalAvailabilityRules.ReadyAt(RentalAvailabilityRules.InputToUtc(endDate));
         var query = _context.Bookings
             .Where(b => b.VehicleId == vehicleId
                 && (b.Status == "Pending" || b.Status == "Approved")
@@ -91,6 +98,11 @@ public class BookingRepository : IBookingRepository
         return await query.ToListAsync(cancellationToken);
     }
 
+    public Task<bool> HasCommittedOverlapAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default)
+        => global::MoveVN.Infrastructure.Persistence.Repositories.VehicleAvailabilityQuery
+            .UnavailableVehicleIds(_context, startDate, endDate, excludeBookingId, includeUnpaid: false)
+            .AnyAsync(id => id == vehicleId, cancellationToken);
+
     public async Task<Vehicle?> GetVehicleByIdAsync(long vehicleId, CancellationToken cancellationToken = default)
         => await _context.Vehicles.FirstOrDefaultAsync(v => v.Id == vehicleId, cancellationToken);
 
@@ -99,6 +111,48 @@ public class BookingRepository : IBookingRepository
 
     public async Task<TrustScore?> GetTrustScoreByUserIdAsync(long userId, CancellationToken cancellationToken = default)
         => await _context.TrustScores.FirstOrDefaultAsync(s => s.UserId == userId, cancellationToken);
+
+    public async Task BumpTrustPenaltyAsync(long userId, int penaltyCount, CancellationToken cancellationToken = default)
+    {
+        var trust = await _context.TrustScores.FirstOrDefaultAsync(s => s.UserId == userId, cancellationToken);
+        if (trust is null)
+        {
+            _context.TrustScores.Add(new TrustScore
+            {
+                UserId = userId,
+                Score = 50m,
+                Tier = "New",
+                CancellationCount = Math.Max(penaltyCount, 1),
+                LastCalculatedAt = DateTime.UtcNow,
+            });
+        }
+        else
+        {
+            trust.CancellationCount += Math.Max(penaltyCount, 1);
+            trust.Score = Math.Max(trust.Score - 10m * Math.Max(penaltyCount, 1), 0m);
+            trust.LastCalculatedAt = DateTime.UtcNow;
+        }
+    }
+
+    public async Task ReturnPromotionUsageAsync(long bookingId, CancellationToken cancellationToken = default)
+    {
+        var usage = await _context.PromotionUsages
+            .FirstOrDefaultAsync(u => u.BookingId == bookingId, cancellationToken);
+        if (usage is null)
+            return;
+
+        var promo = await _context.Promotions
+            .FirstOrDefaultAsync(p => p.Id == usage.PromotionId, cancellationToken);
+        if (promo is not null)
+        {
+            if (promo.UsageCount > 0)
+                promo.UsageCount--;
+            promo.UpdatedAt = DateTime.UtcNow;
+            _context.Promotions.Update(promo);
+        }
+
+        _context.PromotionUsages.Remove(usage);
+    }
 
     public async Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default)
     {
@@ -159,15 +213,50 @@ public class BookingRepository : IBookingRepository
 
     public async Task<bool> IsLicenseClassCompatibleAsync(string licenseClassCode, int requiredLicenseClassId, CancellationToken cancellationToken = default)
     {
-        var licenseClass = await _context.DriverLicenseClasses
-            .FirstOrDefaultAsync(lc => lc.Code == licenseClassCode, cancellationToken);
-
-        if (licenseClass is null)
+        // Chuỗi hạng lưu lúc xác minh là text thô từ OCR/nhập tay ("B2", "b2", "B2,C"...),
+        // trong khi master dùng mã chuẩn ("B2_LEGACY"). Chuẩn hóa + mở rộng alias
+        // giống luồng xác minh để không chặn oan (vd bằng B2 cũ thuê xe yêu cầu B2).
+        var userCodes = DriverLicenseClassCodes.Expand(DriverLicenseClassCodes.Extract(licenseClassCode));
+        if (userCodes.Count == 0)
+        {
             return false;
+        }
+
+        var classes = await _context.DriverLicenseClasses
+            .AsNoTracking()
+            .ToListAsync(cancellationToken);
+
+        var required = classes.FirstOrDefault(c => c.Id == requiredLicenseClassId);
+        if (required is null)
+        {
+            return false;
+        }
+
+        // Cùng mã (kể cả alias cũ/mới) luôn tương thích, kể cả khi thiếu dòng pair trong DB.
+        if (userCodes.Contains(DriverLicenseClassCodes.Normalize(required.Code)))
+        {
+            return true;
+        }
+
+        var userClassIds = classes
+            .Where(c => userCodes.Contains(DriverLicenseClassCodes.Normalize(c.Code)))
+            .Select(c => c.Id)
+            .ToList();
+        if (userClassIds.Count == 0)
+        {
+            return false;
+        }
 
         return await _context.DriverLicenseClassCompatibility
-            .AnyAsync(c => c.LicenseClassId == licenseClass.Id && c.AllowedRequiredLicenseClassId == requiredLicenseClassId, cancellationToken);
+            .AnyAsync(c => userClassIds.Contains(c.LicenseClassId) && c.AllowedRequiredLicenseClassId == requiredLicenseClassId, cancellationToken);
     }
+
+    public async Task<string?> GetLicenseClassCodeByIdAsync(int licenseClassId, CancellationToken cancellationToken = default)
+        => await _context.DriverLicenseClasses
+            .AsNoTracking()
+            .Where(lc => lc.Id == licenseClassId)
+            .Select(lc => lc.Code)
+            .FirstOrDefaultAsync(cancellationToken);
 
     public async Task AddStatusHistoryAsync(BookingStatusHistory history, CancellationToken cancellationToken = default)
         => await _context.BookingStatusHistory.AddAsync(history, cancellationToken);
@@ -226,6 +315,7 @@ public class BookingRepository : IBookingRepository
             .Take(request.PageSize)
             .Select(b => new BookingResponse
             {
+                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && f.Status == "Unpaid").Sum(f => (decimal?)f.Amount) ?? 0m,
                 Id = b.Id,
                 BookingCode = b.BookingCode,
                 CustomerId = b.CustomerId,
@@ -253,6 +343,8 @@ public class BookingRepository : IBookingRepository
                 UpdatedAt = b.UpdatedAt,
             })
             .ToListAsync(cancellationToken);
+
+        await FillVehicleNamesAsync(items, cancellationToken);
 
         return (items, totalCount);
     }
@@ -270,6 +362,7 @@ public class BookingRepository : IBookingRepository
             .Take(request.PageSize)
             .Select(b => new BookingResponse
             {
+                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && f.Status == "Unpaid").Sum(f => (decimal?)f.Amount) ?? 0m,
                 Id = b.Id,
                 BookingCode = b.BookingCode,
                 CustomerId = b.CustomerId,
@@ -299,6 +392,8 @@ public class BookingRepository : IBookingRepository
                 UpdatedAt = b.UpdatedAt,
             })
             .ToListAsync(cancellationToken);
+
+        await FillVehicleNamesAsync(items, cancellationToken);
 
         return (items, totalCount);
     }
@@ -316,6 +411,7 @@ public class BookingRepository : IBookingRepository
             .Take(request.PageSize)
             .Select(b => new BookingResponse
             {
+                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && f.Status == "Unpaid").Sum(f => (decimal?)f.Amount) ?? 0m,
                 Id = b.Id,
                 BookingCode = b.BookingCode,
                 CustomerId = b.CustomerId,
@@ -346,11 +442,46 @@ public class BookingRepository : IBookingRepository
             })
             .ToListAsync(cancellationToken);
 
+        await FillVehicleNamesAsync(items, cancellationToken);
+
         return (items, totalCount);
     }
 
-    private static IQueryable<Booking> ApplyListFilters(IQueryable<Booking> query, BookingListRequest request)
+    private async Task FillVehicleNamesAsync(List<BookingResponse> items, CancellationToken cancellationToken)
     {
+        var vehicleIds = items.Select(i => i.VehicleId).Distinct().ToList();
+        if (vehicleIds.Count == 0)
+            return;
+
+        var userIds = items.SelectMany(i => new[] { i.OwnerId, i.CustomerId }).Distinct().ToList();
+        var userNames = await _context.Users.AsNoTracking()
+            .Where(u => userIds.Contains(u.Id))
+            .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
+        foreach (var item in items)
+        {
+            item.OwnerName = userNames.GetValueOrDefault(item.OwnerId);
+            item.CustomerName = userNames.GetValueOrDefault(item.CustomerId);
+        }
+
+        var vehicles = await _context.Vehicles.Where(v => vehicleIds.Contains(v.Id)).ToListAsync(cancellationToken);
+        var brandIds = vehicles.Select(v => v.BrandId).Distinct().ToList();
+        var modelIds = vehicles.Select(v => v.ModelId).Distinct().ToList();
+        var brands = await _context.VehicleBrand.Where(b => brandIds.Contains(b.Id)).ToDictionaryAsync(b => b.Id, b => b.Name, cancellationToken);
+        var models = await _context.VehicleModel.Where(m => modelIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Name, cancellationToken);
+
+        var names = new Dictionary<long, string>();
+        foreach (var vehicle in vehicles)
+        {
+            var name = $"{(brands.TryGetValue(vehicle.BrandId, out var brandName) ? brandName : "")} {(models.TryGetValue(vehicle.ModelId, out var modelName) ? modelName : "")}".Trim();
+            names[vehicle.Id] = string.IsNullOrWhiteSpace(name) ? $"Xe #{vehicle.Id}" : name;
+        }
+
+        foreach (var item in items)
+            if (names.TryGetValue(item.VehicleId, out var name))
+                item.VehicleName = name;
+    }
+
+    private static IQueryable<Booking> ApplyListFilters(IQueryable<Booking> query, BookingListRequest request)    {
         if (!string.IsNullOrWhiteSpace(request.Status))
             query = query.Where(b => b.Status == request.Status);
 
@@ -414,6 +545,17 @@ public class BookingRepository : IBookingRepository
             .Take(batchSize)
             .ToListAsync(cancellationToken);
 
+    public async Task<List<Booking>> GetReturnedAwaitingReceiptAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default)
+        => await _context.Bookings
+            .Where(b => b.Status == "Returned"
+                && b.ReturnedAt.HasValue
+                && b.ReturnedAt < threshold
+                && !b.CompletedAt.HasValue)
+            .OrderBy(b => b.ReturnedAt)
+            .ThenBy(b => b.Id)
+            .Take(batchSize)
+            .ToListAsync(cancellationToken);
+
     public async Task AddReviewAsync(Review review, CancellationToken cancellationToken = default)
         => await _context.Reviews.AddAsync(review, cancellationToken);
 
@@ -441,8 +583,11 @@ public class BookingRepository : IBookingRepository
 
     public async Task<DateOnly?> GetNextAvailableDateAsync(long vehicleId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default)
     {
-        var startOnly = DateOnly.FromDateTime(startDate);
-        var endOnly = DateOnly.FromDateTime(endDate);
+        startDate = RentalAvailabilityRules.InputToUtc(startDate);
+        endDate = RentalAvailabilityRules.InputToUtc(endDate);
+        var (startOnly, endOnly) = RentalAvailabilityRules.OccupiedDates(startDate, endDate);
+        var bufferedStart = RentalAvailabilityRules.PreparationStart(startDate);
+        var bufferedEnd = RentalAvailabilityRules.ReadyAt(endDate);
 
         var blockedEnd = await _context.BlockedDates
             .Where(bd => bd.VehicleId == vehicleId && bd.StartDate <= endOnly && bd.EndDate >= startOnly)
@@ -451,18 +596,29 @@ public class BookingRepository : IBookingRepository
             .FirstOrDefaultAsync(cancellationToken);
 
         var bookingEnd = await _context.Bookings
-            .Where(b => b.VehicleId == vehicleId
-                && b.StartDate < endDate && b.EndDate > startDate
-                && b.Status != "Cancelled" && b.Status != "Rejected")
+            .Where(b => b.VehicleId == vehicleId)
+            .Select(b => new
+            {
+                b.Status, b.StartDate,
+                EndDate = RentalAvailabilityRules.ReturnedStatuses.Contains(b.Status)
+                    ? (_context.InspectionReports.Where(r => r.BookingId == b.Id && r.Type == "CheckOut")
+                        .Select(r => r.ActualReturnAt).FirstOrDefault() ?? b.EndDate)
+                    : b.EndDate
+            })
+            .Where(b => ((RentalAvailabilityRules.BlockingStatuses.Contains(b.Status)
+                        && b.StartDate < bufferedEnd && b.EndDate > bufferedStart)
+                    || (RentalAvailabilityRules.ReturnedStatuses.Contains(b.Status)
+                        && b.EndDate < endDate && b.EndDate > bufferedStart)))
             .OrderByDescending(b => b.EndDate)
-            .Select(b => (DateOnly?)DateOnly.FromDateTime(b.EndDate))
+            .Select(b => (DateTime?)b.EndDate)
             .FirstOrDefaultAsync(cancellationToken);
 
-        var latestEnd = blockedEnd.HasValue && bookingEnd.HasValue
-            ? (blockedEnd.Value > bookingEnd.Value ? blockedEnd.Value : bookingEnd.Value)
-            : blockedEnd ?? bookingEnd;
-
-        return latestEnd?.AddDays(1);
+        var blockedReady = blockedEnd?.AddDays(1);
+        var bookingReady = bookingEnd.HasValue
+            ? (DateOnly?)RentalAvailabilityRules.VietnamDate(RentalAvailabilityRules.ReadyAt(bookingEnd.Value)) : null;
+        return blockedReady.HasValue && bookingReady.HasValue
+            ? (blockedReady > bookingReady ? blockedReady : bookingReady)
+            : blockedReady ?? bookingReady;
     }
 
     public async Task SaveChangesAsync(CancellationToken cancellationToken = default)

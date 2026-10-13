@@ -7,7 +7,7 @@ using MoveVN.Infrastructure.Persistence.Repositories.Bookings;
 
 namespace MoveVN.Tests;
 
-public class VehicleAvailabilityConsistencyTests
+public partial class VehicleAvailabilityConsistencyTests
 {
     [Fact]
     public async Task Early_handover_reserves_actual_interval_without_changing_scheduled_start()
@@ -71,6 +71,7 @@ public class VehicleAvailabilityConsistencyTests
     [InlineData("DepositPaid", true)]
     [InlineData("Confirmed", true)]
     [InlineData("InProgress", true)]
+    [InlineData("Returning", true)]
     [InlineData("Completed", false)]
     [InlineData("Rejected", false)]
     [InlineData("Cancelled", false)]
@@ -100,8 +101,11 @@ public class VehicleAvailabilityConsistencyTests
         calendar.Should().ContainSingle();
         calendar[0].StartDate.Should().Be(day);
         calendar[0].EndDate.Should().Be(day);
-        (await SearchFindsCar(db, end, end.AddDays(1))).Should().BeTrue();
-        (await new BookingRepository(db).HasOverlapAsync(1, end, end.AddDays(1))).Should().BeFalse();
+        calendar[0].UnavailableUntil.Should().Be(Utc(end).AddHours(1));
+        (await SearchFindsCar(db, end, end.AddDays(1))).Should().BeFalse();
+        (await new BookingRepository(db).HasOverlapAsync(1, end, end.AddDays(1))).Should().BeTrue();
+        (await SearchFindsCar(db, end.AddHours(1), end.AddDays(1))).Should().BeTrue();
+        (await new BookingRepository(db).HasOverlapAsync(1, end.AddHours(1), end.AddDays(1))).Should().BeFalse();
     }
 
     [Fact]

@@ -221,6 +221,7 @@ public class AdminPostManagementService : IAdminPostManagementService
 
         await ValidateFeaturesAsync(request.FeatureIds, request.VehicleType, cancellationToken);
         ValidateDeposit(request.DepositPercent, request.SecurityRequiresDeposit, request.SecurityDepositAmount);
+        ValidateDelivery(request.DeliveryFreeRadiusKm, request.DeliveryFeePerKm, request.DeliveryMaxRadiusKm);
 
         var pricingRequest = BuildPricingRequest(request);
         var vehicleForValidation = new Vehicle
@@ -250,6 +251,10 @@ public class AdminPostManagementService : IAdminPostManagementService
             DepositPercent = request.DepositPercent,
             SecurityRequiresDeposit = request.SecurityRequiresDeposit,
             SecurityDepositAmount = request.SecurityRequiresDeposit ? request.SecurityDepositAmount : 0,
+            DeliveryFreeRadiusKm = request.DeliveryFreeRadiusKm,
+            DeliveryFeePerKm = request.DeliveryFeePerKm,
+            DeliveryMaxRadiusKm = request.DeliveryMaxRadiusKm,
+
             Status = VehicleStatus.Approved,
             ApprovedBy = adminUserId,
             ApprovedAt = DateTime.UtcNow,
@@ -510,6 +515,7 @@ public class AdminPostManagementService : IAdminPostManagementService
 
         await ValidateFeaturesAsync(request.FeatureIds, request.VehicleType, cancellationToken);
         ValidateDeposit(request.DepositPercent, request.SecurityRequiresDeposit, request.SecurityDepositAmount);
+        ValidateDelivery(request.DeliveryFreeRadiusKm, request.DeliveryFeePerKm, request.DeliveryMaxRadiusKm);
 
         var pricingRequest = BuildUpdatePricingRequest(request);
         var vehicleForValidation = new Vehicle
@@ -549,6 +555,10 @@ public class AdminPostManagementService : IAdminPostManagementService
         vehicle.DepositPercent = request.DepositPercent;
         vehicle.SecurityRequiresDeposit = request.SecurityRequiresDeposit;
         vehicle.SecurityDepositAmount = request.SecurityRequiresDeposit ? request.SecurityDepositAmount : 0;
+        vehicle.DeliveryFreeRadiusKm = request.DeliveryFreeRadiusKm;
+        vehicle.DeliveryFeePerKm = request.DeliveryFeePerKm;
+        vehicle.DeliveryMaxRadiusKm = request.DeliveryMaxRadiusKm;
+
 
         await _repository.SaveChangesAsync(cancellationToken);
 
@@ -564,6 +574,41 @@ public class AdminPostManagementService : IAdminPostManagementService
             }
         }
         await _repository.SaveChangesAsync(cancellationToken);
+
+        if (request.ImageUrls is not null)
+        {
+            var requestedImageUrls = request.ImageUrls
+                .Where(url => !string.IsNullOrWhiteSpace(url))
+                .Select(url => url.Trim())
+                .ToList();
+            var existingImages = await _repository.VehicleImages
+                .Where(image => image.VehicleId == vehicle.Id)
+                .OrderBy(image => image.SortOrder)
+                .ThenBy(image => image.Id)
+                .ToListAsync(cancellationToken);
+            var primaryIndex = requestedImageUrls.Count == 0 ? -1
+                : request.FeaturedImageIndex is int requestedIndex && requestedIndex >= 0 && requestedIndex < requestedImageUrls.Count
+                    ? requestedIndex : 0;
+
+            if (!existingImages.Select(image => image.ImageUrl).SequenceEqual(requestedImageUrls, StringComparer.Ordinal)
+                || existingImages.FindIndex(image => image.IsPrimary) != primaryIndex)
+            {
+                foreach (var image in existingImages)
+                    _repository.Remove(image);
+
+                for (var index = 0; index < requestedImageUrls.Count; index++)
+                {
+                    _repository.Add(new VehicleImage
+                    {
+                        VehicleId = vehicle.Id,
+                        ImageUrl = requestedImageUrls[index],
+                        IsPrimary = index == primaryIndex,
+                        SortOrder = (byte)index
+                    });
+                }
+                await _repository.SaveChangesAsync(cancellationToken);
+            }
+        }
 
         await SyncSurchargePoliciesAsync(vehicle.Id, request.SurchargePolicies, cancellationToken);
 
@@ -704,6 +749,10 @@ public class AdminPostManagementService : IAdminPostManagementService
             DepositPercent = vehicle.DepositPercent,
             SecurityRequiresDeposit = vehicle.SecurityRequiresDeposit,
             SecurityDepositAmount = vehicle.SecurityDepositAmount,
+            DeliveryFreeRadiusKm = vehicle.DeliveryFreeRadiusKm,
+            DeliveryFeePerKm = vehicle.DeliveryFeePerKm,
+            DeliveryMaxRadiusKm = vehicle.DeliveryMaxRadiusKm,
+
             PricingMode = pricing?.PricingMode,
             FixedPricePerDay = pricing?.FixedPricePerDay,
             AutoMinPrice = pricing?.AutoMinPrice,
@@ -802,6 +851,18 @@ public class AdminPostManagementService : IAdminPostManagementService
         var count = await _repository.CountActiveVehicleFeaturesAsync(ids, normalizedVehicleType, cancellationToken);
         if (count != ids.Count)
             throw new AppException(ErrorCode.VEHICLE_FEATURE_NOT_FOUND);
+    }
+
+    private static void ValidateDelivery(decimal? freeRadiusKm, decimal? feePerKm, decimal? maxRadiusKm)
+    {
+        if (freeRadiusKm.HasValue && (freeRadiusKm.Value < 0 || freeRadiusKm.Value > 1000))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Bán kính giao xe miễn phí phải từ 0 đến 1000 km."]);
+        if (feePerKm.HasValue && (feePerKm.Value < 0 || feePerKm.Value > 1000000))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Phí giao xe mỗi km phải từ 0 đến 1.000.000đ."]);
+        if (maxRadiusKm.HasValue && (maxRadiusKm.Value < 1 || maxRadiusKm.Value > 10000))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Bán kính giao xe tối đa phải từ 1 đến 10000 km."]);
+        if (freeRadiusKm.HasValue && maxRadiusKm.HasValue && maxRadiusKm.Value < freeRadiusKm.Value)
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Bán kính giao xe tối đa phải lớn hơn hoặc bằng bán kính miễn phí."]);
     }
 
     private static void ValidateDeposit(int depositPercent, bool securityRequiresDeposit, decimal securityDepositAmount)

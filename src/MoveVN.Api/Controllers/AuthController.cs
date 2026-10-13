@@ -42,6 +42,7 @@ public class AuthController : BaseApiController
     }
 
     [HttpPost("google-login")]
+    [EnableRateLimiting("AuthLogin")]
     public async Task<ActionResult<ApiResponse<AuthResponse>>> GoogleLogin(GoogleLoginRequest request, CancellationToken cancellationToken)
     {
         PopulateClientInfo(request);

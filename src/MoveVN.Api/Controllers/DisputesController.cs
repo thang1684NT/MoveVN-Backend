@@ -19,14 +19,17 @@ public class DisputesController : BaseApiController
     private readonly ICurrentUserContext _currentUser;
     private readonly ICloudinaryService _cloudinaryService;
     private readonly IDataProtector _evidenceProtector;
+    private readonly MoveVN.Application.Modules.Disputes.Services.TrafficFineService _trafficFines;
 
     public DisputesController(
         IDisputeService disputeService,
         ICurrentUserContext currentUser,
         ICloudinaryService cloudinaryService,
-        IDataProtectionProvider dataProtectionProvider)
+        IDataProtectionProvider dataProtectionProvider,
+        MoveVN.Application.Modules.Disputes.Services.TrafficFineService trafficFines)
     {
         _disputeService = disputeService;
+        _trafficFines = trafficFines;
         _currentUser = currentUser;
         _cloudinaryService = cloudinaryService;
         _evidenceProtector = dataProtectionProvider.CreateProtector("MoveVN.DisputeEvidence.v1");
@@ -71,6 +74,8 @@ public class DisputesController : BaseApiController
         CancellationToken cancellationToken)
     {
         ValidateUploadedEvidence(request.EvidenceUrls, request.EvidenceUploadTokens);
+        if (request.TrafficFine is not null)
+            ValidateUploadedEvidence(request.TrafficFine.OwnerPaymentEvidenceUrls, request.TrafficFine.OwnerPaymentEvidenceTokens);
         var result = await _disputeService.CreateAsync(request, CurrentUserId(), ActorRole(), cancellationToken);
         return Success(result, "Dispute created.");
     }
@@ -196,6 +201,55 @@ public class DisputesController : BaseApiController
     {
         var result = await _disputeService.AdminCloseAsync(id, CurrentUserId(), request, cancellationToken);
         return Success(result, "Dispute closed by admin.");
+    }
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpPut("{id:long}/traffic-fine/verify")]
+    public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> VerifyTrafficFine(long id, TrafficFineActionRequest request, CancellationToken ct)
+    {
+        await _trafficFines.VerifyAsync(id, CurrentUserId(), ActorRole(), request, ct);
+        return Success(await _disputeService.GetByIdAsync(id, CurrentUserId(), true, ct));
+    }
+
+    [Authorize(Roles = "Customer,Owner")]
+    [HttpPut("{id:long}/traffic-fine/respond")]
+    public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> RespondTrafficFine(long id, RespondTrafficFineRequest request, CancellationToken ct)
+    {
+        await _trafficFines.RespondAsync(id, CurrentUserId(), request, ct);
+        return Success(await _disputeService.GetByIdAsync(id, CurrentUserId(), false, ct));
+    }
+
+    [Authorize(Roles = "Customer,Owner")]
+    [HttpPut("{id:long}/traffic-fine/payment-proof")]
+    public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> SubmitTrafficFinePayment(long id, SubmitTrafficFinePaymentRequest request, CancellationToken ct)
+    {
+        ValidateUploadedEvidence(request.EvidenceUrls, request.EvidenceUploadTokens);
+        await _trafficFines.SubmitPaymentAsync(id, CurrentUserId(), request, ct);
+        return Success(await _disputeService.GetByIdAsync(id, CurrentUserId(), false, ct));
+    }
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpPut("{id:long}/traffic-fine/review-payment")]
+    public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> ReviewTrafficFinePayment(long id, ReviewTrafficFinePaymentRequest request, CancellationToken ct)
+    {
+        await _trafficFines.ReviewPaymentAsync(id, CurrentUserId(), ActorRole(), request, ct);
+        return Success(await _disputeService.GetByIdAsync(id, CurrentUserId(), true, ct));
+    }
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpPut("{id:long}/traffic-fine/reject")]
+    public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> RejectTrafficFine(long id, TrafficFineActionRequest request, CancellationToken ct)
+    {
+        await _trafficFines.RejectAsync(id, CurrentUserId(), ActorRole(), request, ct);
+        return Success(await _disputeService.GetByIdAsync(id, CurrentUserId(), true, ct));
+    }
+
+    [Authorize(Roles = "Customer,Owner")]
+    [HttpPut("{id:long}/traffic-fine/confirm-owner-receipt")]
+    public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> ConfirmTrafficFineOwnerReceipt(long id, TrafficFineActionRequest request, CancellationToken ct)
+    {
+        await _trafficFines.ConfirmOwnerReceiptAsync(id, CurrentUserId(), request, ct);
+        return Success(await _disputeService.GetByIdAsync(id, CurrentUserId(), false, ct));
     }
 
     private long CurrentUserId()

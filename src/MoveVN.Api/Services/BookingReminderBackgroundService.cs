@@ -13,7 +13,7 @@ namespace MoveVN.Api.Services;
 public class BookingReminderBackgroundService : BackgroundService
 {
     private const int BatchSize = 50;
-    private static readonly TimeSpan DefaultScanInterval = TimeSpan.FromMinutes(60);
+    private static readonly TimeSpan DefaultScanInterval = TimeSpan.FromMinutes(5);
 
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<BookingReminderBackgroundService> _logger;
@@ -59,6 +59,7 @@ public class BookingReminderBackgroundService : BackgroundService
 
             await SendCheckInRemindersAsync(dbContext, notificationService, config, now, cancellationToken);
             await SendCheckOutRemindersAsync(dbContext, notificationService, config, now, cancellationToken);
+            await SendReturnExceptionsAsync(dbContext, notificationService, now, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -70,7 +71,7 @@ public class BookingReminderBackgroundService : BackgroundService
         }
     }
 
-    private async Task SendCheckInRemindersAsync(
+    internal async Task SendCheckInRemindersAsync(
         AppDbContext dbContext,
         INotificationService notificationService,
         ISystemConfigService config,
@@ -80,39 +81,45 @@ public class BookingReminderBackgroundService : BackgroundService
         var reminderHours = await config.GetIntAsync(SystemConfigKeys.CheckInReminderHours, 2, cancellationToken);
         var windowEnd = now.AddHours(Math.Max(1, reminderHours));
 
-        var bookings = await dbContext.Bookings
-            .AsNoTracking()
-            .Where(booking => booking.Status == "DepositPaid"
-                && booking.StartDate >= now
-                && booking.StartDate <= windowEnd)
-            .OrderBy(booking => booking.StartDate)
-            .Take(BatchSize)
-            .ToListAsync(cancellationToken);
-
-        foreach (var booking in bookings)
+        long afterId = 0;
+        while (true)
         {
-            var hasReport = await dbContext.InspectionReports.AnyAsync(
-                report => report.BookingId == booking.Id && report.Type == "CheckIn",
-                cancellationToken);
+            var bookings = await dbContext.Bookings
+                .AsNoTracking()
+                .Where(booking => booking.Id > afterId && booking.Status == "DepositPaid"
+                    && booking.StartDate >= now
+                    && booking.StartDate <= windowEnd)
+                .OrderBy(booking => booking.Id)
+                .Take(BatchSize)
+                .ToListAsync(cancellationToken);
+            if (bookings.Count == 0) break;
 
-            if (hasReport)
+            foreach (var booking in bookings)
             {
-                continue;
-            }
+                var hasReport = await dbContext.InspectionReports.AnyAsync(
+                    report => report.BookingId == booking.Id && report.Type == "CheckIn",
+                    cancellationToken);
 
-            await NotifyParticipantsAsync(
-                dbContext,
-                notificationService,
-                booking,
-                "CheckIn",
-                booking.StartDate,
-                "Sap den gio check-in",
-                $"{booking.BookingCode}: Lich nhan xe se bat dau luc {FormatLocalTime(booking.StartDate)}.",
-                cancellationToken);
+                if (hasReport)
+                {
+                    continue;
+                }
+
+                await NotifyParticipantsAsync(
+                    dbContext,
+                    notificationService,
+                    booking,
+                    "CheckIn",
+                    booking.StartDate,
+                    "Sắp đến giờ nhận xe",
+                    $"{booking.BookingCode}: Lịch nhận xe lúc {FormatLocalTime(booking.StartDate)} (giờ Việt Nam). Vui lòng phối hợp kiểm tra tình trạng và bàn giao xe đúng lịch.",
+                    cancellationToken, emailParticipants: true);
+            }
+            afterId = bookings[^1].Id;
         }
     }
 
-    private async Task SendCheckOutRemindersAsync(
+    internal async Task SendCheckOutRemindersAsync(
         AppDbContext dbContext,
         INotificationService notificationService,
         ISystemConfigService config,
@@ -122,35 +129,79 @@ public class BookingReminderBackgroundService : BackgroundService
         var reminderHours = await config.GetIntAsync(SystemConfigKeys.CheckOutReminderHours, 2, cancellationToken);
         var windowEnd = now.AddHours(Math.Max(1, reminderHours));
 
-        var bookings = await dbContext.Bookings
-            .AsNoTracking()
-            .Where(booking => booking.Status == "InProgress"
-                && booking.EndDate >= now
-                && booking.EndDate <= windowEnd)
-            .OrderBy(booking => booking.EndDate)
-            .Take(BatchSize)
-            .ToListAsync(cancellationToken);
-
-        foreach (var booking in bookings)
+        long afterId = 0;
+        while (true)
         {
-            var hasReport = await dbContext.InspectionReports.AnyAsync(
-                report => report.BookingId == booking.Id && report.Type == "CheckOut",
-                cancellationToken);
+            var bookings = await dbContext.Bookings
+                .AsNoTracking()
+                .Where(booking => booking.Id > afterId && booking.Status == "InProgress"
+                    && booking.EndDate >= now
+                    && booking.EndDate <= windowEnd)
+                .OrderBy(booking => booking.Id)
+                .Take(BatchSize)
+                .ToListAsync(cancellationToken);
+            if (bookings.Count == 0) break;
 
-            if (hasReport)
+            foreach (var booking in bookings)
             {
-                continue;
-            }
+                var hasReport = await dbContext.InspectionReports.AnyAsync(
+                    report => report.BookingId == booking.Id && report.Type == "CheckOut",
+                    cancellationToken);
 
-            await NotifyParticipantsAsync(
-                dbContext,
-                notificationService,
-                booking,
-                "CheckOut",
-                booking.EndDate,
-                "Sap den gio check-out",
-                $"{booking.BookingCode}: Lich tra xe se bat dau luc {FormatLocalTime(booking.EndDate)}.",
-                cancellationToken);
+                if (hasReport)
+                {
+                    continue;
+                }
+
+                await NotifyParticipantsAsync(
+                    dbContext,
+                    notificationService,
+                    booking,
+                    "CheckOut",
+                    booking.EndDate,
+                    "Sắp đến giờ trả xe",
+                    $"{booking.BookingCode}: Lịch trả xe lúc {FormatLocalTime(booking.EndDate)} (giờ Việt Nam). Vui lòng phối hợp kiểm tra tình trạng và bàn giao lại xe đúng lịch.",
+                    cancellationToken, emailParticipants: true);
+            }
+            afterId = bookings[^1].Id;
+        }
+    }
+
+    internal async Task SendReturnExceptionsAsync(
+        AppDbContext dbContext, INotificationService notifications, DateTime now, CancellationToken ct)
+    {
+        // Keyset paging: an old unresolved case must not starve later bookings.
+        long afterId = 0;
+        while (true)
+        {
+            var bookings = await dbContext.Bookings.AsNoTracking()
+                .Where(b => b.Id > afterId && (b.Status == "Returning"
+                    || (b.Status == "InProgress" && b.EndDate < now)))
+                .OrderBy(b => b.Id).Take(BatchSize).ToListAsync(ct);
+            if (bookings.Count == 0) break;
+            foreach (var booking in bookings)
+            {
+                var report = await dbContext.InspectionReports.AsNoTracking()
+                    .FirstOrDefaultAsync(r => r.BookingId == booking.Id && r.Type == "CheckOut", ct);
+                if (booking.Status == "Returning" && booking.UpdatedAt <= now.AddHours(-24))
+                    await NotifyParticipantsAsync(dbContext, notifications, booking, "CheckoutStalled",
+                        booking.UpdatedAt, "Cần xử lý việc trả xe",
+                        $"{booking.BookingCode}: Chưa hoàn tất xác nhận trả xe sau 24 giờ. Nhân viên cần liên hệ hai bên; không tự chấp nhận phụ phí thay khách.", ct);
+                if (report is not null || booking.EndDate >= now) continue;
+                await NotifyParticipantsAsync(dbContext, notifications, booking, "ReturnOverdue",
+                    booking.EndDate, "Xe đã quá hạn trả",
+                    $"{booking.BookingCode}: Xe chưa có biên bản bàn giao lại. Vui lòng liên hệ ngay để xác nhận giờ trả và tránh ảnh hưởng khách tiếp theo.", ct);
+                var following = await dbContext.Bookings.AsNoTracking()
+                    .Where(b => b.VehicleId == booking.VehicleId && b.Id != booking.Id
+                        && b.StartDate > booking.StartDate && b.StartDate <= now.AddHours(2)
+                        && (b.Status == "Approved" || b.Status == "DepositPaid"))
+                    .ToListAsync(ct);
+                foreach (var next in following)
+                    await NotifyParticipantsAsync(dbContext, notifications, next, "PreviousReturnDelayed",
+                        next.StartDate, "Lịch nhận xe có nguy cơ bị chậm",
+                        $"{next.BookingCode}: Xe chưa được bàn giao lại từ chuyến trước. Chủ xe và nhân viên cần liên hệ khách để thống nhất phương án. Nếu không giao xe đúng lịch, khách có thể yêu cầu hủy và hoàn toàn bộ cọc vào ví; không tính lỗi khách không đến nhận.", ct);
+            }
+            afterId = bookings[^1].Id;
         }
     }
 
@@ -162,7 +213,8 @@ public class BookingReminderBackgroundService : BackgroundService
         DateTime scheduledTime,
         string title,
         string body,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool emailParticipants = false)
     {
         var staffRole = UserRoleType.Staff.ToString();
         var staffIds = await dbContext.UserRoles
@@ -189,6 +241,12 @@ public class BookingReminderBackgroundService : BackgroundService
                     UserId = booking.CustomerId,
                     RoleTarget = "customer",
                     TargetPath = $"/customer/bookings/{booking.Id}"
+                },
+                new
+                {
+                    UserId = booking.OwnerId,
+                    RoleTarget = "owner",
+                    TargetPath = $"/owner/bookings/{booking.Id}"
                 }
             }
             .Concat(staffIds.Select(staffId => new
@@ -222,7 +280,7 @@ public class BookingReminderBackgroundService : BackgroundService
                     dedupeKey,
                     action = "BookingReminder"
                 }),
-                Channel = "InApp",
+                Channel = emailParticipants && recipient.RoleTarget != "staff" ? "Both" : "InApp",
                 DeduplicationKey = dedupeKey
             }, cancellationToken);
         }
@@ -233,9 +291,13 @@ public class BookingReminderBackgroundService : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var config = scope.ServiceProvider.GetRequiredService<ISystemConfigService>();
         var minutes = await config.GetIntAsync(SystemConfigKeys.BookingReminderScanMinutes, (int)DefaultScanInterval.TotalMinutes, cancellationToken);
-        return TimeSpan.FromMinutes(Math.Max(1, minutes));
+        // Return delays affect the next pickup; do not leave exceptions unchecked for an hour.
+        return TimeSpan.FromMinutes(Math.Clamp(minutes, 1, 5));
     }
 
     private static string FormatLocalTime(DateTime value)
-        => value.ToLocalTime().ToString("HH:mm dd/MM/yyyy");
+    {
+        var utc = value.Kind == DateTimeKind.Local ? value.ToUniversalTime() : DateTime.SpecifyKind(value, DateTimeKind.Utc);
+        return utc.AddHours(7).ToString("HH:mm dd/MM/yyyy", System.Globalization.CultureInfo.InvariantCulture);
+    }
 }

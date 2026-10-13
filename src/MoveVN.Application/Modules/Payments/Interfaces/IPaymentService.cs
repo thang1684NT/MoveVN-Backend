@@ -14,7 +14,7 @@ public interface IPaymentService
     /// Polls PayOS to check payment status. If PAID on PayOS but still Pending locally,
     /// auto-confirms the payment (same logic as webhook). Used as ngrok-free alternative.
     /// </summary>
-    Task<PaymentStatusResponse> CheckPaymentStatusAsync(long orderCode, CancellationToken cancellationToken = default);
+    Task<PaymentStatusResponse> CheckPaymentStatusAsync(long orderCode, long requesterUserId, bool isStaffOrAdmin, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Thanh toán tiền cọc bằng số dư ví MoveVN (không qua PayOS).

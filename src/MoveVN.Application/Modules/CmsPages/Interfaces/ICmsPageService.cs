@@ -5,11 +5,12 @@ namespace MoveVN.Application.Modules.CmsPages.Interfaces;
 
 public interface ICmsPageService
 {
-    Task<List<CmsPageNavigationItem>> GetNavigationAsync(CancellationToken cancellationToken = default);
-    Task<PagedResult<CmsPageResponse>> GetAllAsync(string? keyword, int page, int pageSize, CancellationToken cancellationToken = default);
+    Task<List<CmsPageNavigationItem>> GetNavigationAsync(string? contentType = null, string? category = null, CancellationToken cancellationToken = default);
+    Task<PagedResult<CmsPageResponse>> GetAllAsync(string? keyword, int page, int pageSize, string? status = null, string? contentType = null, string? category = null, CancellationToken cancellationToken = default);
     Task<CmsPageResponse> GetByIdAsync(int id, CancellationToken cancellationToken = default);
     Task<CmsPageResponse?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default);
     Task<CmsPageResponse> CreateAsync(CreateCmsPageRequest request, long userId, CancellationToken cancellationToken = default);
     Task<CmsPageResponse> UpdateAsync(int id, UpdateCmsPageRequest request, long userId, CancellationToken cancellationToken = default);
     Task DeleteAsync(int id, CancellationToken cancellationToken = default);
+    Task<SaveCmsPageResult> SaveWithImagesAsync(SaveCmsPageRequest request, long userId, CancellationToken cancellationToken = default);
 }

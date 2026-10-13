@@ -167,8 +167,23 @@ public class DbInitializer
         AddAllowed(pairs, "FE_LEGACY", "B", "D1", "D2", "D", "E_LEGACY", "FE_LEGACY", "D1E", "D2E", "DE");
 
         AddAllowed(pairs, "A", "A1");
-        AddAllowed(pairs, "B1", "A1");
+        AddAllowed(pairs, "A", "A1_LEGACY");
         AddAllowed(pairs, "B", "B1");
+        AddAllowed(pairs, "B", "B1_LEGACY");
+        AddAllowed(pairs, "B", "B1_AUTO_LEGACY");
+        AddAllowed(pairs, "B", "B2_LEGACY");
+        AddAllowed(pairs, "C", "C_LEGACY");
+        AddAllowed(pairs, "BE", "FB2_LEGACY");
+        // Hạng cũ do admin bổ sung sau (không có trong seed classes): giấy A1 giấy
+        // (A1_CŨ, mô tô đến 175cm3) bao toàn bộ phạm vi A1 mới; A2 cũ (>175cm3) lái mọi mô tô.
+        AddAllowed(pairs, "A1_CŨ", "A1_CŨ");
+        AddAllowed(pairs, "A1_CŨ", "A1");
+        AddAllowed(pairs, "A1_CŨ", "A1_LEGACY");
+        AddAllowed(pairs, "A2", "A2");
+        AddAllowed(pairs, "A2", "A");
+        AddAllowed(pairs, "A2", "A2_LEGACY");
+        AddAllowed(pairs, "A2", "A1");
+        AddAllowed(pairs, "A2", "A1_LEGACY");
         AddAllowed(pairs, "C1", "B");
         AddAllowed(pairs, "C", "B", "C1");
         AddAllowed(pairs, "D1", "B");
@@ -236,38 +251,48 @@ public class DbInitializer
         await _context.SaveChangesAsync(cancellationToken);
     }
 
-    private async Task SeedCmsPagesAsync(CancellationToken cancellationToken)
+    internal async Task SeedCmsPagesAsync(CancellationToken cancellationToken = default)
     {
         var privacyContent = JsonSerializer.Serialize(PrivacySections());
         var termsContent = JsonSerializer.Serialize(TermsSections());
 
         var pages = new[]
         {
-            new { Slug = "privacy-policy", Title = "Chính sách bảo mật", Content = privacyContent },
-            new { Slug = "terms-of-service", Title = "Điều khoản sử dụng", Content = termsContent }
+            new { Slug = "privacy-policy", Title = "Chính sách bảo mật", Content = privacyContent, ContentType = CmsPageContentType.Policy, Category = CmsPageCategory.Policy, DisplayOrder = 10 },
+            new { Slug = "terms-of-service", Title = "Điều khoản sử dụng", Content = termsContent, ContentType = CmsPageContentType.Policy, Category = CmsPageCategory.Regulation, DisplayOrder = 20 }
         };
 
         foreach (var page in pages)
         {
-            var existing = await _context.CmsPages.FirstOrDefaultAsync(x => x.Slug == page.Slug, cancellationToken);
+            var normalizedSlug = page.Slug.Trim().ToLower();
+            var existing = await _context.CmsPages.FirstOrDefaultAsync(x => x.Slug == normalizedSlug, cancellationToken);
             if (existing != null)
             {
-                existing.Content = page.Content;
-                existing.Version += 1;
-                existing.UpdatedAt = DateTime.UtcNow;
+                if (!string.Equals(existing.Content, page.Content, StringComparison.Ordinal))
+                {
+                    existing.Content = page.Content;
+                    existing.Version += 1;
+                    existing.UpdatedAt = DateTime.UtcNow;
+                }
             }
             else
             {
+                var now = DateTime.UtcNow;
                 await _context.CmsPages.AddAsync(new Domain.Entities.CmsPage
                 {
-                    Slug = page.Slug,
+                    Slug = normalizedSlug,
                     Title = page.Title,
                     Content = page.Content,
+                    ContentType = page.ContentType,
+                    Category = page.Category,
+                    DisplayOrder = page.DisplayOrder,
+                    Status = CmsPageStatus.Published,
+                    PublishedAt = now,
                     Version = 1,
                     IsActive = true,
                     UpdatedBy = 0,
-                    CreatedAt = DateTime.UtcNow,
-                    UpdatedAt = DateTime.UtcNow
+                    CreatedAt = now,
+                    UpdatedAt = now
                 }, cancellationToken);
             }
         }

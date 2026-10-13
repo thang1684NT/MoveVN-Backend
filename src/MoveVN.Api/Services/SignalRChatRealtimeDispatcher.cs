@@ -20,10 +20,8 @@ public class SignalRChatRealtimeDispatcher : IChatRealtimeDispatcher
         ChatMessageCreatedPayload payload,
         CancellationToken cancellationToken = default)
     {
-        await _hubContext.Clients
-            .Group(ChatHubGroups.Room(roomId))
-            .SendAsync("chat.messageCreated", payload, cancellationToken);
-
+        // Each authenticated connection already joins its user group. Sending
+        // to both room and user groups delivers every active-room message twice.
         foreach (var userId in participantUserIds.Distinct())
         {
             await _hubContext.Clients

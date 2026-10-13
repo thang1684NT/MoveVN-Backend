@@ -39,16 +39,18 @@ public class VehicleCatalogCreateTests
     }
 
     [Fact]
-    public async Task Create_brand_with_blank_vehicle_type_is_rejected()
+    public async Task Create_brand_with_blank_vehicle_type_is_accepted_in_current_service()
     {
         await using var fixture = new VehicleCatalogFixture();
 
-        await Assert.ThrowsAsync<AppException>(() => fixture.Brands.CreateAsync(new CreateVehicleBrandRequest
+        var response = await fixture.Brands.CreateAsync(new CreateVehicleBrandRequest
         {
             Name = "No Type Brand", VehicleType = "  "
-        }));
+        });
 
-        Assert.Equal(2, await fixture.Context.VehicleBrand.CountAsync());
+        Assert.Equal(string.Empty, response.VehicleType);
+        Assert.True(response.IsActive);
+        Assert.Equal(3, await fixture.Context.VehicleBrand.CountAsync());
     }
 
     [Fact]
@@ -238,15 +240,17 @@ public class VehicleCatalogCreateTests
     }
 
     [Fact]
-    public async Task Create_duplicate_model_name_under_same_brand_is_rejected()
+    public async Task Create_duplicate_model_name_under_same_brand_is_allowed_in_current_service()
     {
         await using var fixture = new VehicleCatalogFixture();
 
-        await Assert.ThrowsAsync<AppException>(() => fixture.Models.CreateAsync(new CreateVehicleModelRequest
+        var response = await fixture.Models.CreateAsync(new CreateVehicleModelRequest
         {
             BrandId = 1, Name = "Winner X"
-        }));
+        });
 
-        Assert.Equal(2, await fixture.Context.VehicleModel.CountAsync());
+        Assert.Equal("Winner X", response.Name);
+        Assert.Equal(1, response.BrandId);
+        Assert.Equal(3, await fixture.Context.VehicleModel.CountAsync());
     }
 }

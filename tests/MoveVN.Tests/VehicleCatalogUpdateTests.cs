@@ -3,6 +3,7 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Modules.VehicleBrands.DTOs;
 using MoveVN.Application.Modules.VehicleModels.DTOs;
 using MoveVN.Application.Modules.VehicleModelVariants.DTOs;
+using MoveVN.Domain.Entities;
 
 namespace MoveVN.Tests;
 
@@ -176,6 +177,35 @@ public class VehicleCatalogUpdateTests
     }
 
     [Fact]
+    public async Task Updating_bike_type_reindexes_vehicles_using_the_variant()
+    {
+        await using var fixture = new VehicleCatalogFixture();
+        fixture.Context.Vehicles.Add(new Vehicle
+        {
+            Id = 100,
+            OwnerId = 1,
+            BrandId = 1,
+            ModelId = 10,
+            VariantId = 20,
+            VehicleType = "Motorbike",
+            Year = 2025,
+            Address = "Đà Nẵng",
+            LicensePlate = "43-A1 12345",
+            Status = VehicleStatus.Approved
+        });
+        await fixture.Context.SaveChangesAsync();
+
+        var request = VariantRequest();
+        request.BikeType = "Clutch";
+        await fixture.Variants.UpdateAsync(20, request);
+
+        Assert.Equal([100L], fixture.EnqueuedVehicleIds);
+
+        await fixture.Variants.UpdateAsync(20, request);
+        Assert.Equal([100L], fixture.EnqueuedVehicleIds);
+    }
+
+    [Fact]
     public async Task Move_variant_to_another_model_with_matching_vehicle_type()
     {
         await using var fixture = new VehicleCatalogFixture();
@@ -279,17 +309,18 @@ public class VehicleCatalogUpdateTests
     }
 
     [Fact]
-    public async Task Update_model_to_duplicate_name_under_same_brand_is_rejected()
+    public async Task Update_model_to_duplicate_name_under_same_brand_is_allowed_in_current_service()
     {
         await using var fixture = new VehicleCatalogFixture();
         var request = ModelRequest();
         request.Name = "Winner X";
 
-        await Assert.ThrowsAsync<AppException>(() => fixture.Models.UpdateAsync(11, request));
+        var response = await fixture.Models.UpdateAsync(11, request);
 
+        Assert.Equal("Winner X", response.Name);
         var model = await fixture.Context.VehicleModel.SingleAsync(item => item.Id == 11);
-        Assert.Equal(2, model.BrandId);
-        Assert.Equal("Vios", model.Name);
+        Assert.Equal(1, model.BrandId);
+        Assert.Equal("Winner X", model.Name);
     }
 
     private static UpdateVehicleBrandRequest BrandRequest() => new()

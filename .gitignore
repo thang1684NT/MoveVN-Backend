@@ -10,7 +10,13 @@ TestResults/
 *.cache
 *.db
 .env
+# Không bao giờ commit secret nội bộ: key PayOS/JWT/connection string thật
+# chỉ nằm trong .env (đã ignore ở trên) hoặc biến môi trường/vault.
+# appsettings*.json trong repo chỉ giữ giá trị rỗng làm mẫu.
+*.Development.json.local
+*.Production.json.local
 *.log
 *-err.log
 api*.log
 **/.tmp-build/
+**/.traffic-fine-build/

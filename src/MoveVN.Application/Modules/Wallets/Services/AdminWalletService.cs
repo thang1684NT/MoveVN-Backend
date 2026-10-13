@@ -53,42 +53,49 @@ public class AdminWalletService : IAdminWalletService
         return new AdminWalletDetail(walletDto, user.FullName, user.Email, txDtos, txTotalCount);
     }
 
-    public async Task<WalletDto> AdjustBalanceAsync(long userId, decimal amount, string note, long adminId, CancellationToken ct = default)
+    public async Task<WalletDto> AdjustBalanceAsync(long userId, decimal amount, string note, string idempotencyKey, long adminId, CancellationToken ct = default)
     {
-        var wallets = await _walletRepo.FindAsync(w => w.UserId == userId, ct);
-        var wallet = wallets.FirstOrDefault();
-
-        if (wallet == null)
+        if (amount == 0m || amount != decimal.Truncate(amount) || string.IsNullOrWhiteSpace(note))
+            throw new ValidationException(["Điều chỉnh ví cần số tiền nguyên VND khác 0 và lý do đối soát."]);
+        if (!Guid.TryParse(idempotencyKey, out var requestId))
+            throw new ValidationException(["Thiếu mã chống trùng hợp lệ cho lần điều chỉnh ví."]);
+        note = note.Trim();
+        var key = $"admin_adjust_{adminId}_{requestId:N}";
+        Wallet wallet = null!;
+        var oldBalance = 0m;
+        await _unitOfWork.ExecuteInTransactionAsync(async innerCt =>
         {
-            wallet = new Wallet { UserId = userId, Balance = 0, TotalEarned = 0, TotalSpent = 0 };
-            await _walletRepo.AddAsync(wallet, ct);
-            await _unitOfWork.SaveChangesAsync(ct);
-        }
-
-        var oldBalance = wallet.Balance;
-
-        var tx = new WalletTransaction
-        {
-            WalletId = wallet.Id,
-            Type = WalletTransactionType.AdminAdjust,
-            Amount = amount,
-            BalanceAfter = wallet.Balance + amount,
-            IdempotencyKey = $"admin_adjust_{adminId}_{DateTime.UtcNow.Ticks}",
-            Note = note,
-            Status = "Completed"
-        };
-
-        await _walletRepo.AddTransactionAsync(tx, ct);
-        wallet.Balance += amount;
-
-        if (amount > 0) wallet.TotalEarned += amount;
-        else wallet.TotalSpent += Math.Abs(amount);
-
-        _walletRepo.Update(wallet);
-        await _unitOfWork.SaveChangesAsync(ct);
-
-        await _auditLog.LogAsync(adminId, "Admin", "Wallet.AdminAdjust", "Wallet", wallet.Id,
-            new { OldBalance = oldBalance }, new { NewBalance = wallet.Balance, Amount = amount, Note = note }, ct: ct);
+            wallet = (await _walletRepo.FindAsync(w => w.UserId == userId, innerCt)).SingleOrDefault()!;
+            if (wallet is null)
+            {
+                wallet = new Wallet { UserId = userId };
+                await _walletRepo.AddAsync(wallet, innerCt);
+                await _unitOfWork.SaveChangesAsync(innerCt);
+            }
+            var existing = (await _walletRepo.FindTransactionsAsync(t => t.IdempotencyKey == key, innerCt)).SingleOrDefault();
+            if (existing is not null)
+            {
+                if (existing.WalletId != wallet.Id || existing.Amount != amount || existing.Note != note)
+                    throw new ValidationException(["Mã chống trùng đã được dùng cho nội dung điều chỉnh khác."]);
+                return;
+            }
+            oldBalance = wallet.Balance;
+            if (oldBalance + amount < 0m)
+                throw new ValidationException(["Không thể điều chỉnh làm số dư ví âm."]);
+            await _walletRepo.AddTransactionAsync(new WalletTransaction
+            {
+                WalletId = wallet.Id, Type = WalletTransactionType.AdminAdjust,
+                Amount = amount, BalanceAfter = wallet.Balance + amount,
+                IdempotencyKey = key, Note = note, Status = "Completed"
+            }, innerCt);
+            wallet.Balance += amount;
+            if (amount > 0) wallet.TotalEarned += amount;
+            else wallet.TotalSpent += Math.Abs(amount);
+            _walletRepo.Update(wallet);
+            await _unitOfWork.SaveChangesAsync(innerCt);
+            await _auditLog.LogAsync(adminId, "Admin", "Wallet.AdminAdjust", "Wallet", wallet.Id,
+                new { OldBalance = oldBalance }, new { NewBalance = wallet.Balance, Amount = amount, Note = note, RequestId = requestId }, ct: innerCt);
+        }, ct);
 
         return new WalletDto(wallet.Id, wallet.UserId, wallet.Balance, wallet.TotalEarned, wallet.TotalSpent, wallet.UpdatedAt);
     }

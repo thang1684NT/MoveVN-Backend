@@ -65,4 +65,5 @@ public class ChatMessageCreatedPayload
 {
     public ChatMessageResponse Message { get; set; } = new();
     public ChatRoomResponse Room { get; set; } = new();
+    public Dictionary<string, int> RecipientUnreadCounts { get; set; } = [];
 }

@@ -12,11 +12,15 @@ using Hangfire;
 using Hangfire.PostgreSql;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.DataProtection;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using MoveVN.Application.Common.Models;
+using System.Diagnostics;
 using System.IdentityModel.Tokens.Jwt;
 using System.Text;
+using System.Text.Json;
 using System.Threading.RateLimiting;
 
 var envFilePath = FindEnvFile();
@@ -24,6 +28,8 @@ if (envFilePath is not null)
 {
     Env.Load(envFilePath);
 }
+
+Console.WriteLine($"[Startup] CWD={Directory.GetCurrentDirectory()} Env={Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")} EnvFile={envFilePath ?? "(none)"} HasPayOsKeys={!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ClientId")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ApiKey")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ChecksumKey"))}");
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -43,6 +49,16 @@ builder.Configuration["Jwt:Issuer"] = GetRequiredEnvironmentVariable("JWT_ISSUER
 builder.Configuration["Jwt:Audience"] = GetRequiredEnvironmentVariable("JWT_AUDIENCE");
 builder.Configuration["Jwt:ExpireMinutes"] = GetRequiredEnvironmentVariable("JWT_EXPIRE_MINUTES");
 builder.Configuration["AI_VERIFICATION_API_KEY"] = GetRequiredEnvironmentVariable("AI_VERIFICATION_API_KEY");
+
+// Chốt Google ClientId 1 lần lúc startup (đã chứng minh đọc được ở đây),
+// rồi inject qua singleton — không đọc IConfiguration lúc request nữa.
+// Dùng FirstNonEmpty thay vì ??: appsettings.json có sẵn "Google:ClientId": ""
+// (chuỗi rỗng, không phải null) sẽ làm ?? dừng lại sai chỗ.
+var googleClientId = FirstNonEmpty(
+    builder.Configuration["Google:ClientId"],
+    builder.Configuration["GOOGLE_CLIENT_ID"],
+    Environment.GetEnvironmentVariable("GOOGLE_CLIENT_ID"));
+builder.Services.AddSingleton(new MoveVN.Application.Modules.Auth.GoogleAuthOptions { ClientId = googleClientId });
 
 builder.Services.AddApplication();
 builder.Services.AddInfrastructure(builder.Configuration);
@@ -78,10 +94,39 @@ builder.Services.AddControllers().AddJsonOptions(o =>
 {
     o.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
 });
+// Giữ cùng envelope ApiResponse cho lỗi model-state 400 của [ApiController]
+// (mặc định ASP.NET trả ProblemDetails, FE không đọc được).
+builder.Services.Configure<ApiBehaviorOptions>(options =>
+{
+    options.InvalidModelStateResponseFactory = context =>
+    {
+        var errors = context.ModelState.Values
+            .SelectMany(v => v.Errors)
+            .Select(e => e.ErrorMessage)
+            .Where(m => !string.IsNullOrWhiteSpace(m))
+            .ToList();
+        if (errors.Count == 0)
+            errors.Add("Dữ liệu gửi lên không hợp lệ.");
+        var traceId = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+        return new BadRequestObjectResult(new ApiResponse<object>
+        {
+            Status = false,
+            Code = "400",
+            Message = errors[0],
+            Errors = errors,
+            TraceId = traceId,
+        });
+    };
+});
 builder.Services.AddSignalR();
 builder.Services.AddHostedService<PresenceCleanupService>();
 builder.Services.AddHostedService<EmailDeliveryBackgroundService>();
 builder.Services.AddHostedService<BookingReminderBackgroundService>();
+builder.Services.AddHostedService<TrafficFineReminderBackgroundService>();
+builder.Services.AddHostedService<AuditOutboxBackgroundService>();
+builder.Services.AddHostedService<ReportCenterBackgroundService>();
+builder.Services.AddHostedService<SupportQualityBackgroundService>();
+builder.Services.AddHostedService<BookingPayoutBackgroundService>();
     builder.Services.AddHostedService<ContractLifecycleBackgroundService>();
 
 const string frontendCorsPolicy = "Frontend";
@@ -145,8 +190,7 @@ builder.Services
         options.DefaultAuthenticateScheme = JwtBearerDefaults.AuthenticationScheme;
         options.DefaultChallengeScheme = JwtBearerDefaults.AuthenticationScheme;
         options.DefaultScheme = JwtBearerDefaults.AuthenticationScheme;
-    })
-    .AddJwtBearer(options =>
+    })    .AddJwtBearer(options =>
     {
         options.TokenValidationParameters = new TokenValidationParameters
         {
@@ -185,7 +229,37 @@ builder.Services
                 {
                     context.Fail("Token session is inactive.");
                 }
-            }
+            },
+            OnChallenge = context =>
+            {
+                // Trả JSON cùng envelope ApiResponse thay vì 401 trống mặc định.
+                context.HandleResponse();
+                context.Response.StatusCode = StatusCodes.Status401Unauthorized;
+                context.Response.ContentType = "application/json";
+                var traceId = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+                var payload = JsonSerializer.Serialize(new ApiResponse<object>
+                {
+                    Status = false,
+                    Code = "401",
+                    Message = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.",
+                    TraceId = traceId,
+                }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                return context.Response.WriteAsync(payload);
+            },
+            OnForbidden = context =>
+            {
+                context.Response.StatusCode = StatusCodes.Status403Forbidden;
+                context.Response.ContentType = "application/json";
+                var traceId = Activity.Current?.Id ?? context.HttpContext.TraceIdentifier;
+                var payload = JsonSerializer.Serialize(new ApiResponse<object>
+                {
+                    Status = false,
+                    Code = "403",
+                    Message = "Bạn không có quyền thực hiện thao tác này.",
+                    TraceId = traceId,
+                }, new JsonSerializerOptions { PropertyNamingPolicy = JsonNamingPolicy.CamelCase });
+                return context.Response.WriteAsync(payload);
+            },
         };
     });
 
@@ -204,6 +278,17 @@ builder.Services.AddRateLimiter(options =>
 builder.Services.AddHealthChecks().AddCheck<AssistantStorageHealthCheck>("assistant-storage");
 
 var app = builder.Build();
+
+// Gán lại sau Build: builder.Configuration đọc TRƯỚC Build có thể chưa thấy env
+// (thực nghiệm: pre-Build null nhưng post-Build True), nên chốt giá trị tại đây.
+var googleOptions = app.Services.GetRequiredService<MoveVN.Application.Modules.Auth.GoogleAuthOptions>();
+if (string.IsNullOrWhiteSpace(googleOptions.ClientId))
+{
+    googleOptions.ClientId = FirstNonEmpty(
+        app.Configuration["Google:ClientId"],
+        app.Configuration["GOOGLE_CLIENT_ID"],
+        Environment.GetEnvironmentVariable("GOOGLE_CLIENT_ID"));
+}
 
 await app.ApplyDatabaseMigrationsAsync();
 
@@ -257,19 +342,43 @@ static string GetRequiredEnvironmentVariable(string key)
         ?? throw new InvalidOperationException($"Required environment variable '{key}' is missing.");
 }
 
+static string? FirstNonEmpty(params string?[] values)
+{
+    return values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+}
+
 static string? FindEnvFile()
 {
-    var directory = new DirectoryInfo(Directory.GetCurrentDirectory());
-
-    while (directory is not null)
+    // Ưu tiên tìm .env từ thư mục chứa binary để tránh đọc nhầm cấu hình của dự án khác.
+    // Dùng thư mục chạy lệnh làm dự phòng khi ứng dụng được chạy từ vị trí khác.
+    var candidates = new[]
     {
-        var envFile = Path.Combine(directory.FullName, ".env");
-        if (File.Exists(envFile))
+        AppContext.BaseDirectory,
+        Directory.GetCurrentDirectory()
+    };
+
+    foreach (var start in candidates.Distinct(StringComparer.OrdinalIgnoreCase))
+    {
+        DirectoryInfo? directory;
+        try
         {
-            return envFile;
+            directory = new DirectoryInfo(start);
+        }
+        catch
+        {
+            continue;
         }
 
-        directory = directory.Parent;
+        while (directory is not null)
+        {
+            var envFile = Path.Combine(directory.FullName, ".env");
+            if (File.Exists(envFile))
+            {
+                return envFile;
+            }
+
+            directory = directory.Parent;
+        }
     }
 
     return null;
