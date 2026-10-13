@@ -279,4 +279,26 @@ public class ChatSendMessageTests
         await fx.Service.SendMessageAsync("room-1", 1, Request(new string('B', 121)));
         fx.Notifications.Created.Should().OnlyContain(notification => notification.Body.Length == 120 && notification.Body.EndsWith("..."));
     }
+
+    [Fact]
+    public async Task UTCID10_SendMessage_FromOwner_PreservesOwnerSenderRole()
+    {
+        var fx = new Fixture();
+        var result = await fx.Service.SendMessageAsync("room-1", 2, Request("Owner message"));
+
+        result.SenderRole.Should().Be("Owner");
+        fx.ChatRepository.Messages.Single().SenderRole.Should().Be("Owner");
+        fx.Notifications.Created.Select(x => x.UserId).Should().BeEquivalentTo([1, 3]);
+    }
+
+    [Fact]
+    public async Task UTCID11_SendMessage_FromStaff_PreservesStaffSenderRole()
+    {
+        var fx = new Fixture();
+        var result = await fx.Service.SendMessageAsync("room-1", 3, Request("Staff message"));
+
+        result.SenderRole.Should().Be("Staff");
+        fx.ChatRepository.Messages.Single().SenderRole.Should().Be("Staff");
+        fx.Notifications.Created.Select(x => x.UserId).Should().BeEquivalentTo([1, 2]);
+    }
 }
