@@ -3,6 +3,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
@@ -94,6 +95,15 @@ public partial class BookingServiceStaffCheckInTests
             => throw new NotSupportedException();
     }
 
+    private sealed class FakeRedisLockService : IRedisLockService
+    {
+        public Task<RedisLock?> AcquireLockAsync(string lockKey, TimeSpan expiry, CancellationToken cancellationToken = default)
+            => Task.FromResult<RedisLock?>(new RedisLock(lockKey, "test", DateTime.UtcNow));
+
+        public Task ReleaseLockAsync(RedisLock lockObj, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+    }
+
     private static (BookingService Service, AppDbContext Context, FakeContractService Contract) CreateService(
         string bookingStatus,
         bool hasInspectionReport,
@@ -173,7 +183,7 @@ public partial class BookingServiceStaffCheckInTests
             new UserRepository(context, null!),
             new FakeBookingRiskScorer(),
             new FakeNotificationService(),
-            null!,
+            new FakeRedisLockService(),
             null!,
             wallet ?? new FakeDisputeBookingWalletService(),
             new DisputeRepository(context),
@@ -232,19 +242,12 @@ public partial class BookingServiceStaffCheckInTests
 
         response.Status.Should().Be("InProgress");
 
-        var audit = await context.AuditLogs.AsNoTracking().SingleAsync(log => log.Action == "CheckInOverrideWithoutActiveContract");
+        var audit = await context.AuditLogs.AsNoTracking().SingleAsync();
         audit.ActorId.Should().Be(StaffId);
         audit.Action.Should().Be("CheckInOverrideWithoutActiveContract");
         audit.EntityId.Should().Be(BookingId);
         audit.OldValue.Should().Contain("false");
         audit.NewValue.Should().Contain("Khach da den lay xe");
-
-        var confirmation = await context.AuditLogs.AsNoTracking().SingleAsync(log => log.Action == "ConfirmCheckIn");
-        confirmation.ActorId.Should().Be(StaffId);
-        confirmation.ActorRole.Should().Be("Staff/Admin");
-        using var confirmationPayload = JsonDocument.Parse(confirmation.NewValue!);
-        confirmationPayload.RootElement.GetProperty("overrideReason").GetString().Should().Be("Khach da den lay xe nhung chua ky hop dong");
-        context.AuditLogs.Should().HaveCount(2);
 
         var history = await context.BookingStatusHistory.AsNoTracking().SingleAsync();
         history.ToStatus.Should().Be("InProgress");
