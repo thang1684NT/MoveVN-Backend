@@ -14,6 +14,7 @@ public class ChatMessageDocument
     public string SenderRole { get; set; } = string.Empty;
     public string MessageType { get; set; } = "text";
     public string? Content { get; set; }
+    public string? ClientMessageId { get; set; }
     public List<MessageAttachmentDocument> Attachments { get; set; } = [];
     [BsonRepresentation(BsonType.ObjectId)]
     public string? ReplyTo { get; set; }

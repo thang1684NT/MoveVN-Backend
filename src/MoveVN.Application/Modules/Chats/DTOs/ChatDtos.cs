@@ -9,6 +9,31 @@ public class ChatRoomListRequest
 public class SendChatMessageRequest
 {
     public string Content { get; set; } = string.Empty;
+    public string? ReplyToId { get; set; }
+    public string? ClientMessageId { get; set; }
+}
+
+public record ChatImageUpload(byte[] Bytes, string Name, string ContentType);
+public record ChatImageFile(byte[] Bytes, string ContentType, string Name);
+public record ChatImageStored(string PublicId, int Width, int Height, long Size);
+
+public class ChatAttachmentResponse
+{
+    public string Url { get; set; } = string.Empty;
+    public string Name { get; set; } = string.Empty;
+    public string ContentType { get; set; } = string.Empty;
+    public long Size { get; set; }
+    public int Width { get; set; }
+    public int Height { get; set; }
+}
+
+public class ChatReplyResponse
+{
+    public string Id { get; set; } = string.Empty;
+    public string SenderName { get; set; } = string.Empty;
+    public string Content { get; set; } = string.Empty;
+    public string MessageType { get; set; } = "text";
+    public List<ChatAttachmentResponse> Attachments { get; set; } = [];
 }
 
 public class ChatParticipantResponse
@@ -57,6 +82,9 @@ public class ChatMessageResponse
     public string SenderRole { get; set; } = string.Empty;
     public string MessageType { get; set; } = "text";
     public string Content { get; set; } = string.Empty;
+    public List<ChatAttachmentResponse> Attachments { get; set; } = [];
+    public string? ReplyToId { get; set; }
+    public ChatReplyResponse? ReplyTo { get; set; }
     public bool IsRead { get; set; }
     public DateTime SentAt { get; set; }
 }

@@ -214,6 +214,8 @@ public static class ServiceCollectionExtensions
             services.AddSingleton<IDynamicPricingAuditSink, DynamicPricingAuditSink>();
             services.AddScoped<ILoginSessionService, LoginSessionService>();
             services.AddScoped<IChatRepository, ChatRepository>();
+            services.AddScoped<IChatImageStorage, ChatImageStorage>();
+            services.AddHttpClient("ChatMedia", client => client.Timeout = TimeSpan.FromSeconds(30));
             services.AddScoped<IBroadcastNotificationLogService, BroadcastNotificationLogService>();
 
             foreach (var migrationType in typeof(IMongoMigration).Assembly.GetTypes()
