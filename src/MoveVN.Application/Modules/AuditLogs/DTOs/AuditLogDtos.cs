@@ -17,3 +17,13 @@ public record AuditLogItem(
     string? Source = null,
     string? Outcome = null,
     string? UserAgent = null);
+
+public record AuthActivityItem(
+    string? Id,
+    long? UserId,
+    string? UserName,
+    string Event,
+    string? SessionId,
+    string? IpAddress,
+    string? DeviceType,
+    DateTime Timestamp);
