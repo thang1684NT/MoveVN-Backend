@@ -95,6 +95,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<AuditOutboxDispatcher>();
         services.AddScoped<IAuditDeliveryMonitor, AuditDeliveryMonitor>();
         services.AddScoped<IAuditLogService, MongoAuditLogService>();
+        services.AddScoped<IAuthActivityService, MongoAuthActivityService>();
         services.AddScoped<IAuditLogTargetResolver, AuditLogTargetResolver>();
         services.AddScoped<MoveVN.Application.Modules.Finance.Interfaces.IFinanceReadRepository, FinanceReadRepository>();
         services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();

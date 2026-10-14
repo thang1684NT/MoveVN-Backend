@@ -293,10 +293,20 @@ if (string.IsNullOrWhiteSpace(googleOptions.ClientId))
 await app.ApplyDatabaseMigrationsAsync();
 
 var recurringJobManager = app.Services.GetRequiredService<IRecurringJobManager>();
-recurringJobManager.AddOrUpdate<AssistantIndexJob>("assistant-policy-index", job => job.RunAsync(CancellationToken.None), "*/10 * * * *");
-recurringJobManager.AddOrUpdate<AssistantIndexJob>("assistant-vehicle-index", job => job.ReconcileVehiclesAsync(CancellationToken.None), "0 * * * *");
-recurringJobManager.AddOrUpdate<AssistantJob>("assistant-pending-work", job => job.RunAsync(CancellationToken.None),
-    "* * * * *", new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
+recurringJobManager.AddOrUpdate<AssistantIndexJob>(
+    "assistant-policy-index",
+    job => job.RunAsync(CancellationToken.None),
+    "*/10 * * * *");
+
+recurringJobManager.RemoveIfExists("assistant-vehicle-index");
+
+recurringJobManager.AddOrUpdate<AssistantJob>(
+    "assistant-pending-work",
+    job => job.RunAsync(CancellationToken.None),
+    "* * * * *",
+    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
 recurringJobManager.AddOrUpdate<BookingAutoCancelJob>(
     "booking-auto-cancel",
     job => job.RunAsync(CancellationToken.None),
