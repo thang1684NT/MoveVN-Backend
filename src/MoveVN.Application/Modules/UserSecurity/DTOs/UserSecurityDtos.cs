@@ -27,6 +27,12 @@ public class VerifyPinViewDocumentRequest
     public string? VehicleType { get; set; }
 }
 
+/// <summary>Verify PIN chung (không gắn tài liệu): dùng để gate các màn nhạy cảm như ví.</summary>
+public class VerifyPinRequest
+{
+    public string PinCode { get; set; } = string.Empty;
+}
+
 public class ViewDocumentPlaintextResponse
 {
     public string DocumentType { get; set; } = string.Empty;
