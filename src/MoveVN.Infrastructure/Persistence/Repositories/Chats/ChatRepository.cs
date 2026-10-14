@@ -1,5 +1,7 @@
 using MongoDB.Driver;
+using MongoDB.Bson;
 using MoveVN.Application.Modules.Chats.Interfaces;
+using MoveVN.Application.Modules.Chats.Services;
 using MoveVN.Domain.Documents;
 using MoveVN.Infrastructure.Persistence.Mongo;
 
@@ -20,7 +22,7 @@ public class ChatRepository : IChatRepository
     }
 
     public async Task<ChatRoomDocument?> GetRoomByIdAsync(string roomId, CancellationToken cancellationToken = default)
-        => await _context.ChatRooms
+        => !ObjectId.TryParse(roomId, out _) ? null : await _context.ChatRooms
             .Find(room => room.Id == roomId && room.IsActive)
             .FirstOrDefaultAsync(cancellationToken);
 
@@ -119,6 +121,36 @@ public class ChatRepository : IChatRepository
         => (int)await _context.ChatMessages.CountDocumentsAsync(
             message => message.RoomId == roomId && !message.IsDeleted,
             cancellationToken: cancellationToken);
+
+    public async Task<ChatMessageDocument?> GetMessageAsync(string roomId, string messageId, CancellationToken cancellationToken = default)
+        => !ObjectId.TryParse(messageId, out _) ? null : await _context.ChatMessages
+            .Find(message => message.RoomId == roomId && message.Id == messageId && !message.IsDeleted).FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<List<ChatMessageDocument>> GetMessagesByIdsAsync(string roomId, IEnumerable<string> ids, CancellationToken cancellationToken = default)
+    {
+        var valid = ids.Where(id => ObjectId.TryParse(id, out _)).Distinct().ToList();
+        if (valid.Count == 0) return [];
+        return await _context.ChatMessages.Find(message => message.RoomId == roomId && valid.Contains(message.Id!) && !message.IsDeleted).ToListAsync(cancellationToken);
+    }
+
+    public async Task<ChatMessageDocument?> GetMessageByClientIdAsync(string roomId, string senderId, string clientId, CancellationToken cancellationToken = default)
+        => await _context.ChatMessages.Find(message => message.RoomId == roomId && message.SenderId == senderId && message.ClientMessageId == clientId && !message.IsDeleted).FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<(List<ChatMessageDocument> Items, int Total)> QueryMessagesAsync(string roomId, string? keyword, bool imagesOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+    {
+        var builder = Builders<ChatMessageDocument>.Filter;
+        var filter = builder.And(builder.Eq(message => message.RoomId, roomId), builder.Eq(message => message.IsDeleted, false));
+        if (imagesOnly) filter &= builder.ElemMatch(message => message.Attachments, attachment => attachment.Type == "image/jpeg" || attachment.Type == "image/png" || attachment.Type == "image/webp");
+        if (keyword is not null)
+        {
+            var pattern = new BsonRegularExpression(ChatMessageRules.SearchPattern(keyword), "i");
+            filter &= builder.Or(builder.Regex(message => message.Content, pattern), builder.ElemMatch(message => message.Attachments, Builders<MessageAttachmentDocument>.Filter.Regex(attachment => attachment.Name, pattern)));
+        }
+        var count = (int)await _context.ChatMessages.CountDocumentsAsync(filter, cancellationToken: cancellationToken);
+        var items = await _context.ChatMessages.Find(filter).SortByDescending(message => message.SentAt).ThenByDescending(message => message.Id)
+            .Skip((page - 1) * pageSize).Limit(pageSize).ToListAsync(cancellationToken);
+        return (items, count);
+    }
 
     public async Task<ChatRoomDocument?> MarkRoomReadAsync(string roomId, long readerUserId, DateTime readThrough, CancellationToken cancellationToken = default)
     {

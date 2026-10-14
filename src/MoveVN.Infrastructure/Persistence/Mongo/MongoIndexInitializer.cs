@@ -22,6 +22,8 @@ public class MongoIndexInitializer
         ], cancellationToken);
 
         await _context.ChatMessages.Indexes.CreateManyAsync([
+            new CreateIndexModel<ChatMessageDocument>(Builders<ChatMessageDocument>.IndexKeys.Ascending(x => x.RoomId).Ascending(x => x.SenderId).Ascending(x => x.ClientMessageId),
+                new CreateIndexOptions<ChatMessageDocument> { Name = "chat_message_client_key", Unique = true, PartialFilterExpression = Builders<ChatMessageDocument>.Filter.Type(x => x.ClientMessageId, MongoDB.Bson.BsonType.String) }),
             new CreateIndexModel<ChatMessageDocument>(Builders<ChatMessageDocument>.IndexKeys.Ascending(x => x.RoomId).Descending(x => x.SentAt)),
             new CreateIndexModel<ChatMessageDocument>(Builders<ChatMessageDocument>.IndexKeys.Ascending(x => x.SentAt), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(180) })
         ], cancellationToken);
