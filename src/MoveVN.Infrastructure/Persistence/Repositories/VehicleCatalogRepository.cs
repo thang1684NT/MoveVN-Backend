@@ -448,6 +448,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 Status = vehicle.Status,
                 DocumentStatus = _context.VehicleDocuments.Where(doc => doc.VehicleId == vehicle.Id && doc.IsCurrent).Select(doc => doc.VerificationStatus.ToString()).FirstOrDefault(),
                 DocumentVerified = _context.VehicleDocuments.Where(doc => doc.VehicleId == vehicle.Id && doc.IsCurrent).Select(doc => doc.Verified).FirstOrDefault(),
+                PrimaryImageUrl = _context.VehicleImages.Where(img => img.VehicleId == vehicle.Id).OrderByDescending(img => img.IsPrimary).ThenBy(img => img.SortOrder).Select(img => img.ImageUrl).FirstOrDefault(),
                 CreatedAt = vehicle.CreatedAt
             })
             .ToListAsync(cancellationToken);

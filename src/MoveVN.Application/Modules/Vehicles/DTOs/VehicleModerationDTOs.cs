@@ -16,6 +16,7 @@ public class VehicleModerationListItem
     public string Status { get; set; } = string.Empty;
     public string? DocumentStatus { get; set; }
     public bool DocumentVerified { get; set; }
+    public string? PrimaryImageUrl { get; set; }
     public DateTime CreatedAt { get; set; }
 }
 
