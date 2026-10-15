@@ -476,9 +476,18 @@ public class BookingRepository : IBookingRepository
             names[vehicle.Id] = string.IsNullOrWhiteSpace(name) ? $"Xe #{vehicle.Id}" : name;
         }
 
+        // Ảnh đại diện xe cho card list mobile (4 card thoáng/màn).
+        // Chỉ lấy ảnh primary để nhẹ query; thiếu ảnh thì giữ null để FE fallback icon.
+        var images = await _context.VehicleImages.AsNoTracking()
+            .Where(img => vehicleIds.Contains(img.VehicleId) && img.IsPrimary)
+            .ToDictionaryAsync(img => img.VehicleId, img => img.ImageUrl, cancellationToken);
+
         foreach (var item in items)
+        {
             if (names.TryGetValue(item.VehicleId, out var name))
                 item.VehicleName = name;
+            item.VehicleImage = images.GetValueOrDefault(item.VehicleId);
+        }
     }
 
     private static IQueryable<Booking> ApplyListFilters(IQueryable<Booking> query, BookingListRequest request)    {

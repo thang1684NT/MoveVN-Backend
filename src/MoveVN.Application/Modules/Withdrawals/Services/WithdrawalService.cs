@@ -1,3 +1,4 @@
+using System.Globalization;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Interfaces;
@@ -20,6 +21,9 @@ namespace MoveVN.Application.Modules.Withdrawals.Services;
 public class WithdrawalService : IWithdrawalService
 {
     private const int MaxPayoutRefPersistAttempts = 3;
+
+    private static string FormatVndAmount(decimal amount) =>
+        amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN"));
 
     private static string BuildPayoutReferenceId(long withdrawalId) => $"WD{withdrawalId}";
     private readonly IWithdrawalRepository _withdrawalRepo;
@@ -158,10 +162,10 @@ public class WithdrawalService : IWithdrawalService
         var minAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMinAmount, 5000m, ct);
         var maxAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMaxAmount, 100_000_000m, ct);
         if (request.Amount < minAmount)
-            throw new ValidationException(new[] { $"Số tiền rút tối thiểu là {minAmount:N0}đ." });
+            throw new ValidationException(new[] { $"Số tiền rút tối thiểu là {FormatVndAmount(minAmount)}đ." });
 
         if (request.Amount > maxAmount)
-            throw new ValidationException(new[] { $"Số tiền rút tối đa là {maxAmount:N0}đ." });
+            throw new ValidationException(new[] { $"Số tiền rút tối đa là {FormatVndAmount(maxAmount)}đ." });
 
         var user = await _userRepo.GetByIdAsync(userId, ct)
             ?? throw new NotFoundException("Người dùng không tồn tại.");

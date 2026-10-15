@@ -321,6 +321,8 @@ public class UserRepository : IUserRepository
                 FullName = user.FullName,
                 Email = user.Email,
                 Phone = user.Phone,
+                AvatarUrl = user.AvatarUrl,
+                AuthProvider = user.AuthProvider,
                 Status = user.Status,
                 IsOnline = user.IsOnline,
                 LastSeenAt = user.LastSeenAt,

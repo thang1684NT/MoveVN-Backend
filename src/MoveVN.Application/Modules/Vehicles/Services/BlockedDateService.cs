@@ -35,6 +35,10 @@ public class BlockedDateService : IBlockedDateService
 
         var blockedStart = RentalAvailabilityRules.InputToUtc(request.DateFrom.ToDateTime(TimeOnly.MinValue));
         var blockedEndExclusive = RentalAvailabilityRules.InputToUtc(request.DateTo.AddDays(1).ToDateTime(TimeOnly.MinValue));
+        // Dynamic pricing invalidation uses the calendar date portion as a Vietnam rental day.
+        // Keep these bounds at UTC midnight so converting to DateOnly does not shift them to the previous day.
+        var invalidationStart = request.DateFrom.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+        var invalidationEndExclusive = request.DateTo.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
 
         var hasOverlap = await RentalAvailabilityRules.BlockingBookings(_repository.Bookings)
             .AnyAsync(b =>
@@ -55,7 +59,9 @@ public class BlockedDateService : IBlockedDateService
 
         _repository.Add(entity);
         await _repository.SaveChangesAsync(cancellationToken);
-        await _dynamicPricingService.InvalidateAsync(vehicle.Id, vehicle.AreaId, vehicle.VehicleType, blockedStart, blockedEndExclusive, cancellationToken);
+        await _dynamicPricingService.InvalidateAsync(
+            vehicle.Id, vehicle.AreaId, vehicle.VehicleType,
+            invalidationStart, invalidationEndExclusive, cancellationToken);
 
         return _mapper.Map<BlockedDateResponse>(entity);
     }
