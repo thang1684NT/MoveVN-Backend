@@ -23,6 +23,7 @@ public class VehicleListItemResponse
     public decimal? AutoMaxPrice { get; set; }
     public decimal? CurrentPricePerDay { get; set; }
     public string Status { get; set; } = string.Empty;
+    public bool IsModerationHeld { get; set; }
     public string? FeaturedImage { get; set; }
     public double AverageRating { get; set; }
     public int ReviewCount { get; set; }

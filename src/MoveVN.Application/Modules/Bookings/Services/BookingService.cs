@@ -110,6 +110,7 @@ public class BookingService : IBookingService
         var vehicle = await _repo.GetVehicleByIdAsync(request.VehicleId, cancellationToken)
             ?? throw new NotFoundException("Xe không tồn tại.");
 
+        MoveVN.Application.Modules.ViolationReports.ViolationVehicleGuard.EnsureCanPublishOrBook(vehicle);
         if (vehicle.Status != "Approved")
             throw new ValidationException(new[] { "Xe không có sẵn để đặt." });
 

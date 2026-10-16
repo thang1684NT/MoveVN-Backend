@@ -86,6 +86,18 @@ public class VehicleToggleStatusTests
         Assert.Equal(VehicleStatus.Approved, fixture.Vehicle.Status);
     }
 
+    [Fact]
+    public async Task Owner_cannot_reactivate_vehicle_held_for_a_violation()
+    {
+        await using var fixture = new Fixture();
+        fixture.Vehicle.Status = VehicleStatus.Hidden;
+        fixture.Vehicle.ModerationHoldReportId = Guid.NewGuid();
+        await fixture.Context.SaveChangesAsync();
+        await Assert.ThrowsAsync<ValidationException>(() => fixture.Service.ToggleStatusAsync(VehicleId, OwnerId));
+        Assert.Equal(VehicleStatus.Hidden, fixture.Vehicle.Status);
+        Assert.Empty(fixture.Sync.SyncedAreaIds);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         public AppDbContext Context { get; }

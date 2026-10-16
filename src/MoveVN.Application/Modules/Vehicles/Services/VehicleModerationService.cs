@@ -380,6 +380,7 @@ public class VehicleModerationService : IVehicleModerationService
     public async Task ApproveListingAsync(long vehicleId, bool allowOverride, CancellationToken cancellationToken = default)
     {
         var vehicle = await GetVehicleAsync(vehicleId, cancellationToken);
+        MoveVN.Application.Modules.ViolationReports.ViolationVehicleGuard.EnsureCanPublishOrBook(vehicle);
         var hasVerifiedDocument = await _repository.HasVerifiedCurrentDocumentAsync(vehicle.Id, cancellationToken);
 
         if (!hasVerifiedDocument && !allowOverride)
