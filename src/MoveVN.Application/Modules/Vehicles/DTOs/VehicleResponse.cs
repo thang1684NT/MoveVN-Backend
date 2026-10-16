@@ -39,6 +39,7 @@ public class VehicleResponse
     public decimal? SuggestedMinPrice { get; set; }
     public decimal? SuggestedMaxPrice { get; set; }
     public string Status { get; set; } = string.Empty;
+    public bool IsModerationHeld { get; set; }
     public string? RejectionReason { get; set; }
     public string? PlatformFeeType { get; set; }
     public decimal? PlatformFeeValue { get; set; }

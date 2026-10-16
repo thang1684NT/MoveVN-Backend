@@ -71,6 +71,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<PromotionUsage> PromotionUsages => Set<PromotionUsage>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Report> Reports => Set<Report>();
+    public DbSet<ViolationReport> ViolationReports => Set<ViolationReport>();
+    public DbSet<ViolationReportEvent> ViolationReportEvents => Set<ViolationReportEvent>();
     public DbSet<ReportTemplate> ReportTemplates => Set<ReportTemplate>();
     public DbSet<ReportSchedule> ReportSchedules => Set<ReportSchedule>();
     public DbSet<ReportExportJob> ReportExportJobs => Set<ReportExportJob>();
@@ -446,6 +448,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<VerificationRequest>().HasIndex(entity => new { entity.UserId, entity.Type, entity.RequestedVehicleType });
 
         ReportCenterEntityConfiguration.Configure(builder);
+        ViolationReportConfiguration.Configure(builder);
         SupportQualityEntityConfiguration.Configure(builder);
         ApplySnakeCaseColumnNames(builder);
 

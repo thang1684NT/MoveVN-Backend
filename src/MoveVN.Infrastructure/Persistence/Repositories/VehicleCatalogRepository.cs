@@ -309,6 +309,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 AutoMaxPrice = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.AutoMaxPrice).FirstOrDefault(),
                 CurrentPricePerDay = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => (decimal?)p.CurrentPricePerDay).FirstOrDefault(),
                 Status = v.Status,
+                IsModerationHeld = v.ModerationHoldReportId.HasValue,
                 FeaturedImage = _context.VehicleImages.Where(img => img.VehicleId == v.Id && img.IsPrimary).Select(img => img.ImageUrl).FirstOrDefault(),
                 CreatedAt = v.CreatedAt
             })
@@ -494,7 +495,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         double? radiusKm = null,
         CancellationToken cancellationToken = default)
     {
-        var query = _context.Vehicles.Where(v => v.Status == VehicleStatus.Approved);
+        var query = _context.Vehicles.Where(v => v.Status == VehicleStatus.Approved && v.ModerationHoldReportId == null);
         if (!string.IsNullOrWhiteSpace(type)) query = query.Where(v => v.VehicleType == type);
         if (!string.IsNullOrWhiteSpace(brandIds))
         {
@@ -714,6 +715,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 AreaName = v.AreaId.HasValue ? _context.Area.Where(a => a.Id == v.AreaId.Value).Select(a => a.Province + " - " + a.District).FirstOrDefault() : null,
                 PricingMode = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.PricingMode).FirstOrDefault(),
                 Status = v.Status,
+                IsModerationHeld = v.ModerationHoldReportId.HasValue,
                 FeaturedImage = _context.VehicleImages.Where(img => img.VehicleId == v.Id && img.IsPrimary).Select(img => img.ImageUrl).FirstOrDefault(),
                 AverageRating = _context.Reviews.Where(r => r.VehicleId == v.Id && r.IsPublic).Select(r => (double?)r.Rating).Average() ?? 0,
                 ReviewCount = _context.Reviews.Count(r => r.VehicleId == v.Id && r.IsPublic),

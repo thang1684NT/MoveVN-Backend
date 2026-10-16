@@ -228,7 +228,11 @@ builder.Services
                 if (string.IsNullOrWhiteSpace(jti) || !await tokenSessionService.IsActiveAsync(jti, context.HttpContext.RequestAborted))
                 {
                     context.Fail("Token session is inactive.");
+                    return;
                 }
+                if (!await MoveVN.Infrastructure.Services.ActiveAccountGuard.IsActiveAsync(context.Principal,
+                    context.HttpContext.RequestServices.GetRequiredService<AppDbContext>(), context.HttpContext.RequestAborted))
+                    context.Fail("Account is inactive.");
             },
             OnChallenge = context =>
             {

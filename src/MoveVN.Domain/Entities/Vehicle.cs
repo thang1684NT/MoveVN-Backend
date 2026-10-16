@@ -32,6 +32,7 @@ public class Vehicle
     public bool SecurityRequiresDeposit { get; set; }
     public decimal SecurityDepositAmount { get; set; }
     public string Status { get; set; } = VehicleStatus.Pending;
+    public Guid? ModerationHoldReportId { get; set; }
     public long? ApprovedBy { get; set; }
     public DateTime? ApprovedAt { get; set; }
     public string? RejectionReason { get; set; }

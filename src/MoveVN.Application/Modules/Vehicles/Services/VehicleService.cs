@@ -127,6 +127,7 @@ public class VehicleService : IVehicleService
             SuggestedMinPrice = suggestion?.SuggestedMinPrice,
             SuggestedMaxPrice = suggestion?.SuggestedMaxPrice,
             Status = vehicle.Status,
+            IsModerationHeld = vehicle.ModerationHoldReportId.HasValue,
             RejectionReason = vehicle.RejectionReason,
             FeaturedImage = images.FirstOrDefault(i => i.IsPrimary)?.ImageUrl,
             Images = images,
@@ -769,6 +770,8 @@ public class VehicleService : IVehicleService
     {
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
+
+        MoveVN.Application.Modules.ViolationReports.ViolationVehicleGuard.EnsureCanPublishOrBook(vehicle);
 
         vehicle.Status = vehicle.Status switch
         {
