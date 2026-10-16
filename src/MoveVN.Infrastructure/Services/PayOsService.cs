@@ -51,11 +51,11 @@ public class PayOsService : IPayOsService
 
     private void EnsurePayoutConfigured()
     {
-        if (string.IsNullOrWhiteSpace(_settings.PayoutClientId)
-            || string.IsNullOrWhiteSpace(_settings.PayoutApiKey)
-            || string.IsNullOrWhiteSpace(_settings.PayoutChecksumKey))
+        if (!_settings.PayoutEnabled)
             throw new InvalidOperationException("Thiếu cấu hình PayOS chi hộ (PayoutClientId/PayoutApiKey/PayoutChecksumKey).");
     }
+
+    public bool IsPayoutConfigured => _settings.PayoutEnabled;
 
     public async Task<PaymentLinkResult> CreatePaymentLinkAsync(CreatePaymentLinkInput input)
     {
@@ -187,7 +187,7 @@ public class PayOsService : IPayOsService
 
     public async Task<decimal> GetPayoutBalanceAsync()
     {
-        EnsureConfigured("xem số dư chi hộ");
+        EnsurePayoutConfigured();
         try
         {
             _logger.LogInformation("Calling PayOS payout balance API...");

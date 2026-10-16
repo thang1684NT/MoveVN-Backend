@@ -264,6 +264,8 @@ internal sealed class FakeSystemConfigService : ISystemConfigService
 
 internal sealed class FakePayOsService : IPayOsService{
     public bool ThrowOnPayout { get; set; }
+    public bool PayoutConfigured { get; set; } = true;
+    bool IPayOsService.IsPayoutConfigured => PayoutConfigured;
     public Task<PayoutResult> CreatePayoutAsync(CreatePayoutInput input)
         => ThrowOnPayout
             ? throw new InvalidOperationException("payos down")
