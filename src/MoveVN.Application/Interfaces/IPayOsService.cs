@@ -3,6 +3,13 @@ namespace MoveVN.Application.Interfaces;
 public interface IPayOsService
 {
     /// <summary>
+    /// True khi kênh chi hộ PayOS đã được cấu hình (PAYOS_PAYOUT__*). Khi false,
+    /// luồng rút tiền dùng chi trả thủ công (admin quét QR + xác nhận mã giao dịch)
+    /// và mọi lệnh gọi PayOS payout đều bị bỏ qua.
+    /// </summary>
+    bool IsPayoutConfigured => true;
+
+    /// <summary>
     /// Creates a PayOS payment link for collecting money from customer.
     /// </summary>
     Task<PaymentLinkResult> CreatePaymentLinkAsync(CreatePaymentLinkInput input);

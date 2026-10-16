@@ -191,10 +191,13 @@ public static class ServiceCollectionExtensions
             settings.ReturnUrl = PayOsValue(configuration, "PAYOS__ReturnUrl", "PAYOS__ReturnUrl", "http://localhost:5173/payment/result");
             settings.CancelUrl = PayOsValue(configuration, "PAYOS__CancelUrl", "PAYOS__CancelUrl", "http://localhost:5173/payment/cancel");
 
-            // Payout keys (separate channel)
-            settings.PayoutClientId = PayOsValue(configuration, "PAYOS_PAYOUT__ClientId", "PAYOS_PAYOUT__ClientId", settings.ClientId);
-            settings.PayoutApiKey = PayOsValue(configuration, "PAYOS_PAYOUT__ApiKey", "PAYOS_PAYOUT__ApiKey", settings.ApiKey);
-            settings.PayoutChecksumKey = PayOsValue(configuration, "PAYOS_PAYOUT__ChecksumKey", "PAYOS_PAYOUT__ChecksumKey", settings.ChecksumKey);
+            // Payout keys (separate channel). KHÔNG fallback sang key thanh toán:
+            // key thanh toán không dùng được cho kênh chi hộ (PayOS trả "API key không tồn tại").
+            // Thiếu key chi hộ => PayOsService.IsPayoutConfigured = false => hệ thống chuyển
+            // sang luồng chi trả thủ công (admin quét QR + nhập mã giao dịch).
+            settings.PayoutClientId = PayOsValue(configuration, "PAYOS_PAYOUT__ClientId", "PAYOS_PAYOUT__ClientId");
+            settings.PayoutApiKey = PayOsValue(configuration, "PAYOS_PAYOUT__ApiKey", "PAYOS_PAYOUT__ApiKey");
+            settings.PayoutChecksumKey = PayOsValue(configuration, "PAYOS_PAYOUT__ChecksumKey", "PAYOS_PAYOUT__ChecksumKey");
         });
         services.AddScoped<IPayOsService, PayOsService>();
         services.AddScoped<IDisputeRepository, DisputeRepository>();

@@ -56,9 +56,10 @@ public static class BankBinResolver
             return "";
 
         var nameLower = bankName.ToLowerInvariant();
-        foreach (var kv in BankNameToBin)
+        // Match key dài trước: tránh "sacombank".Contains("mb") trả nhầm BIN của MB.
+        foreach (var kv in BankNameToBin.OrderByDescending(kv => kv.Key.Length))
         {
-            if (nameLower.Contains(kv.Key))
+            if (nameLower.Contains(kv.Key.ToLowerInvariant()))
                 return kv.Value;
         }
         return "";

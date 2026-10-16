@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Withdrawals.DTOs;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Domain.Enums;
@@ -8,10 +10,32 @@ namespace MoveVN.Api.Services;
 
 /// <summary>Dispatch committed automatic withdrawals and reconcile bank transfers.</summary>
 public sealed class BookingPayoutBackgroundService(
-    IServiceScopeFactory scopes, ILogger<BookingPayoutBackgroundService> logger) : BackgroundService
+    IServiceScopeFactory scopes, ILogger<BookingPayoutBackgroundService> logger, IConfiguration configuration) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
+        // Công tắc tạm tắt đối soát payout để hết log lỗi khi kênh PayOS chưa sẵn sàng.
+        // Bật lại khi làm tiếp: "Payout:EnableReconciliation": true trong appsettings
+        // hoặc env Payout__EnableReconciliation=true (ưu tiên hơn appsettings).
+        if (!configuration.GetValue("Payout:EnableReconciliation", false))
+        {
+            logger.LogInformation("Payout reconciliation disabled by config (Payout:EnableReconciliation=false).");
+            return;
+        }
+
+        // Chi trả thủ công: chưa cấu hình kênh PayOS payout nên không có gì để đối soát.
+        // Tắt hẳn vòng quét để tránh log lỗi lặp mỗi 30s và tránh tự động duyệt sai.
+        using (var probe = scopes.CreateScope())
+        {
+            var payOs = probe.ServiceProvider.GetRequiredService<IPayOsService>();
+            if (!payOs.IsPayoutConfigured)
+            {
+                logger.LogInformation(
+                    "PayOS payout chưa được cấu hình (PAYOS_PAYOUT__*). Bỏ qua đối soát tự động — admin chi trả thủ công qua QR.");
+                return;
+            }
+        }
+
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(30));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {

@@ -1,0 +1,41 @@
+<?xml version="1.0"?>
+<doc>
+    <assembly>
+        <name>MoveVN.Api</name>
+    </assembly>
+    <members>
+        <member name="M:MoveVN.Api.Controllers.BookingsController.RequestSettlement(System.Int64,System.Threading.CancellationToken)">
+            <summary>Giải ngân escrow sau Completed + 48h (tên rõ nghĩa, thay OwnerComplete dễ nhầm với xác nhận trả xe).</summary>
+        </member>
+        <member name="M:MoveVN.Api.Controllers.PaymentsController.CheckPaymentStatus(System.Int64,System.Threading.CancellationToken)">
+            <summary>
+            Kiểm tra trạng thái thanh toán từ PayOS (polling thay webhook).
+            Frontend gọi endpoint này sau khi user được redirect về từ PayOS.
+            Nếu PayOS xác nhận PAID → hệ thống tự động xử lý (tương đương webhook).
+            </summary>
+        </member>
+        <member name="M:MoveVN.Api.Controllers.PayoutsController.GetBalance(System.Threading.CancellationToken)">
+            <summary>
+            Lấy số dư ví chi hộ PayOS.
+            </summary>
+        </member>
+        <member name="M:MoveVN.Api.Controllers.PayoutsController.GetStatus(System.String,System.Threading.CancellationToken)">
+            <summary>
+            Tra cứu trạng thái lô chi hộ theo PayOS Payout ID.
+            </summary>
+        </member>
+        <member name="T:MoveVN.Api.Services.BookingPayoutBackgroundService">
+            <summary>Dispatch committed automatic withdrawals and reconcile bank transfers.</summary>
+        </member>
+        <member name="M:MoveVN.Api.Services.BookingPayoutBackgroundService.#ctor(Microsoft.Extensions.DependencyInjection.IServiceScopeFactory,Microsoft.Extensions.Logging.ILogger{MoveVN.Api.Services.BookingPayoutBackgroundService})">
+            <summary>Dispatch committed automatic withdrawals and reconcile bank transfers.</summary>
+        </member>
+        <member name="M:MoveVN.Api.Services.ContractLifecycleBackgroundService.AutoExpireUnsignedExtensionsAsync(MoveVN.Infrastructure.Persistence.AppDbContext,MoveVN.Application.Modules.Contracts.Interfaces.IContractService,MoveVN.Application.Modules.SystemConfigs.Interfaces.ISystemConfigService,System.DateTime,System.Threading.CancellationToken)">
+            <summary>
+            Hết thời hạn ký hợp đồng gia hạn: hủy bản gia hạn còn PendingSigning (không ký đủ, không còn
+            hạn thanh toán cọc bổ sung), trả hợp đồng trước (Superseded) về Active và khôi phục booking.
+            Tránh trạng thái kẹt: bản gia hạn nằm mãi ở PendingSigning và bản cũ nằm mãi ở Superseded.
+            </summary>
+        </member>
+    </members>
+</doc>
