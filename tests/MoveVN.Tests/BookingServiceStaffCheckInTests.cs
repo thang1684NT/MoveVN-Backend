@@ -1,7 +1,9 @@
 using FluentAssertions;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
@@ -93,6 +95,15 @@ public partial class BookingServiceStaffCheckInTests
             => throw new NotSupportedException();
     }
 
+    private sealed class FakeRedisLockService : IRedisLockService
+    {
+        public Task<RedisLock?> AcquireLockAsync(string lockKey, TimeSpan expiry, CancellationToken cancellationToken = default)
+            => Task.FromResult<RedisLock?>(new RedisLock(lockKey, "test", DateTime.UtcNow));
+
+        public Task ReleaseLockAsync(RedisLock lockObj, CancellationToken cancellationToken = default)
+            => Task.CompletedTask;
+    }
+
     private static (BookingService Service, AppDbContext Context, FakeContractService Contract) CreateService(
         string bookingStatus,
         bool hasInspectionReport,
@@ -172,7 +183,7 @@ public partial class BookingServiceStaffCheckInTests
             new UserRepository(context, null!),
             new FakeBookingRiskScorer(),
             new FakeNotificationService(),
-            null!,
+            new FakeRedisLockService(),
             null!,
             wallet ?? new FakeDisputeBookingWalletService(),
             new DisputeRepository(context),
@@ -252,7 +263,7 @@ public partial class BookingServiceStaffCheckInTests
 
         response.Status.Should().Be("InProgress");
 
-        var audit = await context.AuditLogs.AsNoTracking().SingleAsync();
+        var audit = await context.AuditLogs.AsNoTracking().SingleAsync(log => log.Action == "CheckInOverrideWithoutActiveContract");
         audit.OldValue.Should().Contain("true");
 
         var history = await context.BookingStatusHistory.AsNoTracking().SingleAsync();
@@ -267,18 +278,22 @@ public partial class BookingServiceStaffCheckInTests
         var act = async () => await service.CreateCheckInReportAsync(BookingId, OwnerId, new CreateInspectionReportRequest());
 
         (await act.Should().ThrowAsync<ValidationException>()).Which
-            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+            .Errors.Should().Contain(e => e.Contains("2 giờ"));
     }
 
     [Fact]
     public async Task StaffConfirmCheckIn_BeforePickupDate_Throws()
     {
-        var (service, _, _) = CreateService("DepositPaid", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 2);
+        var (service, context, _) = CreateService("DepositPaid", hasInspectionReport: true, hasActiveContract: true, startDateOffsetDays: 2);
 
         var act = async () => await service.StaffConfirmCheckInAsync(BookingId, StaffId, "Ly do");
 
         (await act.Should().ThrowAsync<ValidationException>()).Which
-            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+            .Errors.Should().Contain(e => e.Contains("2 giờ"));
+
+        // A later SaveChanges must not persist a success log for a rejected action.
+        await context.SaveChangesAsync();
+        (await context.AuditLogs.CountAsync()).Should().Be(0);
     }
 
     [Fact]
@@ -289,7 +304,7 @@ public partial class BookingServiceStaffCheckInTests
         var act = async () => await service.ConfirmCheckInAsync(BookingId, CustomerId);
 
         (await act.Should().ThrowAsync<ValidationException>()).Which
-            .Errors.Should().Contain(e => e.Contains("ngày nhận xe"));
+            .Errors.Should().Contain(e => e.Contains("2 giờ"));
     }
 
     [Fact]

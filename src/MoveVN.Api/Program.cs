@@ -294,10 +294,7 @@ await app.ApplyDatabaseMigrationsAsync();
 
 var recurringJobManager = app.Services.GetRequiredService<IRecurringJobManager>();
 
-recurringJobManager.AddOrUpdate<AssistantIndexJob>(
-    "assistant-policy-index",
-    job => job.RunAsync(CancellationToken.None),
-    "*/10 * * * *");
+recurringJobManager.RemoveIfExists("assistant-policy-index");
 
 recurringJobManager.RemoveIfExists("assistant-vehicle-index");
 

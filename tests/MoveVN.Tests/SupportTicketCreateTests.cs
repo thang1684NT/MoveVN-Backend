@@ -158,6 +158,22 @@ public class SupportTicketCreateTests
         result.Priority.Should().Be("Normal");
     }
 
+    [Theory]
+    [InlineData("Low")]
+    [InlineData("Normal")]
+    [InlineData("High")]
+    [InlineData("Urgent")]
+    public async Task UTCID16_CreateSupportTicket_WithEachSupportedPriority_PreservesPriority(string priority)
+    {
+        var fx = new Fixture();
+        var request = ValidRequest();
+        request.Priority = priority;
+
+        var result = await fx.Service.CreateAsync(request, 42);
+
+        result.Priority.Should().Be(priority);
+    }
+
     [Fact]
     public async Task UTCID05_CreateSupportTicket_WithBlankAttachmentUrls_StoresNull()
     {

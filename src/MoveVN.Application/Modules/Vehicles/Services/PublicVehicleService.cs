@@ -238,11 +238,12 @@ PlatformFeeType = feeRule?.FeeType,
         var aiSearchSucceeded = false;
         var aiMatched = false;
         string? fallbackReason = null;
-        var filtersSufficient = request.FiltersAreAuthoritative || (!string.IsNullOrWhiteSpace(applied.Province)
-            && applied.StartDate.HasValue && applied.EndDate.HasValue && !string.IsNullOrWhiteSpace(applied.Type));
+        // Luôn chạy vector search cho ai-filter (kể cả khi đã đủ province/dates/type),
+        // để mobile/web có hành vi giống nhau và aiMatched phản ánh đúng semantic match.
+        // Chỉ bỏ qua khi caller khẳng định filter là cuối cùng (assistant tool).
         try
         {
-            if (!filtersSufficient)
+            if (!request.FiltersAreAuthoritative)
             {
             var semanticQuery = string.IsNullOrWhiteSpace(parsed.SemanticQuery)
                 ? request.Query
