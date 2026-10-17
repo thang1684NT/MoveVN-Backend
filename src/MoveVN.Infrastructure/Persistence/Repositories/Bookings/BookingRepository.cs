@@ -536,7 +536,8 @@ public class BookingRepository : IBookingRepository
     public async Task<List<Booking>> GetExpiredApprovedAsync(DateTime now, CancellationToken cancellationToken = default)
         => await _context.Bookings
             .Where(b => b.Status == "Approved"
-                && ((b.PaymentDueAt.HasValue && b.PaymentDueAt <= now) || b.StartDate <= now))
+                && ((b.PaymentDueAt.HasValue && b.PaymentDueAt <= now)
+                    || (!b.PaymentDueAt.HasValue && b.StartDate <= now)))
             .OrderBy(b => b.PaymentDueAt)
             .ToListAsync(cancellationToken);
 

@@ -101,8 +101,8 @@ public class BookingService : IBookingService
         request.StartDate = MoveVN.Application.Common.Helpers.RentalAvailabilityRules.InputToUtc(request.StartDate);
         request.EndDate = MoveVN.Application.Common.Helpers.RentalAvailabilityRules.InputToUtc(request.EndDate);
 
-        if (request.StartDate.Date < DateTime.UtcNow.Date)
-            throw new ValidationException(new[] { "Ngày nhận xe không được ở quá khứ." });
+        if (request.StartDate <= DateTime.UtcNow)
+            throw new ValidationException(new[] { "Giờ nhận xe phải ở tương lai." });
 
         if (request.EndDate <= request.StartDate)
             throw new ValidationException(new[] { "Ngày trả phải sau ngày nhận." });
@@ -509,9 +509,13 @@ public class BookingService : IBookingService
                 throw new ValidationException(new[] { "Xe da co nguoi dat trong khoang thoi gian nay, khong the duyet." });
 
             var oldStatus = booking.Status;
+            var now = DateTime.UtcNow;
+            var pickupGraceMinutes = await _systemConfigService.GetIntAsync(
+                SystemConfigKeys.BookingPickupGraceMinutes, 60, cancellationToken);
+            var latestPaymentDeadline = booking.StartDate.AddMinutes(Math.Max(0, pickupGraceMinutes));
             booking.Status = "Approved";
-            booking.PaymentDueAt = new[] { DateTime.UtcNow.Add(DepositPaymentWindow), booking.StartDate }.Min();
-            booking.UpdatedAt = DateTime.UtcNow;
+            booking.PaymentDueAt = new[] { now.Add(DepositPaymentWindow), latestPaymentDeadline }.Min();
+            booking.UpdatedAt = now;
             _repo.Update(booking);
 
             await _repo.AddStatusHistoryAsync(new BookingStatusHistory

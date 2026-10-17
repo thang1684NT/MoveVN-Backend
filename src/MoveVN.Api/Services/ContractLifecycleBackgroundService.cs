@@ -67,7 +67,9 @@ public class ContractLifecycleBackgroundService : BackgroundService
             var auditLogRepository = scope.ServiceProvider.GetRequiredService<IAuditLogRepository>();
             var now = DateTime.UtcNow;
 
-            var overdueBookingIds = await MarkOverdueContractsAsync(dbContext, now, cancellationToken);
+            // Keep the contract signable through the same short pickup/payment grace period.
+            var signingGraceMinutes = await config.GetIntAsync(SystemConfigKeys.BookingPickupGraceMinutes, 60, cancellationToken);
+            var overdueBookingIds = await MarkOverdueContractsAsync(dbContext, now, cancellationToken, signingGraceMinutes);
             if (overdueBookingIds.Count > 0)
             {
                 // Tránh trap state: hợp đồng quá hạn không thể ký được nữa, nếu không tự hủy
@@ -102,7 +104,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
     internal async Task<List<(long BookingId, string OwnerSignStatus, string CustomerSignStatus)>> MarkOverdueContractsAsync(
         AppDbContext dbContext,
         DateTime now,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        int signingGraceMinutes = 0)
     {
         var candidateIds = await dbContext.Contracts
             .Where(contract => contract.Status == ContractStatus.PendingSigning)
@@ -111,7 +114,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
                 contract => contract.BookingId,
                 booking => booking.Id,
                 (contract, booking) => new { contract.Id, contract.BookingId, contract.ContractNumber, booking.StartDate })
-            .Where(row => row.StartDate <= now)
+            .Where(row => row.StartDate.AddMinutes(Math.Max(0, signingGraceMinutes)) <= now)
             .Select(row => row.Id)
             .ToListAsync(cancellationToken);
 
@@ -190,7 +193,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
             var reason = pickupDelayed ? "Xe chưa sẵn sàng do chuyến trước trả muộn: hoàn toàn bộ cọc, không phạt khách." : ownerFault ? ownerFaultReason : customerFaultReason;
             var quote = ownerFault || pickupDelayed
                 ? walletService.BuildContractOverdueQuote(booking, paidDeposit, now, reason)
-                // Tại thời điểm quá hạn luôn có now >= StartDate nên chính sách theo ngày trả 0% → bỏ toàn bộ cọc.
+                // The grace period has elapsed, so the scheduled pickup time is already past.
                 : walletService.BuildCancellationQuote(booking, paidDeposit, now);
             var previousStatus = booking.Status;
 
@@ -260,7 +263,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
         if (cancelledBookings.Count > 0)
         {
             _logger.LogInformation(
-                "Auto-cancelled {Count} booking(s) whose contracts were overdue (unsigned by start).",
+                "Auto-cancelled {Count} booking(s) whose contracts remained unsigned beyond the signing grace period.",
                 cancelledBookings.Count);
         }
     }

@@ -42,6 +42,21 @@ public class OtpService : IOtpService
 
     public async Task CreateOtpAsync(string email, OtpPurpose purpose, long? userId, string? ipAddress, CancellationToken cancellationToken = default, long? entityId = null)
     {
+        // Reopening a contract-sign modal can repeat the same request. Keep the existing
+        // code during the resend cooldown instead of emailing a replacement OTP.
+        if (purpose == OtpPurpose.ContractSign && entityId.HasValue)
+        {
+            var now = DateTime.UtcNow;
+            var latest = await _otpCodeRepository.GetLatestAsync(email, purpose, cancellationToken, entityId);
+            if (latest is not null
+                && !latest.IsUsed
+                && latest.ExpiresAt > now
+                && latest.CreatedAt > now.AddSeconds(-60))
+            {
+                return;
+            }
+        }
+
         if (IsRedisConfigured())
         {
             var today = DateTime.UtcNow.ToString("yyyy-MM-dd");
