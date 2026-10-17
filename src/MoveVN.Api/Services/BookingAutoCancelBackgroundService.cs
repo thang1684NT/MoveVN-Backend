@@ -90,11 +90,16 @@ public class BookingAutoCancelJob
 
         if (expiredBookings.Count == 0) return;
 
+        var cancelledBookings = new List<Booking>();
         foreach (var booking in expiredBookings)
         {
             const string reason = "Khach hang khong thanh toan tien coc dung han. He thong tu dong huy booking.";
             var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
             if (reloaded is null || reloaded.Status != "Approved")
+                continue;
+
+            var paymentDeadline = reloaded.PaymentDueAt ?? reloaded.StartDate;
+            if (paymentDeadline > now)
                 continue;
 
             await disputeRepository.ExecuteInTransactionAsync(async ct =>
@@ -134,15 +139,16 @@ public class BookingAutoCancelJob
                 await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
                 await bookingRepository.SaveChangesAsync(ct);
             }, cancellationToken);
+            cancelledBookings.Add(reloaded);
         }
 
-        foreach (var booking in expiredBookings)
+        foreach (var booking in cancelledBookings)
         {
             await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.CustomerId, "customer", cancellationToken);
             if (booking.OwnerId != booking.CustomerId)
                 await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.OwnerId, "owner", cancellationToken);
         }
-        _logger.LogInformation("Auto-cancelled {Count} approved booking(s) after deposit deadline.", expiredBookings.Count);
+        _logger.LogInformation("Auto-cancelled {Count} approved booking(s) after deposit deadline.", cancelledBookings.Count);
     }
 
     private async Task AutoCancelExpiredPendingBookingsAsync(
@@ -168,10 +174,11 @@ public class BookingAutoCancelJob
             return;
         }
 
+        var rejectedBookings = new List<Booking>();
         foreach (var booking in expiredBookings)
         {
             var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
-            if (reloaded is null || reloaded.Status != "Pending")
+            if (reloaded is null || reloaded.Status != "Pending" || reloaded.CreatedAt >= threshold)
                 continue;
 
             var previousStatus = reloaded.Status;
@@ -210,11 +217,12 @@ public class BookingAutoCancelJob
             }, cancellationToken);
 
             await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, cancellationToken);
+            rejectedBookings.Add(reloaded);
         }
 
         await bookingRepository.SaveChangesAsync(cancellationToken);
 
-        foreach (var booking in expiredBookings)
+        foreach (var booking in rejectedBookings)
         {
             await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.CustomerId, "customer", cancellationToken);
 
@@ -224,7 +232,7 @@ public class BookingAutoCancelJob
             }
         }
 
-        _logger.LogInformation("Auto-rejected {Count} pending booking(s) without an owner response.", expiredBookings.Count);
+        _logger.LogInformation("Auto-rejected {Count} pending booking(s) without an owner response.", rejectedBookings.Count);
     }
 
     private async Task AutoCancelExpiredExtensionTopUpsAsync(IServiceProvider serviceProvider, CancellationToken cancellationToken)
@@ -297,6 +305,7 @@ public class BookingAutoCancelJob
             return;
         }
 
+        var cancelledBookings = new List<Booking>();
         foreach (var booking in overdueBookings)
         {
             var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
@@ -361,19 +370,17 @@ public class BookingAutoCancelJob
                 await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
                 await bookingRepository.SaveChangesAsync(ct);
             }, cancellationToken);
+            cancelledBookings.Add(reloaded);
         }
 
-        foreach (var booking in overdueBookings)
+        foreach (var booking in cancelledBookings)
         {
-            if (await disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
-                continue;
-
             await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.CustomerId, "customer", cancellationToken);
             if (booking.OwnerId != booking.CustomerId)
                 await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.OwnerId, "owner", cancellationToken);
         }
 
-        _logger.LogInformation("Auto-cancelled {Count} overdue deposit-paid booking(s) after pickup deadline.", overdueBookings.Count);
+        _logger.LogInformation("Auto-cancelled {Count} overdue deposit-paid booking(s) after pickup deadline.", cancelledBookings.Count);
     }
 
     private async Task AutoReleaseCompletedEscrowAsync(IServiceProvider serviceProvider, CancellationToken cancellationToken)

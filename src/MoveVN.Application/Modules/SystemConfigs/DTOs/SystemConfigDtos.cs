@@ -5,6 +5,7 @@ public static class SystemConfigKeys
     public const string BookingAutoCancelEnabled = "booking_auto_cancel_enabled";
     public const string AutoCancelHours = "auto_cancel_hours";
     public const string OverdueCancelHours = "overdue_cancel_hours";
+    public const string BookingPickupGraceMinutes = "booking_pickup_grace_minutes";
     public const string CheckInReminderHours = "checkin_reminder_hours";
     public const string CheckOutReminderHours = "checkout_reminder_hours";
     public const string BookingReminderEnabled = "booking_reminder_enabled";
@@ -32,6 +33,7 @@ public static class SystemConfigKeys
         new(BookingAutoCancelEnabled, "Background jobs", "Auto-cancel booking", "bool", "true", "Cho phep job tu dong huy booking het han."),
         new(AutoCancelHours, "Background jobs", "Gio cho owner phan hoi", "int", "24", "So gio booking Pending duoc giu truoc khi tu dong tu choi."),
         new(OverdueCancelHours, "Background jobs", "Gio tre nhan xe truoc khi huy", "int", "24", "So gio sau StartDate ma khong check-in thi booking DepositPaid tu dong bi huy."),
+        new(BookingPickupGraceMinutes, "Booking", "Gia han han ky va thanh toan sau gio nhan (phut)", "int", "60", "So phut sau gio nhan xe ma khach van duoc ky hop dong va thanh toan coc neu booking da duoc duyet.", 0, 180),
         new(BookingReminderEnabled, "Background jobs", "Reminder check-in/out", "bool", "true", "Cho phep gui nhac check-in/check-out tu dong."),
         new(BookingReminderScanMinutes, "Background jobs", "Tan suat quet reminder", "int", "5", "So phut giua hai lan quet; gioi han 1-5 phut de phat hien tre tra xe."),
         new(ContractLifecycleEnabled, "Background jobs", "Contract lifecycle job", "bool", "true", "Cho phep job tu dong danh dau hop dong chua ky la Overdue va gui nhac ky hop dong."),

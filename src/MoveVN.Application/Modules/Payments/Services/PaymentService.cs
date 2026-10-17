@@ -63,10 +63,8 @@ public class PaymentService : IPaymentService
             throw new ValidationException(new[] { "Booking chưa được duyệt, không thể thanh toán cọc." });
 
         var now = DateTime.UtcNow;
-        if (booking.PaymentDueAt.HasValue && booking.PaymentDueAt <= now)
+        if ((booking.PaymentDueAt ?? booking.StartDate) <= now)
             throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
-        if (booking.StartDate <= now)
-            throw new ValidationException(new[] { "Đã đến giờ nhận xe, không thể tạo giao dịch đặt cọc." });
         if (await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken))
             throw new ValidationException(["Lịch xe không còn khả dụng, cần cách booking khác ít nhất 60 phút để kiểm tra và vệ sinh."]);
             
@@ -559,8 +557,7 @@ public class PaymentService : IPaymentService
 
             var now = DateTime.UtcNow;
             if (booking.Status != "Approved"
-                || booking.StartDate <= now
-                || (booking.PaymentDueAt.HasValue && booking.PaymentDueAt <= now)
+                || (booking.PaymentDueAt ?? booking.StartDate) <= now
                 || await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken))
             {
                 payment.Status = PaymentStatus.Refunded;
@@ -653,9 +650,8 @@ public class PaymentService : IPaymentService
         // Caller nào bỏ quên guard cũng không thể "advance" một booking không hợp lệ.
         var now = DateTime.UtcNow;
         if (booking.Status != "Approved"
-            || (booking.PaymentDueAt.HasValue && booking.PaymentDueAt <= now)
-            || (booking.StartDate <= now))
-            throw new ValidationException(new[] { "Booking không còn hiệu lực để nhận cọc (đã hết hạn thanh toán hoặc đã đến giờ nhận xe)." });
+            || (booking.PaymentDueAt ?? booking.StartDate) <= now)
+            throw new ValidationException(new[] { "Booking không còn hiệu lực để nhận cọc vì đã hết hạn thanh toán." });
         if (await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, ct))
             throw new ValidationException(["Xe đã có chuyến khác hoặc không đủ khoảng đệm 60 phút."]);
 
@@ -734,10 +730,8 @@ public class PaymentService : IPaymentService
                 throw new ValidationException(new[] { "Bạn không có quyền thanh toán booking này." });
 
             var now = DateTime.UtcNow;
-            if (booking.PaymentDueAt.HasValue && booking.PaymentDueAt <= now)
+            if ((booking.PaymentDueAt ?? booking.StartDate) <= now)
                 throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
-            if (booking.StartDate <= now)
-                throw new ValidationException(new[] { "Đã đến giờ nhận xe, không thể thanh toán cọc." });
 
             vehicleLock = await _lockService.AcquireLockAsync($"booking:vehicle:{booking.VehicleId}", TimeSpan.FromSeconds(30), ct);
             if (vehicleLock is null)
@@ -753,6 +747,8 @@ public class PaymentService : IPaymentService
 
                 if (liveBooking.Status != "Approved")
                     throw new ValidationException(new[] { "Booking không còn ở trạng thái chờ thanh toán cọc." });
+                if ((liveBooking.PaymentDueAt ?? liveBooking.StartDate) <= DateTime.UtcNow)
+                    throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
                 if (liveBooking.DepositAmount <= 0)
                     throw new ValidationException(new[] { "Booking không có tiền cọc." });
                 if (await _bookingRepo.HasCommittedOverlapAsync(liveBooking.VehicleId, liveBooking.StartDate, liveBooking.EndDate, liveBooking.Id, innerCt))
