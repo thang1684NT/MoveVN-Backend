@@ -163,8 +163,6 @@ public class ContractServiceTests
 
     private sealed class FakePinService : IPinService
     {
-        public Task VerifyCurrentUserPinAsync(string pinCode, CancellationToken cancellationToken = default)
-            => VerifyPinAsync(0, pinCode, cancellationToken);
         public string ValidPin { get; set; } = "654321";
 
         public Task<PinStatusResponse> GetStatusAsync(CancellationToken cancellationToken = default)

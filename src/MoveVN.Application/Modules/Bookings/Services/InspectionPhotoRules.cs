@@ -28,8 +28,10 @@ public static class InspectionPhotoRules
     private static readonly TimeSpan AssumedCameraOffset = TimeSpan.FromHours(7);
 
     /// <summary>Tra loi nhan xac thuc dau tien, null nghia la dat.</summary>
-    public static string? ValidateCaptureTimes(IReadOnlyCollection<InspectionImageUpload> images, DateTime nowUtc)
+    public static string? ValidateCaptureTimes(IReadOnlyCollection<InspectionImageUpload> images, DateTime nowUtc, bool requireRecentCapture = true)
     {
+        // Library uploads are allowed when the handover flow opts out of camera-only capture.
+        if (!requireRecentCapture) return null;
         var index = 0;
         foreach (var image in images)
         {

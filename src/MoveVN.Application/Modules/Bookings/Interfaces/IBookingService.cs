@@ -27,6 +27,9 @@ public interface IBookingService
     Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     Task<BookingResponse> StaffConfirmCheckInAsync(long bookingId, long staffId, string overrideReason, CancellationToken cancellationToken = default);
     Task<BookingResponse> ConfirmCheckOutAsync(long bookingId, long customerId, CancellationToken cancellationToken = default, int expectedVersion = 1);
+    Task<BookingResponse> ConfirmCheckOutWithPaymentAsync(long id, long customerId, ConfirmCheckoutRequest request, CancellationToken ct = default)
+        => request.PaymentMethod == "Wallet" ? ConfirmCheckOutAsync(id, customerId, ct, request.ExpectedVersion) : throw new NotSupportedException();
+    Task<BookingResponse> SettleCheckoutSurchargesAsync(long id, long actorId, CheckoutPaymentRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     Task<InspectionReportResponse> AmendCheckoutAsync(long bookingId, long ownerId, AmendCheckoutRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     Task<BookingResponse> OwnerConfirmReceiptAsync(long bookingId, long ownerId, CancellationToken cancellationToken = default);
     Task<List<InspectionReportResponse>> GetInspectionReportsAsync(long bookingId, long userId, bool isStaffOrAdmin, CancellationToken cancellationToken = default);

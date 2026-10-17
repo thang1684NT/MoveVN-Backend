@@ -315,7 +315,7 @@ public class BookingRepository : IBookingRepository
             .Take(request.PageSize)
             .Select(b => new BookingResponse
             {
-                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && f.Status == "Unpaid").Sum(f => (decimal?)f.Amount) ?? 0m,
+                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && (f.Status == "Unpaid" || f.Status == "ExternalPending")).Sum(f => (decimal?)f.Amount) ?? 0m,
                 Id = b.Id,
                 BookingCode = b.BookingCode,
                 CustomerId = b.CustomerId,
@@ -362,7 +362,7 @@ public class BookingRepository : IBookingRepository
             .Take(request.PageSize)
             .Select(b => new BookingResponse
             {
-                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && f.Status == "Unpaid").Sum(f => (decimal?)f.Amount) ?? 0m,
+                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && (f.Status == "Unpaid" || f.Status == "ExternalPending")).Sum(f => (decimal?)f.Amount) ?? 0m,
                 Id = b.Id,
                 BookingCode = b.BookingCode,
                 CustomerId = b.CustomerId,
@@ -411,7 +411,7 @@ public class BookingRepository : IBookingRepository
             .Take(request.PageSize)
             .Select(b => new BookingResponse
             {
-                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && f.Status == "Unpaid").Sum(f => (decimal?)f.Amount) ?? 0m,
+                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && (f.Status == "Unpaid" || f.Status == "ExternalPending")).Sum(f => (decimal?)f.Amount) ?? 0m,
                 Id = b.Id,
                 BookingCode = b.BookingCode,
                 CustomerId = b.CustomerId,

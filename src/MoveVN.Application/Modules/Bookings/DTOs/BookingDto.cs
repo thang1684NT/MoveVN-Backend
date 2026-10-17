@@ -23,6 +23,8 @@ public class CreateBookingRequest
 
 public class BookingResponse
 {
+    public decimal ExternalPendingSurchargeAmount { get; set; }
+    public decimal ExternalPaidSurchargeAmount { get; set; }
     public decimal OutstandingSurchargeAmount { get; set; }
     public long Id { get; set; }
     public string BookingCode { get; set; } = string.Empty;

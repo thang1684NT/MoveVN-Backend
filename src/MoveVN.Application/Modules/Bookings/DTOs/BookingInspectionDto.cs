@@ -2,8 +2,26 @@ using MoveVN.Domain.Entities;
 
 namespace MoveVN.Application.Modules.Bookings.DTOs;
 
+public class CheckoutSurchargeSelection
+{
+    public long TermId { get; set; }
+    public decimal Quantity { get; set; } = 1;
+    public string? Note { get; set; }
+}
+
+public class CheckoutSurchargeResponse
+{
+    public long TermId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public decimal Quantity { get; set; }
+    public decimal UnitPrice { get; set; }
+    public decimal Amount { get; set; }
+    public string? Note { get; set; }
+}
+
 public class CreateInspectionReportRequest
 {
+    public List<CheckoutSurchargeSelection> AdditionalSurcharges { get; set; } = [];
     public DateTime? ActualReturnAt { get; set; }
     public int? OdometerKm { get; set; }
     public string? FuelLevel { get; set; }
@@ -29,6 +47,21 @@ public class InspectionReportResponse
     public List<InspectionReportRevision> Revisions { get; set; } = [];
     public DateTime? ActualReturnAt { get; set; }
     public decimal? LateReturnFee { get; set; }
+    public decimal LateReturnHours { get; set; }
+    public string? LateReturnFeeStatus { get; set; }
+    public string? LateReturnFeeNote { get; set; }
+    public decimal? ProposedLateReturnFee { get; set; }
+    public List<CheckoutSurchargeResponse> AdditionalSurcharges { get; set; } = [];
+    public int? InitialOdometerKm { get; set; }
+    public decimal ExcessMileageFee { get; set; }
+    public decimal? TravelledKm { get; set; }
+    public decimal? IncludedKm { get; set; }
+    public decimal? ExcessKm { get; set; }
+    public decimal PendingSurchargeAmount { get; set; }
+    public decimal ExternalPendingSurchargeAmount { get; set; }
+    public decimal ExternalPaidSurchargeAmount { get; set; }
+    public decimal PaidSurchargeAmount { get; set; }
+    public decimal OutstandingSurchargeAmount { get; set; }
     public long Id { get; set; }
     public long BookingId { get; set; }
     public string Type { get; set; } = string.Empty;
@@ -46,6 +79,8 @@ public class InspectionReportResponse
 
 public class AmendCheckoutRequest
 {
+    public List<CheckoutSurchargeSelection>? AdditionalSurcharges { get; set; }
+    public bool ApplyCurrentLateReturnPolicy { get; set; }
     public int ExpectedVersion { get; set; }
     public string Reason { get; set; } = string.Empty;
     public DateTime ActualReturnAt { get; set; }
@@ -55,8 +90,16 @@ public class AmendCheckoutRequest
     public string? DamageDescription { get; set; }
 }
 
+public class CheckoutPaymentRequest
+{
+    public string Action { get; set; } = string.Empty;
+    public int ExpectedVersion { get; set; }
+    public string? Note { get; set; }
+}
+
 public class ConfirmCheckoutRequest
 {
+    public string PaymentMethod { get; set; } = string.Empty;
     public int ExpectedVersion { get; set; } = 1;
 }
 
