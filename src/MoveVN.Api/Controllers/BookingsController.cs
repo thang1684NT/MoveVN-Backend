@@ -52,6 +52,19 @@ public class BookingsController : BaseApiController
         return Success(result);
     }
 
+    [HttpGet("{id:long}/inspection-reports/{reportId:long}/pdf")]
+    public async Task<IActionResult> DownloadInspectionPdf(long id, long reportId,
+        [FromServices] IInspectionPdfGenerator generator, [FromServices] IInspectionPdfImageLoader imageLoader, CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var reports = await _bookingService.GetInspectionReportsAsync(id, userId, IsStaffOrAdmin(), cancellationToken);
+        var report = reports.SingleOrDefault(r => r.Id == reportId);
+        if (report is null) return NotFound();
+        var booking = await _bookingService.GetByIdAsync(id, userId, IsStaffOrAdmin(), cancellationToken);
+        var images = await imageLoader.LoadAsync(report, cancellationToken);
+        return File(generator.Generate(booking, report, images), "application/pdf", $"MoveVN-{id}-{report.Type}-v{report.Version}.pdf");
+    }
+
     [HttpGet("my-bookings")]
     public async Task<IActionResult> GetMyBookings(
         [FromQuery] BookingListRequest request,
@@ -124,6 +137,7 @@ public class BookingsController : BaseApiController
         [FromForm] string? fuelLevel,
         [FromForm] bool damageNoted,
         [FromForm] string? damageDescription,
+        [FromForm] List<CheckoutSurchargeSelection>? additionalSurcharges,
         [FromForm] List<IFormFile> images,
         [FromForm] List<string>? capturedAts,
         CancellationToken cancellationToken)
@@ -144,6 +158,7 @@ public class BookingsController : BaseApiController
 
             var request = new CreateInspectionReportRequest
             {
+                AdditionalSurcharges = additionalSurcharges ?? [],
                 ActualReturnAt = actualReturnAt,
                 OdometerKm = odometerKm,
                 FuelLevel = fuelLevel,
@@ -214,8 +229,16 @@ public class BookingsController : BaseApiController
     public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmCheckOut(long id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] ConfirmCheckoutRequest? request, CancellationToken cancellationToken)
     {
         var customerId = _currentUser.UserId!.Value;
-        var result = await _bookingService.ConfirmCheckOutAsync(id, customerId, cancellationToken, request?.ExpectedVersion ?? 1);
+        var result = await _bookingService.ConfirmCheckOutWithPaymentAsync(id, customerId, request ?? new ConfirmCheckoutRequest(), cancellationToken);
         return Success(result, "Da xac nhan tra xe.");
+    }
+
+    [Authorize(Roles = "Customer,Owner")]
+    [HttpPost("{id:long}/surcharges/payment")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> SurchargePayment(long id, CheckoutPaymentRequest request, CancellationToken ct)
+    {
+        var result = await _bookingService.SettleCheckoutSurchargesAsync(id, _currentUser.UserId!.Value, request, ct);
+        return Success(result, "Đã cập nhật thanh toán phụ thu.");
     }
 
     [Authorize(Roles = "Owner")]

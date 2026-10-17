@@ -28,6 +28,45 @@ public partial class BookingServiceStaffCheckInTests
     };
 
     [Fact]
+    public async Task Checkout_EarlyConfirmedPickup_CanReturnAmendAndCompleteImmediately()
+    {
+        var (service, db, _) = CreateService("DepositPaid", true, true);
+        var booking = await db.Bookings.SingleAsync();
+        booking.StartDate = DateTime.UtcNow.AddHours(1);
+        booking.EndDate = booking.StartDate.AddDays(1);
+        await db.SaveChangesAsync();
+        await service.ConfirmCheckInAsync(BookingId, CustomerId);
+        await service.CustomerReportReturnAsync(BookingId, CustomerId);
+        var report = await service.CreateCheckOutReportAsync(BookingId, OwnerId, CheckoutRequest(DateTime.UtcNow));
+        report.LateReturnFee.Should().Be(0m);
+        var edit = new CheckoutReportService(new BookingRepository(db), new FakeDisputeBookingWalletService());
+        await edit.AmendAsync(booking, OwnerId, new AmendCheckoutRequest {
+            ExpectedVersion = 1, Reason = "Correct handover", ActualReturnAt = DateTime.UtcNow,
+            OdometerKm = 1200
+        }, default);
+        await db.SaveChangesAsync();
+        await service.ConfirmCheckOutAsync(BookingId, CustomerId, expectedVersion: 2);
+        await service.OwnerConfirmReceiptAsync(BookingId, OwnerId);
+        booking.Status.Should().Be("Completed");
+        booking.StartDate.Should().BeAfter(DateTime.UtcNow);
+        (await db.BookingSurcharges.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Checkout_EarlyPickup_RejectsReturnBeforeConfirmedHandover()
+    {
+        var (service, db, _) = CreateService("DepositPaid", true, true);
+        var booking = await db.Bookings.SingleAsync();
+        booking.StartDate = DateTime.UtcNow.AddHours(1);
+        booking.EndDate = booking.StartDate.AddDays(1);
+        await db.SaveChangesAsync();
+        await service.ConfirmCheckInAsync(BookingId, CustomerId);
+        var act = () => service.CreateCheckOutReportAsync(BookingId, OwnerId, CheckoutRequest(DateTime.UtcNow.AddMinutes(-10)));
+        await act.Should().ThrowAsync<ValidationException>();
+        (await db.InspectionReports.CountAsync(r => r.Type == "CheckOut")).Should().Be(0);
+    }
+
+    [Fact]
     public async Task Checkout_UsesActualHandover_NotReportCreation_AndRetryDoesNotDuplicate()
     {
         var wallet = new FakeDisputeBookingWalletService();

@@ -85,7 +85,7 @@ public class BookingPayoutBackgroundServiceTests
         }
 
         var worker = new BookingPayoutBackgroundService(provider.GetRequiredService<IServiceScopeFactory>(),
-            NullLogger<BookingPayoutBackgroundService>.Instance);
+            NullLogger<BookingPayoutBackgroundService>.Instance, new Microsoft.Extensions.Configuration.ConfigurationBuilder().Build());
         await worker.RunOnceAsync(default);
 
         var calls = provider.GetRequiredService<Calls>();

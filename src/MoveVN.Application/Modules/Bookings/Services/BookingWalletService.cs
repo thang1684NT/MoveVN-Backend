@@ -556,7 +556,7 @@ public class BookingWalletService : IBookingWalletService
     private async Task<decimal> CollectAcceptedSurchargesAsync(Booking booking, DateTime now, CancellationToken ct)
     {
         var unpaid = (await _bookingRepo.GetSurchargesAsync(booking.Id, ct))
-            .Where(s => s.FeeType == "LateReturn" && s.Status == "Unpaid" && s.Amount > 0m)
+            .Where(s => CheckoutReportService.IsCheckoutFee(s.FeeType) && s.Status == "Unpaid" && s.Amount > 0m)
             .OrderBy(s => s.Id)
             .ToList();
         if (unpaid.Count == 0)
@@ -576,7 +576,7 @@ public class BookingWalletService : IBookingWalletService
             var transferred = await TransferBetweenUsersAsync(
                 booking, surcharge.Amount, payerId, payeeId,
                 WalletTransactionType.Penalty, key,
-                $"Thu hồi phạt trễ {booking.BookingCode} (surcharge #{surcharge.Id})",
+                $"Thu phụ phí {surcharge.Name} {booking.BookingCode} (surcharge #{surcharge.Id})",
                 now, ct);
             if (transferred >= surcharge.Amount && transferred > 0m)
             {
