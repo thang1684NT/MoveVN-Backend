@@ -58,11 +58,11 @@ public static class SystemConfigKeys
         new(WithdrawalMaxAmount, "Finance", "So tien rut toi da (VND)", "decimal", "100000000", "So tien toi da cho moi yeu cau rut tien.", 0, 10000000000),
         new(CheckoutAutoConfirmEnabled, "Background jobs", "Tu dong xac nhan da tra xe", "bool", "true", "Cho phep job tu dong chuyen booking Returned sang Completed khi khong co tranh chap sau khi tra xe."),
         new(CheckoutAutoConfirmHours, "Background jobs", "Gio tu dong xac nhan tra xe", "int", "72", "So gio sau khi khach tra xe ma khong co tranh chap thi he thong tu dong xac nhan chủ đã nhận xe."),
-        new(SponsorObligationRecording, "Voucher", "Ghi nhan nghia vu tai tro", "bool", "false", "Ghi nhan SponsorObligation (Pending, khong chi tien) trong transaction tao booking khi ap voucher. Mac dinh TAT; bat co nay khong thay the phe duyet nghiep vu D5."),
-        new(SponsorSystemSharedEnabled, "Voucher", "Bat voucher SYSTEM/SHARED", "bool", "false", "Cho phep ap dung voucher do san (SYSTEM) hoac chia doi (SHARED). Mac dinh TAT tren moi moi truong; doc lap voi sponsor_obligation_recording_enabled. Chi mo khi da kiem chung dong tien/hoan tien/payout."),
-        new(SponsorBudgetTotal, "Voucher", "Ngan sach tai tro toi da (VND)", "decimal", "0", "Tong ngan sach tai tro cua san cho voucher SYSTEM/SHARED trong mot ky. 0 = khong gioi han (dung khi thu nghiem).", 0, 10000000000),
-        new(SponsorBudgetPeriodDays, "Voucher", "Do dai ky ngan sach (ngay)", "int", "30", "So ngay cua mot ky ngan sach tai tro; dung de tinh phan da cam ket trong ky hien tai.", 1, 366),
-        new(SponsorMaxPerVoucher, "Voucher", "Tran tai tro moi voucher (VND)", "decimal", "0", "So tien san toi da chiu cho mot lan ap voucher SYSTEM/SHARED. 0 = khong gioi han.", 0, 1000000000),
+        new(SponsorObligationRecording, "Voucher", "Ghi nhận nghĩa vụ tài trợ", "bool", "false", "Bật để hệ thống ghi lại một khoản 'nghĩa vụ tài trợ' (trạng thái Pending, CHƯA chi tiền) ngay khi khách tạo booking có áp voucher. Mặc định TẮT. Bật cờ này chỉ để theo dõi công nợ, KHÔNG thay thế bước phê duyệt nghiệp vụ."),
+        new(SponsorSystemSharedEnabled, "Voucher", "Bật voucher do nền tảng tài trợ (SYSTEM/SHARED)", "bool", "false", "Cho phép dùng voucher mà NỀN TẢNG (MoveVN) chịu tiền: SYSTEM = nền tảng chịu 100%; SHARED = nền tảng chịu theo tỷ lệ chia. Mặc định TẮT ở mọi môi trường. Chỉ bật sau khi đã kiểm chứng luồng tiền/hoàn tiền/giải ngân. Độc lập với cờ 'Ghi nhận nghĩa vụ tài trợ'."),
+        new(SponsorBudgetTotal, "Voucher", "Ngân sách tài trợ tối đa mỗi kỳ (VND)", "decimal", "0", "Tổng số tiền nền tảng chịu cho voucher SYSTEM/SHARED trong MỘT KỲ ngân sách. Quá hạn mức này thì voucher SYSTEM/SHARED bị từ chối. Đặt 0 = không giới hạn (chỉ nên dùng khi thử nghiệm).", 0, 10000000000),
+        new(SponsorBudgetPeriodDays, "Voucher", "Độ dài kỳ ngân sách (ngày)", "int", "30", "Số ngày của một kỳ ngân sách tài trợ. Hạn mức được cấp lại theo từng kỳ; phần đã cam kết trong kỳ hiện tại dùng để kiểm tra còn đủ ngân sách hay không.", 1, 366),
+        new(SponsorMaxPerVoucher, "Voucher", "Trần tài trợ cho mỗi lượt voucher (VND)", "decimal", "0", "Số tiền tối đa nền tảng chịu cho MỘT lượt áp voucher SYSTEM/SHARED. Nếu phần nền tảng phải chịu vượt trần này, lượt áp voucher bị từ chối. Đặt 0 = không giới hạn.", 0, 1000000000),
     ];
 }
 
