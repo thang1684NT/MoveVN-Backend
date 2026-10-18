@@ -16,6 +16,7 @@ public interface IPromotionRepository
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 
     Task<List<PromotionUsage>> GetUsagesAsync(long promotionId, CancellationToken ct = default);
+    Task<List<PromotionUsage>> GetUsagesByBookingAsync(long bookingId, CancellationToken ct = default);
     Task AddUsageAsync(PromotionUsage usage, CancellationToken ct = default);
     Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default);
     Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default);

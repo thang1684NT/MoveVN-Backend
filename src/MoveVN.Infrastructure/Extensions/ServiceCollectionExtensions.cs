@@ -160,6 +160,9 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<IAiSystemRepository, AiSystemRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionRepository, MoveVN.Infrastructure.Persistence.Repositories.PromotionRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.ISponsorObligationRepository, MoveVN.Infrastructure.Persistence.Repositories.SponsorObligationRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IFeeReceivableRepository, MoveVN.Infrastructure.Persistence.Repositories.FeeReceivableRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.ISponsorBudgetRepository, MoveVN.Infrastructure.Persistence.Repositories.SponsorBudgetRepository>();
         services.AddScoped<MoveVN.Application.Modules.VoucherClaims.Interfaces.IVoucherClaimRepository, MoveVN.Infrastructure.Persistence.Repositories.VoucherClaimRepository>();
         services.AddScoped<MoveVN.Application.Modules.Banners.Interfaces.IBannerRepository, MoveVN.Infrastructure.Persistence.Repositories.BannerRepository>();
 

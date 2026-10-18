@@ -20,4 +20,6 @@ public static class WalletTransactionType
     public const string BookingEarningReversal = "BookingEarningReversal";
     /// <summary>Tiền booking được giữ để worker chi tự động; tách biệt yêu cầu rút thủ công.</summary>
     public const string AutoPayout = "AutoPayout";
+    /// <summary>Tiền sàn bù cho phần voucher do sàn tài trợ (SYSTEM/SHARED): chi từ ví nền tảng sang ví chủ xe.</summary>
+    public const string SponsorSubsidy = "SponsorSubsidy";
 }
