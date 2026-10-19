@@ -27,6 +27,11 @@ public static class SystemConfigKeys
     public const string WithdrawalMaxAmount = "withdrawal_max_amount";
     public const string CheckoutAutoConfirmEnabled = "checkout_auto_confirm_enabled";
     public const string CheckoutAutoConfirmHours = "checkout_auto_confirm_hours";
+    public const string SponsorObligationRecording = "sponsor_obligation_recording_enabled";
+    public const string SponsorSystemSharedEnabled = "sponsor_system_shared_enabled";
+    public const string SponsorBudgetTotal = "sponsor_budget_total";
+    public const string SponsorBudgetPeriodDays = "sponsor_budget_period_days";
+    public const string SponsorMaxPerVoucher = "sponsor_max_per_voucher";
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
@@ -54,7 +59,12 @@ public static class SystemConfigKeys
         new(WithdrawalMinAmount, "Finance", "So tien rut toi thieu (VND)", "decimal", "5000", "So tien toi thieu cho moi yeu cau rut tien.", 0, 1000000000),
         new(WithdrawalMaxAmount, "Finance", "So tien rut toi da (VND)", "decimal", "100000000", "So tien toi da cho moi yeu cau rut tien.", 0, 10000000000),
         new(CheckoutAutoConfirmEnabled, "Background jobs", "Tu dong xac nhan da tra xe", "bool", "true", "Cho phep job tu dong chuyen booking Returned sang Completed khi khong co tranh chap sau khi tra xe."),
-        new(CheckoutAutoConfirmHours, "Background jobs", "Gio tu dong xac nhan tra xe", "int", "72", "So gio sau khi khach tra xe ma khong co tranh chap thi he thong tu dong xac nhan chủ đã nhận xe.")
+        new(CheckoutAutoConfirmHours, "Background jobs", "Gio tu dong xac nhan tra xe", "int", "72", "So gio sau khi khach tra xe ma khong co tranh chap thi he thong tu dong xac nhan chủ đã nhận xe."),
+        new(SponsorObligationRecording, "Voucher", "Ghi nhận nghĩa vụ tài trợ", "bool", "false", "Bật để hệ thống ghi lại một khoản 'nghĩa vụ tài trợ' (trạng thái Pending, CHƯA chi tiền) ngay khi khách tạo booking có áp voucher. Mặc định TẮT. Bật cờ này chỉ để theo dõi công nợ, KHÔNG thay thế bước phê duyệt nghiệp vụ."),
+        new(SponsorSystemSharedEnabled, "Voucher", "Bật voucher do nền tảng tài trợ (SYSTEM/SHARED)", "bool", "false", "Cho phép dùng voucher mà NỀN TẢNG (MoveVN) chịu tiền: SYSTEM = nền tảng chịu 100%; SHARED = nền tảng chịu theo tỷ lệ chia. Mặc định TẮT ở mọi môi trường. Chỉ bật sau khi đã kiểm chứng luồng tiền/hoàn tiền/giải ngân. Độc lập với cờ 'Ghi nhận nghĩa vụ tài trợ'."),
+        new(SponsorBudgetTotal, "Voucher", "Ngân sách tài trợ tối đa mỗi kỳ (VND)", "decimal", "0", "Tổng số tiền nền tảng chịu cho voucher SYSTEM/SHARED trong MỘT KỲ ngân sách. Quá hạn mức này thì voucher SYSTEM/SHARED bị từ chối. Đặt 0 = không giới hạn (chỉ nên dùng khi thử nghiệm).", 0, 10000000000),
+        new(SponsorBudgetPeriodDays, "Voucher", "Độ dài kỳ ngân sách (ngày)", "int", "30", "Số ngày của một kỳ ngân sách tài trợ. Hạn mức được cấp lại theo từng kỳ; phần đã cam kết trong kỳ hiện tại dùng để kiểm tra còn đủ ngân sách hay không.", 1, 366),
+        new(SponsorMaxPerVoucher, "Voucher", "Trần tài trợ cho mỗi lượt voucher (VND)", "decimal", "0", "Số tiền tối đa nền tảng chịu cho MỘT lượt áp voucher SYSTEM/SHARED. Nếu phần nền tảng phải chịu vượt trần này, lượt áp voucher bị từ chối. Đặt 0 = không giới hạn.", 0, 1000000000),
     ];
 }
 

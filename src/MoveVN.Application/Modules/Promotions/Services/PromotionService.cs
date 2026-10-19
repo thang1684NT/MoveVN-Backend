@@ -60,6 +60,13 @@ public class PromotionService : IPromotionService
         var entity = await _repo.GetByIdAsync(id, ct)
             ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
 
+        // D9: bookings đã dùng voucher phải giữ snapshot chính sách tại thời điểm
+        // áp dụng. Chặn sửa các trường ảnh hưởng tài chính sau khi đã phát sinh
+        // lượt sử dụng; Name/Description/IsActive vẫn được sửa, tắt hoạt động
+        // dùng ToggleActiveAsync. Muốn đổi chính sách thì tạo mã mới.
+        if (entity.UsageCount > 0 && TouchesFinancialPolicy(req))
+            throw new ValidationException(new[] { "Mã đã phát sinh lượt sử dụng, không được sửa chính sách (giá trị giảm, giới hạn, loại xe, bên chịu, thời hạn, quota). Hãy tạo mã mới." });
+
         if (req.Name is not null) entity.Name = req.Name;
         if (req.Description is not null) entity.Description = req.Description;
         if (req.DiscountValue.HasValue) entity.DiscountValue = req.DiscountValue.Value;
@@ -86,6 +93,10 @@ public class PromotionService : IPromotionService
     {
         var entity = await _repo.GetByIdAsync(id, ct)
             ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
+        // D9: xóa mã đã dùng sẽ mồ côi PromotionUsage và sai lịch sử đối soát.
+        // Dùng ToggleActiveAsync để ngừng mã thay vì xóa.
+        if (entity.UsageCount > 0)
+            throw new ValidationException(new[] { "Mã đã phát sinh lượt sử dụng, không được xóa. Hãy tắt hoạt động thay vì xóa." });
         _repo.Remove(entity);
         await _repo.SaveChangesAsync(ct);
         return true;
@@ -170,22 +181,17 @@ public class PromotionService : IPromotionService
 
         discount = Math.Min(discount, req.TotalAmount);
 
-        decimal systemPaid = 0;
-        decimal ownerPaid = 0;
-        switch (promo.WhoBears)
-        {
-            case "System":
-                systemPaid = discount;
-                break;
-            case "Owner":
-                ownerPaid = discount;
-                break;
-            case "Shared":
-                var ownerPct = promo.OwnerBearsPercent ?? 50m;
-                ownerPaid = Math.Round(discount * ownerPct / 100m, 0);
-                systemPaid = discount - ownerPaid;
-                break;
-        }
+        // Guard: a voucher may never consume the whole order. If the discount
+        // equals or exceeds the rental value the resulting order would be 0đ
+        // (invalid at booking creation), so reject it here for a clear UX.
+        // Skipped when TotalAmount is unknown/0 (code-only validation).
+        if (req.TotalAmount > 0m && discount >= req.TotalAmount)
+            return Fail("Mã giảm giá vượt quá giá trị đơn thuê; vui lòng chọn đơn có giá trị lớn hơn.");
+
+        // Attribution only — see VoucherSponsorshipCalculator: SystemShare is an
+        // annotation for PromotionUsage, not evidence of an actual transfer.
+        var (ownerPaid, systemPaid) = VoucherSponsorshipCalculator.Split(
+            discount, promo.WhoBears, promo.OwnerBearsPercent);
 
         return new ApplyPromotionResponse
         {
@@ -215,6 +221,24 @@ public class PromotionService : IPromotionService
         }).ToList();
     }
 
+    /// <summary>
+    /// Read-only attribution totals for monitoring (F1). Sums PromotionUsage
+    /// annotations — NOT cash movement. See <see cref="SponsorAttributionSummary"/>.
+    /// </summary>
+    public async Task<SponsorAttributionSummary> GetSponsorAttributionSummaryAsync(long promotionId, CancellationToken ct)
+    {
+        var usages = await _repo.GetUsagesAsync(promotionId, ct);
+        return new SponsorAttributionSummary
+        {
+            PromotionId = promotionId,
+            UsageCount = usages.Count,
+            BookingCount = usages.Select(u => u.BookingId).Distinct().Count(),
+            TotalDiscountAmount = usages.Sum(u => u.DiscountAmount),
+            TotalSystemShare = usages.Sum(u => u.SystemPaidAmount),
+            TotalOwnerShare = usages.Sum(u => u.OwnerPaidAmount),
+        };
+    }
+
     public async Task<List<PromotionResponse>> GetActiveForCustomerAsync(long? vehicleId, CancellationToken ct)
     {
         var promos = await _repo.GetActivePromotionsAsync(DateTime.UtcNow, ct);
@@ -228,6 +252,17 @@ public class PromotionService : IPromotionService
 
         return promos.Select(MapToResponse).ToList();
     }
+
+    private static bool TouchesFinancialPolicy(UpdatePromotionRequest req) =>
+        req.DiscountValue.HasValue
+        || req.MaxDiscountAmount.HasValue
+        || req.MinOrderAmount.HasValue
+        || req.VehicleType is not null
+        || req.WhoBears is not null
+        || req.OwnerBearsPercent.HasValue
+        || req.StartAt.HasValue
+        || req.EndAt.HasValue
+        || req.MaxUsageCount.HasValue;
 
     private static PromotionResponse MapToResponse(Promotion p) => new()
     {

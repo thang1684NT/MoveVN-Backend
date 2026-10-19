@@ -129,6 +129,10 @@ public static class DependencyInjection
         services.AddScoped<TrafficFineService>();
         services.AddScoped<ICmsPageService, CmsPageService>();
         services.AddScoped<IPromotionService, PromotionService>();
+        services.AddScoped<ISponsorObligationService, SponsorObligationService>();
+        services.AddScoped<ISponsorDisbursementService, SponsorDisbursementService>();
+        services.AddScoped<IFeeReceivableService, FeeReceivableService>();
+        services.AddScoped<ISponsorReversalService, SponsorReversalService>();
         services.AddScoped<IBannerService, BannerService>();
         services.AddScoped<IVoucherClaimService, VoucherClaimService>();
         services.AddScoped<IAiSystemService, AiSystemService>();

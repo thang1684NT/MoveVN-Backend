@@ -26,7 +26,10 @@ using System.Threading.RateLimiting;
 var envFilePath = FindEnvFile();
 if (envFilePath is not null)
 {
-    Env.Load(envFilePath);
+    // Không ghi đè biến môi trường đã có sẵn trong tiến trình: cấu hình triển khai
+    // (DB_CONNECTION, DB_AUTO_MIGRATE, ...) luôn thắng file .env, để không phụ thuộc
+    // vào việc người vận hành chọn đúng .env.
+    Env.Load(envFilePath, new LoadOptions(clobberExistingVars: false));
 }
 
 Console.WriteLine($"[Startup] CWD={Directory.GetCurrentDirectory()} Env={Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")} EnvFile={envFilePath ?? "(none)"} HasPayOsKeys={!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ClientId")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ApiKey")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ChecksumKey"))}");

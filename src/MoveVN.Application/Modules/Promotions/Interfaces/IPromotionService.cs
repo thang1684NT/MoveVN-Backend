@@ -12,6 +12,7 @@ public interface IPromotionService
     Task<(List<PromotionResponse> Items, int TotalCount)> GetListAsync(string? keyword, bool? isActive, int page, int pageSize, CancellationToken ct = default);
     Task<ApplyPromotionResponse> ValidateAndCalculateAsync(ApplyPromotionRequest request, long customerId, CancellationToken ct = default);
     Task<List<PromotionUsageResponse>> GetUsagesAsync(long promotionId, CancellationToken ct = default);
+    Task<SponsorAttributionSummary> GetSponsorAttributionSummaryAsync(long promotionId, CancellationToken ct = default);
     Task<List<PromotionResponse>> GetActiveForCustomerAsync(long? vehicleId, CancellationToken ct = default);
     Task<PromotionResponse> ApproveAsync(long id, long ownerId, CancellationToken ct = default);
     Task<PromotionResponse> RejectAsync(long id, long ownerId, CancellationToken ct = default);

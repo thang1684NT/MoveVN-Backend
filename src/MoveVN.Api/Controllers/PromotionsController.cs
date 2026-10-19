@@ -13,11 +13,19 @@ namespace MoveVN.Api.Controllers;
 public class PromotionsController : ControllerBase
 {
     private readonly IPromotionService _svc;
+    private readonly ISponsorObligationService _sponsorObligationService;
+    private readonly IFeeReceivableService _feeReceivableService;
     private readonly ICurrentUserContext _currentUser;
 
-    public PromotionsController(IPromotionService svc, ICurrentUserContext currentUser)
+    public PromotionsController(
+        IPromotionService svc,
+        ISponsorObligationService sponsorObligationService,
+        IFeeReceivableService feeReceivableService,
+        ICurrentUserContext currentUser)
     {
         _svc = svc;
+        _sponsorObligationService = sponsorObligationService;
+        _feeReceivableService = feeReceivableService;
         _currentUser = currentUser;
     }
 
@@ -151,5 +159,100 @@ public class PromotionsController : ControllerBase
         var ownerId = GetUserId();
         var result = await _svc.GetMyPromotionsAsync(ownerId, ct);
         return Ok(ApiResponse<List<PromotionResponse>>.Succeeded(result));
+    }
+
+    // Read-only sponsor reconciliation for one booking (Admin only).
+    // Returns the four pillars separated on purpose: voucher attribution,
+    // recorded obligations, verified collection, and sponsor-paid. Sponsor-paid
+    // stays null/NotTracked until an approved disbursement ledger exists, so an
+    // obligation is never surfaced as paid/earmarked cash.
+    [HttpGet("bookings/{bookingId:long}/sponsor-statement")]
+    [Authorize(Roles = "Admin")]
+    public async Task<ActionResult<ApiResponse<BookingSponsorStatement>>> GetSponsorStatement(long bookingId, CancellationToken ct)
+    {
+        var statement = await _sponsorObligationService.GetBookingStatementAsync(bookingId, ct);
+        return Ok(ApiResponse<BookingSponsorStatement>.Succeeded(statement));
+    }
+
+    // Promotion-level attribution rollup (Admin only, read-only).
+    [HttpGet("{id:long}/sponsor-attribution")]
+    [Authorize(Roles = "Admin")]
+    public async Task<ActionResult<ApiResponse<SponsorAttributionSummary>>> GetSponsorAttribution(long id, CancellationToken ct)
+    {
+        var summary = await _svc.GetSponsorAttributionSummaryAsync(id, ct);
+        return Ok(ApiResponse<SponsorAttributionSummary>.Succeeded(summary));
+    }
+
+    // Sponsor budget + feature-flag snapshot (Admin only, read-only).
+    [HttpGet("sponsor-budget")]
+    [Authorize(Roles = "Admin")]
+    public async Task<ActionResult<ApiResponse<SponsorBudgetSnapshot>>> GetSponsorBudget(CancellationToken ct)
+    {
+        var snapshot = await _sponsorObligationService.GetBudgetSnapshotAsync(ct);
+        return Ok(ApiResponse<SponsorBudgetSnapshot>.Succeeded(snapshot));
+    }
+
+    // Platform-fee shortfall owed by the owner for one booking (Admin only).
+    [HttpGet("bookings/{bookingId:long}/fee-receivable")]
+    [Authorize(Roles = "Admin")]
+    public async Task<ActionResult<ApiResponse<FeeReceivableResponse>>> GetFeeReceivable(long bookingId, CancellationToken ct)
+    {
+        var receivable = await _feeReceivableService.GetByBookingAsync(bookingId, ct);
+        if (receivable is null)
+            return Ok(ApiResponse<FeeReceivableResponse>.Succeeded(null!));
+
+        var payments = await _feeReceivableService.GetPaymentsAsync(bookingId, ct);
+        return Ok(ApiResponse<FeeReceivableResponse>.Succeeded(new FeeReceivableResponse
+        {
+            Id = receivable.Id,
+            BookingId = receivable.BookingId,
+            OwnerId = receivable.OwnerId,
+            AmountDue = receivable.AmountDue,
+            AmountCollected = receivable.AmountCollected,
+            AmountOutstanding = receivable.AmountOutstanding,
+            Status = receivable.Status,
+            Payments = payments.Select(p => new FeeReceivablePaymentResponse
+            {
+                Id = p.Id,
+                Amount = p.Amount,
+                Method = p.Method,
+                ReferenceId = p.ReferenceId,
+                Note = p.Note,
+                CreatedAt = p.CreatedAt,
+            }).ToList(),
+        }));
+    }
+
+    // Record a verified collection of the platform-fee shortfall (Admin only).
+    [HttpPost("bookings/{bookingId:long}/fee-receivable/collect")]
+    [Authorize(Roles = "Admin")]
+    public async Task<ActionResult<ApiResponse<object>>> CollectFeeReceivable(
+        long bookingId, [FromBody] CollectFeeReceivableRequest req, CancellationToken ct)
+    {
+        var result = await _feeReceivableService.RecordCollectionAsync(bookingId, new FeeReceivableCollectionRequest(
+            req.Amount, req.Method, req.ReferenceId, req.IdempotencyKey, req.Note), ct);
+        return Ok(ApiResponse<object>.Succeeded(new
+        {
+            applied = result.Applied,
+            reason = result.Reason,
+            outstanding = result.Receivable?.AmountOutstanding,
+            status = result.Receivable?.Status,
+        }));
+    }
+
+    // Waive the platform-fee shortfall (Admin only; reason + audit required).
+    [HttpPost("bookings/{bookingId:long}/fee-receivable/waive")]
+    [Authorize(Roles = "Admin")]
+    public async Task<ActionResult<ApiResponse<object>>> WaiveFeeReceivable(
+        long bookingId, [FromBody] WaiveFeeReceivableRequest req, CancellationToken ct)
+    {
+        var result = await _feeReceivableService.WaiveAsync(bookingId, req.Amount, req.Reason, GetUserId(), ct);
+        return Ok(ApiResponse<object>.Succeeded(new
+        {
+            applied = result.Applied,
+            reason = result.Reason,
+            outstanding = result.Receivable?.AmountOutstanding,
+            status = result.Receivable?.Status,
+        }));
     }
 }
