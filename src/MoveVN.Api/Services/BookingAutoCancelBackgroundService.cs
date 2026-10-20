@@ -93,7 +93,7 @@ public class BookingAutoCancelJob
         var cancelledBookings = new List<Booking>();
         foreach (var booking in expiredBookings)
         {
-            const string reason = "Khach hang khong thanh toan tien coc dung han. He thong tu dong huy booking.";
+            const string reason = "Khách hàng không thanh toán tiền cọc đúng hạn. Hệ thống tự động hủy booking.";
             var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
             if (reloaded is null || reloaded.Status != "Approved")
                 continue;
@@ -269,7 +269,7 @@ public class BookingAutoCancelJob
 
             var handled = await contractService.CancelPendingExtensionAsync(
                 pendingExtension.Id,
-                "Qua han thanh toan coc bo sung khi gia han. He thong tu dong huy yeu cau gia han.",
+                "Quá hạn thanh toán cọc bổ sung khi gia hạn. Hệ thống tự động hủy yêu cầu gia hạn.",
                 cancellationToken);
             if (handled)
                 cancelled++;

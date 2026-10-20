@@ -231,22 +231,22 @@ public class SmtpEmailSender : IEmailSender
 
     private static string BuildNotificationEmailBody(string recipientName, string title, string body)
     {
-        var safeName = string.IsNullOrWhiteSpace(recipientName) ? "ban" : recipientName.Trim();
+        var safeName = string.IsNullOrWhiteSpace(recipientName) ? "bạn" : recipientName.Trim();
 
         return $$"""
         <div style="font-family:Arial,sans-serif;line-height:1.6;color:#111827;max-width:620px;margin:0 auto">
             <div style="border-bottom:3px solid #7c3aed;padding:18px 0">
                 <h2 style="margin:0;color:#4c1d95">MoveVN</h2>
-                <p style="margin:6px 0 0;color:#6b7280">Thong bao moi tu he thong</p>
+                <p style="margin:6px 0 0;color:#6b7280">Thông báo mới từ hệ thống</p>
             </div>
             <div style="padding:22px 0">
-                <p>Xin chao <strong>{{WebUtility.HtmlEncode(safeName)}}</strong>,</p>
+                <p>Xin chào <strong>{{WebUtility.HtmlEncode(safeName)}}</strong>,</p>
                 <h3 style="margin:12px 0;color:#111827">{{WebUtility.HtmlEncode(title)}}</h3>
                 <p style="white-space:pre-line">{{Linkify(WebUtility.HtmlEncode(body))}}</p>
-                <p>Vui long dang nhap MoveVN de xem chi tiet va thuc hien cac thao tac can thiet.</p>
+                <p>Vui lòng đăng nhập MoveVN để xem chi tiết và thực hiện các thao tác cần thiết.</p>
             </div>
             <p style="border-top:1px solid #e5e7eb;padding-top:14px;color:#6b7280;font-size:12px">
-                Email nay duoc gui tu he thong MoveVN. Neu ban khong thuc hien thao tac nay, vui long bo qua email.
+                Email này được gửi từ hệ thống MoveVN. Nếu bạn không thực hiện thao tác này, vui lòng bỏ qua email.
             </p>
         </div>
         """;

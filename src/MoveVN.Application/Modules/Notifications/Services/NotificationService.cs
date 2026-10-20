@@ -377,12 +377,14 @@ public class NotificationService : INotificationService
     }
 
     private static NotificationResponse Map(Notification notification)
-        => new()
+    {
+        var text = NotificationVietnameseText.Present(notification.Type, notification.Title, notification.Body);
+        return new()
         {
             Id = notification.Id,
             Type = notification.Type,
-            Title = notification.Title,
-            Body = notification.Body,
+            Title = text.Title,
+            Body = text.Body,
             DataJson = notification.DataJson,
             Channel = notification.Channel,
             IsRead = notification.IsRead,
@@ -390,4 +392,5 @@ public class NotificationService : INotificationService
             SentAt = notification.SentAt,
             CreatedAt = notification.CreatedAt
         };
+    }
 }

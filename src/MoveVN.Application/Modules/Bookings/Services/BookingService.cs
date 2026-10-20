@@ -518,8 +518,8 @@ public class BookingService : IBookingService
             await NotifyUserAsync(
                 booking.OwnerId,
                 booking,
-                "Booking moi can xu ly",
-                $"{booking.BookingCode}: Khach hang vua gui yeu cau dat xe.",
+                "Booking mới cần xử lý",
+                $"{booking.BookingCode}: Khách hàng vừa gửi yêu cầu đặt xe.",
                 "owner",
                 $"/owner/bookings/{booking.Id}",
                 "BookingCreated",
@@ -671,10 +671,10 @@ public class BookingService : IBookingService
         await NotifyUserAsync(
             booking.CustomerId,
             booking,
-            "Booking da duoc duyet",
+            "Booking đã được duyệt",
             booking.DepositAmount > 0
-                ? $"{booking.BookingCode} da duoc chu xe duyet. Vui long xac nhan tien coc."
-                : $"{booking.BookingCode} da duoc chu xe duyet.",
+                ? $"{booking.BookingCode} đã được chủ xe duyệt. Vui lòng xác nhận tiền cọc."
+                : $"{booking.BookingCode} đã được chủ xe duyệt.",
             "customer",
             $"/customer/bookings/{booking.Id}",
             "BookingApproved",
@@ -724,8 +724,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         await NotifyUserAsync(
             booking.CustomerId,
             booking,
-            "Booking da bi tu choi",
-            $"{booking.BookingCode} da bi chu xe tu choi. Ly do: {request.Reason.Trim()}",
+            "Booking đã bị từ chối",
+            $"{booking.BookingCode} đã bị chủ xe từ chối. Lý do: {request.Reason.Trim()}",
             "customer",
             $"/customer/bookings/{booking.Id}",
             "BookingRejected",
@@ -1122,8 +1122,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         await NotifyUserAsync(
             booking.CustomerId,
             booking,
-            "Chuyen di da hoan thanh",
-            $"{booking.BookingCode}: Chu xe da xac nhan hoan thanh chuyen di.",
+            "Chuyến đi đã hoàn thành",
+            $"{booking.BookingCode}: Chủ xe đã xác nhận hoàn thành chuyến đi.",
             "customer",
             $"/booking/{booking.Id}",
             "BookingCompleted",
@@ -1132,8 +1132,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         await NotifyUserAsync(
             booking.OwnerId,
             booking,
-            "Hoan thanh booking thanh cong",
-            $"{booking.BookingCode}: Ban da xac nhan hoan thanh chuyen di. Tien trong escrow da duoc quyet toan.",
+            "Hoàn thành booking thành công",
+            $"{booking.BookingCode}: Bạn đã xác nhận hoàn thành chuyến đi. Tiền trong escrow đã được quyết toán.",
             "owner",
             $"/booking/{booking.Id}",
             "BookingCompleted",

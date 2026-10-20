@@ -323,6 +323,7 @@ public partial class ChatSendMessageTests
         fx.Realtime.Calls.Single().Payload.RecipientUnreadCounts.Should().BeEquivalentTo(
             new Dictionary<string, int> { ["1"] = 0, ["2"] = 3, ["3"] = 1 });
         fx.Notifications.Created.Select(x => x.UserId).Should().BeEquivalentTo([2, 3]);
+        fx.Notifications.Created.Should().OnlyContain(x => x.Title == "Tin nhắn mới từ Customer One" && x.Body == "Hello owner");
     }
 
     [Fact]
