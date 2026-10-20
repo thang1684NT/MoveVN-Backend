@@ -14,6 +14,12 @@ public class AdminUserDetailDto
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public List<string> Roles { get; set; } = [];
+    public int TotalBookingCount { get; set; }
+    public int BookingCountAsCustomer { get; set; }
+    public int BookingCountAsOwner { get; set; }
+    public int RatingCountReceived { get; set; }
+    public int RatingCountWritten { get; set; }
+    public decimal? AverageRatingReceived { get; set; }
     public CustomerProfileDto? CustomerProfile { get; set; }
     public OwnerProfileDto? OwnerProfile { get; set; }
     public StaffProfileDto? StaffProfile { get; set; }

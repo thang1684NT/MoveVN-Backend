@@ -41,16 +41,23 @@ public class PresenceHub : Hub
             LastHeartbeatAt = now
         }, Context.ConnectionAborted);
 
-        await _dbContext.Users
-            .Where(user => user.Id == userId.Value)
-            .ExecuteUpdateAsync(setters => setters
-                .SetProperty(user => user.IsOnline, true)
-                .SetProperty(user => user.LastSeenAt, now)
-                .SetProperty(user => user.UpdatedAt, now), Context.ConnectionAborted);
+        try
+        {
+            await _dbContext.Users
+                .Where(user => user.Id == userId.Value)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(user => user.IsOnline, true)
+                    .SetProperty(user => user.LastSeenAt, now)
+                    .SetProperty(user => user.UpdatedAt, now), Context.ConnectionAborted);
 
-        await _dbContext.SaveChangesAsync(Context.ConnectionAborted);
-        await _presenceService.MarkOnlineAsync(userId.Value, Context.ConnectionId, Context.ConnectionAborted);
-        await Clients.All.SendAsync("UserPresenceChanged", userId.Value, true, now, Context.ConnectionAborted);
+            await _dbContext.SaveChangesAsync(Context.ConnectionAborted);
+            await _presenceService.MarkOnlineAsync(userId.Value, Context.ConnectionId, Context.ConnectionAborted);
+            await Clients.All.SendAsync("UserPresenceChanged", userId.Value, true, now, Context.ConnectionAborted);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
 
         await base.OnConnectedAsync();
     }

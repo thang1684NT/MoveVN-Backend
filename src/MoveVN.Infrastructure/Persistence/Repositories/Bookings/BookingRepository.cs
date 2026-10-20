@@ -306,45 +306,16 @@ public class BookingRepository : IBookingRepository
     {
         var query = _context.Bookings.Where(b => b.CustomerId == customerId);
 
-        query = ApplyListFilters(query, request);
+        query = BookingListFilter.Apply(query, request);
 
         var totalCount = await query.CountAsync(cancellationToken);
-        var items = await query
+        var items = await _context.ToResponse(query)
             .OrderByDescending(b => b.CreatedAt)
             .Skip((request.Page - 1) * request.PageSize)
             .Take(request.PageSize)
-            .Select(b => new BookingResponse
-            {
-                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && (f.Status == "Unpaid" || f.Status == "ExternalPending")).Sum(f => (decimal?)f.Amount) ?? 0m,
-                Id = b.Id,
-                BookingCode = b.BookingCode,
-                CustomerId = b.CustomerId,
-                VehicleId = b.VehicleId,
-                OwnerId = b.OwnerId,
-                StartDate = b.StartDate,
-                EndDate = b.EndDate,
-                TotalDays = b.TotalDays,
-                BasePrice = b.BasePrice,
-                PlatformFee = b.PlatformFee,
-                PlatformFeeType = b.PlatformFeeType,
-                PlatformFeeValue = b.PlatformFeeValue,
-                DepositAmount = b.DepositAmount,
-                TotalAmount = b.TotalAmount,
-                EscrowAmount = b.EscrowAmount,
-                EscrowStatus = b.EscrowStatus,
-                PaymentDueAt = b.PaymentDueAt,
-                PickupAddress = b.PickupAddress,
-                Status = b.Status,
-                SecurityDepositAmount = b.SecurityDepositAmount,
-                PromotionId = b.PromotionId,
-                PromotionCode = b.PromotionCode,
-                PromotionDiscount = b.PromotionDiscount,
-                CreatedAt = b.CreatedAt,
-                UpdatedAt = b.UpdatedAt,
-            })
             .ToListAsync(cancellationToken);
 
-        await FillVehicleNamesAsync(items, cancellationToken);
+        await _context.FillNamesAsync(items, cancellationToken);
 
         return (items, totalCount);
     }
@@ -353,47 +324,16 @@ public class BookingRepository : IBookingRepository
     {
         var query = _context.Bookings.Where(b => b.OwnerId == ownerId);
 
-        query = ApplyListFilters(query, request);
+        query = BookingListFilter.Apply(query, request);
 
         var totalCount = await query.CountAsync(cancellationToken);
-        var items = await query
+        var items = await _context.ToResponse(query)
             .OrderByDescending(b => b.CreatedAt)
             .Skip((request.Page - 1) * request.PageSize)
             .Take(request.PageSize)
-            .Select(b => new BookingResponse
-            {
-                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && (f.Status == "Unpaid" || f.Status == "ExternalPending")).Sum(f => (decimal?)f.Amount) ?? 0m,
-                Id = b.Id,
-                BookingCode = b.BookingCode,
-                CustomerId = b.CustomerId,
-                VehicleId = b.VehicleId,
-                OwnerId = b.OwnerId,
-                StartDate = b.StartDate,
-                EndDate = b.EndDate,
-                TotalDays = b.TotalDays,
-                BasePrice = b.BasePrice,
-                PlatformFee = b.PlatformFee,
-                PlatformFeeType = b.PlatformFeeType,
-                PlatformFeeValue = b.PlatformFeeValue,
-                DepositAmount = b.DepositAmount,
-                TotalAmount = b.TotalAmount,
-                EscrowAmount = b.EscrowAmount,
-                EscrowStatus = b.EscrowStatus,
-                PaymentDueAt = b.PaymentDueAt,
-                PickupAddress = b.PickupAddress,
-                RiskScore = b.RiskScore,
-                Status = b.Status,
-                CustomerNote = b.CustomerNote,
-                SecurityDepositAmount = b.SecurityDepositAmount,
-                PromotionId = b.PromotionId,
-                PromotionCode = b.PromotionCode,
-                PromotionDiscount = b.PromotionDiscount,
-                CreatedAt = b.CreatedAt,
-                UpdatedAt = b.UpdatedAt,
-            })
             .ToListAsync(cancellationToken);
 
-        await FillVehicleNamesAsync(items, cancellationToken);
+        await _context.FillNamesAsync(items, cancellationToken);
 
         return (items, totalCount);
     }
@@ -402,130 +342,18 @@ public class BookingRepository : IBookingRepository
     {
         var query = _context.Bookings.AsQueryable();
 
-        query = ApplyListFilters(query, request);
+        query = BookingListFilter.Apply(query, request);
 
         var totalCount = await query.CountAsync(cancellationToken);
-        var items = await query
+        var items = await _context.ToResponse(query)
             .OrderByDescending(b => b.CreatedAt)
             .Skip((request.Page - 1) * request.PageSize)
             .Take(request.PageSize)
-            .Select(b => new BookingResponse
-            {
-                OutstandingSurchargeAmount = _context.BookingSurcharges.Where(f => f.BookingId == b.Id && (f.Status == "Unpaid" || f.Status == "ExternalPending")).Sum(f => (decimal?)f.Amount) ?? 0m,
-                Id = b.Id,
-                BookingCode = b.BookingCode,
-                CustomerId = b.CustomerId,
-                VehicleId = b.VehicleId,
-                OwnerId = b.OwnerId,
-                StartDate = b.StartDate,
-                EndDate = b.EndDate,
-                TotalDays = b.TotalDays,
-                BasePrice = b.BasePrice,
-                PlatformFee = b.PlatformFee,
-                PlatformFeeType = b.PlatformFeeType,
-                PlatformFeeValue = b.PlatformFeeValue,
-                DepositAmount = b.DepositAmount,
-                TotalAmount = b.TotalAmount,
-                EscrowAmount = b.EscrowAmount,
-                EscrowStatus = b.EscrowStatus,
-                PaymentDueAt = b.PaymentDueAt,
-                PickupAddress = b.PickupAddress,
-                RiskScore = b.RiskScore,
-                Status = b.Status,
-                CustomerNote = b.CustomerNote,
-                SecurityDepositAmount = b.SecurityDepositAmount,
-                PromotionId = b.PromotionId,
-                PromotionCode = b.PromotionCode,
-                PromotionDiscount = b.PromotionDiscount,
-                CreatedAt = b.CreatedAt,
-                UpdatedAt = b.UpdatedAt,
-            })
             .ToListAsync(cancellationToken);
 
-        await FillVehicleNamesAsync(items, cancellationToken);
+        await _context.FillNamesAsync(items, cancellationToken);
 
         return (items, totalCount);
-    }
-
-    private async Task FillVehicleNamesAsync(List<BookingResponse> items, CancellationToken cancellationToken)
-    {
-        var vehicleIds = items.Select(i => i.VehicleId).Distinct().ToList();
-        if (vehicleIds.Count == 0)
-            return;
-
-        var userIds = items.SelectMany(i => new[] { i.OwnerId, i.CustomerId }).Distinct().ToList();
-        var userNames = await _context.Users.AsNoTracking()
-            .Where(u => userIds.Contains(u.Id))
-            .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
-        foreach (var item in items)
-        {
-            item.OwnerName = userNames.GetValueOrDefault(item.OwnerId);
-            item.CustomerName = userNames.GetValueOrDefault(item.CustomerId);
-        }
-
-        var vehicles = await _context.Vehicles.Where(v => vehicleIds.Contains(v.Id)).ToListAsync(cancellationToken);
-        var brandIds = vehicles.Select(v => v.BrandId).Distinct().ToList();
-        var modelIds = vehicles.Select(v => v.ModelId).Distinct().ToList();
-        var brands = await _context.VehicleBrand.Where(b => brandIds.Contains(b.Id)).ToDictionaryAsync(b => b.Id, b => b.Name, cancellationToken);
-        var models = await _context.VehicleModel.Where(m => modelIds.Contains(m.Id)).ToDictionaryAsync(m => m.Id, m => m.Name, cancellationToken);
-
-        var names = new Dictionary<long, string>();
-        foreach (var vehicle in vehicles)
-        {
-            var name = $"{(brands.TryGetValue(vehicle.BrandId, out var brandName) ? brandName : "")} {(models.TryGetValue(vehicle.ModelId, out var modelName) ? modelName : "")}".Trim();
-            names[vehicle.Id] = string.IsNullOrWhiteSpace(name) ? $"Xe #{vehicle.Id}" : name;
-        }
-
-        // Ảnh đại diện xe cho card list mobile (4 card thoáng/màn).
-        // Chỉ lấy ảnh primary để nhẹ query; thiếu ảnh thì giữ null để FE fallback icon.
-        var images = await _context.VehicleImages.AsNoTracking()
-            .Where(img => vehicleIds.Contains(img.VehicleId) && img.IsPrimary)
-            .ToDictionaryAsync(img => img.VehicleId, img => img.ImageUrl, cancellationToken);
-
-        foreach (var item in items)
-        {
-            if (names.TryGetValue(item.VehicleId, out var name))
-                item.VehicleName = name;
-            item.VehicleImage = images.GetValueOrDefault(item.VehicleId);
-        }
-    }
-
-    private static IQueryable<Booking> ApplyListFilters(IQueryable<Booking> query, BookingListRequest request)    {
-        if (!string.IsNullOrWhiteSpace(request.Status))
-            query = query.Where(b => b.Status == request.Status);
-
-        if (!string.IsNullOrWhiteSpace(request.Keyword))
-        {
-            var keyword = request.Keyword.Trim().ToLower();
-            if (long.TryParse(keyword, out var numericKeyword))
-            {
-                query = query.Where(b =>
-                    b.BookingCode.ToLower().Contains(keyword) ||
-                    b.PickupAddress.ToLower().Contains(keyword) ||
-                    b.CustomerId == numericKeyword ||
-                    b.VehicleId == numericKeyword);
-            }
-            else
-            {
-                query = query.Where(b =>
-                    b.BookingCode.ToLower().Contains(keyword) ||
-                    b.PickupAddress.ToLower().Contains(keyword));
-            }
-        }
-
-        if (request.FromDate.HasValue)
-        {
-            var fromDate = request.FromDate.Value.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-            query = query.Where(b => b.EndDate >= fromDate);
-        }
-
-        if (request.ToDate.HasValue)
-        {
-            var exclusiveEnd = request.ToDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
-            query = query.Where(b => b.StartDate < exclusiveEnd);
-        }
-
-        return query;
     }
 
     public async Task<List<Booking>> GetExpiredPendingAsync(DateTime threshold, CancellationToken cancellationToken = default)
