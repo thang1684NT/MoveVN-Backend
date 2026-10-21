@@ -105,8 +105,9 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
     {
         var errors = context.ModelState.Values
             .SelectMany(v => v.Errors)
-            .Select(e => e.ErrorMessage)
+            .Select(e => ToFriendlyModelError(e.ErrorMessage))
             .Where(m => !string.IsNullOrWhiteSpace(m))
+            .Distinct()
             .ToList();
         if (errors.Count == 0)
             errors.Add("Dữ liệu gửi lên không hợp lệ.");
@@ -360,6 +361,27 @@ static string GetRequiredEnvironmentVariable(string key)
 static string? FirstNonEmpty(params string?[] values)
 {
     return values.FirstOrDefault(v => !string.IsNullOrWhiteSpace(v));
+}
+
+static string ToFriendlyModelError(string message)
+{
+    if (string.IsNullOrWhiteSpace(message))
+        return message;
+
+    if (message.Contains("maxDiscountAmount", StringComparison.OrdinalIgnoreCase))
+        return "Giảm tối đa phải là số hợp lệ.";
+    if (message.Contains("minOrderAmount", StringComparison.OrdinalIgnoreCase))
+        return "Đơn hàng tối thiểu phải là số hợp lệ.";
+    if (message.Contains("discountValue", StringComparison.OrdinalIgnoreCase))
+        return "Giá trị giảm phải là số hợp lệ.";
+    if (message.Contains("maxUsageCount", StringComparison.OrdinalIgnoreCase))
+        return "Số lần sử dụng phải là số nguyên hợp lệ.";
+    if (message.Contains("startAt", StringComparison.OrdinalIgnoreCase))
+        return "Ngày bắt đầu không hợp lệ.";
+    if (message.Contains("endAt", StringComparison.OrdinalIgnoreCase))
+        return "Ngày kết thúc không hợp lệ.";
+
+    return message;
 }
 
 static string? FindEnvFile()

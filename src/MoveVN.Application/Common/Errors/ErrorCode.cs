@@ -165,5 +165,8 @@ public sealed class ErrorCode
     public static readonly ErrorCode BANNER_POPUP_DESCRIPTION_REQUIRED = new("BANNER_12011", "Popup banner phải có nội dung.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode BANNER_POPUP_CTA_LABEL_REQUIRED = new("BANNER_12013", "Popup banner phải có tên nút.", HttpStatusCode.BadRequest);
 
+    public static readonly ErrorCode PROMO_CODE_DUPLICATED = new("PROMO_CODE_DUPLICATED", "Mã khuyến mãi đã tồn tại.", HttpStatusCode.Conflict);
+    public static readonly ErrorCode PROMO_POLICY_LOCKED = new("PROMO_POLICY_LOCKED", "Mã khuyến mãi đã phát sinh lượt sử dụng nên không được sửa chính sách. Hãy tạo mã mới.", HttpStatusCode.Conflict);
+
     public override string ToString() => $"{Code}: {Message}";
 }
