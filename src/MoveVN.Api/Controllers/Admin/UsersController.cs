@@ -4,6 +4,7 @@ using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Admin.DTOs;
 using MoveVN.Application.Modules.Admin.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.UserManagementAuditLog.Interfaces;
 
 namespace MoveVN.Api.Controllers.Admin;
@@ -13,6 +14,7 @@ namespace MoveVN.Api.Controllers.Admin;
 public class UsersController : BaseApiController
 {
     private readonly IAdminUserService _adminUserService;
+    private readonly IAdminUserActivityService _adminUserActivityService;
     private readonly IUserManagementAuditLogService _auditLog;
     private readonly ICurrentUserContext _currentUser;
     private readonly IHttpContextAccessor _httpContextAccessor;
@@ -20,11 +22,13 @@ public class UsersController : BaseApiController
 
     public UsersController(
         IAdminUserService adminUserService,
+        IAdminUserActivityService adminUserActivityService,
         IUserManagementAuditLogService auditLog,
         ICurrentUserContext currentUser,
         IHttpContextAccessor httpContextAccessor)
     {
         _adminUserService = adminUserService;
+        _adminUserActivityService = adminUserActivityService;
         _auditLog = auditLog;
         _currentUser = currentUser;
         _httpContextAccessor = httpContextAccessor;
@@ -79,6 +83,26 @@ public class UsersController : BaseApiController
         CancellationToken cancellationToken = default)
     {
         var result = await _auditLog.GetByTargetUserIdAsync(id, 50, cancellationToken);
+        return Success(result);
+    }
+
+    [HttpGet("{id:long}/ratings")]
+    public async Task<ActionResult<ApiResponse<AdminUserRatingsDto>>> GetRatings(
+        long id,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _adminUserActivityService.GetRatingsAsync(id, cancellationToken);
+        return Success(result);
+    }
+
+    [HttpGet("{id:long}/bookings")]
+    public async Task<ActionResult<ApiResponse<AdminUserBookingsDto>>> GetBookings(
+        long id,
+        [FromQuery] string? role,
+        [FromQuery] BookingListRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _adminUserActivityService.GetBookingsAsync(id, role, request, cancellationToken);
         return Success(result);
     }
 

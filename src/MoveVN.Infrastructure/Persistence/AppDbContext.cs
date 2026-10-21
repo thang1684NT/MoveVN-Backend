@@ -69,6 +69,11 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<PricingRule> PricingRules => Set<PricingRule>();
     public DbSet<Promotion> Promotions => Set<Promotion>();
     public DbSet<PromotionUsage> PromotionUsages => Set<PromotionUsage>();
+    public DbSet<SponsorObligation> SponsorObligations => Set<SponsorObligation>();
+    public DbSet<BookingFeeReceivable> BookingFeeReceivables => Set<BookingFeeReceivable>();
+    public DbSet<BookingFeeReceivablePayment> BookingFeeReceivablePayments => Set<BookingFeeReceivablePayment>();
+    public DbSet<SponsorBudgetCounter> SponsorBudgetCounters => Set<SponsorBudgetCounter>();
+    public DbSet<SponsorBudgetReservation> SponsorBudgetReservations => Set<SponsorBudgetReservation>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Report> Reports => Set<Report>();
     public DbSet<ViolationReport> ViolationReports => Set<ViolationReport>();
@@ -291,6 +296,57 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
+        // Sponsor obligations: loose references (no FK) on purpose — BookingId/PromotionId
+        // are audit links, and cascade semantics await the approved D5 wiring decision.
+        // Per-booking uniqueness is NOT enforced: multi-promo policy is undecided.
+        builder.Entity<SponsorObligation>().ToTable("sponsor_obligations");
+        builder.Entity<SponsorObligation>().HasIndex(o => o.IdempotencyKey).IsUnique();
+        builder.Entity<SponsorObligation>().HasIndex(o => new { o.BookingId, o.Status });
+        builder.Entity<SponsorObligation>().Property(o => o.SponsorType).HasMaxLength(16);
+        builder.Entity<SponsorObligation>().Property(o => o.Status).HasMaxLength(32);
+        builder.Entity<SponsorObligation>().Property(o => o.IdempotencyKey).HasMaxLength(128);
+        builder.Entity<SponsorObligation>().Property(o => o.DiscountAmount).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.OwnerShare).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.ObligatedAmount).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.EligibleAmount).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.PaidAmount).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.CancelledAmount).HasPrecision(18, 0);
+        // Fee receivables: platform-fee shortfall owed by the OWNER (D3-A).
+        // Loose BookingId/OwnerId links (no FK) like sponsor_obligations; one
+        // receivable per booking enforced by a UNIQUE BookingId.
+        builder.Entity<BookingFeeReceivable>().ToTable("booking_fee_receivables");
+        builder.Entity<BookingFeeReceivable>().HasIndex(r => r.BookingId).IsUnique();
+        builder.Entity<BookingFeeReceivable>().HasIndex(r => r.IdempotencyKey).IsUnique();
+        builder.Entity<BookingFeeReceivable>().HasIndex(r => new { r.OwnerId, r.Status });
+        builder.Entity<BookingFeeReceivable>().Property(r => r.Status).HasMaxLength(32);
+        builder.Entity<BookingFeeReceivable>().Property(r => r.IdempotencyKey).HasMaxLength(128);
+        builder.Entity<BookingFeeReceivable>().Property(r => r.AmountDue).HasPrecision(18, 0);
+        builder.Entity<BookingFeeReceivable>().Property(r => r.AmountCollected).HasPrecision(18, 0);
+        builder.Entity<BookingFeeReceivable>().Property(r => r.AmountOutstanding).HasPrecision(18, 0);
+
+        builder.Entity<BookingFeeReceivablePayment>().ToTable("booking_fee_receivable_payments");
+        builder.Entity<BookingFeeReceivablePayment>().HasIndex(p => p.IdempotencyKey).IsUnique();
+        builder.Entity<BookingFeeReceivablePayment>().HasIndex(p => p.FeeReceivableId);
+        builder.Entity<BookingFeeReceivablePayment>().Property(p => p.Method).HasMaxLength(32);
+        builder.Entity<BookingFeeReceivablePayment>().Property(p => p.IdempotencyKey).HasMaxLength(128);
+        builder.Entity<BookingFeeReceivablePayment>().Property(p => p.Amount).HasPrecision(18, 0);
+        // Atomic sponsor budget ledger (P1). Counter is one row per period and is
+        // updated with a conditional UPDATE (row lock) so concurrent bookings cannot
+        // overshoot the budget; reservations record each Held/Committed/Released unit.
+        builder.Entity<SponsorBudgetCounter>().ToTable("sponsor_budget_counters");
+        builder.Entity<SponsorBudgetCounter>().HasKey(c => c.PeriodKey);
+        builder.Entity<SponsorBudgetCounter>().Property(c => c.PeriodKey).HasMaxLength(32);
+        builder.Entity<SponsorBudgetCounter>().Property(c => c.BudgetTotal).HasPrecision(18, 0);
+        builder.Entity<SponsorBudgetCounter>().Property(c => c.Committed).HasPrecision(18, 0);
+        builder.Entity<SponsorBudgetReservation>().ToTable("sponsor_budget_reservations");
+        builder.Entity<SponsorBudgetReservation>().HasIndex(r => r.IdempotencyKey).IsUnique();
+        builder.Entity<SponsorBudgetReservation>().HasIndex(r => r.PeriodKey);
+        builder.Entity<SponsorBudgetReservation>().HasIndex(r => new { r.BookingId, r.Status });
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.PeriodKey).HasMaxLength(32);
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.Status).HasMaxLength(16);
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.IdempotencyKey).HasMaxLength(128);
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.Amount).HasPrecision(18, 0);
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.BudgetTotal).HasPrecision(18, 0);
         builder.Entity<Banner>().HasIndex(b => new { b.IsActive, b.StartAt, b.EndAt, b.DisplayOrder });
         builder.Entity<Banner>().Property(b => b.ClickAction).HasDefaultValue("Link");
         builder.Entity<Banner>().Property(b => b.PopupCtaLabel).HasDefaultValue("Nhận voucher");

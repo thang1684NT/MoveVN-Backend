@@ -179,12 +179,6 @@ public class ContractServiceTests
                 throw new ValidationException(["Mã PIN không chính xác."]);
             return Task.CompletedTask;
         }
-        public Task VerifyCurrentUserPinAsync(string pinCode, CancellationToken cancellationToken = default)
-        {
-            if (pinCode != ValidPin)
-                throw new ValidationException(["Mã PIN không chính xác."]);
-            return Task.CompletedTask;
-        }
         public Task<ViewDocumentPlaintextResponse> VerifyPinAndViewDocumentAsync(VerifyPinViewDocumentRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task RequestForgotPinOtpAsync(ForgotPinRequestOtpRequest request, CancellationToken cancellationToken = default)

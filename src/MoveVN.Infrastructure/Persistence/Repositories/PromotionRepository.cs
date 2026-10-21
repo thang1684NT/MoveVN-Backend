@@ -73,6 +73,12 @@ public class PromotionRepository : IPromotionRepository
             .OrderByDescending(u => u.CreatedAt)
             .ToListAsync(ct);
 
+    public async Task<List<PromotionUsage>> GetUsagesByBookingAsync(long bookingId, CancellationToken ct = default)
+        => await _ctx.PromotionUsages
+            .Where(u => u.BookingId == bookingId)
+            .OrderBy(u => u.Id)
+            .ToListAsync(ct);
+
     public async Task AddUsageAsync(PromotionUsage usage, CancellationToken ct = default)
         => await _ctx.PromotionUsages.AddAsync(usage, ct);
 

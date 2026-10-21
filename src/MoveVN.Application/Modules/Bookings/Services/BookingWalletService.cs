@@ -9,6 +9,8 @@ using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Disputes.Services;
 using MoveVN.Application.Modules.Payments.Interfaces;
 using MoveVN.Application.Modules.Payments.Services;
+using MoveVN.Application.Modules.Promotions.Interfaces;
+using MoveVN.Application.Modules.Promotions.Services;
 using MoveVN.Application.Modules.Withdrawals.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
@@ -29,6 +31,9 @@ public class BookingWalletService : IBookingWalletService
     private readonly ILogger<BookingWalletService> _logger;
     private readonly IAuditLogService _auditLog;
     private readonly IWithdrawalRepository? _withdrawalRepo;
+    private readonly IFeeReceivableService? _feeReceivableService;
+    private readonly ISponsorDisbursementService? _sponsorDisbursementService;
+    private readonly ISponsorObligationRepository? _sponsorObligationRepo;
 
     public BookingWalletService(
         IWalletRepository walletRepo,
@@ -41,7 +46,10 @@ public class BookingWalletService : IBookingWalletService
         IRedisLockService lockService,
         ILogger<BookingWalletService> logger,
         IAuditLogService auditLog,
-        IWithdrawalRepository? withdrawalRepo = null)
+        IWithdrawalRepository? withdrawalRepo = null,
+        IFeeReceivableService? feeReceivableService = null,
+        ISponsorDisbursementService? sponsorDisbursementService = null,
+        ISponsorObligationRepository? sponsorObligationRepo = null)
     {
         _walletRepo = walletRepo;
         _paymentRepo = paymentRepo;
@@ -54,6 +62,9 @@ public class BookingWalletService : IBookingWalletService
         _logger = logger;
         _auditLog = auditLog;
         _withdrawalRepo = withdrawalRepo;
+        _feeReceivableService = feeReceivableService;
+        _sponsorDisbursementService = sponsorDisbursementService;
+        _sponsorObligationRepo = sponsorObligationRepo;
     }
 
     public async Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default)
@@ -140,11 +151,90 @@ public class BookingWalletService : IBookingWalletService
         var escrowAmount = booking.EscrowAmount;
         if (escrowAmount <= 0m)
             throw new ValidationException(["Không có tiền escrow thực thu để giải ngân; cần đối soát booking."]);
-        var settlement = EscrowSettlementCalculator.ForCompletion(escrowAmount, booking.PlatformFee);
-        await CreditPlatformFeeToAdminAsync(booking, settledAt, ct, settlement.PlatformFee);
 
-        var ownerAmount = settlement.OwnerAmount;
-        if (ownerAmount > 0m)
+        // Phần tài trợ do SÀN chịu cho voucher (0 với voucher OWNER): lấy từ nghĩa vụ đã ghi.
+        var sponsorSubsidy = 0m;
+        if (_sponsorObligationRepo is not null)
+        {
+            var obligation = await _sponsorObligationRepo
+                .GetByIdempotencyKeyAsync($"sponsor_obligation_{booking.Id}", ct);
+            if (obligation is not null && obligation.Status != SponsorObligationStatus.Cancelled)
+                sponsorSubsidy = Math.Max(
+                    obligation.ObligatedAmount - obligation.PaidAmount - obligation.CancelledAmount, 0m);
+        }
+
+        var settlement = SponsorSettlementCalculator.Compute(escrowAmount, booking.PlatformFee, sponsorSubsidy);
+
+        // D3: khoản phí sàn còn thiếu phải được tất toán TRƯỚC khi giải ngân cuối cùng.
+        if (_feeReceivableService is not null && settlement.FeeReceivable > 0m)
+        {
+            var receivable = await _feeReceivableService.GetByBookingAsync(booking.Id, ct);
+            receivable ??= await _feeReceivableService.EnsureReceivableAsync(
+                booking.Id, booking.OwnerId, settlement.FeeReceivable,
+                $"booking_fee_receivable_{booking.Id}", ct);
+
+            if (receivable is not null && receivable.AmountOutstanding > 0m)
+            {
+                await _auditLog.LogAsync(null, "System", "Booking.EscrowReleaseHeld", "Booking", booking.Id,
+                    "Held", System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        reason = "FeeReceivableOutstanding",
+                        feeReceivable = settlement.FeeReceivable,
+                        outstanding = receivable.AmountOutstanding,
+                        settledAt,
+                    }), ct: ct);
+                return;
+            }
+        }
+
+        // D2: phần tài trợ phải được cấp đủ từ ví nền tảng trước khi giải ngân.
+        if (sponsorSubsidy > 0m && _sponsorDisbursementService is not null)
+        {
+            var gateWallet = await _platformWallet.GetOrCreatePlatformWalletAsync(settledAt, ct);
+            await _bookingRepo.SaveChangesAsync(ct);
+            gateWallet = (await _walletRepo.FindAsync(w => w.UserId == gateWallet.UserId, ct)).FirstOrDefault()
+                ?? gateWallet;
+            var fundingDecision = SponsorFundingGate.Evaluate(
+                sponsorSubsidy, gateWallet.Balance + settlement.PlatformFeeCollected,
+                $"sponsor_disbursement_{booking.Id}");
+            if (fundingDecision.Outcome == SponsorFundingOutcome.HoldPending)
+            {
+                await _auditLog.LogAsync(null, "System", "Booking.EscrowReleaseHeld", "Booking", booking.Id,
+                    "Held", System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        reason = "SponsorFundingShortfall",
+                        subsidy = sponsorSubsidy,
+                        shortfall = fundingDecision.Shortfall,
+                        settledAt,
+                    }), ct: ct);
+                return;
+            }
+        }
+
+        await CreditPlatformFeeToAdminAsync(booking, settledAt, ct, settlement.PlatformFeeCollected);
+
+        var disbursedSubsidy = 0m;
+        if (sponsorSubsidy > 0m && _sponsorDisbursementService is not null)
+        {
+            var disb = await _sponsorDisbursementService.DisburseAsync(
+                booking.Id, booking.OwnerId, sponsorSubsidy, settledAt, ct);
+            if (disb.Outcome == SponsorDisbursementOutcome.Disbursed)
+                disbursedSubsidy = disb.Amount;
+            else if (disb.Outcome != SponsorDisbursementOutcome.AlreadyDisbursed)
+            {
+                await _auditLog.LogAsync(null, "System", "Booking.EscrowReleaseHeld", "Booking", booking.Id,
+                    "Held", System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        reason = "SponsorDisbursementFailed",
+                        outcome = disb.Outcome.ToString(),
+                        settledAt,
+                    }), ct: ct);
+                return;
+            }
+        }
+
+        var ownerEscrowCredit = settlement.OwnerEscrowCredit;
+        if (ownerEscrowCredit > 0m)
         {
             var ownerWallet = (await _walletRepo.FindAsync(wallet => wallet.UserId == booking.OwnerId, ct)).FirstOrDefault();
             if (ownerWallet is null)
@@ -154,24 +244,28 @@ public class BookingWalletService : IBookingWalletService
                 await _bookingRepo.SaveChangesAsync(ct);
             }
 
-            ownerWallet.Balance += ownerAmount;
-            ownerWallet.TotalEarned += ownerAmount;
+            ownerWallet.Balance += ownerEscrowCredit;
+            ownerWallet.TotalEarned += ownerEscrowCredit;
             ownerWallet.UpdatedAt = settledAt;
             _walletRepo.Update(ownerWallet);
             await _walletRepo.AddTransactionAsync(new WalletTransaction
             {
                 WalletId = ownerWallet.Id,
                 Type = WalletTransactionType.BookingEarning,
-                Amount = ownerAmount,
+                Amount = ownerEscrowCredit,
                 BalanceAfter = ownerWallet.Balance,
                 ReferenceId = booking.Id,
                 IdempotencyKey = $"booking_escrow_owner_release_{booking.Id}",
-                Note = $"Thu nhập từ booking {booking.BookingCode}: +{ownerAmount:N0}đ (Phí nền tảng: {settlement.PlatformFee:N0}đ)",
+                Note = $"Thu nhập từ booking {booking.BookingCode}: +{ownerEscrowCredit:N0}đ (Phí nền tảng: {settlement.PlatformFeeCollected:N0}đ)",
                 Status = "Completed",
                 CreatedAt = settledAt,
             }, ct);
+        }
 
-            await AutoPayoutToOwnerAsync(booking, ownerAmount, ct);
+        var payoutTotal = ownerEscrowCredit + disbursedSubsidy;
+        if (payoutTotal > 0m)
+        {
+            await AutoPayoutToOwnerAsync(booking, payoutTotal, ct);
         }
 
         booking.EscrowAmount = escrowAmount;
@@ -183,8 +277,10 @@ public class BookingWalletService : IBookingWalletService
             "Held", System.Text.Json.JsonSerializer.Serialize(new
             {
                 escrowAmount,
-                platformFee = settlement.PlatformFee,
-                ownerAmount,
+                platformFee = settlement.PlatformFeeCollected,
+                sponsorSubsidy = disbursedSubsidy,
+                ownerAmount = ownerEscrowCredit,
+                payoutTotal,
                 settledAt,
             }), ct: ct);
         }

@@ -54,6 +54,8 @@ public sealed class ErrorCode
     public static readonly ErrorCode STAFF_EMAIL_EXISTED = new("ADMIN_2002", "Email nhân viên đã tồn tại.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode ADMIN_SEED_FAILED = new("ADMIN_2003", "Khởi tạo tài khoản admin thất bại.", HttpStatusCode.InternalServerError);
     public static readonly ErrorCode ADMIN_ROLE_IMMUTABLE = new("ADMIN_2004", "Vai trò Admin do hệ thống quản lý và không thể gán hoặc gỡ bỏ.", HttpStatusCode.Forbidden);
+    public static readonly ErrorCode ADMIN_USER_BOOKINGS_INVALID_ROLE = new("ADMIN_2005", "Vai trò lọc booking không hợp lệ.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode ADMIN_USER_RATINGS_INVALID_SCOPE = new("ADMIN_2006", "Phạm vi xem đánh giá không hợp lệ.", HttpStatusCode.BadRequest);
 
     public static readonly ErrorCode GOOGLE_AUTH_FAILED = new("AUTH_1040", "Xác thực Google thất bại.", HttpStatusCode.Unauthorized);
 

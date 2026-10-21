@@ -1,0 +1,165 @@
+using MoveVN.Application.Modules.Promotions.DTOs;
+using MoveVN.Application.Modules.Promotions.Interfaces;
+using MoveVN.Application.Modules.Promotions.Services;
+using MoveVN.Domain.Entities;
+
+namespace MoveVN.Tests;
+
+// Guard: a voucher may never consume the whole order. The validate API must
+// reject discounts that would leave a 0đ (or negative) rental, so the UI never
+// shows an "applied" discount only to fail later at booking creation.
+public class PromotionValidateGuardTests
+{
+    private sealed class FakePromotionRepository : IPromotionRepository
+    {
+        public Promotion? Stored;
+
+        public Task<Promotion?> GetByCodeAsync(string code, CancellationToken ct = default)
+            => Task.FromResult(Stored is not null && string.Equals(Stored.Code, code, StringComparison.OrdinalIgnoreCase) ? Stored : null);
+        public Task<Promotion?> GetByIdAsync(long id, CancellationToken ct = default)
+            => Task.FromResult(Stored?.Id == id ? Stored : null);
+        public Task<List<Promotion>> GetByIdsAsync(IEnumerable<long> ids, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task<List<Promotion>> GetListAsync(string? keyword, bool? isActive, int page, int pageSize, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task<int> GetListCountAsync(string? keyword, bool? isActive, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task<List<Promotion>> GetActivePromotionsAsync(DateTime now, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task AddAsync(Promotion entity, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public void Update(Promotion entity) { Stored = entity; }
+        public void Remove(Promotion entity) => throw new NotSupportedException();
+        public Task<int> SaveChangesAsync(CancellationToken ct = default) => Task.FromResult(1);
+        public Task<List<PromotionUsage>> GetUsagesAsync(long promotionId, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task<List<PromotionUsage>> GetUsagesByBookingAsync(long bookingId, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task AddUsageAsync(PromotionUsage usage, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task<List<Promotion>> GetMyPromotionsAsync(long ownerId, CancellationToken ct = default)
+            => throw new NotSupportedException();
+    }
+
+    private static (PromotionService Service, FakePromotionRepository Repo) CreateService(Promotion promo)
+    {
+        var repo = new FakePromotionRepository { Stored = promo };
+        return (new PromotionService(repo), repo);
+    }
+
+    private static Promotion NewPromo(string code = "TEST") => new()
+    {
+        Id = 1,
+        Code = code,
+        Name = "Test",
+        DiscountType = "Fixed",
+        DiscountValue = 200_000m,
+        VehicleType = "All",
+        WhoBears = "Owner",
+        StartAt = DateTime.UtcNow.AddDays(-1),
+        MaxUsageCount = 100,
+        UsageCount = 0,
+        IsActive = true,
+        ApprovalStatus = "Approved",
+        CreatedByRole = "Admin",
+    };
+
+    private static ApplyPromotionRequest Req(string code, decimal total) => new()
+    {
+        Code = code,
+        VehicleId = 10,
+        TotalAmount = total,
+    };
+
+    [Fact]
+    public async Task Validate_OrderBelowFixedVoucher_Fails()
+    {
+        var (svc, _) = CreateService(NewPromo());
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 108_570m), customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+        Assert.Equal(0m, res.DiscountAmount);
+    }
+
+    [Fact]
+    public async Task Validate_OrderEqualsFixedVoucher_Fails()
+    {
+        var (svc, _) = CreateService(NewPromo());
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 200_000m), customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+    }
+
+    [Fact]
+    public async Task Validate_OrderAboveFixedVoucher_Succeeds()
+    {
+        var (svc, _) = CreateService(NewPromo());
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 500_000m), customerId: 3, CancellationToken.None);
+
+        Assert.True(res.Success);
+        Assert.Equal(200_000m, res.DiscountAmount);
+        Assert.Equal(300_000m, res.FinalAmount);
+    }
+
+    [Fact]
+    public async Task Validate_FullPercentVoucher_Fails()
+    {
+        var promo = NewPromo();
+        promo.DiscountType = "Percent";
+        promo.DiscountValue = 100m;
+        var (svc, _) = CreateService(promo);
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 500_000m), customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+    }
+
+    [Fact]
+    public async Task Validate_HalfPercentVoucher_Succeeds()
+    {
+        var promo = NewPromo();
+        promo.DiscountType = "Percent";
+        promo.DiscountValue = 50m;
+        var (svc, _) = CreateService(promo);
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 500_000m), customerId: 3, CancellationToken.None);
+
+        Assert.True(res.Success);
+        Assert.Equal(250_000m, res.DiscountAmount);
+        Assert.Equal(250_000m, res.FinalAmount);
+    }
+
+    [Fact]
+    public async Task Validate_BelowMinOrderAmount_Fails()
+    {
+        var promo = NewPromo();
+        promo.MinOrderAmount = 300_000m;
+        var (svc, _) = CreateService(promo);
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 250_000m), customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+        Assert.Contains("tối thiểu", res.Message);
+    }
+
+    [Fact]
+    public async Task Validate_MinOrderAmountMet_AndVoucherBelowOrder_Succeeds()
+    {
+        var promo = NewPromo();
+        promo.MinOrderAmount = 300_000m;
+        var (svc, _) = CreateService(promo);
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 350_000m), customerId: 3, CancellationToken.None);
+
+        Assert.True(res.Success);
+        Assert.Equal(200_000m, res.DiscountAmount);
+        Assert.Equal(150_000m, res.FinalAmount);
+    }
+}

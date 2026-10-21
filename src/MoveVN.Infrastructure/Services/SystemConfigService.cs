@@ -164,6 +164,7 @@ public class SystemConfigService : ISystemConfigService
 
         if (missingDefinitions.Count == 0)
         {
+            await SyncStaleDescriptionsAsync(cancellationToken);
             return;
         }
 
@@ -190,6 +191,27 @@ public class SystemConfigService : ISystemConfigService
             _context.ChangeTracker.Clear();
             await RemoveSharedCacheAsync(cancellationToken);
         }
+    }
+
+    private async Task SyncStaleDescriptionsAsync(CancellationToken cancellationToken)
+    {
+        var configs = await _context.SystemConfig.ToListAsync(cancellationToken);
+        var definitions = SystemConfigKeys.Definitions.ToDictionary(x => x.ConfigKey, StringComparer.OrdinalIgnoreCase);
+        var changed = false;
+
+        foreach (var config in configs)
+        {
+            if (definitions.TryGetValue(config.ConfigKey, out var definition)
+                && !string.Equals(config.Description, definition.Description, StringComparison.Ordinal))
+            {
+                config.Description = definition.Description;
+                changed = true;
+            }
+        }
+
+        if (!changed) return;
+        await _context.SaveChangesAsync(cancellationToken);
+        await RemoveSharedCacheAsync(cancellationToken);
     }
 
     private static IReadOnlyList<SystemConfigResponse> Map(IReadOnlyCollection<SystemConfig> configs)
