@@ -79,6 +79,7 @@ public class BookingsController : BaseApiController
     [HttpPost("{id:long}/check-in")]
     public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> CreateCheckInReport(
         long id,
+        [FromForm] int expectedVersion,
         [FromForm] int? odometerKm,
         [FromForm] string? fuelLevel,
         [FromForm] bool damageNoted,
@@ -103,6 +104,7 @@ public class BookingsController : BaseApiController
 
             var request = new CreateInspectionReportRequest
             {
+                ExpectedVersion = expectedVersion == 0 ? 1 : expectedVersion,
                 OdometerKm = odometerKm,
                 FuelLevel = fuelLevel,
                 DamageNoted = damageNoted,
@@ -193,6 +195,16 @@ public class BookingsController : BaseApiController
         var result = await _bookingService.ConfirmCheckInAsync(id, customerId, cancellationToken);
         return Success(result, "Đã xác nhận nhận xe.");
     }
+
+    [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/check-in/revision-request")]
+    public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> RequestCheckInRevision(long id, CheckInReviewRequest request, CancellationToken ct)
+        => Success(await _bookingService.RequestCheckInRevisionAsync(id, _currentUser.UserId!.Value, request, ct), "Đã yêu cầu chủ xe lập lại biên bản nhận xe.");
+
+    [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/check-in/confirm-version")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmCheckInVersion(long id, CheckInReviewRequest request, CancellationToken ct)
+        => Success(await _bookingService.ConfirmCheckInVersionAsync(id, _currentUser.UserId!.Value, request.ExpectedVersion, ct), "Đã xác nhận nhận xe.");
 
     [Authorize(Roles = "Staff,Admin")]
     [HttpPost("{id:long}/check-in/confirm/override")]

@@ -118,6 +118,9 @@ public class DisputeListItem
 
 public class DisputeDetailResponse : DisputeListItem
 {
+    public DateTime? FollowUpDueAt { get; set; }
+    public string? FollowUpStage { get; set; }
+    public bool FollowUpOverdue { get; set; }
     public TrafficFineResponse? TrafficFine { get; set; }
     public string? CheckoutAdjustmentJson { get; set; }
     public DateTime? CheckoutAdjustmentAppliedAt { get; set; }

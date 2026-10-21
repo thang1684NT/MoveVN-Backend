@@ -16,6 +16,9 @@ public class SupportTicketCreateTests
 {
     private sealed class FakeSupportTicketRepository : ISupportTicketRepository
     {
+        public Booking? Booking { get; set; }
+        public Task<Booking?> GetBookingAsync(long id, CancellationToken ct = default) => Task.FromResult(Booking?.Id == id ? Booking : null);
+        public Task<SupportTicket?> GetOpenForBookingAsync(long bookingId, long userId, CancellationToken ct = default) => Task.FromResult(Tickets.FirstOrDefault(t => t.BookingId == bookingId && t.UserId == userId && (t.Status == "Open" || t.Status == "InProgress")));
         public List<SupportTicket> Tickets { get; } = [];
         public List<TicketMessage> Messages { get; } = [];
         public List<long> StaffIds { get; set; } = [11, 12];
@@ -68,10 +71,10 @@ public class SupportTicketCreateTests
 
         public Task<List<long>> GetStaffAndAdminUserIdsAsync(CancellationToken cancellationToken = default) => Task.FromResult(StaffIds);
         public Task SaveChangesAsync(CancellationToken cancellationToken = default) { SaveChangesCallCount++; return Task.CompletedTask; }
-        public Task<SupportTicket?> GetByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<SupportTicket?> GetByIdAsync(long id, CancellationToken cancellationToken = default) => Task.FromResult(Tickets.FirstOrDefault(t => t.Id == id));
         public Task<(List<SupportTicketListItem> Items, int TotalCount)> GetUserTicketsAsync(long userId, SupportTicketListRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<(List<SupportTicketListItem> Items, int TotalCount)> GetStaffTicketsAsync(SupportTicketListRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public void Update(SupportTicket ticket) => throw new NotImplementedException();
+        public void Update(SupportTicket ticket) { }
     }
 
     private sealed class CapturingNotificationService : INotificationService
@@ -103,6 +106,30 @@ public class SupportTicketCreateTests
         public CapturingNotificationService Notifications { get; } = new();
         public SupportTicketService Service { get; }
         public Fixture() => Service = new SupportTicketService(Repository, Notifications, new NoopCloudinaryService());
+    }
+
+    [Theory]
+    [InlineData(42)]
+    [InlineData(43)]
+    public async Task BookingSupport_AllowsOnlyParticipants_ReusesOpenThreadAndRetainsNewEvidence(long sender)
+    {
+        var fx = new Fixture();
+        fx.Repository.Booking = new Booking { Id = 100, BookingCode = "BK100", CustomerId = 42, OwnerId = 43 };
+        var request = ValidRequest(); request.BookingId = 100;
+        var first = await fx.Service.CreateAsync(request, sender);
+        await fx.Service.CreateAsync(request, sender);
+        fx.Repository.Tickets.Should().ContainSingle();
+        fx.Repository.Messages.Should().ContainSingle();
+        request.Message = "Additional evidence";
+        request.AttachmentUrls = "https://img.test/new.png";
+        var latest = await fx.Service.CreateAsync(request, sender);
+        latest.Id.Should().Be(first.Id);
+        latest.Messages.Should().HaveCount(2);
+        latest.Messages.Last().AttachmentUrls.Should().Be(request.AttachmentUrls);
+        fx.Repository.Tickets.Single().Category.Should().Be("Booking");
+        var outsider = () => fx.Service.CreateAsync(request, 999);
+        await outsider.Should().ThrowAsync<AppException>();
+        fx.Repository.Tickets.Should().ContainSingle();
     }
 
     private static CreateSupportTicketRequest ValidRequest() => new()

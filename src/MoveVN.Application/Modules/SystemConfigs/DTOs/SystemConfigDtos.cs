@@ -3,6 +3,9 @@ namespace MoveVN.Application.Modules.SystemConfigs.DTOs;
 public static class SystemConfigKeys
 {
     public const string BookingAutoCancelEnabled = "booking_auto_cancel_enabled";
+    public const string DisputeResponseHours = "dispute_response_hours";
+    public const string DisputeSettlementHours = "dispute_settlement_hours";
+    public const string DisputeFollowUpEnabled = "dispute_followup_enabled";
     public const string AutoCancelHours = "auto_cancel_hours";
     public const string OverdueCancelHours = "overdue_cancel_hours";
     public const string BookingPickupGraceMinutes = "booking_pickup_grace_minutes";
@@ -31,6 +34,9 @@ public static class SystemConfigKeys
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
         new(BookingAutoCancelEnabled, "Background jobs", "Auto-cancel booking", "bool", "true", "Cho phep job tu dong huy booking het han."),
+        new(DisputeResponseHours, "Dispute", "Thời hạn phản hồi tranh chấp (giờ)", "int", "72", "Quá hạn phản hồi hoặc bổ sung bằng chứng: chuyển Admin, không tự chấp nhận kết quả.", 1, 720),
+        new(DisputeSettlementHours, "Dispute", "Thời hạn theo dõi quyết toán (giờ)", "int", "72", "Quá hạn xác nhận tiền trực tiếp: yêu cầu Admin đối soát, không tự ghi đã trả.", 1, 720),
+        new(DisputeFollowUpEnabled, "Background jobs", "Theo dõi tranh chấp quá hạn", "bool", "true", "Nhắc việc và chuyển Admin khi hồ sơ quá hạn; không tự chuyển tiền hoặc đóng hồ sơ."),
         new(AutoCancelHours, "Background jobs", "Gio cho owner phan hoi", "int", "24", "So gio booking Pending duoc giu truoc khi tu dong tu choi."),
         new(OverdueCancelHours, "Background jobs", "Gio tre nhan xe truoc khi huy", "int", "24", "So gio sau StartDate ma khong check-in thi booking DepositPaid tu dong bi huy."),
         new(BookingPickupGraceMinutes, "Booking", "Gia han han ky va thanh toan sau gio nhan (phut)", "int", "60", "So phut sau gio nhan xe ma khach van duoc ky hop dong va thanh toan coc neu booking da duoc duyet.", 0, 180),

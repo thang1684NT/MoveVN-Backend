@@ -1,7 +1,9 @@
-﻿namespace MoveVN.Domain.Entities;
+namespace MoveVN.Domain.Entities;
 
 public class InspectionReport
 {
+    public bool RequiresRevision { get; set; }
+    public string? RevisionReason { get; set; }
     public int Version { get; set; } = 1;
     public long Id { get; set; }
     public long BookingId { get; set; }

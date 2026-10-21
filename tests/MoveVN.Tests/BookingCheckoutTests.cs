@@ -95,7 +95,7 @@ public partial class BookingServiceStaffCheckInTests
         wallet.SurchargeCollectionCalls.Should().Be(1);
         (await db.BookingSurcharges.SingleAsync()).Status.Should().Be("Unpaid");
         var act = () => service.ConfirmCheckOutAsync(BookingId, CustomerId);
-        await act.Should().ThrowAsync<ValidationException>();
+        (await act()).Status.Should().Be("Returned");
         wallet.SurchargeCollectionCalls.Should().Be(1);
     }
 

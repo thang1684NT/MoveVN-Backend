@@ -60,6 +60,7 @@ public class BookingReminderBackgroundService : BackgroundService
             await SendCheckInRemindersAsync(dbContext, notificationService, config, now, cancellationToken);
             await SendCheckOutRemindersAsync(dbContext, notificationService, config, now, cancellationToken);
             await SendReturnExceptionsAsync(dbContext, notificationService, now, cancellationToken);
+            await SendPickupExceptionsAsync(dbContext, notificationService, now, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -205,6 +206,31 @@ public class BookingReminderBackgroundService : BackgroundService
         }
     }
 
+    internal async Task SendPickupExceptionsAsync(AppDbContext db, INotificationService notifications, DateTime now, CancellationToken ct)
+    {
+        long after = 0;
+        while (true)
+        {
+            var bookings = await db.Bookings.AsNoTracking().Where(b => b.Id > after && b.Status == "DepositPaid" && b.StartDate <= now)
+                .OrderBy(b => b.Id).Take(BatchSize).ToListAsync(ct);
+            if (bookings.Count == 0) break;
+            foreach (var booking in bookings)
+            {
+                var report = await db.InspectionReports.AsNoTracking().SingleOrDefaultAsync(r => r.BookingId == booking.Id && r.Type == "CheckIn", ct);
+                if (report is null) continue;
+                if (report.RequiresRevision && report.Version >= 6)
+                    await NotifyParticipantsAsync(db, notifications, booking, "CheckInRepeatedRevision", report.CreatedAt,
+                        "Biên bản nhận xe cần nhân viên hỗ trợ",
+                        $"{booking.BookingCode}: Biên bản chưa được thống nhất sau nhiều lần điều chỉnh. Vui lòng gửi bằng chứng trong Yêu cầu hỗ trợ; chưa xác nhận nhận xe thay khách.", ct);
+                else if (report.CreatedAt <= now.AddHours(-24))
+                    await NotifyParticipantsAsync(db, notifications, booking, "CheckInAwaitingResponse", report.CreatedAt,
+                        "Cần xác minh việc nhận xe",
+                        $"{booking.BookingCode}: Biên bản nhận xe chờ xử lý quá 24 giờ. Nhân viên cần liên hệ hai bên; chưa tự kết luận khách không đến nhận xe.", ct);
+            }
+            after = bookings[^1].Id;
+        }
+    }
+
     private async Task NotifyParticipantsAsync(
         AppDbContext dbContext,
         INotificationService notificationService,
@@ -229,7 +255,7 @@ public class BookingReminderBackgroundService : BackgroundService
                 row => row.UserId,
                 user => user.Id,
                 (row, user) => new { row.UserId, row.Name, user.Status })
-            .Where(row => row.Name == staffRole && row.Status == "Active")
+            .Where(row => (row.Name == staffRole || row.Name == "Admin") && row.Status == "Active")
             .Select(row => row.UserId)
             .Distinct()
             .ToListAsync(cancellationToken);

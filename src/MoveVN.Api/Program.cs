@@ -123,6 +123,7 @@ builder.Services.AddHostedService<PresenceCleanupService>();
 builder.Services.AddHostedService<EmailDeliveryBackgroundService>();
 builder.Services.AddHostedService<BookingReminderBackgroundService>();
 builder.Services.AddHostedService<TrafficFineReminderBackgroundService>();
+builder.Services.AddHostedService<DisputeFollowUpBackgroundService>();
 builder.Services.AddHostedService<AuditOutboxBackgroundService>();
 builder.Services.AddHostedService<ReportCenterBackgroundService>();
 builder.Services.AddHostedService<SupportQualityBackgroundService>();

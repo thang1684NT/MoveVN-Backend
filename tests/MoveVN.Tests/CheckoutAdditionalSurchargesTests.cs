@@ -38,7 +38,7 @@ public partial class BookingServiceStaffCheckInTests
         await service.ConfirmCheckOutAsync(BookingId, CustomerId, expectedVersion: 3);
         (await db.BookingSurcharges.Where(f => f.Status == "Unpaid").SumAsync(f => f.Amount)).Should().Be(350000);
         wallet.SurchargeCollectionCalls.Should().Be(1);
-        await Assert.ThrowsAsync<ValidationException>(() => service.ConfirmCheckOutAsync(BookingId, CustomerId, expectedVersion: 3));
+        (await service.ConfirmCheckOutAsync(BookingId, CustomerId, expectedVersion: 3)).Status.Should().Be("Returned");
         wallet.SurchargeCollectionCalls.Should().Be(1);
     }
 

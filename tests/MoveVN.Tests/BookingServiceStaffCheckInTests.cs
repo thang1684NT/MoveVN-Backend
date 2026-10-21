@@ -110,14 +110,14 @@ public partial class BookingServiceStaffCheckInTests
         bool hasActiveContract,
         int startDateOffsetDays = -1,
         bool seedCheckOut = false,
-        FakeDisputeBookingWalletService? wallet = null)
+        FakeDisputeBookingWalletService? wallet = null, AppDbContext? database = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             // These are workflow tests; transaction rollback requires the PostgreSQL suite.
             .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
             .Options;
-        var context = new AppDbContext(options);
+        var context = database ?? new AppDbContext(options);
 
         var customer = new User { Id = CustomerId, Email = "customer@example.com", FullName = "Khach Hang", Phone = "0901000000", Status = "Active", CreatedAt = DateTime.UtcNow };
         var booking = new Booking

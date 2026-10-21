@@ -20,6 +20,9 @@ public class BookingRepository : IBookingRepository
         _context = context;
     }
 
+    public Task<bool> HasOpenSupportAsync(long bookingId, CancellationToken cancellationToken = default)
+        => _context.SupportTickets.AnyAsync(t => t.BookingId == bookingId && (t.Status == "Open" || t.Status == "InProgress"), cancellationToken);
+
     public async Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
         => await _context.Bookings.FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
 

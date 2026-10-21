@@ -57,5 +57,6 @@ public interface IBookingRepository
     Task<List<Review>> GetReviewsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default);
     Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default);
     Task<DateOnly?> GetNextAvailableDateAsync(long vehicleId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default);
+    Task<bool> HasOpenSupportAsync(long bookingId, CancellationToken cancellationToken = default) => Task.FromResult(false);
     Task SaveChangesAsync(CancellationToken cancellationToken = default);
 }

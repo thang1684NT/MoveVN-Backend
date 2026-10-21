@@ -499,6 +499,10 @@ public class BookingService : IBookingService
 
         try
         {
+            var vehicleToApprove = await _repo.GetVehicleByIdAsync(booking.VehicleId, cancellationToken)
+                ?? throw new ValidationException(["Xe không còn tồn tại, không thể duyệt đơn."]);
+            if (vehicleToApprove.Status != "Approved" || vehicleToApprove.ModerationHoldReportId.HasValue)
+                throw new ValidationException(["Xe hiện không đủ điều kiện cho thuê. Vui lòng xử lý tình trạng xe trước khi duyệt."]);
             var hasOverlap = await _repo.HasOverlapAsync(
                 booking.VehicleId,
                 booking.StartDate,
@@ -1201,8 +1205,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         await BookingReturnRules.EnsureVehicleReturnedAsync(_repo, booking, cancellationToken);
 
-        if (await _repo.HasInspectionReportAsync(bookingId, "CheckIn", cancellationToken))
-            throw new ValidationException(new[] { "Booking này đã có biên bản check-in." });
+        var existing = await _repo.GetInspectionReportAsync(bookingId, "CheckIn", cancellationToken);
+        if (existing is not null && (!existing.RequiresRevision || existing.Version != request.ExpectedVersion))
+            throw new ValidationException(["Biên bản đã thay đổi hoặc chưa được yêu cầu lập lại. Hãy tải lại trước khi gửi."]);
 
         if (request.Images.Count == 0)
             throw new ValidationException(new[] { "Cần tải lên ít nhất 1 ảnh check-in." });
@@ -1228,7 +1233,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             uploadedUrls.Add(upload.Url);
         }
 
-        var report = new InspectionReport
+        var report = existing ?? new InspectionReport
         {
             BookingId = bookingId,
             Type = "CheckIn",
@@ -1240,32 +1245,58 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             CreatedAt = DateTime.UtcNow,
         };
 
-        await _repo.AddInspectionReportAsync(report, cancellationToken);
-        await _repo.SaveChangesAsync(cancellationToken);
-
-        foreach (var url in uploadedUrls)
+        await _disputeRepository.ExecuteInTransactionAsync(async ct =>
         {
-            await _repo.AddCheckInOutImageAsync(new CheckInOutImage
+            // Serialize resubmission against confirmation and rejection.
+            booking.UpdatedAt = DateTime.UtcNow;
+            _repo.Update(booking);
+            if (existing is null) await _repo.AddInspectionReportAsync(report, ct);
+            else
             {
-                BookingId = bookingId,
-                InspectionId = report.Id,
-                ImageUrl = url,
-                ImageType = "Before",
-                UploadedBy = ownerId,
-                CreatedAt = DateTime.UtcNow,
-            }, cancellationToken);
-        }
+                await _repo.AddInspectionRevisionAsync(new InspectionReportRevision
+                {
+                    InspectionReportId = report.Id, Version = report.Version, ChangedBy = ownerId,
+                    Reason = "Lập lại biên bản theo yêu cầu khách: " + report.RevisionReason,
+                    SnapshotJson = JsonSerializer.Serialize(new { Report = report, Images = await _repo.GetCheckInOutImagesAsync(bookingId, ct) })
+                }, ct);
+                report.Version++;
+                report.OdometerKm = request.OdometerKm;
+                report.FuelLevel = request.FuelLevel;
+                report.DamageNoted = request.DamageNoted;
+                report.DamageDescription = request.DamageDescription;
+                report.RequiresRevision = false;
+                report.RevisionReason = null;
+                report.ReportPdfUrl = null;
+                report.CreatedAt = DateTime.UtcNow;
+            }
+            await _repo.SaveChangesAsync(ct);
 
-        await _repo.AddStatusHistoryAsync(new BookingStatusHistory
-        {
-            BookingId = booking.Id,
-            FromStatus = booking.Status,
-            ToStatus = booking.Status,
-            ChangedBy = ownerId,
-            Note = "Owner tao bien ban check-in, cho khach xac nhan nhan xe.",
+            foreach (var url in uploadedUrls)
+            {
+                await _repo.AddCheckInOutImageAsync(new CheckInOutImage
+                {
+                    BookingId = bookingId,
+                    InspectionId = report.Id,
+                    ImageUrl = url,
+                    ImageType = "Before",
+                    UploadedBy = ownerId,
+                    CreatedAt = DateTime.UtcNow,
+                }, ct);
+            }
+
+            await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+            {
+                BookingId = booking.Id,
+                FromStatus = booking.Status,
+                ToStatus = booking.Status,
+                ChangedBy = ownerId,
+                Note = existing is null
+                    ? "Chủ xe lập biên bản nhận xe, chờ khách xác nhận."
+                    : "Chủ xe gửi lại biên bản nhận xe theo yêu cầu điều chỉnh của khách.",
+            }, ct);
+
+            await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
-
-        await _repo.SaveChangesAsync(cancellationToken);
 
         await NotifyUserAsync(
             booking.CustomerId,
@@ -1495,6 +1526,43 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         return (latitude, longitude);
     }
 
+    public async Task<InspectionReportResponse> RequestCheckInRevisionAsync(long id, long customerId, CheckInReviewRequest request, CancellationToken ct = default)
+    {
+        var booking = await _repo.GetByIdAsync(id, ct) ?? throw new NotFoundException("Booking không tồn tại.");
+        if (booking.CustomerId != customerId || booking.Status != "DepositPaid")
+            throw new ValidationException(["Chỉ khách thuê của đơn đang chờ nhận xe được yêu cầu lập lại biên bản."]);
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 1000)
+            throw new ValidationException(["Nhập lý do yêu cầu lập lại biên bản (tối đa 1000 ký tự)."]);
+        var report = await _repo.GetInspectionReportAsync(id, "CheckIn", ct) ?? throw new ValidationException(["Chưa có biên bản nhận xe."]);
+        if (report.Version != request.ExpectedVersion || report.RequiresRevision)
+            throw new ValidationException(["Biên bản đã thay đổi hoặc đang chờ lập lại. Vui lòng tải lại."]);
+        await _disputeRepository.ExecuteInTransactionAsync(async innerCt =>
+        {
+            report.RequiresRevision = true;
+            report.RevisionReason = request.Reason.Trim();
+            report.Version++;
+            booking.UpdatedAt = DateTime.UtcNow;
+            _repo.Update(booking);
+            await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+            {
+                BookingId = id, FromStatus = booking.Status, ToStatus = booking.Status,
+                ChangedBy = customerId, Note = "Khách yêu cầu lập lại biên bản nhận xe: " + report.RevisionReason
+            }, innerCt);
+            await _repo.SaveChangesAsync(innerCt);
+        }, ct);
+        await NotifyUserAsync(booking.OwnerId, booking, "Khách yêu cầu lập lại biên bản nhận xe",
+            $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckInRevisionRequested", ct);
+        return MapInspectionReport(report, await _repo.GetCheckInOutImagesAsync(id, ct), false);
+    }
+
+    public async Task<BookingResponse> ConfirmCheckInVersionAsync(long id, long customerId, int expectedVersion, CancellationToken ct = default)
+    {
+        var report = await _repo.GetInspectionReportAsync(id, "CheckIn", ct);
+        if (report is null || report.Version != expectedVersion)
+            throw new ValidationException(["Biên bản đã thay đổi. Hãy tải lại và kiểm tra trước khi nhận xe."]);
+        return await ConfirmCheckInAsync(id, customerId, ct);
+    }
+
     public async Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
     {
         var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
@@ -1574,6 +1642,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         string? overrideReason, CancellationToken cancellationToken)
     {
         await EnsureCheckInAvailableAsync(booking, cancellationToken);
+        if (report.RequiresRevision) throw new ValidationException(["Biên bản đang chờ chủ xe lập lại, chưa thể xác nhận nhận xe."]);
+        report.Version++;
 
         if (overrideReason is not null)
         {
@@ -1651,6 +1721,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (booking.CustomerId != customerId)
             throw new ValidationException(new[] { "Ban khong co quyen xac nhan check-out cho booking nay." });
 
+        // A retry only returns the committed return; payment choices have a separate endpoint.
+        if (booking.Status is "Returned" or "Completed")
+            return await MapAsync(booking, cancellationToken);
         if (booking.Status is not ("Returning" or "InProgress"))
             throw new ValidationException(new[] { "Booking khong o trang thai cho xac nhan check-out." });
 
@@ -1753,6 +1826,12 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (changed.Count > 0)
             await _auditLog.LogAsync(actorId, ownerConfirmation ? "Owner" : "Customer", "Booking.SurchargePayment." + request.Action,
                 "Booking", id, null, JsonSerializer.Serialize(new { feeIds = changed, request.Note }), ct: ct);
+        if (changed.Count > 0)
+            await NotifyUserAsync(ownerConfirmation ? booking.CustomerId : booking.OwnerId, booking,
+                ownerConfirmation ? "Chủ xe đã xác nhận nhận tiền phụ thu" : "Khách cập nhật thanh toán phụ thu",
+                $"{booking.BookingCode}: " + (ownerConfirmation ? "Đã ghi nhận tiền phụ thu trực tiếp. Xem trạng thái nhận lại xe trong chi tiết chuyến." : "Mở chi tiết chuyến để kiểm tra thanh toán phụ thu."),
+                ownerConfirmation ? "customer" : "owner",
+                ownerConfirmation ? $"/customer/bookings/{id}" : $"/owner/bookings/{id}", "CheckoutPaymentUpdated", ct);
         return await MapAsync(booking, ct);
     }
 
@@ -1769,6 +1848,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         if (DateTime.UtcNow < await CheckoutReportService.CheckoutStartAsync(_repo, booking, cancellationToken))
             throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể xác nhận." });
+        if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
+            throw new ValidationException(["Booking đang có tranh chấp. Cần xử lý xong trước khi xác nhận hoàn tất bàn giao."]);
 
         var oldStatus = booking.Status;
         booking.Status = "Completed";
@@ -1924,7 +2005,11 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                         $"Trả trễ {response.LateReturnHours:N2} giờ. Phí tính theo điều khoản đã lưu, miễn trễ {lateTerm?.LateGraceHours ?? 0:N2} giờ đầu.";
                 }
                 response.AdditionalSurcharges = fees.Where(f => CheckoutReportService.IsAdditionalFee(f.FeeType) && f.Status != "Cancelled")
-                    .Select(f => new CheckoutSurchargeResponse { TermId = f.BookingSurchargeTermId, Name = f.Name, Quantity = f.Quantity, UnitPrice = f.UnitPrice, Amount = f.Amount, Note = f.EvidenceNote }).ToList();
+                    .GroupBy(f => f.BookingSurchargeTermId).Select(g => new CheckoutSurchargeResponse {
+                        TermId = g.Key, Name = g.First().Name, Quantity = g.All(f => f.CalculationMethod == "Adjustment") ? 1 : g.Sum(f => f.Quantity),
+                        UnitPrice = g.All(f => f.CalculationMethod == "Adjustment") ? g.Sum(f => f.Amount) : g.First().UnitPrice,
+                        Amount = g.Sum(f => f.Amount), Note = string.Join(" | ", g.Select(f => f.EvidenceNote).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct())
+                    }).ToList();
                 response.ExcessMileageFee = fees.Where(f => f.FeeType == "ExcessMileage" && f.Status != "Cancelled").Sum(f => f.Amount);
                 response.PendingSurchargeAmount = fees.Where(f => f.Status == "PendingConfirmation").Sum(f => f.Amount);
                 response.PaidSurchargeAmount = fees.Where(f => f.Status is "Charged" or "PaidExternal").Sum(f => f.Amount);
@@ -2099,6 +2184,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         return new InspectionReportResponse
         {
             Version = report.Version,
+            RequiresRevision = report.RequiresRevision,
+            RevisionReason = report.RevisionReason,
             Id = report.Id,
             BookingId = report.BookingId,
             Type = report.Type,
@@ -2113,7 +2200,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             IsCustomerConfirmed = isCustomerConfirmed,
             CreatedAt = report.CreatedAt,
             Images = images
-                .Where(image => image.InspectionId == report.Id)
+                .Where(image => image.InspectionId == report.Id && (report.Type != "CheckIn" || report.Version == 1 || image.CreatedAt >= report.CreatedAt))
                 .Select(image => new CheckInOutImageResponse
                 {
                     Id = image.Id,

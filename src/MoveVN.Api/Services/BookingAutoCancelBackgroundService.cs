@@ -314,6 +314,14 @@ public class BookingAutoCancelJob
             if (await disputeRepository.HasOpenDisputeForBookingAsync(reloaded.Id, cancellationToken))
                 continue;
 
+            var pendingCheckIn = await bookingRepository.GetInspectionReportAsync(reloaded.Id, "CheckIn", cancellationToken);
+            var hasSupport = await bookingRepository.HasOpenSupportAsync(reloaded.Id, cancellationToken);
+            if (pendingCheckIn?.RequiresRevision == true || hasSupport)
+            {
+                _logger.LogInformation("Deferred no-show cancellation for booking {BookingId}: check-in revision awaits assistance.", reloaded.Id);
+                continue;
+            }
+
             var paidDeposit = await walletService.GetPaidDepositAmountAsync(reloaded.Id, cancellationToken);
             var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, reloaded, now, cancellationToken);
             var quote = pickupDelayed

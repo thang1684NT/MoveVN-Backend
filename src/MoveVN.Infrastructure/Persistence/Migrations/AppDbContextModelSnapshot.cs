@@ -2478,6 +2478,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("report_pdf_url");
 
+                    b.Property<bool>("RequiresRevision")
+                        .HasColumnType("boolean")
+                        .HasColumnName("requires_revision");
+
+                    b.Property<string>("RevisionReason")
+                        .HasColumnType("text")
+                        .HasColumnName("revision_reason");
+
                     b.Property<long>("StaffId")
                         .HasColumnType("bigint")
                         .HasColumnName("staff_id");
@@ -3925,6 +3933,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("assigned_staff_id");
 
+                    b.Property<long?>("BookingId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("booking_id");
+
                     b.Property<string>("Category")
                         .IsRequired()
                         .HasColumnType("text")
@@ -3963,6 +3975,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("user_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BookingId", "UserId")
+                        .IsUnique()
+                        .HasDatabaseName("IX_SupportTickets_active_booking_user")
+                        .HasFilter("booking_id IS NOT NULL AND status IN ('Open', 'InProgress')");
 
                     b.ToTable("SupportTickets");
                 });
@@ -6198,6 +6215,14 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasForeignKey("RecipientId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.SupportTicket", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.Booking", null)
+                        .WithMany()
+                        .HasForeignKey("BookingId")
+                        .OnDelete(DeleteBehavior.Restrict);
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.SupportTicketFeedback", b =>

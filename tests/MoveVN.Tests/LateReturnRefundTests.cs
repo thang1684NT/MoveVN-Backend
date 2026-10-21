@@ -68,4 +68,39 @@ public partial class BookingWalletServiceTests
         result.CancellationForfeitedAmount.Should().Be(0m);
         (await db.Wallets.SingleAsync(w => w.UserId == CustomerId)).Balance.Should().Be(initialBalance + held);
     }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task PendingHandoverIssue_PreventsNoShowCancellation(bool revision)
+    {
+        var (wallet, db) = CreateService(Guid.NewGuid().ToString());
+        var next = await SeedDepositPaidBookingAsync(db, DateTime.UtcNow.AddHours(-25));
+        var held = next.EscrowAmount;
+        var initialBalance = (await db.Wallets.SingleAsync(w => w.UserId == CustomerId)).Balance;
+        if (revision) db.InspectionReports.Add(new InspectionReport { BookingId = next.Id, Type = "CheckIn", RequiresRevision = true });
+        else db.SupportTickets.Add(new SupportTicket { BookingId = next.Id, UserId = CustomerId, Status = "Open" });
+        await db.SaveChangesAsync();
+        var contracts = DispatchProxy.Create<IContractService, CheckoutProxy>();
+        ((CheckoutProxy)contracts).Handler = (m, _) => m.Name == nameof(IContractService.CancelLiveForBookingAsync)
+            ? Task.CompletedTask : throw new NotSupportedException(m.Name);
+        var config = DispatchProxy.Create<ISystemConfigService, CheckoutProxy>();
+        ((CheckoutProxy)config).Handler = (m, _) => m.Name == nameof(ISystemConfigService.GetIntAsync)
+            ? Task.FromResult(24) : throw new NotSupportedException(m.Name);
+        using var provider = new ServiceCollection()
+            .AddSingleton<IBookingRepository>(new BookingRepository(db))
+            .AddSingleton<IBookingWalletService>(wallet)
+            .AddSingleton<IDisputeRepository>(new DisputeRepository(db))
+            .AddSingleton<IAuditLogRepository>(new AuditLogRepository(db))
+            .AddSingleton(contracts)
+            .AddSingleton(DispatchProxy.Create<INotificationService, CheckoutReminderTests.NotificationProxy>())
+            .BuildServiceProvider();
+        var job = new BookingAutoCancelJob(new ConfigurationBuilder().Build(),
+            NullLogger<BookingAutoCancelJob>.Instance, provider.GetRequiredService<IServiceScopeFactory>());
+        await job.AutoCancelOverdueBookingsAsync(provider, config, default);
+        db.ChangeTracker.Clear();
+        var result = await db.Bookings.SingleAsync(b => b.Id == next.Id);
+        result.Status.Should().Be("DepositPaid");
+        result.CancellationSource.Should().BeNull();
+        (await db.Wallets.SingleAsync(w => w.UserId == CustomerId)).Balance.Should().Be(initialBalance);
+    }
 }

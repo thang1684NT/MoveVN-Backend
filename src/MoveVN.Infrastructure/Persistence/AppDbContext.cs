@@ -262,6 +262,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<AuditOutboxEvent>().ToTable("AuditOutboxEvents");
         builder.Entity<AuditOutboxEvent>().HasIndex(e => new { e.DeliveredAt, e.NextAttemptAt, e.Id });
         builder.Entity<AuditOutboxEvent>().HasIndex(e => e.LegacyAuditId).IsUnique().HasFilter("legacy_audit_id IS NOT NULL");
+        builder.Entity<SupportTicket>().HasOne<Booking>().WithMany().HasForeignKey(t => t.BookingId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<SupportTicket>().HasIndex(t => new { t.BookingId, t.UserId }).IsUnique()
+            .HasDatabaseName("IX_SupportTickets_active_booking_user")
+            .HasFilter("booking_id IS NOT NULL AND status IN ('Open', 'InProgress')");
         builder.Entity<InspectionReport>().Property(r => r.Version).IsConcurrencyToken().HasDefaultValue(1);
         builder.Entity<Dispute>().Property(d => d.UpdatedAt).IsConcurrencyToken();
         builder.Entity<TrafficFineCase>().ToTable("TrafficFineCases");
