@@ -9,15 +9,17 @@ namespace MoveVN.Tests;
 
 public partial class VehicleAvailabilityConsistencyTests
 {
-    [Fact]
-    public async Task Early_handover_reserves_actual_interval_without_changing_scheduled_start()
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task Early_handover_reserves_actual_interval_without_changing_scheduled_start(int earlyHours)
     {
         await using var db = Db();
         await Seed(db);
         // Planned pickup is just after midnight in Vietnam; early pickup is
         // on the previous day, and must appear on that day in the calendar.
         var planned = Start.Date.AddDays(1).AddMinutes(30);
-        var actual = planned.AddHours(-1);
+        var actual = planned.AddHours(-earlyHours);
         db.Bookings.Add(new Booking { Id = 12, VehicleId = 1, Status = "InProgress", StartDate = Utc(planned), EndDate = Utc(planned.AddDays(1)) });
         db.BookingStatusHistory.Add(new BookingStatusHistory { BookingId = 12, ToStatus = "InProgress", CreatedAt = Utc(actual) });
         await db.SaveChangesAsync();

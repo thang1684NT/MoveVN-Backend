@@ -106,9 +106,9 @@ public partial class BookingWalletServiceTests
         return new AppDbContext(options);
     }
 
-    private static (BookingWalletService Service, AppDbContext Ctx) CreateService(string dbName, bool queuePayout = false)
+    private static (BookingWalletService Service, AppDbContext Ctx) CreateService(string dbName, bool queuePayout = false, AppDbContext? database = null)
     {
-        var ctx = CreateContext(dbName);
+        var ctx = database ?? CreateContext(dbName);
         var disputeRepo = new DisputeRepository(ctx);
         var platformWallet = new MoveVN.Application.Modules.Payments.Services.PlatformWalletService(
             new WalletRepository(ctx),

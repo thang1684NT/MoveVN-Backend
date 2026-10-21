@@ -19,8 +19,15 @@ public class CheckoutSurchargeResponse
     public string? Note { get; set; }
 }
 
+public class CheckInReviewRequest
+{
+    public int ExpectedVersion { get; set; } = 1;
+    public string Reason { get; set; } = string.Empty;
+}
+
 public class CreateInspectionReportRequest
 {
+    public int ExpectedVersion { get; set; } = 1;
     public List<CheckoutSurchargeSelection> AdditionalSurcharges { get; set; } = [];
     public DateTime? ActualReturnAt { get; set; }
     public int? OdometerKm { get; set; }
@@ -43,6 +50,8 @@ public class InspectionImageUpload
 
 public class InspectionReportResponse
 {
+    public bool RequiresRevision { get; set; }
+    public string? RevisionReason { get; set; }
     public int Version { get; set; }
     public List<InspectionReportRevision> Revisions { get; set; } = [];
     public DateTime? ActualReturnAt { get; set; }
@@ -103,8 +112,18 @@ public class ConfirmCheckoutRequest
     public int ExpectedVersion { get; set; } = 1;
 }
 
+public class CheckoutSurchargeAdjustment
+{
+    public long TermId { get; set; }
+    public decimal FinalAmount { get; set; }
+}
+
 public class CheckoutAdjustmentRequest
 {
+    public decimal? FinalExcessMileageFee { get; set; }
+    // Null preserves additional fees; an empty list also preserves them.
+    public List<CheckoutSurchargeAdjustment>? AdditionalSurchargeAdjustments { get; set; }
+    public bool RefundExternalPaymentsToWallet { get; set; }
     public int ExpectedVersion { get; set; }
     [System.Text.Json.Serialization.JsonRequired]
     public decimal FinalLateReturnFee { get; set; }

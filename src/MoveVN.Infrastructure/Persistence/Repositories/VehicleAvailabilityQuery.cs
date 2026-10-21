@@ -13,8 +13,13 @@ internal static class VehicleAvailabilityQuery
         var bufferedEnd = RentalAvailabilityRules.ReadyAt(end);
         var statuses = includeUnpaid ? RentalAvailabilityRules.BlockingStatuses : RentalAvailabilityRules.CommittedStatuses;
         var booked = db.Bookings.Where(b => statuses.Contains(b.Status))
-            .Where(b => b.StartDate < bufferedEnd && b.EndDate > bufferedStart
-                && (!excludeBookingId.HasValue || b.Id != excludeBookingId.Value))
+            .Select(b => new {
+                b.Id, b.VehicleId, b.StartDate, b.EndDate,
+                ActualStart = db.BookingStatusHistory.Where(h => h.BookingId == b.Id && h.ToStatus == "InProgress")
+                    .Select(h => (DateTime?)h.CreatedAt).Min()
+            })
+            .Where(b => (b.ActualStart.HasValue && b.ActualStart.Value < b.StartDate ? b.ActualStart.Value : b.StartDate) < bufferedEnd
+                && b.EndDate > bufferedStart && (!excludeBookingId.HasValue || b.Id != excludeBookingId.Value))
             .Select(b => b.VehicleId);
         // A returned booking releases the rental interval but retains its preparation hour.
         var preparing = db.Bookings.Where(b => RentalAvailabilityRules.ReturnedStatuses.Contains(b.Status)
