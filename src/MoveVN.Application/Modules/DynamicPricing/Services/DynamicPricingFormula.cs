@@ -7,19 +7,19 @@ public static class DynamicPricingFormula
     public static decimal GetDemandAdjustment(decimal demandRate)
     {
         var rate = Math.Clamp(demandRate, 0m, 1m);
-        if (rate <= 0.20m) return -0.05m;
-        if (rate <= 0.40m) return -0.02m;
+        if (rate <= 0.20m) return -0.10m;
+        if (rate <= 0.40m) return -0.05m;
         if (rate <= 0.60m) return 0m;
-        if (rate <= 0.80m) return 0.05m;
-        return 0.08m;
+        if (rate <= 0.80m) return 0.10m;
+        return 0.15m;
     }
 
     public static decimal GetIdleAdjustment(int idleDays)
     {
         if (idleDays <= 2) return 0m;
-        if (idleDays <= 6) return -0.01m;
-        if (idleDays <= 13) return -0.03m;
-        return -0.05m;
+        if (idleDays <= 6) return -0.03m;
+        if (idleDays <= 13) return -0.07m;
+        return -0.10m;
     }
 
     public static DynamicPricingFormulaResult Calculate(

@@ -8,6 +8,7 @@ public class EmailLog
     public string? RecipientName { get; set; }
     public string Subject { get; set; } = string.Empty;
     public string? PayloadJson { get; set; }
+    public string? ContentPreview { get; set; }
     public string Status { get; set; } = "Pending";
     public int AttemptCount { get; set; }
     public int MaxAttempts { get; set; } = 3;

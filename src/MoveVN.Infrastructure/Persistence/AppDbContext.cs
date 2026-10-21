@@ -249,6 +249,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<EmailLog>().Property(entity => entity.Subject).HasMaxLength(250);
         builder.Entity<EmailLog>().Property(entity => entity.Status).HasMaxLength(20);
         builder.Entity<EmailLog>().Property(entity => entity.PayloadJson).HasColumnType("text");
+        builder.Entity<EmailLog>().Property(entity => entity.ContentPreview).HasColumnType("text");
         builder.Entity<EmailLog>().Property(entity => entity.LastError).HasColumnType("text");
         builder.Entity<FavoriteVehicle>().ToTable("FavoriteVehicles");
         builder.Entity<FavoriteVehicle>().HasIndex(entity => new { entity.CustomerId, entity.VehicleId }).IsUnique();

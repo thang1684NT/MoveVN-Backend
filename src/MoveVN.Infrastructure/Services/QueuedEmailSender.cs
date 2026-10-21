@@ -75,6 +75,7 @@ public class QueuedEmailSender : IEmailSender
             RecipientName = recipientName?.Trim(),
             Subject = subject,
             PayloadJson = JsonSerializer.Serialize(payload),
+            ContentPreview = BuildContentPreview(emailType, payload, scope.ServiceProvider.GetRequiredService<IEncryptionService>()),
             Status = "Pending",
             AttemptCount = 0,
             MaxAttempts = 3,
@@ -89,5 +90,27 @@ public class QueuedEmailSender : IEmailSender
     {
         var subject = title.Replace("\r", " ").Replace("\n", " ").Trim();
         return subject.Length <= 120 ? subject : subject[..117] + "...";
+    }
+
+    private static string? BuildContentPreview(string emailType, object? payload, IEncryptionService encryption)
+    {
+        var preview = emailType switch
+        {
+            "Otp" when payload is OtpEmailPayload otp =>
+                encryption.Encrypt($"Mã OTP: {otp.Otp}\nMục đích: {OtpPurposeLabels.GetLabel(otp.Purpose)}"),
+            "Notification" when payload is NotificationEmailPayload notification =>
+                $"{notification.Title}\n\n{notification.Body}",
+            "DepositRequest" when payload is DepositEmailPayload deposit =>
+                $"Yêu cầu đặt cọc cho booking {deposit.BookingCode} - xe {deposit.VehicleName}: {deposit.DepositAmount:N0}đ.",
+            _ => null
+        };
+
+        if (string.IsNullOrWhiteSpace(preview))
+        {
+            return null;
+        }
+
+        var normalized = preview.Replace("\r\n", "\n").Trim();
+        return normalized.Length <= 8000 ? normalized : normalized[..8000];
     }
 }

@@ -2416,6 +2416,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("attempt_count");
 
+                    b.Property<string>("ContentPreview")
+                        .HasColumnType("text")
+                        .HasColumnName("content_preview");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
