@@ -173,6 +173,8 @@ public class ContractServiceTests
             => throw new NotSupportedException();
         public Task ChangePinAsync(ChangePinRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
+        public Task VerifyCurrentUserPinAsync(string pinCode, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
         public Task VerifyPinAsync(long userId, string pinCode, CancellationToken cancellationToken = default)
         {
             if (pinCode != ValidPin)

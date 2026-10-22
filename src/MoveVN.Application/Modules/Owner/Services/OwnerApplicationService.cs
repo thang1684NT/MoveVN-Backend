@@ -311,8 +311,8 @@ public class OwnerApplicationService : IOwnerApplicationService
             await NotifyOwnerApplicationAsync(
                 userId,
                 application,
-                "Ho so chu xe da duoc duyet",
-                "Ban da tro thanh chu xe tren MoveVN. Vui long lam moi dang nhap neu chua thay vai tro moi.",
+                "Hồ sơ chủ xe đã được duyệt",
+                "Bạn đã trở thành chủ xe trên MoveVN. Vui lòng đăng nhập lại nếu chưa thấy vai trò mới.",
                 "/become-owner",
                 "OwnerApplicationApproved",
                 cancellationToken);

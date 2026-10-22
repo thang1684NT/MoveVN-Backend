@@ -313,7 +313,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
 
             if (await contractService.CancelPendingExtensionAsync(
                     row.contract.Id,
-                    $"Qua han ky hop dong gia han {row.contract.ContractNumber} (v{row.contract.Version}). He thong tu dong huy gia han va khoi phuc hop dong truoc.",
+                    $"Quá hạn ký hợp đồng gia hạn {row.contract.ContractNumber} (v{row.contract.Version}). Hệ thống tự động hủy gia hạn và khôi phục hợp đồng trước.",
                     cancellationToken))
             {
                 expired.Add(row.contract);
@@ -364,8 +364,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
                 row.booking,
                 "ContractSignReminder",
                 row.booking.StartDate,
-                "Hop dong chua duoc ky",
-                $"{row.contract.ContractNumber} (phien ban {row.contract.Version}): Hop dong tren booking {row.booking.BookingCode} chua duoc ky day du. Vui long ky truoc luc {FormatLocalTime(row.booking.StartDate)}.",
+                "Hợp đồng chưa được ký",
+                $"{row.contract.ContractNumber} (phiên bản {row.contract.Version}): Hợp đồng trên booking {row.booking.BookingCode} chưa được ký đầy đủ. Vui lòng ký trước lúc {FormatLocalTime(row.booking.StartDate)}.",
                 cancellationToken);
         }
     }
