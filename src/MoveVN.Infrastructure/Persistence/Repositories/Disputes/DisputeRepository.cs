@@ -1,5 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Modules.Disputes.DTOs;
+using MoveVN.Application.Modules.Bookings.Services;
+using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
@@ -98,18 +100,51 @@ public class DisputeRepository : IDisputeRepository
             return null;
         }
 
+        var booking = (await GetBookingByIdAsync(item.BookingId, cancellationToken))!;
+        var terms = await _context.BookingSurchargeTerms.AsNoTracking().Where(t => t.BookingId == item.BookingId).ToListAsync(cancellationToken);
         var inspectionReports = await GetInspectionReportsAsync(item.BookingId, cancellationToken);
         var images = await GetCheckInOutImagesAsync(item.BookingId, cancellationToken);
         var fees = await _context.BookingSurcharges.AsNoTracking()
-            .Where(f => f.BookingId == item.BookingId && f.FeeType == "LateReturn" && f.Status != "Cancelled")
+            .Where(f => f.BookingId == item.BookingId && f.Status != "Cancelled")
             .ToListAsync(cancellationToken);
         var mappedReports = new List<MoveVN.Application.Modules.Bookings.DTOs.InspectionReportResponse>();
         foreach (var report in inspectionReports)
         {
             var mapped = MapInspectionReport(report, images);
+            mapped.IsCustomerConfirmed = report.Type == "CheckIn" ? booking.Status is "InProgress" or "Returning" or "Returned" or "Completed" : booking.Status is "Returned" or "Completed";
+            mapped.RequiresRevision = report.RequiresRevision;
+            mapped.RevisionReason = report.RevisionReason;
             if (report.Type == "CheckOut")
             {
-                mapped.LateReturnFee = fees.Sum(f => f.Amount);
+                mapped.LateReturnFee = fees.Where(f => f.FeeType == "LateReturn").Sum(f => f.Amount);
+                mapped.ExcessMileageFee = fees.Where(f => f.FeeType == "ExcessMileage").Sum(f => f.Amount);
+                mapped.PendingSurchargeAmount = fees.Where(f => f.Status == "PendingConfirmation").Sum(f => f.Amount);
+                mapped.PaidSurchargeAmount = fees.Where(f => f.Status is "Charged" or "PaidExternal").Sum(f => f.Amount);
+                mapped.OutstandingSurchargeAmount = fees.Where(f => f.Status is "Unpaid" or "ExternalPending").Sum(f => f.Amount);
+                mapped.ExternalPendingSurchargeAmount = fees.Where(f => f.Status == "ExternalPending").Sum(f => f.Amount);
+                mapped.ExternalPaidSurchargeAmount = fees.Where(f => f.Status == "PaidExternal").Sum(f => f.Amount);
+                mapped.AdditionalSurcharges = fees.Where(f => CheckoutReportService.IsAdditionalFee(f.FeeType))
+                    .GroupBy(f => f.BookingSurchargeTermId).Select(g => new CheckoutSurchargeResponse {
+                        TermId = g.Key, Name = g.First().Name, Amount = g.Sum(f => f.Amount),
+                        Quantity = g.All(f => f.CalculationMethod == "Adjustment") ? 1 : g.Sum(f => f.Quantity), UnitPrice = g.All(f => f.CalculationMethod == "Adjustment") ? g.Sum(f => f.Amount) : g.First().UnitPrice,
+                        Note = string.Join(" | ", g.Select(f => f.EvidenceNote).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct())
+                    }).ToList();
+                var initial = inspectionReports.FirstOrDefault(r => r.Type == "CheckIn");
+                mapped.InitialOdometerKm = initial?.OdometerKm;
+                var mileage = terms.FirstOrDefault(t => t.FeeType == "ExcessMileage");
+                if (mileage is not null && initial?.OdometerKm is int initialKm && report.OdometerKm is int finalKm && finalKm >= initialKm)
+                {
+                    // Display stored charges even when a legacy allowance is incomplete.
+                    mapped.TravelledKm = finalKm - initialKm;
+                    if (mileage.IncludedKm is >= 0 && mileage.AllowanceScope is "PerDay" or "PerBooking")
+                    {
+                        mapped.IncludedKm = mileage.IncludedKm.Value * (mileage.AllowanceScope == "PerDay" ? Math.Max(booking.TotalDays, 1) : 1);
+                        mapped.ExcessKm = Math.Max(mapped.TravelledKm.Value - mapped.IncludedKm.Value, 0);
+                    }
+                }
+                var late = terms.FirstOrDefault(t => t.FeeType == "LateReturn");
+                mapped.LateReturnHours = report.ActualReturnAt.HasValue ? Math.Round(Math.Max((decimal)(report.ActualReturnAt.Value - booking.EndDate).TotalHours, 0), 2) : 0;
+                mapped.LateReturnFeeStatus = late is null && mapped.LateReturnHours > 0 ? "MissingPolicy" : mapped.LateReturnHours > 0 ? "Configured" : "OnTime";
                 mapped.Revisions = await _context.Set<InspectionReportRevision>().AsNoTracking()
                     .Where(r => r.InspectionReportId == report.Id).OrderBy(r => r.Version).ToListAsync(cancellationToken);
             }
@@ -413,7 +448,7 @@ public class DisputeRepository : IDisputeRepository
             IsCustomerConfirmed = false,
             CreatedAt = report.CreatedAt,
             Images = images
-                .Where(image => image.InspectionId == report.Id)
+                .Where(image => image.InspectionId == report.Id && (report.Type != "CheckIn" || report.Version == 1 || image.CreatedAt >= report.CreatedAt))
                 .Select(image => new MoveVN.Application.Modules.Bookings.DTOs.CheckInOutImageResponse
                 {
                     Id = image.Id,

@@ -25,6 +25,27 @@ public class CheckoutReminderTests
     }
 
     [Fact]
+    public async Task RepeatedCheckInRejection_NotifiesBothPartiesAndAdminWithoutAcceptingReport()
+    {
+        using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        var now = DateTime.UtcNow;
+        db.Bookings.Add(new Booking { Id = 1, BookingCode = "REVISION", CustomerId = 10, OwnerId = 20, Status = "DepositPaid", StartDate = now.AddHours(-2) });
+        var report = new InspectionReport { BookingId = 1, Type = "CheckIn", RequiresRevision = true, Version = 6, CreatedAt = now };
+        db.InspectionReports.Add(report);
+        db.Users.Add(new User { Id = 60, Email = "admin@example.test", Status = "Active" });
+        db.Roles.Add(new Role { Id = 1, Name = "Admin" });
+        db.UserRoles.Add(new UserRole { UserId = 60, RoleId = 1 });
+        await db.SaveChangesAsync();
+        using var provider = new ServiceCollection().BuildServiceProvider();
+        var worker = new BookingReminderBackgroundService(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<BookingReminderBackgroundService>.Instance);
+        var notifications = DispatchProxy.Create<INotificationService, NotificationProxy>();
+        await worker.SendPickupExceptionsAsync(db, notifications, now, default);
+        ((NotificationProxy)notifications).Requests.Select(r => r.UserId).Should().BeEquivalentTo(new long[] { 10, 20, 60 });
+        report.RequiresRevision.Should().BeTrue();
+        (await db.Bookings.SingleAsync()).Status.Should().Be("DepositPaid");
+    }
+
+    [Fact]
     public async Task OverdueReturn_AlertsAffectedCustomerOwnerAndStaff_WithStableDedupeKeys()
     {
         using var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);

@@ -87,7 +87,7 @@ public class DisputeResolveTests
         public Task<List<InspectionReport>> GetInspectionReportsAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<CheckInOutImage>> GetCheckInOutImagesAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<DisputeEvidenceSubmissionItem>> GetEvidenceSubmissionsAsync(long disputeId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public void UpdateReport(Report report) => throw new NotImplementedException();
+        public void UpdateReport(Report report) => Report = report;
     }
 
     private sealed class CapturingNotificationService : INotificationService

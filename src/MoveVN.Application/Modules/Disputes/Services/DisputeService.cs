@@ -28,14 +28,16 @@ public class DisputeService : IDisputeService
     private readonly IBookingWalletService _walletService;
     private readonly CheckoutReportService? _checkout;
     private readonly TrafficFineService? _trafficFines;
+    private readonly MoveVN.Application.Modules.SystemConfigs.Interfaces.ISystemConfigService? _config;
 
-    public DisputeService(IDisputeRepository repository, INotificationService notificationService, IBookingWalletService walletService, CheckoutReportService? checkout = null, TrafficFineService? trafficFines = null)
+    public DisputeService(IDisputeRepository repository, INotificationService notificationService, IBookingWalletService walletService, CheckoutReportService? checkout = null, TrafficFineService? trafficFines = null, MoveVN.Application.Modules.SystemConfigs.Interfaces.ISystemConfigService? config = null)
     {
         _repository = repository;
         _notificationService = notificationService;
         _walletService = walletService;
         _checkout = checkout;
         _trafficFines = trafficFines;
+        _config = config;
     }
 
     public async Task<DisputeDetailResponse> CreateAsync(CreateDisputeRequest request, long userId, string actorRole, CancellationToken cancellationToken = default)
@@ -287,6 +289,7 @@ public class DisputeService : IDisputeService
         }, cancellationToken);
 
         await NotifyStaffAsync(dispute, "Đã bổ sung bằng chứng", "Hồ sơ có bằng chứng mới.", cancellationToken);
+        await NotifyUserAsync(OtherPartyId(booking, userId), dispute, "Đã bổ sung bằng chứng", "Bên còn lại đã gửi phản hồi bằng chứng. Mở hồ sơ để xem trạng thái mới.", cancellationToken);
         return await GetDetailOrThrowAsync(dispute.Id, cancellationToken);
     }
 
@@ -516,8 +519,17 @@ public class DisputeService : IDisputeService
     }
 
     private async Task<DisputeDetailResponse> GetDetailOrThrowAsync(long id, CancellationToken cancellationToken)
-        => await _repository.GetDetailByIdAsync(id, cancellationToken)
+    {
+        var detail = await _repository.GetDetailByIdAsync(id, cancellationToken)
             ?? throw new NotFoundException("Dispute not found.");
+        var responseHours = _config is null ? 72 : await _config.GetIntAsync(MoveVN.Application.Modules.SystemConfigs.DTOs.SystemConfigKeys.DisputeResponseHours, 72, cancellationToken);
+        var settlementHours = _config is null ? 72 : await _config.GetIntAsync(MoveVN.Application.Modules.SystemConfigs.DTOs.SystemConfigKeys.DisputeSettlementHours, 72, cancellationToken);
+        var followUp = DisputeFollowUpRules.Deadline(detail, responseHours, settlementHours);
+        detail.FollowUpDueAt = followUp?.DueAt;
+        detail.FollowUpStage = followUp?.Stage;
+        detail.FollowUpOverdue = followUp.HasValue && followUp.Value.DueAt <= DateTime.UtcNow;
+        return detail;
+    }
 
     private async Task AddAuditAsync(long disputeId, long? actorId, string actorRole, string action, string? oldValue, string? newValue, CancellationToken cancellationToken)
     {
@@ -649,6 +661,7 @@ public class DisputeService : IDisputeService
         }
         if (dispute.PlatformSettledAmount <= 0m)
         {
+            await CloseReportIfResolvedAsync(dispute, cancellationToken);
             return;
         }
 
@@ -670,14 +683,27 @@ public class DisputeService : IDisputeService
         // ngoài, đưa hồ sơ về chờ xác nhận ngoài để không "in tiền" vào ví người thắng.
         if (transferred < dispute.PlatformSettledAmount)
         {
+            if (dispute.CustomerExternalConfirmed || dispute.OwnerExternalConfirmed)
+                throw new ValidationException(["Ví bên phải trả chưa đủ phần bồi thường qua ví. Vui lòng nạp đủ ví rồi xác nhận lại; không cộng lại khoản đã thanh toán trực tiếp."]);
             var shortfall = dispute.PlatformSettledAmount - transferred;
             dispute.PlatformSettledAmount = transferred;
             dispute.ExternalSettlementAmount = Math.Max(dispute.ExternalSettlementAmount + shortfall, 0m);
             dispute.PlatformSettlementCompletedAt = transferred > 0m ? now : null;
             dispute.Status = "AwaitingExternalSettlement";
+            dispute.ResolvedAt = null; dispute.ClosedAt = null; dispute.ClosedBy = null;
+            dispute.CustomerExternalConfirmed = dispute.OwnerExternalConfirmed = false;
+            dispute.CustomerExternalConfirmedAt = dispute.OwnerExternalConfirmedAt = null;
             dispute.UpdatedAt = now;
             _repository.Update(dispute);
         }
+        await CloseReportIfResolvedAsync(dispute, cancellationToken);
+    }
+
+    private async Task CloseReportIfResolvedAsync(Dispute dispute, CancellationToken ct)
+    {
+        if (dispute.Status != "Resolved" || !dispute.ReportId.HasValue) return;
+        var report = await _repository.GetReportByIdAsync(dispute.ReportId.Value, ct);
+        if (report is not null) { report.Status = "Closed"; _repository.UpdateReport(report); }
     }
 
     private static void ApplyDecision(Dispute dispute, ResolveDisputeRequest request, long actorId, bool isAdmin, string settlementMethod, DisputeSettlementBreakdown settlementBreakdown)

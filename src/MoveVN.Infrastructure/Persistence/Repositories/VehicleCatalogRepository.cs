@@ -894,6 +894,8 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .Select(b => new
             {
                 b.StartDate, b.EndDate, b.Status,
+                ActualStart = _context.BookingStatusHistory.Where(h => h.BookingId == b.Id && h.ToStatus == "InProgress")
+                    .Select(h => (DateTime?)h.CreatedAt).Min(),
                 ReturnAt = _context.InspectionReports.Where(r => r.BookingId == b.Id && r.Type == "CheckOut")
                     .Select(r => r.ActualReturnAt).FirstOrDefault() ?? b.EndDate
             })
@@ -903,14 +905,15 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         foreach (var booking in bookings)
         {
             var returned = RentalAvailabilityRules.ReturnedStatuses.Contains(booking.Status);
-            var from = returned ? booking.ReturnAt : RentalAvailabilityRules.PreparationStart(booking.StartDate);
+            var occupiedStart = booking.ActualStart.HasValue && booking.ActualStart.Value < booking.StartDate ? booking.ActualStart.Value : booking.StartDate;
+            var from = returned ? booking.ReturnAt : RentalAvailabilityRules.PreparationStart(occupiedStart);
             var until = RentalAvailabilityRules.ReadyAt(returned ? booking.ReturnAt : booking.EndDate);
             var (start, end) = RentalAvailabilityRules.OccupiedDates(
-                returned ? booking.ReturnAt : booking.StartDate, returned ? until : booking.EndDate);
+                returned ? booking.ReturnAt : occupiedStart, returned ? until : booking.EndDate);
             busyPeriods.Add(new BusyPeriod
             {
                 StartDate = start, EndDate = end, Type = returned ? "preparation" : "booking",
-                StartAt = returned ? booking.ReturnAt : booking.StartDate, EndAt = returned ? booking.ReturnAt : booking.EndDate,
+                StartAt = returned ? booking.ReturnAt : occupiedStart, EndAt = returned ? booking.ReturnAt : booking.EndDate,
                 UnavailableFrom = from, UnavailableUntil = until
             });
         }

@@ -492,12 +492,12 @@ public class DriverLicenseService : IDriverLicenseService
     {
         var (title, fallbackBody, action) = status switch
         {
-            "Verified" => ("GPLX da duoc xac minh", "Giay phep lai xe cua ban da duoc xac minh thanh cong.", "DriverLicenseVerified"),
-            "Pending" => ("GPLX dang cho kiem tra", "Anh GPLX cua ban can nhan vien kiem tra them.", "DriverLicensePendingReview"),
-            "NeedMoreInfo" => ("GPLX can bo sung", "Vui long chup lai anh GPLX ro hon de tiep tuc xac minh.", "DriverLicenseNeedMoreInfo"),
-            "Rejected" or "Reject" => ("GPLX bi tu choi", "Giay phep lai xe cua ban chua dat yeu cau xac minh.", "DriverLicenseRejected"),
-            "Failed" => ("Xac minh GPLX that bai", "He thong chua the xac minh GPLX. Vui long thu lai sau.", "DriverLicenseFailed"),
-            _ => ("Cap nhat xac minh GPLX", "Trang thai xac minh GPLX cua ban da duoc cap nhat.", "DriverLicenseUpdated")
+            "Verified" => ("GPLX đã được xác minh", "Giấy phép lái xe của bạn đã được xác minh thành công.", "DriverLicenseVerified"),
+            "Pending" => ("GPLX đang chờ kiểm tra", "Ảnh GPLX của bạn cần nhân viên kiểm tra thêm.", "DriverLicensePendingReview"),
+            "NeedMoreInfo" => ("GPLX cần bổ sung", "Vui lòng chụp lại ảnh GPLX rõ hơn để tiếp tục xác minh.", "DriverLicenseNeedMoreInfo"),
+            "Rejected" or "Reject" => ("GPLX bị từ chối", "Giấy phép lái xe của bạn chưa đạt yêu cầu xác minh.", "DriverLicenseRejected"),
+            "Failed" => ("Xác minh GPLX thất bại", "Hệ thống chưa thể xác minh GPLX. Vui lòng thử lại sau.", "DriverLicenseFailed"),
+            _ => ("Cập nhật xác minh GPLX", "Trạng thái xác minh GPLX của bạn đã được cập nhật.", "DriverLicenseUpdated")
         };
 
         await _notificationService.CreateAsync(new CreateNotificationRequest

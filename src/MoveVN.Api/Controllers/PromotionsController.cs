@@ -78,6 +78,8 @@ public class PromotionsController : ControllerBase
     public async Task<ActionResult<ApiResponse<object>>> List([FromQuery] string? keyword, [FromQuery] bool? isActive,
         [FromQuery] int page = 1, [FromQuery] int pageSize = 20, CancellationToken ct = default)
     {
+        page = Math.Max(page, 1);
+        pageSize = Math.Clamp(pageSize, 1, 100);
         var (items, total) = await _svc.GetListAsync(keyword, isActive, page, pageSize, ct);
         return Ok(ApiResponse<object>.Succeeded(new { items, total, page, pageSize }));
     }

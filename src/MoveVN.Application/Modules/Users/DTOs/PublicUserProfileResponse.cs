@@ -1,5 +1,9 @@
 namespace MoveVN.Application.Modules.Users.DTOs;
 
+/// <summary>
+/// Public (unauthenticated) view of a user profile. Only fields that are safe to
+/// expose publicly are included — never email, phone or identity data.
+/// </summary>
 public class PublicUserProfileResponse
 {
     public long UserId { get; set; }
@@ -9,13 +13,29 @@ public class PublicUserProfileResponse
     public DateTime CreatedAt { get; set; }
     public DateTime? LastSeenAt { get; set; }
 
+    /// <summary>
+    /// True only when the account is an owner whose profile has been approved
+    /// (OwnerProfile.IsVerified) and is not suspended/deleted. Mere existence of
+    /// an OwnerProfile does not imply an approved owner.
+    /// </summary>
     public bool IsOwner { get; set; }
+
+    /// <summary>Owner verification state. Only meaningful when <see cref="IsOwner"/> is true.</summary>
     public bool IsVerified { get; set; }
-    public string? Tier { get; set; }
-    public int TotalTrips { get; set; }
+
+    /// <summary>Average rating across all public reviews received (1 decimal). Null when none.</summary>
     public decimal? AverageRating { get; set; }
 
-    public int TotalReviews { get; set; }
+    /// <summary>Bookings completed by this user as the vehicle owner.</summary>
+    public int CompletedTripsAsOwner { get; set; }
+
+    /// <summary>Bookings completed by this user as the renter.</summary>
+    public int CompletedTripsAsCustomer { get; set; }
+
+    /// <summary>Total public reviews this user received (not limited by the list below).</summary>
+    public int TotalReviewsReceived { get; set; }
+
+    /// <summary>Approved, publicly listed vehicles. Empty for non-public owners.</summary>
     public int TotalVehicles { get; set; }
 
     public List<PublicProfileVehicle> Vehicles { get; set; } = [];

@@ -204,8 +204,11 @@ public partial class ChatSendMessageTests
         public Task AddReviewAsync(Review review, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<List<Review>> GetReviewsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Review>> GetRecentPublicReviewsByRevieweeIdAsync(long revieweeId, int take, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> CountCompletedTripsAsOwnerAsync(long ownerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> CountCompletedTripsAsCustomerAsync(long customerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<DateOnly?> GetNextAvailableDateAsync(long vehicleId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task SaveChangesAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
@@ -323,6 +326,7 @@ public partial class ChatSendMessageTests
         fx.Realtime.Calls.Single().Payload.RecipientUnreadCounts.Should().BeEquivalentTo(
             new Dictionary<string, int> { ["1"] = 0, ["2"] = 3, ["3"] = 1 });
         fx.Notifications.Created.Select(x => x.UserId).Should().BeEquivalentTo([2, 3]);
+        fx.Notifications.Created.Should().OnlyContain(x => x.Title == "Tin nhắn mới từ Customer One" && x.Body == "Hello owner");
     }
 
     [Fact]

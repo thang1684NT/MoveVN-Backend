@@ -40,8 +40,29 @@ public class SupportTicketService : ISupportTicketService
 
     public async Task<SupportTicketDetailResponse> CreateAsync(CreateSupportTicketRequest request, long customerId, CancellationToken cancellationToken = default)
     {
+        if (string.IsNullOrWhiteSpace(request.Subject) || string.IsNullOrWhiteSpace(request.Message))
+            throw new ValidationException(["Nhập tiêu đề và nội dung yêu cầu hỗ trợ."]);
+        if (request.BookingId.HasValue)
+        {
+            var booking = await _repository.GetBookingAsync(request.BookingId.Value, cancellationToken)
+                ?? throw new NotFoundException("Booking không tồn tại.");
+            if (booking.CustomerId != customerId && booking.OwnerId != customerId) throw new AppException(ErrorCode.FORBIDDEN);
+            var existing = await _repository.GetOpenForBookingAsync(booking.Id, customerId, cancellationToken);
+            if (existing is not null)
+            {
+                var detail = await GetDetailOrThrowAsync(existing.Id, cancellationToken);
+                if (detail.Messages.Any(m => m.SenderId == customerId && m.Message == request.Message.Trim()
+                    && (m.AttachmentUrls ?? "") == (NormalizeNullable(request.AttachmentUrls) ?? ""))) return detail;
+                return await AddMessageAsync(existing.Id, customerId, false, new AddTicketMessageRequest {
+                    Message = request.Message, AttachmentUrls = request.AttachmentUrls
+                }, cancellationToken);
+            }
+            request.Category = "Booking";
+            request.Subject = $"[{booking.BookingCode}] {request.Subject.Trim()}";
+        }
         var ticket = new SupportTicket
         {
+            BookingId = request.BookingId,
             UserId = customerId,
             TicketNumber = GenerateTicketNumber(),
             Category = request.Category.Trim(),
@@ -51,22 +72,25 @@ public class SupportTicketService : ISupportTicketService
             CreatedAt = DateTime.UtcNow
         };
 
-        await _repository.AddAsync(ticket, cancellationToken);
-        await _repository.SaveChangesAsync(cancellationToken);
-
-        await using var qualityLease = _quality == null ? null : await _quality.BeginAsync(ticket.Id, cancellationToken);
-        if (_quality != null) await _quality.CreatedAsync(ticket, cancellationToken);
-        await _repository.AddMessageAsync(new TicketMessage
+        await _repository.ExecuteInTransactionAsync(async ct =>
         {
-            TicketId = ticket.Id,
-            SenderId = customerId,
-            Message = request.Message.Trim(),
-            AttachmentUrls = NormalizeNullable(request.AttachmentUrls),
-            CreatedAt = DateTime.UtcNow
-        }, cancellationToken);
-        await _repository.SaveChangesAsync(cancellationToken);
+            await _repository.AddAsync(ticket, ct);
+            await _repository.SaveChangesAsync(ct);
 
-        if (qualityLease != null) await qualityLease.CommitAsync(cancellationToken);
+            await using var qualityLease = _quality == null ? null : await _quality.BeginAsync(ticket.Id, ct);
+            if (_quality != null) await _quality.CreatedAsync(ticket, ct);
+            await _repository.AddMessageAsync(new TicketMessage
+            {
+                TicketId = ticket.Id,
+                SenderId = customerId,
+                Message = request.Message.Trim(),
+                AttachmentUrls = NormalizeNullable(request.AttachmentUrls),
+                CreatedAt = DateTime.UtcNow
+            }, ct);
+            await _repository.SaveChangesAsync(ct);
+
+            if (qualityLease != null) await qualityLease.CommitAsync(ct);
+        }, cancellationToken);
         await NotifyStaffAsync(ticket, "Support ticket mới", $"{ticket.TicketNumber}: {ticket.Subject}", cancellationToken);
 
         return await GetDetailOrThrowAsync(ticket.Id, cancellationToken);
@@ -249,6 +273,7 @@ public class SupportTicketService : ISupportTicketService
             DataJson = JsonSerializer.Serialize(new
             {
                 ticketId = ticket.Id,
+                bookingId = ticket.BookingId,
                 ticketNumber = ticket.TicketNumber,
                 status = ticket.Status,
                 targetPath

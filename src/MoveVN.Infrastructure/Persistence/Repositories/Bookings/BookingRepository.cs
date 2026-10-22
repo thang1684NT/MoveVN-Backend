@@ -20,6 +20,9 @@ public class BookingRepository : IBookingRepository
         _context = context;
     }
 
+    public Task<bool> HasOpenSupportAsync(long bookingId, CancellationToken cancellationToken = default)
+        => _context.SupportTickets.AnyAsync(t => t.BookingId == bookingId && (t.Status == "Open" || t.Status == "InProgress"), cancellationToken);
+
     public async Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
         => await _context.Bookings.FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
 
@@ -409,15 +412,40 @@ public class BookingRepository : IBookingRepository
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync(cancellationToken);
 
-    public async Task<List<Review>> GetReviewsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default)
+    public async Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default)
+    {
+        var query = _context.Reviews
+            .Where(r => r.RevieweeId == revieweeId && r.IsPublic);
+
+        var total = await query.CountAsync(cancellationToken);
+        if (total == 0)
+        {
+            return (0, null);
+        }
+
+        var average = await query.AverageAsync(r => (decimal)r.Rating, cancellationToken);
+        return (total, Math.Round(average, 1));
+    }
+
+    public async Task<List<Review>> GetRecentPublicReviewsByRevieweeIdAsync(long revieweeId, int take, CancellationToken cancellationToken = default)
         => await _context.Reviews
             .Where(r => r.RevieweeId == revieweeId && r.IsPublic)
             .OrderByDescending(r => r.CreatedAt)
-            .Take(20)
+            .Take(take)
             .ToListAsync(cancellationToken);
 
-    public async Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default)
-        => await _context.Reviews.AnyAsync(r => r.BookingId == bookingId && r.ReviewerId == reviewerId, cancellationToken);
+    public Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default)
+        => _context.Reviews.AnyAsync(r => r.BookingId == bookingId && r.ReviewerId == reviewerId, cancellationToken);
+
+    public Task<int> CountCompletedTripsAsOwnerAsync(long ownerId, CancellationToken cancellationToken = default)
+        => _context.Bookings
+            .Where(b => b.OwnerId == ownerId && b.Status == "Completed")
+            .CountAsync(cancellationToken);
+
+    public Task<int> CountCompletedTripsAsCustomerAsync(long customerId, CancellationToken cancellationToken = default)
+        => _context.Bookings
+            .Where(b => b.CustomerId == customerId && b.Status == "Completed")
+            .CountAsync(cancellationToken);
 
     public async Task<DateOnly?> GetNextAvailableDateAsync(long vehicleId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default)
     {

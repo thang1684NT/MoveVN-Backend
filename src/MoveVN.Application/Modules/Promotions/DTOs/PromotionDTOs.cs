@@ -1,8 +1,13 @@
+using System.ComponentModel.DataAnnotations;
+
 namespace MoveVN.Application.Modules.Promotions.DTOs;
 
 public class CreatePromotionRequest
 {
+    [Required(ErrorMessage = "Mã khuyến mãi là bắt buộc.")]
     public string Code { get; set; } = string.Empty;
+
+    [Required(ErrorMessage = "Tên khuyến mãi là bắt buộc.")]
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
     public string DiscountType { get; set; } = "Fixed";
@@ -22,6 +27,7 @@ public class UpdatePromotionRequest
 {
     public string? Name { get; set; }
     public string? Description { get; set; }
+    public string? DiscountType { get; set; }
     public decimal? DiscountValue { get; set; }
     public decimal? MaxDiscountAmount { get; set; }
     public decimal? MinOrderAmount { get; set; }
@@ -32,6 +38,13 @@ public class UpdatePromotionRequest
     public DateTime? EndAt { get; set; }
     public int? MaxUsageCount { get; set; }
     public bool? IsActive { get; set; }
+
+    // Nullable DTOs cannot distinguish "field omitted" from "set to null".
+    // The admin form always sends every field, so an explicit null is required
+    // to clear an optional value (no end date / no maximum discount).
+    public bool? ClearEndAt { get; set; }
+    public bool? ClearMaxDiscountAmount { get; set; }
+    public bool? ClearMinOrderAmount { get; set; }
 }
 
 public class PromotionResponse

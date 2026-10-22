@@ -5,6 +5,9 @@ namespace MoveVN.Application.Modules.SupportTickets.Interfaces;
 
 public interface ISupportTicketRepository
 {
+    Task<Booking?> GetBookingAsync(long id, CancellationToken ct = default) => Task.FromResult<Booking?>(null);
+    Task<SupportTicket?> GetOpenForBookingAsync(long bookingId, long userId, CancellationToken ct = default) => Task.FromResult<SupportTicket?>(null);
+    Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken ct = default) => action(ct);
     Task AddAsync(SupportTicket ticket, CancellationToken cancellationToken = default);
     Task AddMessageAsync(TicketMessage message, CancellationToken cancellationToken = default);
     Task<SupportTicket?> GetByIdAsync(long id, CancellationToken cancellationToken = default);

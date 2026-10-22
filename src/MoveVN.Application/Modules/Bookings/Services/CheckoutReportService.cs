@@ -95,6 +95,7 @@ public class CheckoutReportService(IBookingRepository repo, IBookingWalletServic
             throw new ValidationException(["Booking thiếu điều khoản phụ phí trả trễ; cần đối soát trước khi ra quyết định."]);
         if (term?.MaxAmount is decimal maximum && request.FinalLateReturnFee > maximum)
             throw new ValidationException(["Phụ phí cuối cùng vượt mức tối đa đã thỏa thuận."]);
+        await PrepareDecisionFeesAsync(booking, request, ct);
         if (request.ActualReturnAt.HasValue) await ValidateReturnAtAsync(booking, request.ActualReturnAt.Value, ct);
     }
     public static void ValidateDetails(int? km, bool damage, string? description, InspectionReport? checkIn)
@@ -129,7 +130,12 @@ public class CheckoutReportService(IBookingRepository repo, IBookingWalletServic
         InspectionReportId = report.Id, Version = report.Version, ChangedBy = actor, Reason = reason.Trim(),
         SnapshotJson = JsonSerializer.Serialize(new { report.ActualReturnAt, report.OdometerKm, report.FuelLevel,
             report.DamageNoted, report.DamageDescription, report.ReportPdfUrl, report.CustomerSignatureUrl,
-            LateReturnFee = fee, ExcessMileageFee = mileageFee, AdditionalSurcharges = additional?.Where(f => IsAdditionalFee(f.FeeType) && f.Status != "Cancelled").Select(f => new { TermId = f.BookingSurchargeTermId, f.Name, f.Quantity, f.UnitPrice, f.Amount, Note = f.EvidenceNote }).ToList() }), CreatedAt = DateTime.UtcNow
+            LateReturnFee = fee, ExcessMileageFee = mileageFee, AdditionalSurcharges = additional?.Where(f => IsAdditionalFee(f.FeeType) && f.Status != "Cancelled").GroupBy(f => f.BookingSurchargeTermId).Select(g => new {
+                TermId = g.Key, Name = g.First().Name,
+                Quantity = g.All(f => f.CalculationMethod == "Adjustment") ? 1 : g.Sum(f => f.Quantity),
+                UnitPrice = g.All(f => f.CalculationMethod == "Adjustment") ? g.Sum(f => f.Amount) : g.First().UnitPrice,
+                Amount = g.Sum(f => f.Amount), Note = string.Join(" | ", g.Select(f => f.EvidenceNote).Where(n => !string.IsNullOrWhiteSpace(n)).Distinct())
+            }).ToList() }), CreatedAt = DateTime.UtcNow
     };
 
     public async Task<InspectionReport> AmendAsync(Booking booking, long actor, AmendCheckoutRequest request, CancellationToken ct)
@@ -176,37 +182,109 @@ public class CheckoutReportService(IBookingRepository repo, IBookingWalletServic
         return report;
     }
 
+    private sealed record DecisionFee(string Type, long TermId, decimal Amount, List<BookingSurcharge> Existing, BookingSurchargeTerm? Term);
+
+    private async Task<List<DecisionFee>> PrepareDecisionFeesAsync(Booking booking, CheckoutAdjustmentRequest request, CancellationToken ct)
+    {
+        var fees = (await repo.GetSurchargesAsync(booking.Id, ct)).Where(f => f.Status != "Cancelled").ToList();
+        var terms = await repo.GetSurchargeTermsAsync(booking.Id, ct);
+        var targets = new List<DecisionFee>();
+        void Add(string type, long termId, decimal amount)
+        {
+            if (amount < 0 || amount != decimal.Truncate(amount) || amount > 1_000_000_000_000m)
+                throw new ValidationException(["Phụ phí cuối cùng phải là số nguyên VND không âm, tối đa 1.000 tỷ đồng."]);
+            var term = terms.FirstOrDefault(t => t.Id == termId && t.FeeType == type);
+            if (amount > 0 && term is null)
+                throw new ValidationException(["Khoản phí điều chỉnh phải thuộc điều khoản đã lưu trong booking."]);
+            if (term?.MaxAmount is decimal maximum && amount > maximum)
+                throw new ValidationException(["Phụ phí cuối cùng vượt mức tối đa đã thỏa thuận."]);
+            var existing = fees.Where(f => f.FeeType == type && (type is "LateReturn" or "ExcessMileage" || f.BookingSurchargeTermId == termId)).ToList();
+            if (existing.Any(f => f.Status is not ("PendingConfirmation" or "Unpaid" or "ExternalPending" or "Charged" or "PaidExternal")))
+                throw new ValidationException(["Khoản phí có trạng thái chưa thể đối soát."]);
+            var paidExternal = existing.Where(f => f.Status == "PaidExternal").Sum(f => f.Amount);
+            var walletPaid = existing.Where(f => f.Status == "Charged").Sum(f => f.Amount);
+            if (paidExternal > 0 && paidExternal + walletPaid > amount && !request.RefundExternalPaymentsToWallet)
+                throw new ValidationException(["Khoản đã trả trực tiếp cần xác nhận hoàn chênh lệch từ ví chủ xe vào ví khách trước khi ra quyết định."]);
+            targets.Add(new(type, termId, amount, existing, term));
+        }
+        var late = terms.FirstOrDefault(t => t.FeeType == "LateReturn");
+        Add("LateReturn", late?.Id ?? 0, request.FinalLateReturnFee);
+        if (request.FinalExcessMileageFee.HasValue)
+        {
+            var mileage = terms.FirstOrDefault(t => t.FeeType == "ExcessMileage");
+            Add("ExcessMileage", mileage?.Id ?? 0, request.FinalExcessMileageFee.Value);
+        }
+        var additional = request.AdditionalSurchargeAdjustments ?? [];
+        if (additional.Count > 50 || additional.Select(a => a.TermId).Distinct().Count() != additional.Count)
+            throw new ValidationException(["Danh sách điều chỉnh phụ thu bị trùng hoặc quá 50 khoản."]);
+        foreach (var adjustment in additional)
+        {
+            var term = terms.FirstOrDefault(t => t.Id == adjustment.TermId && IsAdditionalFee(t.FeeType))
+                ?? throw new ValidationException(["Phụ thu điều chỉnh không thuộc booking."]);
+            if (!fees.Any(f => f.BookingSurchargeTermId == term.Id && IsAdditionalFee(f.FeeType)))
+                throw new ValidationException(["Chỉ điều chỉnh phụ thu đã có trong biên bản."]);
+            Add(term.FeeType, term.Id, adjustment.FinalAmount);
+        }
+        return targets;
+    }
+
     public async Task ApplyDecisionAsync(Booking booking, Dispute dispute, CheckoutAdjustmentRequest request, CancellationToken ct)
     {
-        var report = await repo.GetInspectionReportAsync(booking.Id, "CheckOut", ct)
-            ?? throw new ValidationException(["Không có biên bản checkout để điều chỉnh."]);
-        EnsureVersion(report, request.ExpectedVersion);
-        if (request.FinalLateReturnFee < 0m || request.FinalLateReturnFee != decimal.Truncate(request.FinalLateReturnFee))
-            throw new ValidationException(["Phụ phí cuối cùng phải là số nguyên VND không âm."]);
-        var term = (await repo.GetSurchargeTermsAsync(booking.Id, ct)).FirstOrDefault(t => t.FeeType.Equals("LateReturn", StringComparison.OrdinalIgnoreCase));
-        if (term?.MaxAmount is decimal maximum && request.FinalLateReturnFee > maximum)
-            throw new ValidationException(["Phụ phí cuối cùng vượt mức tối đa đã thỏa thuận trong booking."]);
+        // Recheck all constraints when the decision takes effect, including after both parties accept.
+        await ValidateAdjustmentAsync(booking.Id, request, ct);
+        var report = (await repo.GetInspectionReportAsync(booking.Id, "CheckOut", ct))!;
+        var targets = await PrepareDecisionFeesAsync(booking, request, ct);
         var fees = await repo.GetSurchargesAsync(booking.Id, ct);
-        if (fees.Any(f => f.FeeType == "LateReturn" && f.Status is "ExternalPending" or "PaidExternal"))
-            throw new ValidationException(["Phí trả trễ đang thanh toán trực tiếp hoặc đã trả ngoài hệ thống; cần đối soát khoản trả trực tiếp trước khi điều chỉnh."]);
-        var paid = fees.Where(f => f.FeeType == "LateReturn" && f.Status == "Charged").Sum(f => f.Amount);
-        await EnsureOriginalSnapshotAsync(report, fees, ct);
-        var refund = Math.Max(paid - request.FinalLateReturnFee, 0m);
-        if (refund > 0m)
+        var refund = targets.Sum(target => Math.Max(target.Existing.Where(f => f.Status is "Charged" or "PaidExternal").Sum(f => f.Amount) - target.Amount, 0));
+        if (refund > 0)
         {
             var transferred = await wallet.TransferBetweenUsersAsync(booking, refund, booking.OwnerId, booking.CustomerId,
                 WalletTransactionType.Refund, $"checkout_fee_refund_{dispute.Id}_{report.Version}",
-                $"Hoàn chênh lệch phụ phí checkout theo tranh chấp #{dispute.Id}", DateTime.UtcNow, ct);
+                $"Hoàn chênh lệch phụ phí theo tranh chấp #{dispute.Id}", DateTime.UtcNow, ct);
             if (transferred != refund)
                 throw new ValidationException(["Ví chủ xe chưa đủ hoàn chênh lệch phụ phí. Cần bổ sung tiền trước khi hoàn tất quyết định; chưa ghi nhận đã hoàn."]);
         }
+        await EnsureOriginalSnapshotAsync(report, fees, ct);
+        var reason = $"Điều chỉnh theo quyết định tranh chấp #{dispute.Id}: {dispute.Resolution}";
+        foreach (var target in targets)
+        {
+            var walletPaid = target.Existing.Where(f => f.Status == "Charged").Sum(f => f.Amount);
+            var externalPaid = target.Existing.Where(f => f.Status == "PaidExternal").Sum(f => f.Amount);
+            // Refund direct payments first; keep wallet-paid history for the remaining fee.
+            var retainedWallet = Math.Min(walletPaid, target.Amount);
+            var retainedExternal = Math.Min(externalPaid, target.Amount - retainedWallet);
+            var unpaid = target.Amount - retainedWallet - retainedExternal;
+            var pendingExternal = target.Existing.Any(f => f.Status == "ExternalPending");
+            foreach (var old in target.Existing)
+            {
+                old.Status = "Cancelled"; old.UpdatedAt = DateTime.UtcNow;
+                old.EvidenceNote = $"{old.EvidenceNote} | Được thay thế: {reason}";
+            }
+            foreach (var (amount, status) in new[] {
+                (retainedWallet, "Charged"), (retainedExternal, "PaidExternal"),
+                (unpaid, booking.Status == "Returning" ? "PendingConfirmation" : pendingExternal ? "ExternalPending" : "Unpaid")
+            })
+            {
+                if (amount <= 0) continue;
+                var fee = new BookingSurcharge {
+                    BookingId = booking.Id, BookingSurchargeTermId = target.TermId, FeeType = target.Type,
+                    Name = target.Term?.Name ?? target.Existing.FirstOrDefault()?.Name ?? target.Type,
+                    Amount = amount, UnitPrice = amount, Quantity = 1, CalculationMethod = "Adjustment",
+                    Status = status, EvidenceNote = reason, Description = reason, CreatedBy = dispute.DecidedBy,
+                    CreatedAt = DateTime.UtcNow, UpdatedAt = DateTime.UtcNow
+                };
+                await repo.AddSurchargeAsync(fee, ct);
+                fees.Add(fee);
+            }
+        }
         if (request.ActualReturnAt.HasValue) report.ActualReturnAt = await ValidateReturnAtAsync(booking, request.ActualReturnAt.Value, ct);
         report.ReportPdfUrl = null; report.CustomerSignatureUrl = null;
-        var reason = $"Điều chỉnh theo quyết định tranh chấp #{dispute.Id}: {dispute.Resolution}";
-        await ReplaceFeesAsync(booking, fees, request.FinalLateReturnFee, Math.Min(paid, request.FinalLateReturnFee), reason, ct);
         report.Version++;
         booking.UpdatedAt = DateTime.UtcNow; repo.Update(booking);
-        await repo.AddInspectionRevisionAsync(Snapshot(report, request.FinalLateReturnFee, dispute.DecidedBy ?? dispute.ClosedBy ?? dispute.OpenedBy, reason, fees.Where(f => f.FeeType == "ExcessMileage" && f.Status != "Cancelled").Sum(f => f.Amount), fees), ct);
+        await repo.AddInspectionRevisionAsync(Snapshot(report,
+            fees.Where(f => f.FeeType == "LateReturn" && f.Status != "Cancelled").Sum(f => f.Amount),
+            dispute.DecidedBy ?? dispute.ClosedBy ?? dispute.OpenedBy, reason,
+            fees.Where(f => f.FeeType == "ExcessMileage" && f.Status != "Cancelled").Sum(f => f.Amount), fees), ct);
     }
 
     private static void EnsureVersion(InspectionReport report, int expected)

@@ -406,6 +406,8 @@ public class SubmitOwnerApplicationTests
         h.Roles.AddedRoles.Should().ContainSingle().Which.Should().Match<UserRole>(r => r.UserId == 2 && r.RoleId == 2);
         h.Activities.Events.Should().Equal(AuthEventType.OwnerApplicationSubmitted, AuthEventType.OwnerRoleAssigned);
         h.Notifications.Sent.Should().ContainSingle().Which.Type.Should().Be("OwnerApplication");
+        h.Notifications.Sent.Single().Title.Should().Be("Hồ sơ chủ xe đã được duyệt");
+        h.Notifications.Sent.Single().Body.Should().Contain("Bạn đã trở thành chủ xe");
     }
 
     [Fact] // UTCID14

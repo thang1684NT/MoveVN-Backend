@@ -360,7 +360,7 @@ public partial class ChatService : IChatService
         CancellationToken cancellationToken)
     {
         var senderUser = await _userRepository.GetByIdAsync(senderId, cancellationToken);
-        var senderName = senderUser?.FullName ?? "MoveVN user";
+        var senderName = senderUser?.FullName ?? "Người dùng MoveVN";
         var bookingId = long.TryParse(room.BookingId, out var parsedBookingId) ? parsedBookingId : 0;
 
         foreach (var recipientId in GetParticipantIds(room).Where(id => id != senderId))
@@ -369,7 +369,7 @@ public partial class ChatService : IChatService
             {
                 UserId = recipientId,
                 Type = "Chat",
-                Title = $"New message from {senderName}",
+                Title = $"Tin nhắn mới từ {senderName}",
                 Body = content.Length > 120 ? content[..117] + "..." : content,
                 DataJson = JsonSerializer.Serialize(new
                 {

@@ -9,7 +9,7 @@ public static class DisputeWorkflowRules
     {
         if (direction is not ("NoCompensation" or "CustomerPaysOwner" or "OwnerRefundsCustomer"))
             throw new MoveVN.Application.Common.Exceptions.ValidationException(["Invalid compensation direction."]);
-        if (amount < 0 || (direction == "NoCompensation" && amount.HasValue))
+        if (amount < 0 || amount > 1_000_000_000_000m || (amount.HasValue && decimal.Truncate(amount.Value) != amount.Value) || (direction == "NoCompensation" && amount.HasValue))
             throw new MoveVN.Application.Common.Exceptions.ValidationException(["Amount is only applicable to a compensation direction and must be nonnegative."]);
         if (direction != "NoCompensation" && !amount.HasValue)
             throw new MoveVN.Application.Common.Exceptions.ValidationException(["Reference compensation amount is required."]);

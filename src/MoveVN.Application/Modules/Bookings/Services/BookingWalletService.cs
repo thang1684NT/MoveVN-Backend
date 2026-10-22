@@ -142,6 +142,8 @@ public class BookingWalletService : IBookingWalletService
             if (booking.EscrowStatus == "Released"
                 || await _walletRepo.TransactionExistsAsync($"booking_escrow_owner_release_{booking.Id}", ct))
                 return;
+            if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, ct))
+                throw new ValidationException(["Đang có tranh chấp, chưa thể giải ngân booking."]);
 
         // Cọc = tiền thuê trả trước: khi hoàn tất, toàn bộ escrow là của chủ xe sau khi trừ
         // phí nền tảng. Không trừ bồi thường tranh chấp, hoàn cọc hay phạt trễ từ escrow —

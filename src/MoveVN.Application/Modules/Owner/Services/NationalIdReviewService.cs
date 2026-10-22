@@ -210,7 +210,7 @@ public class NationalIdReviewService : INationalIdReviewService
         }
 
         await _unitOfWork.SaveChangesAsync(cancellationToken);
-        await NotifyUserAsync(request.UserId, request.Id, "Verified", "CCCD cua ban da duoc nhan vien xac thuc thanh cong.", cancellationToken);
+        await NotifyUserAsync(request.UserId, request.Id, "Verified", "CCCD của bạn đã được nhân viên xác thực thành công.", cancellationToken);
     }
 
     public async Task RejectAsync(long id, string reason, CancellationToken cancellationToken = default)
@@ -267,10 +267,10 @@ public class NationalIdReviewService : INationalIdReviewService
     {
         var (title, fallbackBody, action) = status switch
         {
-            "Verified" => ("CCCD da duoc xac thuc", "CCCD cua ban da duoc nhan vien xac thuc thanh cong.", "NationalIdVerified"),
-            "Rejected" => ("CCCD khong dat yeu cau", "CCCD cua ban chua dat yeu cau xac minh.", "NationalIdRejected"),
-            "NeedMoreInfo" => ("CCCD can bo sung", "Vui long chup lai anh CCCD ro hon de tiep tuc xac minh.", "NationalIdNeedMoreInfo"),
-            _ => ("Cap nhat xac thuc CCCD", "Trang thai xac thuc CCCD cua ban da duoc cap nhat.", "NationalIdUpdated")
+            "Verified" => ("CCCD đã được xác thực", "CCCD của bạn đã được nhân viên xác thực thành công.", "NationalIdVerified"),
+            "Rejected" => ("CCCD không đạt yêu cầu", "CCCD của bạn chưa đạt yêu cầu xác minh.", "NationalIdRejected"),
+            "NeedMoreInfo" => ("CCCD cần bổ sung", "Vui lòng chụp lại ảnh CCCD rõ hơn để tiếp tục xác minh.", "NationalIdNeedMoreInfo"),
+            _ => ("Cập nhật xác thực CCCD", "Trạng thái xác thực CCCD của bạn đã được cập nhật.", "NationalIdUpdated")
         };
 
         await _notificationService.CreateAsync(new CreateNotificationRequest

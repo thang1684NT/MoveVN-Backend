@@ -224,8 +224,8 @@ public class StaffOwnerApplicationService : IStaffOwnerApplicationService
         await _activityLogger.LogAsync(application.UserId, user.Email, AuthEventType.OwnerRoleAssigned, null, null, cancellationToken: cancellationToken);
         await NotifyOwnerApplicationAsync(
             application,
-            "Ho so chu xe da duoc duyet",
-            "Ho so chu xe cua ban da duoc nhan vien duyet. Vui long lam moi dang nhap neu chua thay vai tro moi.",
+            "Hồ sơ chủ xe đã được duyệt",
+            "Hồ sơ chủ xe của bạn đã được nhân viên duyệt. Vui lòng đăng nhập lại nếu chưa thấy vai trò mới.",
             "/become-owner",
             "OwnerApplicationApproved",
             cancellationToken);
@@ -260,8 +260,8 @@ public class StaffOwnerApplicationService : IStaffOwnerApplicationService
         await _activityLogger.LogAsync(application.UserId, user?.Email, AuthEventType.OwnerApplicationRejected, null, null, cancellationToken: cancellationToken);
         await NotifyOwnerApplicationAsync(
             application,
-            "Ho so chu xe bi tu choi",
-            $"Ho so chu xe cua ban bi tu choi. Ly do: {reason.Trim()}",
+            "Hồ sơ chủ xe bị từ chối",
+            $"Hồ sơ chủ xe của bạn bị từ chối. Lý do: {reason.Trim()}",
             "/become-owner",
             "OwnerApplicationRejected",
             cancellationToken);
@@ -294,8 +294,8 @@ public class StaffOwnerApplicationService : IStaffOwnerApplicationService
         await _activityLogger.LogAsync(application.UserId, user?.Email, AuthEventType.OwnerApplicationMoreInfoRequested, null, null, cancellationToken: cancellationToken);
         await NotifyOwnerApplicationAsync(
             application,
-            "Ho so chu xe can bo sung",
-            $"Ho so chu xe cua ban can bo sung thong tin. Ly do: {reason.Trim()}",
+            "Hồ sơ chủ xe cần bổ sung",
+            $"Hồ sơ chủ xe của bạn cần bổ sung thông tin. Lý do: {reason.Trim()}",
             "/become-owner",
             "OwnerApplicationNeedMoreInfo",
             cancellationToken);
