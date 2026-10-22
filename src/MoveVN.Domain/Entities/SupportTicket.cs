@@ -2,6 +2,7 @@
 
 public class SupportTicket
 {
+    public long? BookingId { get; set; }
     public long Id { get; set; }
     public long UserId { get; set; }
     public string TicketNumber { get; set; } = string.Empty;

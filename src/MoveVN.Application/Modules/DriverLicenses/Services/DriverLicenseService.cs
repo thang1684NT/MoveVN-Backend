@@ -1,8 +1,8 @@
 ﻿using System.Text.Json;
-using System.Text.RegularExpressions;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Common.Encryption;
 using MoveVN.Application.Common.Security;
 using MoveVN.Application.Common.Interfaces;
@@ -492,12 +492,12 @@ public class DriverLicenseService : IDriverLicenseService
     {
         var (title, fallbackBody, action) = status switch
         {
-            "Verified" => ("GPLX da duoc xac minh", "Giay phep lai xe cua ban da duoc xac minh thanh cong.", "DriverLicenseVerified"),
-            "Pending" => ("GPLX dang cho kiem tra", "Anh GPLX cua ban can nhan vien kiem tra them.", "DriverLicensePendingReview"),
-            "NeedMoreInfo" => ("GPLX can bo sung", "Vui long chup lai anh GPLX ro hon de tiep tuc xac minh.", "DriverLicenseNeedMoreInfo"),
-            "Rejected" or "Reject" => ("GPLX bi tu choi", "Giay phep lai xe cua ban chua dat yeu cau xac minh.", "DriverLicenseRejected"),
-            "Failed" => ("Xac minh GPLX that bai", "He thong chua the xac minh GPLX. Vui long thu lai sau.", "DriverLicenseFailed"),
-            _ => ("Cap nhat xac minh GPLX", "Trang thai xac minh GPLX cua ban da duoc cap nhat.", "DriverLicenseUpdated")
+            "Verified" => ("GPLX đã được xác minh", "Giấy phép lái xe của bạn đã được xác minh thành công.", "DriverLicenseVerified"),
+            "Pending" => ("GPLX đang chờ kiểm tra", "Ảnh GPLX của bạn cần nhân viên kiểm tra thêm.", "DriverLicensePendingReview"),
+            "NeedMoreInfo" => ("GPLX cần bổ sung", "Vui lòng chụp lại ảnh GPLX rõ hơn để tiếp tục xác minh.", "DriverLicenseNeedMoreInfo"),
+            "Rejected" or "Reject" => ("GPLX bị từ chối", "Giấy phép lái xe của bạn chưa đạt yêu cầu xác minh.", "DriverLicenseRejected"),
+            "Failed" => ("Xác minh GPLX thất bại", "Hệ thống chưa thể xác minh GPLX. Vui lòng thử lại sau.", "DriverLicenseFailed"),
+            _ => ("Cập nhật xác minh GPLX", "Trạng thái xác minh GPLX của bạn đã được cập nhật.", "DriverLicenseUpdated")
         };
 
         await _notificationService.CreateAsync(new CreateNotificationRequest
@@ -532,6 +532,10 @@ public class DriverLicenseService : IDriverLicenseService
 
         var previousPublicId = existing?.FrontImagePublicId;
         var previousRequestId = existing?.VerificationRequestId;
+        var issueDate = A1GrandfatherRule.ParseIssueDate(result.Extracted.IssueDate);
+        var expiryStatus = string.IsNullOrWhiteSpace(result.Extracted.ExpiryStatus)
+            ? null
+            : result.Extracted.ExpiryStatus.Trim();
 
         if (existing is null)
         {
@@ -541,6 +545,8 @@ public class DriverLicenseService : IDriverLicenseService
                 VehicleType = requestedVehicleType,
                 LicenseNumber = _encryption.Encrypt(result.Extracted.DriverLicenseNumber),
                 LicenseClass = result.Extracted.LicenseClass,
+                LicenseIssueDate = issueDate,
+                LicenseExpiryStatus = expiryStatus,
                 FrontImageUrl = request.FrontImageUrl,
                 FrontImagePublicId = request.FrontImagePublicId,
                 VerificationRequestId = request.Id,
@@ -553,6 +559,15 @@ public class DriverLicenseService : IDriverLicenseService
         {
             existing.LicenseNumber = _encryption.Encrypt(result.Extracted.DriverLicenseNumber);
             existing.LicenseClass = result.Extracted.LicenseClass;
+            if (issueDate.HasValue)
+            {
+                existing.LicenseIssueDate = issueDate;
+            }
+
+            if (!string.IsNullOrWhiteSpace(expiryStatus))
+            {
+                existing.LicenseExpiryStatus = expiryStatus;
+            }
             existing.FrontImageUrl = request.FrontImageUrl;
             existing.FrontImagePublicId = request.FrontImagePublicId;
             existing.VerificationRequestId = request.Id;
@@ -714,6 +729,8 @@ public class DriverLicenseService : IDriverLicenseService
             VehicleType = license.VehicleType,
             DriverLicenseNumber = DocumentMask.Mask(_encryption.Decrypt(license.LicenseNumber)),
             LicenseClass = license.LicenseClass,
+            LicenseIssueDate = license.LicenseIssueDate,
+            LicenseExpiryStatus = license.LicenseExpiryStatus,
             FrontImageUrl = license.FrontImageUrl,
             VerificationRequestId = license.VerificationRequestId,
             OcrConfidence = license.OcrConfidence,
@@ -818,18 +835,7 @@ public class DriverLicenseService : IDriverLicenseService
     }
 
     private static List<string> ExtractLicenseClassCodes(string? licenseClass)
-    {
-        if (string.IsNullOrWhiteSpace(licenseClass))
-        {
-            return [];
-        }
-
-        return Regex.Matches(licenseClass.ToUpperInvariant(), @"[A-Z]{1,3}[0-9]?(?:E)?")
-            .Select(match => match.Value.Trim())
-            .Where(value => !string.IsNullOrWhiteSpace(value))
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
+        => Common.Helpers.DriverLicenseClassCodes.Extract(licenseClass);
 
     private static string NormalizeRequestedVehicleType(string value)
     {

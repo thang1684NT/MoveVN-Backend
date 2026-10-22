@@ -23,6 +23,7 @@ public class AdminUserService : IAdminUserService
 {
     private readonly IUserRepository _userRepository;
     private readonly IRoleRepository _roleRepository;
+    private readonly IAdminUserActivityRepository _activityRepository;
     private readonly IPasswordHasherService _passwordHasherService;
     private readonly IAuthActivityLogger _activityLogger;
     private readonly IPresenceService _presenceService;
@@ -39,6 +40,7 @@ public class AdminUserService : IAdminUserService
     public AdminUserService(
         IUserRepository userRepository,
         IRoleRepository roleRepository,
+        IAdminUserActivityRepository activityRepository,
         IPasswordHasherService passwordHasherService,
         IAuthActivityLogger activityLogger,
         IPresenceService presenceService,
@@ -54,6 +56,7 @@ public class AdminUserService : IAdminUserService
     {
         _userRepository = userRepository;
         _roleRepository = roleRepository;
+        _activityRepository = activityRepository;
         _passwordHasherService = passwordHasherService;
         _activityLogger = activityLogger;
         _presenceService = presenceService;
@@ -96,10 +99,13 @@ public class AdminUserService : IAdminUserService
         if (user == null) return null;
 
         var roleNames = await _roleRepository.GetUserRoleNamesAsync(userId, cancellationToken);
-        var presence = await _presenceService.GetOnlineStatusAsync(userId, cancellationToken);
+        // Presence đọc Redis nên chạy song song với chuỗi truy vấn EF để giảm độ trễ tổng thể.
+        var presenceTask = _presenceService.GetOnlineStatusAsync(userId, cancellationToken);
         var customerProfile = await _userRepository.GetCustomerProfileByUserIdAsync(userId, cancellationToken);
         var ownerProfile = await _userRepository.GetOwnerProfileByUserIdAsync(userId, cancellationToken);
         var verificationRequests = await _userRepository.GetVerificationRequestsByUserIdAsync(userId, cancellationToken);
+        var activity = await _activityRepository.GetActivitySummaryAsync(userId, cancellationToken);
+        var presence = await presenceTask;
 
         StaffProfileDto? staffProfile = null;
         if (roleNames.Contains("Staff"))
@@ -129,6 +135,12 @@ public class AdminUserService : IAdminUserService
             CreatedAt = user.CreatedAt,
             UpdatedAt = user.UpdatedAt,
             Roles = roleNames.ToList(),
+            TotalBookingCount = activity.TotalBookingCount,
+            BookingCountAsCustomer = activity.BookingCountAsCustomer,
+            BookingCountAsOwner = activity.BookingCountAsOwner,
+            RatingCountReceived = activity.RatingCountReceived,
+            RatingCountWritten = activity.RatingCountWritten,
+            AverageRatingReceived = activity.AverageRatingReceived,
             CustomerProfile = customerProfile != null ? new CustomerProfileDto
             {
                 DateOfBirth = customerProfile.DateOfBirth,

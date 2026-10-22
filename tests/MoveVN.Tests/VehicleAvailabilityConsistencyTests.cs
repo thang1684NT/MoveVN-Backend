@@ -7,8 +7,30 @@ using MoveVN.Infrastructure.Persistence.Repositories.Bookings;
 
 namespace MoveVN.Tests;
 
-public class VehicleAvailabilityConsistencyTests
+public partial class VehicleAvailabilityConsistencyTests
 {
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public async Task Early_handover_reserves_actual_interval_without_changing_scheduled_start(int earlyHours)
+    {
+        await using var db = Db();
+        await Seed(db);
+        // Planned pickup is just after midnight in Vietnam; early pickup is
+        // on the previous day, and must appear on that day in the calendar.
+        var planned = Start.Date.AddDays(1).AddMinutes(30);
+        var actual = planned.AddHours(-earlyHours);
+        db.Bookings.Add(new Booking { Id = 12, VehicleId = 1, Status = "InProgress", StartDate = Utc(planned), EndDate = Utc(planned.AddDays(1)) });
+        db.BookingStatusHistory.Add(new BookingStatusHistory { BookingId = 12, ToStatus = "InProgress", CreatedAt = Utc(actual) });
+        await db.SaveChangesAsync();
+        var intervalEnd = actual.AddMinutes(30);
+        (await new BookingRepository(db).HasOverlapAsync(1, Utc(actual), Utc(intervalEnd))).Should().BeTrue();
+        (await SearchFindsCar(db, Utc(actual), Utc(intervalEnd))).Should().BeFalse();
+        var periods = await new VehicleCatalogRepository(db).GetVehicleBusyPeriodsAsync(1);
+        periods.Should().ContainSingle(p => p.StartDate == DateOnly.FromDateTime(actual));
+        (await db.Bookings.SingleAsync()).StartDate.Should().Be(Utc(planned));
+    }
+
     private static DateTime Start => new(DateTime.UtcNow.Year + 1, 10, 3, 8, 0, 0, DateTimeKind.Unspecified);
     private static DateTime Utc(DateTime local) => new DateTimeOffset(local, TimeSpan.FromHours(7)).UtcDateTime;
     private static AppDbContext Db() => new(new DbContextOptionsBuilder<AppDbContext>()
@@ -51,6 +73,7 @@ public class VehicleAvailabilityConsistencyTests
     [InlineData("DepositPaid", true)]
     [InlineData("Confirmed", true)]
     [InlineData("InProgress", true)]
+    [InlineData("Returning", true)]
     [InlineData("Completed", false)]
     [InlineData("Rejected", false)]
     [InlineData("Cancelled", false)]
@@ -80,8 +103,11 @@ public class VehicleAvailabilityConsistencyTests
         calendar.Should().ContainSingle();
         calendar[0].StartDate.Should().Be(day);
         calendar[0].EndDate.Should().Be(day);
-        (await SearchFindsCar(db, end, end.AddDays(1))).Should().BeTrue();
-        (await new BookingRepository(db).HasOverlapAsync(1, end, end.AddDays(1))).Should().BeFalse();
+        calendar[0].UnavailableUntil.Should().Be(Utc(end).AddHours(1));
+        (await SearchFindsCar(db, end, end.AddDays(1))).Should().BeFalse();
+        (await new BookingRepository(db).HasOverlapAsync(1, end, end.AddDays(1))).Should().BeTrue();
+        (await SearchFindsCar(db, end.AddHours(1), end.AddDays(1))).Should().BeTrue();
+        (await new BookingRepository(db).HasOverlapAsync(1, end.AddHours(1), end.AddDays(1))).Should().BeFalse();
     }
 
     [Fact]

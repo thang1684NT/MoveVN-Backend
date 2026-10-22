@@ -12,6 +12,8 @@ public class ApiResponse<T>
 
     public List<string>? Errors { get; set; }
 
+    public string? TraceId { get; set; }
+
     public static ApiResponse<T> Succeeded(T? data, string message = "Success.", string code = "SUCCESS") => new()
     {
         Status = true,

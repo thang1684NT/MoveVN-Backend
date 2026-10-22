@@ -54,6 +54,8 @@ public sealed class ErrorCode
     public static readonly ErrorCode STAFF_EMAIL_EXISTED = new("ADMIN_2002", "Email nhân viên đã tồn tại.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode ADMIN_SEED_FAILED = new("ADMIN_2003", "Khởi tạo tài khoản admin thất bại.", HttpStatusCode.InternalServerError);
     public static readonly ErrorCode ADMIN_ROLE_IMMUTABLE = new("ADMIN_2004", "Vai trò Admin do hệ thống quản lý và không thể gán hoặc gỡ bỏ.", HttpStatusCode.Forbidden);
+    public static readonly ErrorCode ADMIN_USER_BOOKINGS_INVALID_ROLE = new("ADMIN_2005", "Vai trò lọc booking không hợp lệ.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode ADMIN_USER_RATINGS_INVALID_SCOPE = new("ADMIN_2006", "Phạm vi xem đánh giá không hợp lệ.", HttpStatusCode.BadRequest);
 
     public static readonly ErrorCode GOOGLE_AUTH_FAILED = new("AUTH_1040", "Xác thực Google thất bại.", HttpStatusCode.Unauthorized);
 
@@ -139,7 +141,7 @@ public sealed class ErrorCode
 
     public static readonly ErrorCode BOOKING_NOT_FOUND = new("BOOK_10001", "Không tìm thấy booking.", HttpStatusCode.NotFound);
     public static readonly ErrorCode BOOKING_DATES_INVALID = new("BOOK_10002", "Ngày trả phải sau ngày nhận.", HttpStatusCode.BadRequest);
-    public static readonly ErrorCode BOOKING_OVERLAP = new("BOOK_10003", "Xe đã được đặt trong khoảng thời gian này.", HttpStatusCode.Conflict);
+    public static readonly ErrorCode BOOKING_OVERLAP = new("BOOK_10003", "Lịch xe bị trùng hoặc không đủ 60 phút kiểm tra, vệ sinh giữa hai booking.", HttpStatusCode.Conflict);
     public static readonly ErrorCode BOOKING_VEHICLE_NOT_AVAILABLE = new("BOOK_10004", "Xe không có sẵn để đặt.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode BOOKING_NOT_PENDING = new("BOOK_10005", "Booking không ở trạng thái chờ duyệt.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode BOOKING_NOT_OWNER = new("BOOK_10006", "Bạn không có quyền xử lý booking này.", HttpStatusCode.Forbidden);
@@ -162,6 +164,9 @@ public sealed class ErrorCode
     public static readonly ErrorCode BANNER_POPUP_TITLE_REQUIRED = new("BANNER_12010", "Popup banner phải có tiêu đề.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode BANNER_POPUP_DESCRIPTION_REQUIRED = new("BANNER_12011", "Popup banner phải có nội dung.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode BANNER_POPUP_CTA_LABEL_REQUIRED = new("BANNER_12013", "Popup banner phải có tên nút.", HttpStatusCode.BadRequest);
+
+    public static readonly ErrorCode PROMO_CODE_DUPLICATED = new("PROMO_CODE_DUPLICATED", "Mã khuyến mãi đã tồn tại.", HttpStatusCode.Conflict);
+    public static readonly ErrorCode PROMO_POLICY_LOCKED = new("PROMO_POLICY_LOCKED", "Mã khuyến mãi đã phát sinh lượt sử dụng nên không được sửa chính sách. Hãy tạo mã mới.", HttpStatusCode.Conflict);
 
     public override string ToString() => $"{Code}: {Message}";
 }

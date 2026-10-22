@@ -23,13 +23,18 @@ public class CreateBookingRequest
 
 public class BookingResponse
 {
+    public decimal ExternalPendingSurchargeAmount { get; set; }
+    public decimal ExternalPaidSurchargeAmount { get; set; }
+    public decimal OutstandingSurchargeAmount { get; set; }
     public long Id { get; set; }
     public string BookingCode { get; set; } = string.Empty;
     public long CustomerId { get; set; }
+    public string? CustomerName { get; set; }
     public long VehicleId { get; set; }
     public string? VehicleName { get; set; }
     public string? VehicleImage { get; set; }
     public long OwnerId { get; set; }
+    public string? OwnerName { get; set; }
     public DateTime StartDate { get; set; }
     public DateTime EndDate { get; set; }
     public int TotalDays { get; set; }
@@ -46,10 +51,16 @@ public class BookingResponse
     public DateTime? EscrowHeldAt { get; set; }
     public DateTime? EscrowSettledAt { get; set; }
     public DateTime? PaymentDueAt { get; set; }
+    public DateTime? CustomerReportedReturnAt { get; set; }
+    public DateTime? ReturnedAt { get; set; }
+    public DateTime? CompletedAt { get; set; }
     public string PickupAddress { get; set; } = string.Empty;
     public string? ReturnAddress { get; set; }
     public string? CustomerNote { get; set; }
     public string Status { get; set; } = string.Empty;
+    public bool CanCheckInNow { get; set; }
+    public DateTime CheckInOpensAt { get; set; }
+    public string? CheckInUnavailableReason { get; set; }
     public decimal? RiskScore { get; set; }
     public string? RiskLevel { get; set; }
     public List<string> RiskFactors { get; set; } = new();

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Hangfire;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
@@ -62,6 +63,7 @@ public class BookingAutoCancelJob
             await AutoCancelExpiredExtensionTopUpsAsync(scope.ServiceProvider, cancellationToken);
             await AutoCancelOverdueBookingsAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoReleaseCompletedEscrowAsync(scope.ServiceProvider, cancellationToken);
+            await AutoConfirmOwnerReceiptAsync(scope.ServiceProvider, systemConfig, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -88,11 +90,16 @@ public class BookingAutoCancelJob
 
         if (expiredBookings.Count == 0) return;
 
+        var cancelledBookings = new List<Booking>();
         foreach (var booking in expiredBookings)
         {
-            const string reason = "Khach hang khong thanh toan tien coc dung han. He thong tu dong huy booking.";
+            const string reason = "Khách hàng không thanh toán tiền cọc đúng hạn. Hệ thống tự động hủy booking.";
             var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
             if (reloaded is null || reloaded.Status != "Approved")
+                continue;
+
+            var paymentDeadline = reloaded.PaymentDueAt ?? reloaded.StartDate;
+            if (paymentDeadline > now)
                 continue;
 
             await disputeRepository.ExecuteInTransactionAsync(async ct =>
@@ -129,17 +136,19 @@ public class BookingAutoCancelJob
                     }),
                     CreatedAt = now
                 }, ct);
+                await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
                 await bookingRepository.SaveChangesAsync(ct);
             }, cancellationToken);
+            cancelledBookings.Add(reloaded);
         }
 
-        foreach (var booking in expiredBookings)
+        foreach (var booking in cancelledBookings)
         {
             await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.CustomerId, "customer", cancellationToken);
             if (booking.OwnerId != booking.CustomerId)
                 await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.OwnerId, "owner", cancellationToken);
         }
-        _logger.LogInformation("Auto-cancelled {Count} approved booking(s) after deposit deadline.", expiredBookings.Count);
+        _logger.LogInformation("Auto-cancelled {Count} approved booking(s) after deposit deadline.", cancelledBookings.Count);
     }
 
     private async Task AutoCancelExpiredPendingBookingsAsync(
@@ -165,10 +174,11 @@ public class BookingAutoCancelJob
             return;
         }
 
+        var rejectedBookings = new List<Booking>();
         foreach (var booking in expiredBookings)
         {
             var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
-            if (reloaded is null || reloaded.Status != "Pending")
+            if (reloaded is null || reloaded.Status != "Pending" || reloaded.CreatedAt >= threshold)
                 continue;
 
             var previousStatus = reloaded.Status;
@@ -205,11 +215,14 @@ public class BookingAutoCancelJob
                 }),
                 CreatedAt = now
             }, cancellationToken);
+
+            await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, cancellationToken);
+            rejectedBookings.Add(reloaded);
         }
 
         await bookingRepository.SaveChangesAsync(cancellationToken);
 
-        foreach (var booking in expiredBookings)
+        foreach (var booking in rejectedBookings)
         {
             await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.CustomerId, "customer", cancellationToken);
 
@@ -219,7 +232,7 @@ public class BookingAutoCancelJob
             }
         }
 
-        _logger.LogInformation("Auto-rejected {Count} pending booking(s) without an owner response.", expiredBookings.Count);
+        _logger.LogInformation("Auto-rejected {Count} pending booking(s) without an owner response.", rejectedBookings.Count);
     }
 
     private async Task AutoCancelExpiredExtensionTopUpsAsync(IServiceProvider serviceProvider, CancellationToken cancellationToken)
@@ -256,7 +269,7 @@ public class BookingAutoCancelJob
 
             var handled = await contractService.CancelPendingExtensionAsync(
                 pendingExtension.Id,
-                "Qua han thanh toan coc bo sung khi gia han. He thong tu dong huy yeu cau gia han.",
+                "Quá hạn thanh toán cọc bổ sung khi gia hạn. Hệ thống tự động hủy yêu cầu gia hạn.",
                 cancellationToken);
             if (handled)
                 cancelled++;
@@ -266,7 +279,7 @@ public class BookingAutoCancelJob
             _logger.LogInformation("Auto-cancelled {Count} pending extension(s) after top-up payment deadline.", cancelled);
     }
 
-    private async Task AutoCancelOverdueBookingsAsync(
+    internal async Task AutoCancelOverdueBookingsAsync(
         IServiceProvider serviceProvider,
         ISystemConfigService systemConfig,
         CancellationToken cancellationToken)
@@ -292,6 +305,7 @@ public class BookingAutoCancelJob
             return;
         }
 
+        var cancelledBookings = new List<Booking>();
         foreach (var booking in overdueBookings)
         {
             var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
@@ -300,13 +314,27 @@ public class BookingAutoCancelJob
             if (await disputeRepository.HasOpenDisputeForBookingAsync(reloaded.Id, cancellationToken))
                 continue;
 
+            var pendingCheckIn = await bookingRepository.GetInspectionReportAsync(reloaded.Id, "CheckIn", cancellationToken);
+            var hasSupport = await bookingRepository.HasOpenSupportAsync(reloaded.Id, cancellationToken);
+            if (pendingCheckIn?.RequiresRevision == true || hasSupport)
+            {
+                _logger.LogInformation("Deferred no-show cancellation for booking {BookingId}: check-in revision awaits assistance.", reloaded.Id);
+                continue;
+            }
+
             var paidDeposit = await walletService.GetPaidDepositAmountAsync(reloaded.Id, cancellationToken);
-            var quote = walletService.BuildCancellationQuote(reloaded, paidDeposit, now);
-            var reason = $"Khách không thực hiện nhận xe sau hơn {overdueHours:0} giờ. Hệ thống tự động hủy booking quá hạn.";
+            var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, reloaded, now, cancellationToken);
+            var quote = pickupDelayed
+                ? walletService.BuildContractOverdueQuote(reloaded, paidDeposit, now, "Xe từ chuyến trước trả muộn: hoàn toàn bộ cọc cho khách bị ảnh hưởng.")
+                : walletService.BuildCancellationQuote(reloaded, paidDeposit, now);
+            var reason = pickupDelayed
+                ? "Xe không sẵn sàng đúng giờ do chuyến trước trả muộn. Hủy và hoàn toàn bộ cọc, không phạt khách."
+                : $"Khách không thực hiện nhận xe sau hơn {overdueHours:0} giờ. Hệ thống tự động hủy booking quá hạn.";
 
             await disputeRepository.ExecuteInTransactionAsync(async ct =>
             {
-                await walletService.ApplyCancellationWalletSettlementAsync(reloaded, quote, now, ct);
+                await walletService.ApplyCancellationWalletSettlementAsync(reloaded, quote, now, ct,
+                    pickupDelayed ? "PreviousBookingLateReturn" : "OverdueNoShow");
                 await contractService.CancelLiveForBookingAsync(reloaded.Id, reason, null, ct);
 
                 var previousStatus = reloaded.Status;
@@ -314,7 +342,7 @@ public class BookingAutoCancelJob
                 reloaded.CancelReason = reason;
                 reloaded.CancelledAt = now;
                 reloaded.UpdatedAt = now;
-                reloaded.CancellationSource = "OverdueNoShow";
+                reloaded.CancellationSource = pickupDelayed ? "PreviousBookingLateReturn" : "OverdueNoShow";
                 if (!quote.HasPaidDeposit)
                     reloaded.CancellationPolicyTier = "UnpaidFree";
                 bookingRepository.Update(reloaded);
@@ -347,21 +375,20 @@ public class BookingAutoCancelJob
                     CreatedAt = now
                 }, ct);
 
+                await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
                 await bookingRepository.SaveChangesAsync(ct);
             }, cancellationToken);
+            cancelledBookings.Add(reloaded);
         }
 
-        foreach (var booking in overdueBookings)
+        foreach (var booking in cancelledBookings)
         {
-            if (await disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
-                continue;
-
             await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.CustomerId, "customer", cancellationToken);
             if (booking.OwnerId != booking.CustomerId)
                 await NotifyBookingAutoRejectedAsync(notificationService, booking, booking.OwnerId, "owner", cancellationToken);
         }
 
-        _logger.LogInformation("Auto-cancelled {Count} overdue deposit-paid booking(s) after pickup deadline.", overdueBookings.Count);
+        _logger.LogInformation("Auto-cancelled {Count} overdue deposit-paid booking(s) after pickup deadline.", cancelledBookings.Count);
     }
 
     private async Task AutoReleaseCompletedEscrowAsync(IServiceProvider serviceProvider, CancellationToken cancellationToken)
@@ -370,6 +397,22 @@ public class BookingAutoCancelJob
         var releasedCount = await bookingService.AutoReleaseCompletedEscrowAsync(DefaultBatchSize, cancellationToken);
         if (releasedCount > 0)
             _logger.LogInformation("Released escrow for {Count} completed booking(s) after the 48h dispute window.", releasedCount);
+    }
+
+    private async Task AutoConfirmOwnerReceiptAsync(
+        IServiceProvider serviceProvider,
+        ISystemConfigService systemConfig,
+        CancellationToken cancellationToken)
+    {
+        if (!await systemConfig.GetBoolAsync(SystemConfigKeys.CheckoutAutoConfirmEnabled, true, cancellationToken))
+        {
+            return;
+        }
+
+        var bookingService = serviceProvider.GetRequiredService<IBookingService>();
+        var confirmedCount = await bookingService.AutoConfirmOwnerReceiptAsync(DefaultBatchSize, cancellationToken);
+        if (confirmedCount > 0)
+            _logger.LogInformation("Auto-confirmed owner receipt for {Count} returned booking(s).", confirmedCount);
     }
 
     private async Task NotifyBookingAutoRejectedAsync(

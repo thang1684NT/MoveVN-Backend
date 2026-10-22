@@ -4,6 +4,8 @@ namespace MoveVN.Application.Modules.Disputes.DTOs;
 
 public class DisputeListRequest
 {
+    public string? ReportType { get; set; }
+    public string? TrafficFineStatus { get; set; }
     public string? Status { get; set; }
     public string? Keyword { get; set; }
     public int Page { get; set; } = 1;
@@ -12,6 +14,7 @@ public class DisputeListRequest
 
 public class CreateDisputeRequest
 {
+    public CreateTrafficFineRequest? TrafficFine { get; set; }
     public List<string> EvidenceUploadTokens { get; set; } = [];
     public long BookingId { get; set; }
     public string ReportType { get; set; } = "Other";
@@ -22,6 +25,7 @@ public class CreateDisputeRequest
 
 public class ResolveDisputeRequest
 {
+    public MoveVN.Application.Modules.Bookings.DTOs.CheckoutAdjustmentRequest? CheckoutAdjustment { get; set; }
     public string? PaymentAdjustmentNote { get; set; }
     public string Resolution { get; set; } = string.Empty;
     public string CompensationDirection { get; set; } = "NoCompensation";
@@ -58,6 +62,9 @@ public class AdminCloseDisputeRequest
 
 public class DisputeListItem
 {
+    public string? TrafficFineStatus { get; set; }
+    public decimal? TrafficFineAmount { get; set; }
+    public DateTime? TrafficFineDueAt { get; set; }
     public string? PaymentScope { get; set; }
     public string? PaymentAdjustmentNote { get; set; }
     public bool AdminManaged { get; set; }
@@ -111,6 +118,12 @@ public class DisputeListItem
 
 public class DisputeDetailResponse : DisputeListItem
 {
+    public DateTime? FollowUpDueAt { get; set; }
+    public string? FollowUpStage { get; set; }
+    public bool FollowUpOverdue { get; set; }
+    public TrafficFineResponse? TrafficFine { get; set; }
+    public string? CheckoutAdjustmentJson { get; set; }
+    public DateTime? CheckoutAdjustmentAppliedAt { get; set; }
     public List<DisputeAuditLogItem> AuditLogs { get; set; } = [];
     public List<InspectionReportResponse> InspectionReports { get; set; } = [];
     public List<DisputeEvidenceSubmissionItem> EvidenceSubmissions { get; set; } = [];

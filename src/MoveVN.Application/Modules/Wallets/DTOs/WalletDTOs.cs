@@ -52,5 +52,6 @@ public class AdjustBalanceRequest
 {
     public decimal Amount { get; set; }
     public string Note { get; set; } = "";
+    public string IdempotencyKey { get; set; } = "";
 }
 

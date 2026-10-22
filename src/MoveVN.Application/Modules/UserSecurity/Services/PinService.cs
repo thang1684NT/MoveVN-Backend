@@ -156,6 +156,12 @@ public class PinService : IPinService
         await _unitOfWork.SaveChangesAsync(cancellationToken);
     }
 
+    public async Task VerifyCurrentUserPinAsync(string pinCode, CancellationToken cancellationToken = default)
+    {
+        await VerifyPinAsync(GetCurrentUserId(), pinCode, cancellationToken);
+        _logger.LogInformation("PIN verified for user {UserId} (generic gate).", GetCurrentUserId());
+    }
+
     public async Task<ViewDocumentPlaintextResponse> VerifyPinAndViewDocumentAsync(
         VerifyPinViewDocumentRequest request,
         CancellationToken cancellationToken = default)

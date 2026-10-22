@@ -23,7 +23,7 @@ public class SupportTicketsController : BaseApiController
         _assistant = assistant;
     }
 
-    [Authorize(Roles = "Customer")]
+    [Authorize(Roles = "Customer,Owner")]
     [HttpPost]
     public async Task<ActionResult<ApiResponse<SupportTicketDetailResponse>>> Create(
         CreateSupportTicketRequest request,
@@ -63,7 +63,7 @@ public class SupportTicketsController : BaseApiController
         return Success<object>(new { url });
     }
 
-    [Authorize(Roles = "Customer")]
+    [Authorize(Roles = "Customer,Owner")]
     [HttpGet("my")]
     public async Task<ActionResult<ApiResponse<PagedResult<SupportTicketListItem>>>> GetMine(
         [FromQuery] SupportTicketListRequest request,

@@ -6,13 +6,43 @@ namespace MoveVN.Tests;
 
 internal sealed class FakeDisputeBookingWalletService : IBookingWalletService
 {
+    public decimal PayerWalletBalance { get; set; }
+    public int SurchargeCollectionCalls { get; private set; }
+    public Dictionary<string, decimal> TransfersByKey { get; } = new();
+
     public Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<decimal> GetUserWalletBalanceAsync(long userId, CancellationToken ct = default) => Task.FromResult(PayerWalletBalance);
     public BookingCancellationQuote BuildCancellationQuote(Booking booking, decimal paidDeposit, DateTime now) => throw new NotImplementedException();
-    public BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now) => throw new NotImplementedException();
-    public Task ReleaseCompletedEscrowAsync(Booking booking, decimal completedDisputePayouts, decimal completedDepositRefunds, DateTime settledAt, CancellationToken ct = default, decimal lateReturnFee = 0m) => throw new NotImplementedException();
+    public BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now, string? policyMessage = null) => throw new NotImplementedException();
+    public Task ReleaseCompletedEscrowAsync(Booking booking, DateTime settledAt, CancellationToken ct = default) => Task.CompletedTask;
     public Task ApplyCancellationWalletSettlementAsync(Booking booking, BookingCancellationQuote quote, DateTime cancelledAt, CancellationToken ct = default, string cancellationSource = "Customer") => throw new NotImplementedException();
     public Task<decimal> CreditPlatformFeeToAdminAsync(Booking booking, DateTime completedAt, CancellationToken ct, decimal? amountOverride = null, string? note = null) => throw new NotImplementedException();
     public Task AutoPayoutToOwnerAsync(Booking booking, decimal ownerAmount, CancellationToken ct = default) => throw new NotImplementedException();
-    public Task<decimal> RefundDepositToCustomerAsync(Booking booking, decimal completedDisputePayouts, decimal completedDepositRefunds, DateTime completedAt, CancellationToken ct = default) => Task.FromResult(0m);
-    public Task<decimal> CreditDisputePayoutAsync(Booking booking, Dispute dispute, DateTime completedAt, CancellationToken ct = default) => Task.FromResult(dispute.PlatformSettledAmount);
+    public Task<decimal> TryCollectUnpaidSurchargesAsync(Booking booking, DateTime now, CancellationToken ct = default)
+    {
+        SurchargeCollectionCalls++;
+        return Task.FromResult(0m);
+    }
+
+    public Task<decimal> TransferBetweenUsersAsync(
+        Booking booking,
+        decimal amount,
+        long payerUserId,
+        long payeeUserId,
+        string transactionType,
+        string idempotencyKey,
+        string note,
+        DateTime occurredAt,
+        CancellationToken ct = default)
+    {
+        var requested = Math.Max(amount, 0m);
+        var transferred = PayerWalletBalance >= requested ? requested : 0m;
+        TransfersByKey[idempotencyKey] = transferred;
+        if (PayerWalletBalance >= requested)
+        {
+            // Idempotency: lần chạy lại sau khi đã chuyển đủ sẽ trả 0.
+            PayerWalletBalance -= requested;
+        }
+        return Task.FromResult(transferred);
+    }
 }

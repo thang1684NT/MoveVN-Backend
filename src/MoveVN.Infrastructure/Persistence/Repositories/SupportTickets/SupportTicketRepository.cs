@@ -15,6 +15,18 @@ public class SupportTicketRepository : ISupportTicketRepository
         _context = context;
     }
 
+    public Task<Booking?> GetBookingAsync(long id, CancellationToken ct = default)
+        => _context.Bookings.AsNoTracking().SingleOrDefaultAsync(b => b.Id == id, ct);
+    public Task<SupportTicket?> GetOpenForBookingAsync(long bookingId, long userId, CancellationToken ct = default)
+        => _context.SupportTickets.FirstOrDefaultAsync(t => t.BookingId == bookingId && t.UserId == userId && (t.Status == "Open" || t.Status == "InProgress"), ct);
+    public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> action, CancellationToken ct = default)
+    {
+        if (_context.Database.CurrentTransaction is not null) { await action(ct); return; }
+        await using var transaction = await _context.Database.BeginTransactionAsync(ct);
+        try { await action(ct); await transaction.CommitAsync(ct); }
+        catch { await transaction.RollbackAsync(ct); _context.ChangeTracker.Clear(); throw; }
+    }
+
     public async Task AddAsync(SupportTicket ticket, CancellationToken cancellationToken = default)
         => await _context.SupportTickets.AddAsync(ticket, cancellationToken);
 
@@ -73,7 +85,11 @@ public class SupportTicketRepository : ISupportTicketRepository
         => _context.SupportTickets.Update(ticket);
 
     public async Task SaveChangesAsync(CancellationToken cancellationToken = default)
-        => await _context.SaveChangesAsync(cancellationToken);
+    {
+        try { await _context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505", ConstraintName: "IX_SupportTickets_active_booking_user" })
+        { throw new MoveVN.Application.Common.Exceptions.ValidationException(["Đã có yêu cầu hỗ trợ đang mở cho booking này. Vui lòng tải lại để tiếp tục trong hồ sơ hiện có."]); }
+    }
 
     private IQueryable<SupportTicketListItem> BuildListQuery()
         => from ticket in _context.SupportTickets.AsNoTracking()
@@ -85,6 +101,7 @@ public class SupportTicketRepository : ISupportTicketRepository
            select new SupportTicketListItem
            {
                Id = ticket.Id,
+               BookingId = ticket.BookingId,
                UserId = ticket.UserId,
                CustomerName = customer.FullName,
                TicketNumber = ticket.TicketNumber,
@@ -117,6 +134,8 @@ public class SupportTicketRepository : ISupportTicketRepository
             var priority = request.Priority.Trim().ToLowerInvariant();
             query = query.Where(ticket => ticket.Priority.ToLower() == priority);
         }
+
+        if (request.BookingId.HasValue) query = query.Where(ticket => ticket.BookingId == request.BookingId.Value);
 
         if (!string.IsNullOrWhiteSpace(request.Category))
         {
@@ -199,6 +218,7 @@ public class SupportTicketRepository : ISupportTicketRepository
         => new()
         {
             Id = item.Id,
+            BookingId = item.BookingId,
             UserId = item.UserId,
             CustomerName = item.CustomerName,
             TicketNumber = item.TicketNumber,

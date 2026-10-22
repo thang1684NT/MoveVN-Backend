@@ -1,6 +1,7 @@
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.AuditLogs.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Chats.Interfaces;
 using MoveVN.Application.Modules.Admin.Interfaces;
@@ -18,6 +19,7 @@ using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Mongo;
 using MoveVN.Infrastructure.Persistence.Mongo.Migrations;
 using MoveVN.Infrastructure.Persistence.Repositories;
+using MoveVN.Infrastructure.Persistence.Repositories.Admin;
 using MoveVN.Infrastructure.Persistence.Repositories.Bookings;
 using MoveVN.Infrastructure.Persistence.Repositories.Chats;
 using MoveVN.Infrastructure.Persistence.Repositories.Disputes;
@@ -45,9 +47,18 @@ public static class ServiceCollectionExtensions
             options.UseNpgsql(connectionString, npgsqlOptions =>
                 npgsqlOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
         services.AddMemoryCache();
+        services.AddScoped<MoveVN.Application.Modules.ViolationReports.IViolationReportService, ViolationReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportExplorerService, ReportExplorerService>();
+        services.AddSingleton<TimeProvider>(TimeProvider.System);
+        services.AddScoped<MoveVN.Application.Modules.SupportQuality.ISupportQualityService, Services.SupportQuality.SupportQualityService>();
+        services.AddScoped<MoveVN.Application.Modules.SupportQuality.ISupportQualityTracker, Services.SupportQuality.SupportQualityTracker>();
+        services.AddScoped<MoveVN.Application.Modules.SupportQuality.ISupportQualityProcessor, Services.SupportQuality.SupportQualityProcessor>();
+        services.AddScoped<MoveVN.Application.Modules.ReportCenter.IReportCenterService, Services.ReportCenter.ReportCenterService>();
+        services.AddScoped<MoveVN.Application.Modules.ReportCenter.IReportWorkbookBuilder, Services.ReportCenter.ReportWorkbookBuilder>();
+        services.AddScoped<MoveVN.Application.Modules.ReportCenter.IReportCenterProcessor, Services.ReportCenter.ReportCenterProcessor>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportActivityReader, ReportActivityReader>();
+        services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportVerificationService, ReportVerificationService>();
         services.AddScoped<IAdminUserStatisticsService, AdminUserStatisticsService>();
         services.AddScoped<IUserDailyActivityReader, UserDailyActivityReader>();
 
@@ -80,7 +91,17 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IImageDownloader, HttpImageDownloader>();
         services.AddScoped<IRefreshTokenService, RefreshTokenService>();
         services.AddScoped<IUserManagementAuditLogService, UserManagementAuditLogService>();
-        services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
+        services.AddScoped<AuditExecutionContext>();
+        services.AddScoped<AuditFeedReader>();
+        services.AddScoped<IAuditEventStore, MongoAuditEventStore>();
+        services.AddScoped<AuditOutboxDispatcher>();
+        services.AddScoped<IAuditDeliveryMonitor, AuditDeliveryMonitor>();
+        services.AddScoped<IAuditLogService, MongoAuditLogService>();
+        services.AddScoped<IAuthActivityService, MongoAuthActivityService>();
+        services.AddScoped<IAuditLogTargetResolver, AuditLogTargetResolver>();
+        services.AddScoped<MoveVN.Application.Modules.Finance.Interfaces.IFinanceReadRepository, FinanceReadRepository>();
+        services.AddScoped<IWithdrawalAuditLogService, WithdrawalAuditLogService>();
+        services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractAuditLogService, ContractAuditLogService>();        services.AddScoped<IAuthActivityLogger, AuthActivityLogger>();
         services.AddScoped<SmtpEmailSender>();
         services.AddScoped<IEmailSender, QueuedEmailSender>();
         services.AddScoped<ISystemConfigService, SystemConfigService>();
@@ -113,6 +134,10 @@ public static class ServiceCollectionExtensions
         services.AddScoped<INationalIdVerificationLogService, NationalIdVerificationLogService>();
         services.AddScoped<IGoongPlaceService, GoongPlaceService>();
         services.AddScoped<IBookingRepository, BookingRepository>();
+        services.AddScoped<IAdminUserActivityRepository, AdminUserActivityRepository>();
+        services.AddScoped<IInspectionPdfGenerator, Services.InspectionPdfGenerator>();
+        services.AddHttpClient<IInspectionPdfImageLoader, Services.InspectionPdfImageLoader>(client => client.Timeout = TimeSpan.FromSeconds(15))
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<IContractRepository, ContractRepository>();
         services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractPdfGenerator, Services.ContractPdfGenerator>();
         services.AddScoped<ISupportTicketRepository, SupportTicketRepository>();
@@ -140,33 +165,52 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<IAiSystemRepository, AiSystemRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionRepository, MoveVN.Infrastructure.Persistence.Repositories.PromotionRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.ISponsorObligationRepository, MoveVN.Infrastructure.Persistence.Repositories.SponsorObligationRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IFeeReceivableRepository, MoveVN.Infrastructure.Persistence.Repositories.FeeReceivableRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.ISponsorBudgetRepository, MoveVN.Infrastructure.Persistence.Repositories.SponsorBudgetRepository>();
         services.AddScoped<MoveVN.Application.Modules.VoucherClaims.Interfaces.IVoucherClaimRepository, MoveVN.Infrastructure.Persistence.Repositories.VoucherClaimRepository>();
         services.AddScoped<MoveVN.Application.Modules.Banners.Interfaces.IBannerRepository, MoveVN.Infrastructure.Persistence.Repositories.BannerRepository>();
 
-        // PayOS Payment Gateway
+        // PayOS Payment Gateway.
+        // Lưu ý: KHÔNG để key PayOS trong appsettings*.json (kể cả chuỗi rỗng),
+        // vì key JSON trùng tên theo nghĩa đen sẽ che mất biến môi trường khi lookup.
+        // Chuỗi rỗng cũng coi như thiếu để env luôn thắng placeholder.
+        static string PayOsValue(IConfiguration configuration, string configKey, string envName, string fallback = "")
+        {
+            var fromConfig = configuration[configKey];
+            if (!string.IsNullOrWhiteSpace(fromConfig))
+            {
+                return fromConfig;
+            }
+
+            var fromEnv = Environment.GetEnvironmentVariable(envName);
+            if (!string.IsNullOrWhiteSpace(fromEnv))
+            {
+                return fromEnv;
+            }
+
+            return fallback;
+        }
+
         services.Configure<PayOsSettings>(settings =>
         {
-            settings.ClientId = configuration["PAYOS__ClientId"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__ClientId") ?? "";
-            settings.ApiKey = configuration["PAYOS__ApiKey"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__ApiKey") ?? "";
-            settings.ChecksumKey = configuration["PAYOS__ChecksumKey"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__ChecksumKey") ?? "";
-            settings.ReturnUrl = configuration["PAYOS__ReturnUrl"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__ReturnUrl") ?? "http://localhost:5173/payment/result";
-            settings.CancelUrl = configuration["PAYOS__CancelUrl"]
-                ?? Environment.GetEnvironmentVariable("PAYOS__CancelUrl") ?? "http://localhost:5173/payment/cancel";
+            settings.ClientId = PayOsValue(configuration, "PAYOS__ClientId", "PAYOS__ClientId");
+            settings.ApiKey = PayOsValue(configuration, "PAYOS__ApiKey", "PAYOS__ApiKey");
+            settings.ChecksumKey = PayOsValue(configuration, "PAYOS__ChecksumKey", "PAYOS__ChecksumKey");
+            settings.ReturnUrl = PayOsValue(configuration, "PAYOS__ReturnUrl", "PAYOS__ReturnUrl", "http://localhost:5173/payment/result");
+            settings.CancelUrl = PayOsValue(configuration, "PAYOS__CancelUrl", "PAYOS__CancelUrl", "http://localhost:5173/payment/cancel");
 
-            // Payout keys (separate channel)
-            settings.PayoutClientId = configuration["PAYOS_PAYOUT__ClientId"]
-                ?? Environment.GetEnvironmentVariable("PAYOS_PAYOUT__ClientId") ?? settings.ClientId;
-            settings.PayoutApiKey = configuration["PAYOS_PAYOUT__ApiKey"]
-                ?? Environment.GetEnvironmentVariable("PAYOS_PAYOUT__ApiKey") ?? settings.ApiKey;
-            settings.PayoutChecksumKey = configuration["PAYOS_PAYOUT__ChecksumKey"]
-                ?? Environment.GetEnvironmentVariable("PAYOS_PAYOUT__ChecksumKey") ?? settings.ChecksumKey;
+            // Payout keys (separate channel). KHÔNG fallback sang key thanh toán:
+            // key thanh toán không dùng được cho kênh chi hộ (PayOS trả "API key không tồn tại").
+            // Thiếu key chi hộ => PayOsService.IsPayoutConfigured = false => hệ thống chuyển
+            // sang luồng chi trả thủ công (admin quét QR + nhập mã giao dịch).
+            settings.PayoutClientId = PayOsValue(configuration, "PAYOS_PAYOUT__ClientId", "PAYOS_PAYOUT__ClientId");
+            settings.PayoutApiKey = PayOsValue(configuration, "PAYOS_PAYOUT__ApiKey", "PAYOS_PAYOUT__ApiKey");
+            settings.PayoutChecksumKey = PayOsValue(configuration, "PAYOS_PAYOUT__ChecksumKey", "PAYOS_PAYOUT__ChecksumKey");
         });
         services.AddScoped<IPayOsService, PayOsService>();
         services.AddScoped<IDisputeRepository, DisputeRepository>();
+        services.AddScoped<ITrafficFineRepository, TrafficFineRepository>();
 
         var mongoConnection = configuration["MONGO_CONNECTION"];
         if (!string.IsNullOrWhiteSpace(mongoConnection))
@@ -183,6 +227,8 @@ public static class ServiceCollectionExtensions
             services.AddSingleton<IDynamicPricingAuditSink, DynamicPricingAuditSink>();
             services.AddScoped<ILoginSessionService, LoginSessionService>();
             services.AddScoped<IChatRepository, ChatRepository>();
+            services.AddScoped<IChatImageStorage, ChatImageStorage>();
+            services.AddHttpClient("ChatMedia", client => client.Timeout = TimeSpan.FromSeconds(30));
             services.AddScoped<IBroadcastNotificationLogService, BroadcastNotificationLogService>();
 
             foreach (var migrationType in typeof(IMongoMigration).Assembly.GetTypes()

@@ -5,8 +5,10 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.AuditLogs.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
@@ -40,6 +42,9 @@ public class ContractService : IContractService
     private readonly IContractViewGrantService _contractViewGrantService;
     private readonly IPinService _pinService;
     private readonly IEncryptionService _encryptionService;
+    private readonly IContractAuditLogService _contractAuditLogService;
+    private readonly IAuditLogService _auditLogService;
+    private readonly IPayOsService _payOsService;
     private readonly string _frontendUrl;
 
     public ContractService(
@@ -57,6 +62,9 @@ public class ContractService : IContractService
         IContractViewGrantService contractViewGrantService,
         IPinService pinService,
         IEncryptionService encryptionService,
+        IContractAuditLogService contractAuditLogService,
+        IAuditLogService auditLogService,
+        IPayOsService? payOsService = null,
         IConfiguration? configuration = null)
     {
         _contractRepository = contractRepository;
@@ -73,6 +81,9 @@ public class ContractService : IContractService
         _contractViewGrantService = contractViewGrantService;
         _pinService = pinService;
         _encryptionService = encryptionService;
+        _contractAuditLogService = contractAuditLogService;
+        _auditLogService = auditLogService;
+        _payOsService = payOsService;
         _frontendUrl = (configuration?["FRONTEND_URL"] ?? "http://localhost:5173").TrimEnd('/');
     }
 
@@ -103,7 +114,9 @@ public class ContractService : IContractService
             ContractNumber = $"HD-{booking.BookingCode}",
             Version = latest is null ? "1.0" : NextMajorVersion(latest.Version),
             VerificationCode = GenerateVerificationCode(),
-            Status = ContractStatus.Draft,
+            // Tạo là gửi ký luôn (không giữ bước nháp riêng): hợp đồng tạo ra
+            // ở trạng thái chờ ký để hai bên ký OTP ngay, giống luồng gia hạn.
+            Status = ContractStatus.PendingSigning,
             SignMethod = "OTP",
             OwnerId = booking.OwnerId,
             OwnerSignStatus = ContractSignStatus.Unsigned,
@@ -112,12 +125,18 @@ public class ContractService : IContractService
             CreatedBy = createdBy,
             CreatedAt = now,
             UpdatedAt = now,
+            SentAt = now,
         };
 
         contract.DataSnapshotJson = JsonSerializer.Serialize(BuildSnapshot(source, contract), SnapshotJsonOptions);
 
         await _contractRepository.AddAsync(contract, cancellationToken);
         await _contractRepository.SaveChangesAsync(cancellationToken);
+        await LogContractAuditAsync(contract, createdBy, "Contract.Create", null, contract.Status,
+            new { contract.ContractNumber, contract.Version }, cancellationToken);
+        await LogContractAuditAsync(contract, createdBy, "Contract.SendForSigning", null, contract.Status,
+            new { contract.ContractNumber, contract.Version }, cancellationToken);
+        await NotifySendForSigningAsync(contract, cancellationToken);
         return contract;
     }
 
@@ -135,6 +154,7 @@ public class ContractService : IContractService
         if (contractLock is null)
             throw new ValidationException(["Đang có yêu cầu gia hạn đang được xử lý cho booking này. Vui lòng thử lại sau."]);
 
+        MoveVN.Application.Common.Interfaces.RedisLock? vehicleLock = null;
         try
         {
             var latest = await _contractRepository.GetLatestByBookingAsync(previous.BookingId, cancellationToken);
@@ -150,6 +170,15 @@ public class ContractService : IContractService
             if (previousSnapshot is null)
                 throw new ValidationException(["Không thể đọc nội dung hợp đồng hiện tại."]);
 
+            var liveBooking = await _bookingRepository.GetByIdAsync(previous.BookingId, cancellationToken);
+            if (liveBooking is null || liveBooking.Status is not ("DepositPaid" or "InProgress")
+                || liveBooking.EscrowStatus != "Held" || liveBooking.EscrowSettledAt.HasValue)
+                throw new ValidationException(["Chỉ gia hạn booking đang giữ cọc và chưa trả xe."]);
+
+            vehicleLock = await _redisLockService.AcquireLockAsync($"booking:vehicle:{liveBooking.VehicleId}", TimeSpan.FromSeconds(30), cancellationToken);
+            if (vehicleLock is null)
+                throw new ValidationException(["Lịch xe đang được cập nhật. Vui lòng thử lại."]);
+
             var extendedEndDate = previousSnapshot.Schedule.EndDate.AddDays(additionalDays);
             var hasOverlap = await _bookingRepository.HasOverlapAsync(
                 previousSnapshot.Vehicle.VehicleId,
@@ -158,7 +187,7 @@ public class ContractService : IContractService
                 previous.BookingId,
                 cancellationToken);
             if (hasOverlap)
-                throw new ValidationException(["Không thể gia hạn: xe đã có booking/lịch chặn khác trong khoảng thời gian gia hạn."]);
+                throw new ValidationException(["Không thể gia hạn: lịch xe bị trùng hoặc không còn đủ 60 phút kiểm tra, vệ sinh trước chuyến kế tiếp."]);
 
             var now = DateTime.UtcNow;
             var nextVersionValue = decimal.Parse(previous.Version, CultureInfo.InvariantCulture) + 0.1m;
@@ -180,8 +209,9 @@ public class ContractService : IContractService
                 UpdatedAt = now,
             };
 
-            contract.DataSnapshotJson = JsonSerializer.Serialize(
-                BuildExtensionSnapshot(previousSnapshot, contract, additionalDays), SnapshotJsonOptions);
+            var snapshot = BuildExtensionSnapshot(previousSnapshot, contract, additionalDays);
+            snapshot.PreviousContractStatus = previous.Status;
+            contract.DataSnapshotJson = JsonSerializer.Serialize(snapshot, SnapshotJsonOptions);
 
             // Phiên bản cũ bị thay thế (Superseded) khi phiên bản mới được tạo, dù bản cũ đã ký (Active) hay chưa ký (Overdue).
             previous.Status = ContractStatus.Superseded;
@@ -220,10 +250,14 @@ public class ContractService : IContractService
                     await _bookingRepository.AddPricingDetailsAsync(newPricing, cancellationToken);
 
                 depositResult = await ApplyExtensionDepositAsync(booking, extensionSnapshot, previousSnapshot, contract, now, cancellationToken);
+                extensionSnapshot.Money.DepositAmount = booking.DepositAmount;
+                contract.DataSnapshotJson = JsonSerializer.Serialize(extensionSnapshot, SnapshotJsonOptions);
             }
 
             await _contractRepository.AddAsync(contract, cancellationToken);
             await _contractRepository.SaveChangesAsync(cancellationToken);
+            await LogContractAuditAsync(contract, createdBy, "Contract.Extend", previous.Status, contract.Status,
+                new { FromVersion = previous.Version, ToVersion = contract.Version, additionalDays }, cancellationToken);
             await NotifySendForSigningAsync(contract, cancellationToken);
             if (booking is not null && depositResult is not null)
                 await NotifyExtensionDepositOutcomeAsync(contract, depositResult, cancellationToken);
@@ -231,6 +265,8 @@ public class ContractService : IContractService
         }
         finally
         {
+            if (vehicleLock is not null)
+                await _redisLockService.ReleaseLockAsync(vehicleLock, cancellationToken);
             await _redisLockService.ReleaseLockAsync(contractLock, cancellationToken);
         }
     }
@@ -255,12 +291,8 @@ public class ContractService : IContractService
         var effectiveDepositPercent = Math.Clamp(Math.Max(20m, vehicle?.DepositPercent ?? 20m), 0m, 100m);
         var newDeposit = Math.Round(extensionSnapshot.Money.TotalAmount * effectiveDepositPercent / 100m, 0);
 
-        var paidPayments = await _paymentRepository.FindAsync(
-            p => p.BookingId == booking.Id
-                 && (p.Type == "BookingDeposit" || p.Type == BookingDepositTopUpType)
-                 && p.Status == PaymentStatus.Paid,
-            cancellationToken);
-        var paidDeposit = paidPayments.Sum(p => p.Amount);
+        var paidDeposit = booking.EscrowStatus == "Held" && !booking.EscrowSettledAt.HasValue
+            ? booking.EscrowAmount : 0m;
 
         var topUp = Math.Max(newDeposit - paidDeposit, 0m);
         if (topUp <= 0m)
@@ -277,6 +309,7 @@ public class ContractService : IContractService
             BookingId = booking.Id,
             PayerId = booking.CustomerId,
             Type = BookingDepositTopUpType,
+            ContractVersion = contract.Version,
             Amount = topUp,
             Gateway = "Wallet",
             Status = PaymentStatus.Paid,
@@ -328,6 +361,7 @@ public class ContractService : IContractService
 
         payment.Gateway = "PayOS";
         payment.Status = PaymentStatus.Pending;
+        payment.PaidAt = null;
         await _paymentRepository.AddAsync(payment, cancellationToken);
 
         booking.DepositAmount = newDeposit;
@@ -377,6 +411,12 @@ public class ContractService : IContractService
             if (previous is null || previous.Status != ContractStatus.Superseded)
                 return false;
 
+            var unassigned = await _paymentRepository.FindAsync(p => p.BookingId == contract.BookingId
+                && p.Type == BookingDepositTopUpType && p.ContractVersion == null
+                && (p.Status == PaymentStatus.Paid || p.Status == PaymentStatus.Pending), cancellationToken);
+            if (unassigned.Count > 0)
+                throw new ValidationException(["Có cọc gia hạn cũ chưa xác định phiên bản; cần đối soát trước khi hủy."]);
+
             var previousSnapshot = string.IsNullOrWhiteSpace(previous.DataSnapshotJson)
                 ? null
                 : JsonSerializer.Deserialize<ContractSnapshot>(previous.DataSnapshotJson, SnapshotJsonOptions);
@@ -387,6 +427,7 @@ public class ContractService : IContractService
             var pendingTopUps = (await _paymentRepository.FindAsync(
                 p => p.BookingId == contract.BookingId
                      && p.Type == BookingDepositTopUpType
+                     && p.ContractVersion == contract.Version
                      && p.Status == PaymentStatus.Pending,
                 cancellationToken)).ToList();
 
@@ -416,9 +457,74 @@ public class ContractService : IContractService
 
             foreach (var pending in pendingTopUps)
             {
+                // Nếu đây là link PayOS đang chờ thanh toán (đã tạo link, có GatewayTransactionId),
+                // hủy link tại PayOS để khách trả muộn không đổ tiền vào booking đã khôi phục về bản cũ.
+                if (pending.Gateway == "PayOS" && pending.OrderCode.HasValue && _payOsService is not null)
+                {
+                    try
+                    {
+                        await _payOsService.CancelPaymentLinkAsync(
+                            pending.OrderCode.Value,
+                            $"Hủy yêu cầu gia hạn {contract.ContractNumber} (v{contract.Version}).");
+                    }
+                    catch (Exception exception) when (exception is not OperationCanceledException)
+                    {
+                        // Best-effort: webhook cũng chặn payment không còn Pending.
+                    }
+                }
                 pending.Status = PaymentStatus.Cancelled;
                 pending.Note = (pending.Note ?? string.Empty) + " | Hết hạn thanh toán cọc bổ sung, yêu cầu gia hạn đã bị hủy.";
                 _paymentRepository.Update(pending);
+            }
+
+            // Hoàn cọc bổ sung đã thu cho phiên bản gia hạn bị hủy (cọc chưa được dùng vì hợp đồng mới
+            // không hiệu lực) — kể cả thanh toán bằng ví lẫn PayOS: trả lại ví khách, kéo giảm escrow
+            // đúng bằng số tiền thu, tránh escrow phình vô lý và khách mất tiền mà không được lợi gì.
+            var paidTopUps = (await _paymentRepository.FindAsync(
+                p => p.BookingId == contract.BookingId
+                     && p.Type == BookingDepositTopUpType
+                     && p.ContractVersion == contract.Version
+                     && p.Status == PaymentStatus.Paid,
+                cancellationToken)).ToList();
+            var refundKey = $"ext_topup_refund_{contract.BookingId}_{contract.Version}";
+            if (booking is not null
+                && paidTopUps.Count > 0
+                && !await _walletRepository.TransactionExistsAsync(refundKey, cancellationToken))
+            {
+                var refunded = paidTopUps.Sum(p => p.Amount);
+                if (booking.EscrowStatus != "Held" || booking.EscrowSettledAt.HasValue || refunded > booking.EscrowAmount)
+                    throw new ValidationException(["Cọc gia hạn không khớp escrow; cần đối soát trước khi hoàn."]);
+                var customerWallet = (await _walletRepository.FindAsync(w => w.UserId == booking.CustomerId, cancellationToken))
+                    .FirstOrDefault() ?? throw new ValidationException(["Không tìm thấy ví nhận hoàn cọc."]);
+                if (customerWallet is not null && refunded > 0m)
+                {
+                    customerWallet.Balance += refunded;
+                    customerWallet.TotalSpent = Math.Max(customerWallet.TotalSpent - refunded, 0m);
+                    customerWallet.UpdatedAt = now;
+                    _walletRepository.Update(customerWallet);
+                    await _walletRepository.AddTransactionAsync(new WalletTransaction
+                    {
+                        WalletId = customerWallet.Id,
+                        Type = WalletTransactionType.Refund,
+                        Amount = refunded,
+                        BalanceAfter = customerWallet.Balance,
+                        ReferenceId = contract.BookingId,
+                        IdempotencyKey = refundKey,
+                        Note = $"Hoàn cọc bổ sung {refunded:N0}đ khi hủy gia hạn {contract.ContractNumber} (v{contract.Version}).",
+                        Status = "Completed",
+                        CreatedAt = now,
+                    }, cancellationToken);
+                    booking.EscrowAmount = Math.Max(booking.EscrowAmount - refunded, 0m);
+                }
+
+                foreach (var paid in paidTopUps)
+                {
+                    paid.Status = PaymentStatus.Refunded;
+                    paid.RefundedAt = now;
+                    paid.RefundedAmount = paid.Amount;
+                    paid.Note = (paid.Note ?? string.Empty) + $" | Hoàn cọc bổ sung về ví ({refundKey}).";
+                    _paymentRepository.Update(paid);
+                }
             }
 
             contract.Status = ContractStatus.Cancelled;
@@ -429,7 +535,10 @@ public class ContractService : IContractService
             contract.UpdatedAt = now;
             _contractRepository.Update(contract);
 
-            previous.Status = ContractStatus.Active;
+            var cancelledSnapshot = JsonSerializer.Deserialize<ContractSnapshot>(contract.DataSnapshotJson, SnapshotJsonOptions);
+            previous.Status = cancelledSnapshot?.PreviousContractStatus ??
+                (previous.OwnerSignStatus == ContractSignStatus.Signed && previous.CustomerSignStatus == ContractSignStatus.Signed
+                    ? ContractStatus.Active : ContractStatus.Overdue);
             previous.UpdatedAt = now;
             _contractRepository.Update(previous);
 
@@ -582,6 +691,13 @@ public class ContractService : IContractService
         var contract = await _contractRepository.GetByIdAsync(contractId, cancellationToken)
             ?? throw new NotFoundException("Hợp đồng không tồn tại.");
 
+        // Tạo là gửi luôn nên nút "Gửi để ký" chỉ còn ý nghĩa với nháp cũ:
+        // đã ở chờ ký thì coi như xong (tránh gửi mail trùng khi bấm 2 lần).
+        if (contract.Status == ContractStatus.PendingSigning)
+        {
+            return;
+        }
+
         if (contract.Status != ContractStatus.Draft)
             throw new ValidationException(["Chỉ hợp đồng ở trạng thái soạn thảo (Draft) mới được gửi để ký."]);
 
@@ -591,6 +707,9 @@ public class ContractService : IContractService
         contract.UpdatedAt = now;
 
         await _contractRepository.SaveChangesAsync(cancellationToken);
+
+        await LogContractAuditAsync(contract, senderId, "Contract.SendForSigning", ContractStatus.Draft, contract.Status,
+            new { contract.ContractNumber, contract.Version }, cancellationToken);
 
         await NotifySendForSigningAsync(contract, cancellationToken);
     }
@@ -672,6 +791,15 @@ public class ContractService : IContractService
 
         var isOwner = contract.OwnerId == userId;
         var now = DateTime.UtcNow;
+        var booking = await _bookingRepository.GetByIdAsync(contract.BookingId, cancellationToken)
+            ?? throw new NotFoundException("Booking không tồn tại.");
+        if (booking.Status is "Cancelled" or "Rejected" or "Completed")
+            throw new ValidationException(["Booking đã kết thúc; không thể ký hợp đồng."]);
+        var topUps = await _paymentRepository.FindAsync(p => p.BookingId == contract.BookingId
+            && p.Type == BookingDepositTopUpType && p.ContractVersion == contract.Version
+            && p.Status == PaymentStatus.Pending, cancellationToken);
+        if (topUps.Count > 0)
+            throw new ValidationException(["Vui lòng thanh toán cọc bổ sung trước khi ký hợp đồng gia hạn."]);
 
         if (isOwner)
         {
@@ -725,6 +853,9 @@ public class ContractService : IContractService
 
         contract.UpdatedAt = now;
         await _contractRepository.SaveChangesAsync(cancellationToken);
+
+        await LogContractAuditAsync(contract, userId, "Contract.Sign", ContractStatus.PendingSigning, contract.Status,
+            new { SignedByOwner = isOwner, contract.OwnerSignStatus, contract.CustomerSignStatus }, cancellationToken);
 
         if (contract.Status == ContractStatus.Active)
         {
@@ -794,6 +925,10 @@ public class ContractService : IContractService
         await _contractRepository.SaveChangesAsync(cancellationToken);
         foreach (var contract in changed)
         {
+            await LogContractAuditAsync(contract, cancelledBy,
+                contract.Status == ContractStatus.Terminated ? "Contract.Terminate" : "Contract.Cancel",
+                null, contract.Status,
+                new { contract.CancelReason }, cancellationToken);
             var action = contract.Status == ContractStatus.Terminated ? "chấm dứt" : "hủy";
             await NotifyParticipantsAsync(
                 contract,
@@ -826,6 +961,8 @@ public class ContractService : IContractService
         await _contractRepository.SaveChangesAsync(cancellationToken);
         foreach (var contract in completed)
         {
+            await LogContractAuditAsync(contract, completedBy, "Contract.Complete", ContractStatus.Active, contract.Status,
+                new { contract.ContractNumber, contract.Version }, cancellationToken);
             await NotifyParticipantsAsync(
                 contract,
                 "Hợp đồng đã hoàn tất",
@@ -839,17 +976,27 @@ public class ContractService : IContractService
         var contract = await _contractRepository.GetByIdAsync(contractId, cancellationToken)
             ?? throw new NotFoundException("Hợp đồng không tồn tại.");
 
-        if (contract.Status != ContractStatus.Draft)
-            throw new ValidationException(["Chỉ có thể hủy hợp đồng đang soạn thảo (Draft). Phải chấm dứt hợp đồng đã ký qua luồng hủy booking."]);
+        // Tạo là gửi luôn nên "chưa ký" bao gồm cả nháp (Draft) lẫn đã gửi
+        // nhưng cả hai bên đều chưa ký. Đã có chữ ký thì phải đi luồng hủy booking.
+        var neitherSigned = contract.OwnerSignStatus != ContractSignStatus.Signed
+            && contract.CustomerSignStatus != ContractSignStatus.Signed;
+        if ((contract.Status != ContractStatus.Draft && contract.Status != ContractStatus.PendingSigning) || !neitherSigned)
+            throw new ValidationException(["Chỉ có thể hủy hợp đồng chưa được ký (Draft, hoặc đã gửi nhưng cả hai bên chưa ký). Phải chấm dứt hợp đồng đã ký qua luồng hủy booking."]);
 
+        var fromStatus = contract.Status;
+        if (await CancelPendingExtensionAsync(contractId, reason, cancellationToken))
+            return;
         var now = DateTime.UtcNow;
         contract.Status = ContractStatus.Cancelled;
         contract.CancelledBy = cancelledBy;
-        contract.CancelReason = string.IsNullOrWhiteSpace(reason) ? "Hủy hợp đồng đang soạn thảo." : reason.Trim();
+        contract.CancelReason = string.IsNullOrWhiteSpace(reason) ? "Hủy hợp đồng chưa ký." : reason.Trim();
         contract.CancelledAt = now;
         contract.UpdatedAt = now;
 
         await _contractRepository.SaveChangesAsync(cancellationToken);
+
+        await LogContractAuditAsync(contract, cancelledBy, "Contract.Cancel", fromStatus, contract.Status,
+            new { contract.CancelReason }, cancellationToken);
 
         await NotifyParticipantsAsync(
             contract,
@@ -1092,6 +1239,10 @@ public class ContractService : IContractService
             },
             Money = new ContractMoneyInfo
             {
+                DeliveryFee = booking.DeliveryFee,
+                RentalDiscountPercent = BookingService.GetDiscountPercent(booking.TotalDays),
+                PlatformFeeType = booking.PlatformFeeType,
+                PlatformFeeValue = booking.PlatformFeeValue,
                 BasePrice = booking.BasePrice,
                 PlatformFee = booking.PlatformFee,
                 PromotionDiscount = booking.PromotionDiscount,
@@ -1138,8 +1289,15 @@ public class ContractService : IContractService
         var platformFeeRate = previous.Money.BasePrice > 0
             ? previous.Money.PlatformFee / previous.Money.BasePrice
             : 0m;
-        var newPlatformFee = Math.Round(newBasePrice * platformFeeRate, 0);
-        var newTotalAmount = newBasePrice + newPlatformFee - previous.Money.PromotionDiscount;
+        var discountPercent = BookingService.GetDiscountPercent(previous.Schedule.TotalDays + additionalDays);
+        var afterDiscount = newBasePrice - Math.Round(newBasePrice * discountPercent / 100m, 0);
+        var newPlatformFee = previous.Money.PlatformFeeType == "Fixed"
+            ? previous.Money.PlatformFee
+            : Math.Round(afterDiscount * (previous.Money.PlatformFeeType == "Percent" && previous.Money.PlatformFeeValue.HasValue
+                ? previous.Money.PlatformFeeValue.Value / 100m : platformFeeRate), 0);
+        var newTotalAmount = afterDiscount - previous.Money.PromotionDiscount + previous.Money.DeliveryFee;
+        if (newTotalAmount <= 0m)
+            throw new ValidationException(["Tổng tiền gia hạn phải lớn hơn 0."]);
 
         var existingPricing = previous.PricingDetails.ToList();
         var nextRentalDate = previous.Schedule.EndDate;
@@ -1177,6 +1335,10 @@ public class ContractService : IContractService
             },
             Money = new ContractMoneyInfo
             {
+                DeliveryFee = previous.Money.DeliveryFee,
+                RentalDiscountPercent = discountPercent,
+                PlatformFeeType = previous.Money.PlatformFeeType,
+                PlatformFeeValue = previous.Money.PlatformFeeValue,
                 BasePrice = newBasePrice,
                 PlatformFee = newPlatformFee,
                 PromotionDiscount = previous.Money.PromotionDiscount,
@@ -1189,8 +1351,27 @@ public class ContractService : IContractService
         };
     }
 
-    private static string? DecryptValue(IEncryptionService encryption, string? cipherText)
+    private async Task LogContractAuditAsync(
+        Contract contract,
+        long? actorId,
+        string action,
+        object? oldStatus,
+        object? newStatus,
+        object? note,
+        CancellationToken cancellationToken)
     {
+        var actorRole = actorId.HasValue && actorId.Value == contract.OwnerId
+            ? "Owner"
+            : actorId.HasValue && actorId.Value == contract.CustomerId
+                ? "Customer"
+                : "System";
+        await _contractAuditLogService.LogAsync(
+            contract.Id, actorId, string.Empty, actorRole, action,
+            oldStatus?.ToString(), newStatus?.ToString(),
+            note is null ? null : note is string text ? text : JsonSerializer.Serialize(note), cancellationToken);
+    }
+
+    private static string? DecryptValue(IEncryptionService encryption, string? cipherText)    {
         if (string.IsNullOrWhiteSpace(cipherText))
             return cipherText;
 

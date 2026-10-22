@@ -2,6 +2,8 @@ namespace MoveVN.Domain.Entities;
 
 public class Payment
 {
+    public int Revision { get; set; } = 1;
+    public string? ContractVersion { get; set; }
     public long Id { get; set; }
     public long? BookingId { get; set; }
     public long PayerId { get; set; }

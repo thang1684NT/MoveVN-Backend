@@ -1,5 +1,36 @@
 # Báo cáo thống kê Admin / Staff
 
+## Bổ sung CCCD / OTP (07/10/2026)
+
+Ở mục **Người dùng**, admin và staff cùng dùng `GET /api/reports/statistics/verification`.
+Endpoint chỉ đọc, yêu cầu role Admin/Staff, dùng bộ lọc ngày UTC+7 và giới hạn khoảng ngày giống báo cáo hiện có.
+`ReportVerificationService` tổng hợp trực tiếp các trường cần thiết của OtpCodes và VerificationRequests trong một transaction RepeatableRead.
+Không trả email, mã/hash OTP, IP, ảnh, số CCCD hay nội dung OCR. Không đổi schema, migration hoặc workflow OTP/CCCD/hợp đồng/PIN và không tạo nhật ký giả để bù số cũ.
+
+| Chỉ số | Cách tính |
+|---|---|
+| OTP tạo trong kỳ | Số bản ghi OtpCode có CreatedAt trong kỳ, kể cả UserId null và mỗi lần gửi lại tạo mã mới |
+| OTP đã dùng/chưa dùng | IsUsed hiện tại của các mã **tạo trong kỳ**; chưa dùng bao gồm mã hết hạn |
+| OTP thất bại đã lưu | Tổng Attempts hiện tại trên các mã **tạo trong kỳ**; mỗi mã có thể có nhiều lần nhập sai/hết hạn trước khi dùng thành công |
+| OTP xác nhận trong kỳ | IsUsed=true và UsedAt trong kỳ, **kể cả mã tạo trước kỳ**; không suy UsedAt từ CreatedAt |
+| OTP theo mục đích | Register, VerifyEmail, ForgotPassword, BankAccountUpdate, SetupPin, ForgotPin, ContractView, ContractSign, cùng mục đích mới nếu dữ liệu phát sinh; các nhóm chưa phát sinh vẫn hiển thị 0 |
+| Yêu cầu CCCD tạo trong kỳ | Type=NationalId và CreatedAt trong kỳ; gửi lại tính yêu cầu mới, không tính DriverLicense |
+| Tài khoản gửi CCCD | Số UserId duy nhất trong các yêu cầu CCCD tạo trong kỳ |
+| Trạng thái CCCD và tỷ lệ | Trạng thái hiện tại của yêu cầu **tạo trong kỳ**, mẫu số là tổng yêu cầu tạo trong kỳ; giữ cả trạng thái mới/không nhận diện |
+| CCCD xác minh trong kỳ | Hồ sơ hiện Verified, ngày ReviewedAt (ưu tiên) hoặc ProcessedAt trong kỳ, kể cả hồ sơ tạo trước kỳ; bao gồm xác minh tự động và admin/staff duyệt |
+
+**Giới hạn dữ liệu được thể hiện trên giao diện:** Attempts không có timestamp cho từng lần thử, nên không thể dùng để đếm toàn bộ lần xác nhận thất bại phát sinh trong kỳ. Các lần vượt giới hạn, dùng lại mã, không tìm thấy mã không tăng Attempts trong workflow hiện có. CCCD chỉ có kết quả/ngày xử lý gần nhất, chưa có đầy đủ lịch sử từng lần duyệt. Mã đã dùng hoặc CCCD đã xác minh thiếu timestamp vẫn tính trong trạng thái cohort; giao diện cảnh báo và không gán ngày giả cho chỉ số sự kiện trong kỳ.
+
+Nhật ký tài khoản được ghi rõ là nguồn nhật ký (TTL 90 ngày). Bảng loại sự kiện được thu gọn và chú thích phạm vi; các sự kiện xác thực ít được ghi trước đây không được dùng thay cho số liệu OTP/CCCD mới. Hai nguồn độc lập và không cộng chung thành “tổng lượt test”. Tìm kiếm/phân trang tài khoản không làm thay đổi thống kê xác thực. Endpoint mới lỗi có thông báo và Thử lại riêng; nhật ký Mongo không truy cập được vẫn có báo cáo xác thực. CSV tổng quan giữ phạm vi cũ và không xuất số liệu xác thực mới.
+
+Kiểm tra: 38 test báo cáo đạt, gồm ranh giới ngày UTC+7, mã/hồ sơ tạo trước kỳ, ưu tiên ReviewedAt, missing timestamps, nhiều mục đích, mã không có tài khoản, trạng thái mới, dữ liệu rỗng và API thực tế 401/403/200 cho anonymous/Customer/Owner/Admin/Staff. Truy vấn PostgreSQL chỉ đọc cho kỳ 07/09–06/10/2026 xác nhận 74 mã OTP được tạo, 50 xác nhận trong kỳ và 30 yêu cầu CCCD, 4 xác minh trong kỳ tại thời điểm kiểm tra 07/10/2026; số liệu có thể thay đổi theo dữ liệu phát sinh.
+
+Frontend build và ESLint các file liên quan đạt. Playwright kiểm tra Admin/Staff với số liệu tổng hợp trên, mục đích hợp đồng/PIN, tìm kiếm/phân trang không đổi xác thực, Làm mới, lỗi/thử lại và xóa số cũ khi lỗi; layout 360/390/768/1440 px, sáng/tối, dữ liệu rỗng, Mongo unavailable và cảnh báo thiếu timestamp đều đạt. Không gọi API thay đổi nghiệp vụ trong kiểm thử UI. Dependencies mới trên development thiếu extension-image/dompurify trong lockfile và có xung đột peer Tiptap; môi trường kiểm tra dùng `npm install --legacy-peer-deps --package-lock=false --no-audit --no-fund`, không sửa package.json/lockfile trong bản fix báo cáo này.
+
+```powershell
+dotnet test tests/MoveVN.Tests/MoveVN.Tests.csproj --filter "FullyQualifiedName~ReportVerificationTests|FullyQualifiedName~ReportExplorerTests|FullyQualifiedName~StatisticalReportTests"
+```
+
 ## Truy cập
 
 - Web Admin: `/admin/reports`.

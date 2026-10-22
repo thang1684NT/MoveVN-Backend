@@ -2,16 +2,19 @@ using MongoDB.Driver;
 using MoveVN.Application.Modules.UserManagementAuditLog.Interfaces;
 using MoveVN.Domain.Documents;
 using MoveVN.Infrastructure.Persistence.Mongo;
+using MoveVN.Infrastructure.Persistence;
 
 namespace MoveVN.Infrastructure.Services;
 
 public class UserManagementAuditLogService : IUserManagementAuditLogService
 {
     private readonly MongoDbContext _context;
+    private readonly AppDbContext _sql;
 
-    public UserManagementAuditLogService(MongoDbContext context)
+    public UserManagementAuditLogService(MongoDbContext context, AppDbContext sql)
     {
         _context = context;
+        _sql = sql;
     }
 
     public async Task LogAsync(long actorId, string actorName, string actorRole, string action,
@@ -33,14 +36,10 @@ public class UserManagementAuditLogService : IUserManagementAuditLogService
             Timestamp = DateTime.UtcNow
         };
 
-        try
-        {
-            await _context.UserManagementAuditLogs.InsertOneAsync(doc, cancellationToken: ct);
-        }
-        catch
-        {
-            // silently fail - logging should never break the main operation
-        }
+        _sql.Enqueue(new AuditLogDocument { ActorId = actorId, ActorName = actorName, ActorRole = actorRole,
+            Action = action, EntityType = "User", EntityId = targetUserId, OldValue = oldValue, NewValue = newValue,
+            IpAddress = ipAddress, Source = "UserManagement" });
+        await _sql.SaveChangesAsync(ct);
     }
 
     public async Task<List<UserManagementAuditLogItem>> GetByTargetUserIdAsync(long targetUserId, int limit = 50, CancellationToken ct = default)
@@ -54,6 +53,8 @@ public class UserManagementAuditLogService : IUserManagementAuditLogService
             .Limit(limit)
             .ToListAsync(ct);
 
+        var canonical = await _context.AuditLogs.Find(d => d.EntityType == "User" && d.EntityId == targetUserId && d.Source == "UserManagement")
+            .SortByDescending(d => d.Timestamp).ThenByDescending(d => d.Id).Limit(Math.Clamp(limit, 1, 200)).ToListAsync(ct);
         return docs.Select(d => new UserManagementAuditLogItem
         {
             ActorName = d.ActorName,
@@ -63,6 +64,9 @@ public class UserManagementAuditLogService : IUserManagementAuditLogService
             NewValue = d.NewValue,
             IpAddress = d.IpAddress,
             Timestamp = d.Timestamp
-        }).ToList();
+        }).Concat(canonical.Select(d => new UserManagementAuditLogItem {
+            ActorName = d.ActorName ?? "", ActorRole = d.ActorRole, Action = d.Action, OldValue = d.OldValue,
+            NewValue = d.NewValue, IpAddress = d.IpAddress, Timestamp = d.Timestamp,
+        })).OrderByDescending(i => i.Timestamp).Take(Math.Clamp(limit, 1, 200)).ToList();
     }
 }

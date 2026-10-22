@@ -18,19 +18,37 @@ using MoveVN.Domain.Entities;
 
 namespace MoveVN.Tests;
 
-public class ChatSendMessageTests
+public partial class ChatSendMessageTests
 {
     private sealed class FakeChatRepository : IChatRepository
     {
+        public bool FailAdd { get; set; }
+        public Task<ChatMessageDocument?> GetMessageAsync(string roomId, string messageId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Messages.FirstOrDefault(message => message.RoomId == roomId && message.Id == messageId && !message.IsDeleted));
+        public Task<List<ChatMessageDocument>> GetMessagesByIdsAsync(string roomId, IEnumerable<string> ids, CancellationToken cancellationToken = default)
+            => Task.FromResult(Messages.Where(message => message.RoomId == roomId && ids.Contains(message.Id!) && !message.IsDeleted).ToList());
+        public Task<ChatMessageDocument?> GetMessageByClientIdAsync(string roomId, string senderId, string clientId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Messages.FirstOrDefault(message => message.RoomId == roomId && message.SenderId == senderId && message.ClientMessageId == clientId && !message.IsDeleted));
+        public Task<(List<ChatMessageDocument> Items, int Total)> QueryMessagesAsync(string roomId, string? keyword, bool imagesOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+        {
+            var found = Messages.Where(message => message.RoomId == roomId && !message.IsDeleted && (!imagesOnly || message.Attachments.Count > 0));
+            if (keyword is not null) found = found.Where(message => System.Text.RegularExpressions.Regex.IsMatch(message.Content ?? "", ChatMessageRules.SearchPattern(keyword), System.Text.RegularExpressions.RegexOptions.IgnoreCase));
+            var list = found.OrderByDescending(message => message.SentAt).ToList();
+            return Task.FromResult((list.Skip((page - 1) * pageSize).Take(pageSize).ToList(), list.Count));
+        }
         public ChatRoomDocument? Room { get; set; } = DefaultRoom();
         public List<ChatMessageDocument> Messages { get; } = [];
         public ChatRoomDocument? ReplacedRoom { get; private set; }
+        public List<ChatRoomDocument>? RoomList { get; set; }
+        public DateTime? ReadThrough { get; private set; }
+        public Action? BeforeMarkRead { get; set; }
 
         public Task<ChatRoomDocument?> GetRoomByIdAsync(string roomId, CancellationToken cancellationToken = default)
             => Task.FromResult(Room is not null && Room.Id == roomId ? Room : null);
 
         public Task AddMessageAsync(ChatMessageDocument message, CancellationToken cancellationToken = default)
         {
+            if (FailAdd) throw new InvalidOperationException("Database unavailable");
             message.Id ??= $"msg-{Messages.Count + 1}";
             Messages.Add(message);
             return Task.CompletedTask;
@@ -45,13 +63,26 @@ public class ChatSendMessageTests
         public Task<ChatRoomDocument?> GetRoomByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<ChatRoomDocument>> GetRoomsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<ChatRoomDocument>> GetRoomsByUserIdAsync(long userId, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<List<ChatRoomDocument>> GetAllRoomsByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<ChatRoomDocument>> GetAllRoomsByUserIdAsync(long userId, CancellationToken cancellationToken = default)
+            => Task.FromResult(RoomList ?? (Room is null ? [] : new List<ChatRoomDocument> { Room }));
         public Task<int> CountRoomsByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<ChatRoomDocument> GetOrCreateRoomAsync(ChatRoomDocument room, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddRoomAsync(ChatRoomDocument room, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<ChatMessageDocument>> GetMessagesAsync(string roomId, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<int> CountMessagesAsync(string roomId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task MarkMessagesReadAsync(string roomId, long readerUserId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task MarkMessagesReadAsync(string roomId, long readerUserId, DateTime readThrough, CancellationToken cancellationToken = default)
+        {
+            ReadThrough = readThrough;
+            BeforeMarkRead?.Invoke();
+            return Task.CompletedTask;
+        }
+
+        public Task<ChatRoomDocument?> MarkRoomReadAsync(string roomId, long readerUserId, DateTime readThrough, CancellationToken cancellationToken = default)
+        {
+            if (Room is not null && (Room.LastMessage is null || Room.LastMessage.SentAt <= readThrough))
+                Room.UnreadCount[readerUserId.ToString()] = 0;
+            return Task.FromResult(Room);
+        }
     }
 
     private sealed class FakeRealtimeDispatcher : IChatRealtimeDispatcher
@@ -62,7 +93,7 @@ public class ChatSendMessageTests
             Calls.Add((roomId, participantUserIds.ToList(), payload));
             return Task.CompletedTask;
         }
-        public Task SendRoomUpdatedAsync(string roomId, IEnumerable<long> participantUserIds, ChatRoomResponse room, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task SendRoomUpdatedAsync(string roomId, IEnumerable<long> participantUserIds, ChatRoomResponse room, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class CapturingNotificationService : INotificationService
@@ -146,11 +177,14 @@ public class ChatSendMessageTests
         public Task<List<Booking>> GetOverlappingBookingsAsync(long vehicleId, DateTime startDate, DateTime endDate, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<CustomerProfile?> GetCustomerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<TrustScore?> GetTrustScoreByUserIdAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task BumpTrustPenaltyAsync(long userId, int penaltyCount, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task ReturnPromotionUsageAsync(long bookingId, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<int> CountActiveBookingsByCustomerAsync(long customerId, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<int> CountRecentBookingsByCustomerAsync(long customerId, DateTime since, long? excludeBookingId = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<VehicleModelVariant?> GetVariantByIdAsync(int variantId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> IsLicenseClassCompatibleAsync(string licenseClassCode, int requiredLicenseClassId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<string?> GetLicenseClassCodeByIdAsync(int licenseClassId, CancellationToken cancellationToken = default) => Task.FromResult<string?>(null);
         public Task AddStatusHistoryAsync(BookingStatusHistory history, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<BookingStatusHistoryDto>> GetStatusHistoryAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddInspectionReportAsync(InspectionReport report, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -166,11 +200,15 @@ public class ChatSendMessageTests
         public Task<List<Booking>> GetExpiredApprovedAsync(DateTime now, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Booking>> GetOverdueDepositPaidAsync(DateTime threshold, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Booking>> GetCompletedWithHeldEscrowAsync(int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Booking>> GetReturnedAwaitingReceiptAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddReviewAsync(Review review, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<List<Review>> GetReviewsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<Review>> GetRecentPublicReviewsByRevieweeIdAsync(long revieweeId, int take, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> CountCompletedTripsAsOwnerAsync(long ownerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> CountCompletedTripsAsCustomerAsync(long customerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<DateOnly?> GetNextAvailableDateAsync(long vehicleId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task SaveChangesAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }
@@ -180,8 +218,9 @@ public class ChatSendMessageTests
         public FakeChatRepository ChatRepository { get; } = new();
         public FakeRealtimeDispatcher Realtime { get; } = new();
         public CapturingNotificationService Notifications { get; } = new();
+        public FakeImageStorage Images { get; } = new();
         public ChatService Service { get; }
-        public Fixture() => Service = new ChatService(new FakeBookingRepository(), new FakeUserRepository(), ChatRepository, Realtime, Notifications);
+        public Fixture() => Service = new ChatService(new FakeBookingRepository(), new FakeUserRepository(), ChatRepository, Realtime, Notifications, Images);
     }
 
     private static ChatRoomDocument DefaultRoom() => new()
@@ -204,6 +243,77 @@ public class ChatSendMessageTests
     private static SendChatMessageRequest Request(string content = "Hello owner") => new() { Content = content };
 
     [Fact]
+    public async Task ReadingRoom_PreservesActivityAndDoesNotReplaceRoom()
+    {
+        var fx = new Fixture();
+        var room = fx.ChatRepository.Room!;
+        var originalUpdatedAt = room.UpdatedAt;
+        room.LastMessage = new LastMessageDocument { Text = "Existing message", SenderId = "1", SentAt = originalUpdatedAt };
+
+        var response = await fx.Service.MarkRoomAsReadAsync("room-1", 2);
+
+        response.UnreadCount.Should().Be(0);
+        response.UpdatedAt.Should().Be(originalUpdatedAt);
+        response.LastMessage!.Text.Should().Be("Existing message");
+        fx.ChatRepository.ReplacedRoom.Should().BeNull();
+        fx.ChatRepository.ReadThrough.Should().Be(originalUpdatedAt);
+        room.UnreadCount["3"].Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ReadingRoom_WhenNewMessageArrives_PreservesNewMessageAndUnreadCount()
+    {
+        var fx = new Fixture();
+        var room = fx.ChatRepository.Room!;
+        var initialTime = room.UpdatedAt;
+        room.LastMessage = new LastMessageDocument { Text = "Old", SenderId = "1", SentAt = initialTime };
+        fx.ChatRepository.BeforeMarkRead = () =>
+        {
+            room.LastMessage = new LastMessageDocument { Text = "New", SenderId = "1", SentAt = initialTime.AddSeconds(1) };
+            room.UnreadCount["2"] = 3;
+        };
+
+        var response = await fx.Service.MarkRoomAsReadAsync("room-1", 2);
+
+        response.LastMessage!.Text.Should().Be("New");
+        response.UnreadCount.Should().Be(3);
+        fx.ChatRepository.ReadThrough.Should().Be(initialTime);
+        fx.ChatRepository.ReplacedRoom.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task ListingRooms_IgnoresReadTimeForEmptyRooms_AndUsesStableTieBreak()
+    {
+        var fx = new Fixture();
+        var empty = DefaultRoom();
+        empty.Id = "room-z";
+        empty.BookingId = "78";
+        empty.CreatedAt = DateTime.UtcNow.AddDays(-3);
+        empty.UpdatedAt = DateTime.UtcNow.AddDays(1);
+        var first = DefaultRoom();
+        first.Id = "room-a";
+        first.LastMessage = new LastMessageDocument { Text = "Newer activity", SenderId = "1", SentAt = empty.CreatedAt.AddDays(1) };
+        var second = DefaultRoom();
+        second.Id = "room-b";
+        second.BookingId = "79";
+        second.LastMessage = first.LastMessage;
+        fx.ChatRepository.RoomList = [empty, second, first];
+
+        var response = await fx.Service.GetRoomsAsync(1, new ChatRoomListRequest());
+
+        response.Items.Select(room => room.Id).Should().Equal("room-a", "room-b", "room-z");
+    }
+
+    [Fact]
+    public async Task ReadingRoom_AsNonParticipant_ThrowsForbiddenBeforeUpdating()
+    {
+        var fx = new Fixture();
+        var ex = await Assert.ThrowsAsync<AppException>(() => fx.Service.MarkRoomAsReadAsync("room-1", 99));
+        ex.ErrorCode.Should().Be(ErrorCode.FORBIDDEN);
+        fx.ChatRepository.ReadThrough.Should().BeNull();
+    }
+
+    [Fact]
     public async Task UTCID01_SendMessage_WithValidContent_CreatesMessageUpdatesRoomPushesRealtimeAndNotifiesRecipients()
     {
         var fx = new Fixture();
@@ -213,7 +323,10 @@ public class ChatSendMessageTests
         fx.ChatRepository.ReplacedRoom!.UnreadCount["2"].Should().Be(3);
         fx.ChatRepository.ReplacedRoom.UnreadCount["3"].Should().Be(1);
         fx.Realtime.Calls.Should().ContainSingle().Which.ParticipantIds.Should().BeEquivalentTo([1, 2, 3]);
+        fx.Realtime.Calls.Single().Payload.RecipientUnreadCounts.Should().BeEquivalentTo(
+            new Dictionary<string, int> { ["1"] = 0, ["2"] = 3, ["3"] = 1 });
         fx.Notifications.Created.Select(x => x.UserId).Should().BeEquivalentTo([2, 3]);
+        fx.Notifications.Created.Should().OnlyContain(x => x.Title == "Tin nhắn mới từ Customer One" && x.Body == "Hello owner");
     }
 
     [Fact]
@@ -278,5 +391,27 @@ public class ChatSendMessageTests
         var fx = new Fixture();
         await fx.Service.SendMessageAsync("room-1", 1, Request(new string('B', 121)));
         fx.Notifications.Created.Should().OnlyContain(notification => notification.Body.Length == 120 && notification.Body.EndsWith("..."));
+    }
+
+    [Fact]
+    public async Task UTCID10_SendMessage_FromOwner_PreservesOwnerSenderRole()
+    {
+        var fx = new Fixture();
+        var result = await fx.Service.SendMessageAsync("room-1", 2, Request("Owner message"));
+
+        result.SenderRole.Should().Be("Owner");
+        fx.ChatRepository.Messages.Single().SenderRole.Should().Be("Owner");
+        fx.Notifications.Created.Select(x => x.UserId).Should().BeEquivalentTo([1, 3]);
+    }
+
+    [Fact]
+    public async Task UTCID11_SendMessage_FromStaff_PreservesStaffSenderRole()
+    {
+        var fx = new Fixture();
+        var result = await fx.Service.SendMessageAsync("room-1", 3, Request("Staff message"));
+
+        result.SenderRole.Should().Be("Staff");
+        fx.ChatRepository.Messages.Single().SenderRole.Should().Be("Staff");
+        fx.Notifications.Created.Select(x => x.UserId).Should().BeEquivalentTo([1, 2]);
     }
 }

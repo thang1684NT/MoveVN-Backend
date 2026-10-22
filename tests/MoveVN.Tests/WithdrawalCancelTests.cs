@@ -18,12 +18,12 @@ public class WithdrawalCancelTests
     }
 
     [Fact]
-    public async Task UTCID02_CancelWithdrawal_WithApprovedRequest_RefundsWalletAndRejectsRequest()
+    public async Task UTCID02_CancelWithdrawal_WithApprovedRequest_DoesNotReleaseReservedFunds()
     {
         var fx = new WithdrawalFixture();
         fx.Withdrawals.Item = WithdrawalFixture.Withdrawal("Approved");
-        var result = await fx.Service.CancelAsync(1, 10);
-        result.Status.Should().Be("Rejected");
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.CancelAsync(1, 10));
+        fx.Wallets.Transactions.Should().BeEmpty();
     }
 
     [Fact]
@@ -50,13 +50,27 @@ public class WithdrawalCancelTests
     }
 
     [Fact]
-    public async Task UTCID06_CancelWithdrawal_WhenWalletMissing_StillRejectsRequest()
+    public async Task UTCID06_CancelWithdrawal_WhenWalletMissing_KeepsRequestPending()
     {
         var fx = new WithdrawalFixture();
         fx.Withdrawals.Item = WithdrawalFixture.Withdrawal("Pending");
         fx.Wallets.Wallets.Clear();
-        var result = await fx.Service.CancelAsync(1, 10);
-        result.Status.Should().Be("Rejected");
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.CancelAsync(1, 10));
+        fx.Withdrawals.Item.Status.Should().Be("Pending");
+        fx.Wallets.Transactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task CancelWithdrawal_WhenReservedAmountDoesNotMatch_DoesNotCreditWallet()
+    {
+        var fx = new WithdrawalFixture();
+        fx.Withdrawals.Item = WithdrawalFixture.Withdrawal("Pending");
+        fx.Wallets.ReservedTransaction.Amount = -50_000m;
+
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.CancelAsync(1, 10));
+
+        fx.Wallets.Wallets.Single().Balance.Should().Be(200_000m);
+        fx.Withdrawals.Item.Status.Should().Be("Pending");
         fx.Wallets.Transactions.Should().BeEmpty();
     }
 }

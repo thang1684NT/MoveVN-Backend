@@ -112,5 +112,18 @@ public static class RateLimitPolicies
             config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
             config.QueueLimit = 0;
         });
+
+        // Tra cứu thanh toán theo orderCode: giới hạn theo từng user (rơi về IP nếu chưa
+        // đăng nhập) để chặn dò mã đơn hàng loạt. Luồng polling hợp lệ chỉ cần
+        // tối đa ~10 attempt/3s cho mỗi lượt thanh toán nên 20/phút là dư dả.
+        options.AddPolicy("PaymentCheck", context => RateLimitPartition.GetFixedWindowLimiter(
+            context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
+                ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = 20,
+                Window = TimeSpan.FromMinutes(1),
+                QueueLimit = 0
+            }));
     }
 }

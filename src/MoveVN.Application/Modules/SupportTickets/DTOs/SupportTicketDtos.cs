@@ -2,6 +2,7 @@ namespace MoveVN.Application.Modules.SupportTickets.DTOs;
 
 public class SupportTicketListRequest
 {
+    public long? BookingId { get; set; }
     public string? Status { get; set; }
     public string? Priority { get; set; }
     public string? Category { get; set; }
@@ -12,6 +13,7 @@ public class SupportTicketListRequest
 
 public class CreateSupportTicketRequest
 {
+    public long? BookingId { get; set; }
     public string Category { get; set; } = string.Empty;
     public string Subject { get; set; } = string.Empty;
     public string Message { get; set; } = string.Empty;
@@ -32,6 +34,7 @@ public class UpdateSupportTicketStatusRequest
 
 public class SupportTicketListItem
 {
+    public long? BookingId { get; set; }
     public long Id { get; set; }
     public long UserId { get; set; }
     public string CustomerName { get; set; } = string.Empty;

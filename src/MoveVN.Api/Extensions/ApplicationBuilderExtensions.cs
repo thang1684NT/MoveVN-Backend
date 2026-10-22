@@ -18,10 +18,32 @@ public static class ApplicationBuilderExtensions
         using var scope = app.Services.CreateScope();
 
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        await dbContext.Database.MigrateAsync();
 
-        var dbInitializer = scope.ServiceProvider.GetRequiredService<DbInitializer>();
-        await dbInitializer.SeedAsync();
+        // Auto-migrate lúc khởi động không còn mặc định bật: production phải đi qua
+        // quy trình triển khai có kiểm soát (DB_AUTO_MIGRATE / DB_AUTO_MIGRATE_ALLOW_PRODUCTION).
+        var autoMigrateEnabled = app.Configuration.GetValue<bool>("DB_AUTO_MIGRATE");
+        var allowProduction = app.Configuration.GetValue<bool>("DB_AUTO_MIGRATE_ALLOW_PRODUCTION");
+
+        var migrationPlan = await StartupMigrationRunner.RunAsync(
+            dbContext,
+            app.Logger,
+            autoMigrateEnabled,
+            allowProduction);
+
+        var pendingAfterDecision = (await dbContext.Database.GetPendingMigrationsAsync()).ToList();
+        if (pendingAfterDecision.Count == 0)
+        {
+            var dbInitializer = scope.ServiceProvider.GetRequiredService<DbInitializer>();
+            await dbInitializer.SeedAsync();
+        }
+        else
+        {
+            app.Logger.LogWarning(
+                "[StartupMigration] Bỏ qua DbInitializer.SeedAsync vì còn {Count} migration chưa áp [{Migrations}]. Quyết định={Decision}",
+                pendingAfterDecision.Count,
+                string.Join(", ", pendingAfterDecision),
+                migrationPlan.Decision);
+        }
 
         var mongoMigrationRunner = default(MongoMigrationRunner);
         try

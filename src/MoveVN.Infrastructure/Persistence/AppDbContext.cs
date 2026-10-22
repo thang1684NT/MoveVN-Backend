@@ -6,14 +6,20 @@ using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
 using System.Linq.Expressions;
 using System.Text;
+using System.Text.Json;
+using MongoDB.Bson;
+using MoveVN.Domain.Documents;
+using MoveVN.Infrastructure.Services;
 
 namespace MoveVN.Infrastructure.Persistence;
 
 public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>
 {
-    public AppDbContext(DbContextOptions<AppDbContext> options)
+    private readonly AuditExecutionContext? _auditContext;
+    public AppDbContext(DbContextOptions<AppDbContext> options, AuditExecutionContext? auditContext = null)
         : base(options)
     {
+        _auditContext = auditContext;
     }
 
     public DbSet<Area> Area => Set<Area>();
@@ -29,6 +35,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<AiPromptTemplate> AiPromptTemplates => Set<AiPromptTemplate>();
     public DbSet<Banner> Banners => Set<Banner>();
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
+    public DbSet<AuditOutboxEvent> AuditOutboxEvents => Set<AuditOutboxEvent>();
     public DbSet<CmsPage> CmsPages => Set<CmsPage>();
     public DbSet<CmsAsset> CmsAssets => Set<CmsAsset>();
     public DbSet<BlockedDate> BlockedDates => Set<BlockedDate>();
@@ -62,13 +69,27 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<PricingRule> PricingRules => Set<PricingRule>();
     public DbSet<Promotion> Promotions => Set<Promotion>();
     public DbSet<PromotionUsage> PromotionUsages => Set<PromotionUsage>();
+    public DbSet<SponsorObligation> SponsorObligations => Set<SponsorObligation>();
+    public DbSet<BookingFeeReceivable> BookingFeeReceivables => Set<BookingFeeReceivable>();
+    public DbSet<BookingFeeReceivablePayment> BookingFeeReceivablePayments => Set<BookingFeeReceivablePayment>();
+    public DbSet<SponsorBudgetCounter> SponsorBudgetCounters => Set<SponsorBudgetCounter>();
+    public DbSet<SponsorBudgetReservation> SponsorBudgetReservations => Set<SponsorBudgetReservation>();
     public DbSet<RefreshToken> RefreshTokens => Set<RefreshToken>();
     public DbSet<Report> Reports => Set<Report>();
+    public DbSet<ViolationReport> ViolationReports => Set<ViolationReport>();
+    public DbSet<ViolationReportEvent> ViolationReportEvents => Set<ViolationReportEvent>();
+    public DbSet<ReportTemplate> ReportTemplates => Set<ReportTemplate>();
+    public DbSet<ReportSchedule> ReportSchedules => Set<ReportSchedule>();
+    public DbSet<ReportExportJob> ReportExportJobs => Set<ReportExportJob>();
     public DbSet<Review> Reviews => Set<Review>();
     public new DbSet<Role> Roles => Set<Role>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<StaffProfile> StaffProfiles => Set<StaffProfile>();
     public DbSet<SupportTicket> SupportTickets => Set<SupportTicket>();
+    public DbSet<SupportSlaPolicy> SupportSlaPolicies => Set<SupportSlaPolicy>();
+    public DbSet<SupportSlaCycle> SupportSlaCycles => Set<SupportSlaCycle>();
+    public DbSet<SupportTicketFeedback> SupportTicketFeedback => Set<SupportTicketFeedback>();
+    public DbSet<SupportSlaReminder> SupportSlaReminders => Set<SupportSlaReminder>();
     public DbSet<SystemConfig> SystemConfig => Set<SystemConfig>();
     public DbSet<TicketMessage> TicketMessages => Set<TicketMessage>();
     public DbSet<TrustScore> TrustScores => Set<TrustScore>();
@@ -228,6 +249,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<EmailLog>().Property(entity => entity.Subject).HasMaxLength(250);
         builder.Entity<EmailLog>().Property(entity => entity.Status).HasMaxLength(20);
         builder.Entity<EmailLog>().Property(entity => entity.PayloadJson).HasColumnType("text");
+        builder.Entity<EmailLog>().Property(entity => entity.ContentPreview).HasColumnType("text");
         builder.Entity<EmailLog>().Property(entity => entity.LastError).HasColumnType("text");
         builder.Entity<FavoriteVehicle>().ToTable("FavoriteVehicles");
         builder.Entity<FavoriteVehicle>().HasIndex(entity => new { entity.CustomerId, entity.VehicleId }).IsUnique();
@@ -243,6 +265,31 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasForeignKey(entity => entity.VehicleId)
             .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Wallet>().Property(w => w.Version).IsConcurrencyToken();
+        builder.Entity<AuditOutboxEvent>().ToTable("AuditOutboxEvents");
+        builder.Entity<AuditOutboxEvent>().HasIndex(e => new { e.DeliveredAt, e.NextAttemptAt, e.Id });
+        builder.Entity<AuditOutboxEvent>().HasIndex(e => e.LegacyAuditId).IsUnique().HasFilter("legacy_audit_id IS NOT NULL");
+        builder.Entity<SupportTicket>().HasOne<Booking>().WithMany().HasForeignKey(t => t.BookingId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<SupportTicket>().HasIndex(t => new { t.BookingId, t.UserId }).IsUnique()
+            .HasDatabaseName("IX_SupportTickets_active_booking_user")
+            .HasFilter("booking_id IS NOT NULL AND status IN ('Open', 'InProgress')");
+        builder.Entity<InspectionReport>().Property(r => r.Version).IsConcurrencyToken().HasDefaultValue(1);
+        builder.Entity<Dispute>().Property(d => d.UpdatedAt).IsConcurrencyToken();
+        builder.Entity<TrafficFineCase>().ToTable("TrafficFineCases");
+        builder.Entity<TrafficFineCase>().Property(f => f.Version).IsConcurrencyToken().HasDefaultValue(1);
+        builder.Entity<TrafficFineCase>().Property(f => f.NoticeKey).HasMaxLength(64);
+        builder.Entity<TrafficFineCase>().Property(f => f.Amount).HasPrecision(18, 0);
+        builder.Entity<TrafficFineCase>().HasIndex(f => f.DisputeId).IsUnique();
+        builder.Entity<TrafficFineCase>().HasIndex(f => f.NoticeKey).IsUnique().HasDatabaseName("UX_TrafficFineCases_NoticeKey").HasFilter("status <> 'Rejected'");
+        builder.Entity<TrafficFineCase>().HasOne<Dispute>().WithMany().HasForeignKey(f => f.DisputeId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<TrafficFinePaymentProof>().ToTable("TrafficFinePaymentProofs");
+        builder.Entity<TrafficFinePaymentProof>().Property(p => p.Amount).HasPrecision(18, 0);
+        builder.Entity<TrafficFineCase>().HasMany(f => f.PaymentProofs).WithOne().HasForeignKey(p => p.TrafficFineCaseId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<InspectionReportRevision>().HasIndex(r => new { r.InspectionReportId, r.Version }).IsUnique();
+        builder.Entity<InspectionReportRevision>().HasOne<InspectionReport>().WithMany()
+            .HasForeignKey(r => r.InspectionReportId).OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<Booking>().Property(b => b.Revision).IsConcurrencyToken();
+        builder.Entity<Payment>().Property(p => p.Revision).IsConcurrencyToken();
+        builder.Entity<Contract>().Property(c => c.Revision).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>().Property(w => w.Version).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>()
             .HasIndex(w => w.UserId)
@@ -250,6 +297,57 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
+        // Sponsor obligations: loose references (no FK) on purpose — BookingId/PromotionId
+        // are audit links, and cascade semantics await the approved D5 wiring decision.
+        // Per-booking uniqueness is NOT enforced: multi-promo policy is undecided.
+        builder.Entity<SponsorObligation>().ToTable("sponsor_obligations");
+        builder.Entity<SponsorObligation>().HasIndex(o => o.IdempotencyKey).IsUnique();
+        builder.Entity<SponsorObligation>().HasIndex(o => new { o.BookingId, o.Status });
+        builder.Entity<SponsorObligation>().Property(o => o.SponsorType).HasMaxLength(16);
+        builder.Entity<SponsorObligation>().Property(o => o.Status).HasMaxLength(32);
+        builder.Entity<SponsorObligation>().Property(o => o.IdempotencyKey).HasMaxLength(128);
+        builder.Entity<SponsorObligation>().Property(o => o.DiscountAmount).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.OwnerShare).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.ObligatedAmount).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.EligibleAmount).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.PaidAmount).HasPrecision(18, 0);
+        builder.Entity<SponsorObligation>().Property(o => o.CancelledAmount).HasPrecision(18, 0);
+        // Fee receivables: platform-fee shortfall owed by the OWNER (D3-A).
+        // Loose BookingId/OwnerId links (no FK) like sponsor_obligations; one
+        // receivable per booking enforced by a UNIQUE BookingId.
+        builder.Entity<BookingFeeReceivable>().ToTable("booking_fee_receivables");
+        builder.Entity<BookingFeeReceivable>().HasIndex(r => r.BookingId).IsUnique();
+        builder.Entity<BookingFeeReceivable>().HasIndex(r => r.IdempotencyKey).IsUnique();
+        builder.Entity<BookingFeeReceivable>().HasIndex(r => new { r.OwnerId, r.Status });
+        builder.Entity<BookingFeeReceivable>().Property(r => r.Status).HasMaxLength(32);
+        builder.Entity<BookingFeeReceivable>().Property(r => r.IdempotencyKey).HasMaxLength(128);
+        builder.Entity<BookingFeeReceivable>().Property(r => r.AmountDue).HasPrecision(18, 0);
+        builder.Entity<BookingFeeReceivable>().Property(r => r.AmountCollected).HasPrecision(18, 0);
+        builder.Entity<BookingFeeReceivable>().Property(r => r.AmountOutstanding).HasPrecision(18, 0);
+
+        builder.Entity<BookingFeeReceivablePayment>().ToTable("booking_fee_receivable_payments");
+        builder.Entity<BookingFeeReceivablePayment>().HasIndex(p => p.IdempotencyKey).IsUnique();
+        builder.Entity<BookingFeeReceivablePayment>().HasIndex(p => p.FeeReceivableId);
+        builder.Entity<BookingFeeReceivablePayment>().Property(p => p.Method).HasMaxLength(32);
+        builder.Entity<BookingFeeReceivablePayment>().Property(p => p.IdempotencyKey).HasMaxLength(128);
+        builder.Entity<BookingFeeReceivablePayment>().Property(p => p.Amount).HasPrecision(18, 0);
+        // Atomic sponsor budget ledger (P1). Counter is one row per period and is
+        // updated with a conditional UPDATE (row lock) so concurrent bookings cannot
+        // overshoot the budget; reservations record each Held/Committed/Released unit.
+        builder.Entity<SponsorBudgetCounter>().ToTable("sponsor_budget_counters");
+        builder.Entity<SponsorBudgetCounter>().HasKey(c => c.PeriodKey);
+        builder.Entity<SponsorBudgetCounter>().Property(c => c.PeriodKey).HasMaxLength(32);
+        builder.Entity<SponsorBudgetCounter>().Property(c => c.BudgetTotal).HasPrecision(18, 0);
+        builder.Entity<SponsorBudgetCounter>().Property(c => c.Committed).HasPrecision(18, 0);
+        builder.Entity<SponsorBudgetReservation>().ToTable("sponsor_budget_reservations");
+        builder.Entity<SponsorBudgetReservation>().HasIndex(r => r.IdempotencyKey).IsUnique();
+        builder.Entity<SponsorBudgetReservation>().HasIndex(r => r.PeriodKey);
+        builder.Entity<SponsorBudgetReservation>().HasIndex(r => new { r.BookingId, r.Status });
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.PeriodKey).HasMaxLength(32);
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.Status).HasMaxLength(16);
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.IdempotencyKey).HasMaxLength(128);
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.Amount).HasPrecision(18, 0);
+        builder.Entity<SponsorBudgetReservation>().Property(r => r.BudgetTotal).HasPrecision(18, 0);
         builder.Entity<Banner>().HasIndex(b => new { b.IsActive, b.StartAt, b.EndAt, b.DisplayOrder });
         builder.Entity<Banner>().Property(b => b.ClickAction).HasDefaultValue("Link");
         builder.Entity<Banner>().Property(b => b.PopupCtaLabel).HasDefaultValue("Nhận voucher");
@@ -362,7 +460,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<Dispute>()
             .HasIndex(entity => entity.BookingId)
             .IsUnique()
-            .HasFilter("status <> 'Resolved'");
+            .HasFilter("status <> 'Resolved' AND is_traffic_fine = FALSE");
         builder.Entity<DisputeEvidenceSubmission>().HasIndex(entity => new { entity.DisputeId, entity.SubmittedBy });
         builder.Entity<VehicleDocument>().HasIndex(entity => entity.VehicleId);
         builder.Entity<VehicleDocument>().HasIndex(entity => new { entity.VehicleId, entity.IsCurrent });
@@ -410,6 +508,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<VerificationRequest>().HasIndex(entity => new { entity.UserId, entity.Type, entity.CreatedAt });
         builder.Entity<VerificationRequest>().HasIndex(entity => new { entity.UserId, entity.Type, entity.RequestedVehicleType });
 
+        ReportCenterEntityConfiguration.Configure(builder);
+        ViolationReportConfiguration.Configure(builder);
+        SupportQualityEntityConfiguration.Configure(builder);
         ApplySnakeCaseColumnNames(builder);
 
         foreach (var entityType in builder.Model.GetEntityTypes())
@@ -462,14 +563,94 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         return builder.ToString();
     }
 
-    public override async Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+    public override int SaveChanges(bool acceptAllChangesOnSuccess)
+        => SaveChangesAsync(acceptAllChangesOnSuccess).GetAwaiter().GetResult();
+
+    public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        => SaveChangesAsync(true, cancellationToken);
+
+    public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
         ApplyAuditInformation();
-        return await base.SaveChangesAsync(cancellationToken);
+        if (_auditContext is null) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        var changes = AutomaticAuditCapture.Capture(ChangeTracker);
+        var explicitLogs = ChangeTracker.Entries<AuditLog>().Where(e => e.State == EntityState.Added).Select(e => e.Entity).ToList();
+        if (changes.Count == 0 && explicitLogs.Count == 0) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        var actorIds = explicitLogs.Select(l => l.ActorId).Append(_auditContext.ActorId).Where(id => id is > 0).Select(id => id!.Value).Distinct().ToArray();
+        var names = await Users.AsNoTracking().Where(u => actorIds.Contains(u.Id)).ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
+        foreach (var user in ChangeTracker.Entries<User>().Select(e => e.Entity).Where(u => actorIds.Contains(u.Id) && !string.IsNullOrWhiteSpace(u.FullName)))
+            names.TryAdd(user.Id, user.FullName);
+        var pending = !acceptAllChangesOnSuccess ? ChangeTracker.Entries().Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
+            .Select(e => (Entry: e, State: e.State, Original: e.OriginalValues.Clone())).ToList() : null;
+        await using var transaction = Database.IsRelational() && Database.CurrentTransaction is null
+            ? await Database.BeginTransactionAsync(cancellationToken) : null;
+        try
+        {
+            var changed = await base.SaveChangesAsync(true, cancellationToken);
+            foreach (var change in changes)
+            {
+                var entityId = change.Id();
+                Enqueue(new AuditLogDocument {
+                    ActorId = _auditContext.ActorId, ActorName = names.GetValueOrDefault(_auditContext.ActorId ?? 0), ActorRole = _auditContext.ActorRole,
+                    Action = change.Action, EntityType = change.EntityType, EntityId = entityId,
+                    OldValue = change.Before is null ? null : JsonSerializer.Serialize(change.Before), NewValue = JsonSerializer.Serialize(change.After),
+                });
+            }
+            foreach (var log in explicitLogs)
+                Enqueue(new AuditLogDocument {
+                    Id = ObjectId.GenerateNewId().ToString(), ActorId = log.ActorId, ActorName = names.GetValueOrDefault(log.ActorId ?? 0),
+                    ActorRole = log.ActorRole ?? "System", Action = log.Action, EntityType = log.EntityType, EntityId = log.EntityId,
+                    OldValue = log.OldValue, NewValue = log.NewValue, IpAddress = log.IpAddress, UserAgent = log.UserAgent, Timestamp = log.CreatedAt,
+                    Source = "Business",
+                }, log.Id);
+            await base.SaveChangesAsync(true, cancellationToken);
+            if (transaction is not null) await transaction.CommitAsync(cancellationToken);
+            if (pending is not null)
+                foreach (var item in pending)
+                {
+                    foreach (var key in item.Entry.Properties.Where(p => p.Metadata.IsPrimaryKey())) item.Original[key.Metadata.Name] = key.CurrentValue;
+                    item.Entry.State = item.State;
+                    item.Entry.OriginalValues.SetValues(item.Original);
+                }
+            return changed;
+        }
+        catch
+        {
+            if (transaction is not null) { await transaction.RollbackAsync(cancellationToken); ChangeTracker.Clear(); }
+            throw;
+        }
+    }
+
+    public void Enqueue(AuditLogDocument log, long? legacyAuditId = null)
+    {
+        log.Id ??= ObjectId.GenerateNewId().ToString();
+        log.CorrelationId ??= _auditContext?.CorrelationId;
+        log.IpAddress ??= _auditContext?.IpAddress;
+        log.UserAgent ??= _auditContext?.UserAgent;
+        log.Source ??= "Business";
+        if (log.ActorId.HasValue && log.ActorId == _auditContext?.ActorId && log.ActorRole == "System") log.ActorRole = _auditContext.ActorRole;
+        log.Outcome ??= "Succeeded";
+        AuditOutboxEvents.Add(new AuditOutboxEvent { Payload = JsonSerializer.Serialize(log), LegacyAuditId = legacyAuditId });
     }
 
     private void ApplyAuditInformation()
     {
+        ChangeTracker.DetectChanges();
+        foreach (var entry in ChangeTracker.Entries().Where(e => e.State == EntityState.Modified))
+        {
+            var propertyName = entry.Entity switch
+            {
+                Wallet or WithdrawalRequest or TrafficFineCase => "Version",
+                Booking or Payment or Contract => "Revision",
+                _ => null
+            };
+            if (propertyName is not null)
+            {
+                var version = entry.Property(propertyName);
+                version.CurrentValue = checked((int)version.OriginalValue! + 1);
+            }
+        }
+
         var entries = ChangeTracker.Entries<BaseEntity>();
 
         foreach (var entry in entries)

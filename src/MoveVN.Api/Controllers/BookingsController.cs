@@ -1,9 +1,12 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using System.Globalization;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Disputes.DTOs;
+using MoveVN.Application.Modules.Disputes.Interfaces;
 
 namespace MoveVN.Api.Controllers;
 
@@ -13,11 +16,19 @@ public class BookingsController : BaseApiController
 {
     private readonly IBookingService _bookingService;
     private readonly ICurrentUserContext _currentUser;
+    private readonly IDisputeService _disputeService;
+    private readonly ILogger<BookingsController> _logger;
 
-    public BookingsController(IBookingService bookingService, ICurrentUserContext currentUser)
+    public BookingsController(
+        IBookingService bookingService,
+        ICurrentUserContext currentUser,
+        IDisputeService disputeService,
+        ILogger<BookingsController> logger)
     {
         _bookingService = bookingService;
         _currentUser = currentUser;
+        _disputeService = disputeService;
+        _logger = logger;
     }
 
     [Authorize(Roles = "Customer")]
@@ -41,6 +52,19 @@ public class BookingsController : BaseApiController
         return Success(result);
     }
 
+    [HttpGet("{id:long}/inspection-reports/{reportId:long}/pdf")]
+    public async Task<IActionResult> DownloadInspectionPdf(long id, long reportId,
+        [FromServices] IInspectionPdfGenerator generator, [FromServices] IInspectionPdfImageLoader imageLoader, CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var reports = await _bookingService.GetInspectionReportsAsync(id, userId, IsStaffOrAdmin(), cancellationToken);
+        var report = reports.SingleOrDefault(r => r.Id == reportId);
+        if (report is null) return NotFound();
+        var booking = await _bookingService.GetByIdAsync(id, userId, IsStaffOrAdmin(), cancellationToken);
+        var images = await imageLoader.LoadAsync(report, cancellationToken);
+        return File(generator.Generate(booking, report, images), "application/pdf", $"MoveVN-{id}-{report.Type}-v{report.Version}.pdf");
+    }
+
     [HttpGet("my-bookings")]
     public async Task<IActionResult> GetMyBookings(
         [FromQuery] BookingListRequest request,
@@ -55,11 +79,13 @@ public class BookingsController : BaseApiController
     [HttpPost("{id:long}/check-in")]
     public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> CreateCheckInReport(
         long id,
+        [FromForm] int expectedVersion,
         [FromForm] int? odometerKm,
         [FromForm] string? fuelLevel,
         [FromForm] bool damageNoted,
         [FromForm] string? damageDescription,
         [FromForm] List<IFormFile> images,
+        [FromForm] List<string>? capturedAts,
         CancellationToken cancellationToken)
     {
         var validationError = ValidateInspectionImages(images);
@@ -78,6 +104,7 @@ public class BookingsController : BaseApiController
 
             var request = new CreateInspectionReportRequest
             {
+                ExpectedVersion = expectedVersion == 0 ? 1 : expectedVersion,
                 OdometerKm = odometerKm,
                 FuelLevel = fuelLevel,
                 DamageNoted = damageNoted,
@@ -86,6 +113,7 @@ public class BookingsController : BaseApiController
                 {
                     Content = streams[index],
                     FileName = image.FileName,
+                    CapturedAt = ParseCapturedAt(capturedAts, index),
                 }).ToList(),
             };
 
@@ -106,11 +134,14 @@ public class BookingsController : BaseApiController
     [HttpPost("{id:long}/check-out")]
     public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> CreateCheckOutReport(
         long id,
+        [FromForm] DateTime? actualReturnAt,
         [FromForm] int? odometerKm,
         [FromForm] string? fuelLevel,
         [FromForm] bool damageNoted,
         [FromForm] string? damageDescription,
+        [FromForm] List<CheckoutSurchargeSelection>? additionalSurcharges,
         [FromForm] List<IFormFile> images,
+        [FromForm] List<string>? capturedAts,
         CancellationToken cancellationToken)
     {
         var validationError = ValidateInspectionImages(images);
@@ -129,6 +160,8 @@ public class BookingsController : BaseApiController
 
             var request = new CreateInspectionReportRequest
             {
+                AdditionalSurcharges = additionalSurcharges ?? [],
+                ActualReturnAt = actualReturnAt,
                 OdometerKm = odometerKm,
                 FuelLevel = fuelLevel,
                 DamageNoted = damageNoted,
@@ -137,6 +170,7 @@ public class BookingsController : BaseApiController
                 {
                     Content = streams[index],
                     FileName = image.FileName,
+                    CapturedAt = ParseCapturedAt(capturedAts, index),
                 }).ToList(),
             };
 
@@ -162,6 +196,16 @@ public class BookingsController : BaseApiController
         return Success(result, "Đã xác nhận nhận xe.");
     }
 
+    [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/check-in/revision-request")]
+    public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> RequestCheckInRevision(long id, CheckInReviewRequest request, CancellationToken ct)
+        => Success(await _bookingService.RequestCheckInRevisionAsync(id, _currentUser.UserId!.Value, request, ct), "Đã yêu cầu chủ xe lập lại biên bản nhận xe.");
+
+    [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/check-in/confirm-version")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmCheckInVersion(long id, CheckInReviewRequest request, CancellationToken ct)
+        => Success(await _bookingService.ConfirmCheckInVersionAsync(id, _currentUser.UserId!.Value, request.ExpectedVersion, ct), "Đã xác nhận nhận xe.");
+
     [Authorize(Roles = "Staff,Admin")]
     [HttpPost("{id:long}/check-in/confirm/override")]
     public async Task<ActionResult<ApiResponse<BookingResponse>>> StaffConfirmCheckIn(
@@ -175,12 +219,75 @@ public class BookingsController : BaseApiController
     }
 
     [Authorize(Roles = "Customer")]
-    [HttpPost("{id:long}/check-out/confirm")]
-    public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmCheckOut(long id, CancellationToken cancellationToken)
+    [HttpPost("{id:long}/no-show/report")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ReportOwnerNoShow(long id, CancellationToken cancellationToken)
     {
         var customerId = _currentUser.UserId!.Value;
-        var result = await _bookingService.ConfirmCheckOutAsync(id, customerId, cancellationToken);
+        var result = await _bookingService.ReportOwnerNoShowAsync(id, customerId, cancellationToken);
+        return Success(result, "Đã báo cáo chủ xe không giao xe. Booking bị hủy và tiền cọc được hoàn cho bạn.");
+    }
+
+    [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/check-out/report-return")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ReportReturn(long id, CancellationToken cancellationToken)
+    {
+        var customerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.CustomerReportReturnAsync(id, customerId, cancellationToken);
+        return Success(result, "Đã ghi nhận bạn trả xe. Chờ chủ xe xác nhận.");
+    }
+
+    [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/check-out/confirm")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmCheckOut(long id, [FromBody(EmptyBodyBehavior = Microsoft.AspNetCore.Mvc.ModelBinding.EmptyBodyBehavior.Allow)] ConfirmCheckoutRequest? request, CancellationToken cancellationToken)
+    {
+        var customerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.ConfirmCheckOutWithPaymentAsync(id, customerId, request ?? new ConfirmCheckoutRequest(), cancellationToken);
         return Success(result, "Da xac nhan tra xe.");
+    }
+
+    [Authorize(Roles = "Customer,Owner")]
+    [HttpPost("{id:long}/surcharges/payment")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> SurchargePayment(long id, CheckoutPaymentRequest request, CancellationToken ct)
+    {
+        var result = await _bookingService.SettleCheckoutSurchargesAsync(id, _currentUser.UserId!.Value, request, ct);
+        return Success(result, "Đã cập nhật thanh toán phụ thu.");
+    }
+
+    [Authorize(Roles = "Owner")]
+    [HttpPatch("{id:long}/check-out")]
+    public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> AmendCheckout(long id, [FromBody] AmendCheckoutRequest request, CancellationToken ct)
+        => Success(await _bookingService.AmendCheckoutAsync(id, _currentUser.UserId!.Value, request, ct), "Đã sửa biên bản, khách cần kiểm tra phiên bản mới.");
+
+    [Authorize(Roles = "Owner")]
+    [HttpPost("{id:long}/check-out/confirm-receipt")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ConfirmReceipt(
+        long id,
+        OwnerReceiptRequest? request = null,
+        CancellationToken cancellationToken = default)
+    {
+        var ownerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.OwnerConfirmReceiptAsync(id, ownerId, cancellationToken);
+
+        if (request?.HasDamages == true)
+        {
+            try
+            {
+                await _disputeService.CreateAsync(new CreateDisputeRequest
+                {
+                    BookingId = id,
+                    ReportType = "Damage",
+                    Description = string.IsNullOrWhiteSpace(request.DamageNote)
+                        ? "Chủ xe phát hiện hư hại xe tại thời điểm nhận lại xe."
+                        : $"Chủ xe phát hiện hư hại xe tại thời điểm nhận lại xe: {request.DamageNote}",
+                }, ownerId, "Owner", cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "Failed to auto-create damage dispute for booking {BookingId}.", id);
+            }
+        }
+
+        return Success(result, "Đã xác nhận nhận xe.");
     }
 
     [HttpGet("{id:long}/inspection-reports")]
@@ -260,15 +367,6 @@ public class BookingsController : BaseApiController
         return Success(result, "Đã hủy booking và hoàn 100% tiền cọc cho khách hàng.");
     }
 
-    [Authorize(Roles = "Customer")]
-    [HttpPut("{id:long}/complete")]
-    public async Task<ActionResult<ApiResponse<BookingResponse>>> Complete(long id, CancellationToken cancellationToken)
-    {
-        var customerId = _currentUser.UserId!.Value;
-        var result = await _bookingService.CompleteAsync(id, customerId, cancellationToken);
-        return Success(result, "Da hoan tat booking.");
-    }
-
     [Authorize(Roles = "Owner")]
     [HttpPut("{id:long}/reject")]
     public async Task<ActionResult<ApiResponse<BookingResponse>>> Reject(
@@ -283,13 +381,26 @@ public class BookingsController : BaseApiController
 
     [Authorize(Roles = "Owner")]
     [HttpPut("{id:long}/owner-complete")]
+    [Obsolete("Dùng POST {id}/settlement (giải ngân escrow) để rõ nghĩa. Giữ lại để tương thích client cũ.")]
     public async Task<ActionResult<ApiResponse<BookingResponse>>> OwnerComplete(
         long id,
         CancellationToken cancellationToken)
     {
         var ownerId = _currentUser.UserId!.Value;
-        var result = await _bookingService.OwnerCompleteAsync(id, ownerId, cancellationToken);
-        return Success(result, "Da hoan thanh booking.");
+        var result = await _bookingService.RequestSettlementAsync(id, ownerId, cancellationToken);
+        return Success(result, "Da giai ngan escrow booking.");
+    }
+
+    /// <summary>Giải ngân escrow sau Completed + 48h (tên rõ nghĩa, thay OwnerComplete dễ nhầm với xác nhận trả xe).</summary>
+    [Authorize(Roles = "Owner")]
+    [HttpPost("{id:long}/settlement")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> RequestSettlement(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var ownerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.RequestSettlementAsync(id, ownerId, cancellationToken);
+        return Success(result, "Da giai ngan escrow booking.");
     }
 
     private bool IsStaffOrAdmin()
@@ -331,4 +442,12 @@ public class BookingsController : BaseApiController
 
         return null;
     }
+
+    private static DateTime? ParseCapturedAt(List<string>? values, int index)
+    {
+        if (values is null || index >= values.Count) return null;
+        return DateTime.TryParse(values[index], null, DateTimeStyles.RoundtripKind, out var parsed) ? parsed : null;
+    }
 }
+
+public sealed record OwnerReceiptRequest(bool HasDamages = false, string? DamageNote = null);

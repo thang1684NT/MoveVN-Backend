@@ -14,7 +14,7 @@ using MoveVN.Domain.Entities;
 
 namespace MoveVN.Application.Modules.Chats.Services;
 
-public class ChatService : IChatService
+public partial class ChatService : IChatService
 {
     private const int MaxPageSize = 50;
     private const int MaxMessageLength = 2000;
@@ -23,19 +23,22 @@ public class ChatService : IChatService
     private readonly IChatRepository _chatRepository;
     private readonly IChatRealtimeDispatcher _realtimeDispatcher;
     private readonly INotificationService _notificationService;
+    private readonly IChatImageStorage? _images;
 
     public ChatService(
         IBookingRepository bookingRepository,
         IUserRepository userRepository,
         IChatRepository chatRepository,
         IChatRealtimeDispatcher realtimeDispatcher,
-        INotificationService notificationService)
+        INotificationService notificationService,
+        IChatImageStorage? images = null)
     {
         _bookingRepository = bookingRepository;
         _userRepository = userRepository;
         _chatRepository = chatRepository;
         _realtimeDispatcher = realtimeDispatcher;
         _notificationService = notificationService;
+        _images = images;
     }
 
     public async Task<PagedResult<ChatRoomResponse>> GetRoomsAsync(long userId, ChatRoomListRequest request, CancellationToken cancellationToken = default)
@@ -138,30 +141,51 @@ public class ChatService : IChatService
     public async Task<ChatMessageResponse> SendMessageAsync(string roomId, long senderId, SendChatMessageRequest request, CancellationToken cancellationToken = default)
     {
         var room = await GetAccessibleRoomAsync(roomId, senderId, cancellationToken);
-        var content = request.Content.Trim();
+        var content = (request.Content ?? "").Trim();
         if (string.IsNullOrWhiteSpace(content) || content.Length > MaxMessageLength)
         {
             throw new AppException(ErrorCode.VALIDATION_ERROR, [$"Message content is required and must be at most {MaxMessageLength} characters."]);
         }
 
+        var clientKey = ChatMessageRules.ClientKey(request.ClientMessageId);
+        var existing = clientKey is null ? null : await _chatRepository.GetMessageByClientIdAsync(room.Id!, senderId.ToString(), clientKey, cancellationToken);
+        if (existing is not null) return (await MapMessagesAsync(room, [existing], cancellationToken)).Single();
+        await ValidateReplyAsync(room.Id!, request.ReplyToId, cancellationToken);
+        return await SaveMessageAsync(room, senderId, content, [], request.ReplyToId, clientKey, () => { }, cancellationToken);
+    }
+
+    private async Task<ChatMessageResponse> SaveMessageAsync(ChatRoomDocument room, long senderId, string content, List<MessageAttachmentDocument> attachments, string? replyTo, string? clientKey, Action persisted, CancellationToken cancellationToken)
+    {
         var sender = room.Participants.First(participant => participant.UserId == senderId.ToString());
         var now = DateTime.UtcNow;
         var message = new ChatMessageDocument
         {
+            Id = MongoDB.Bson.ObjectId.GenerateNewId().ToString(),
             RoomId = room.Id!,
             SenderId = senderId.ToString(),
             SenderRole = sender.Role,
-            MessageType = "text",
+            MessageType = attachments.Count > 0 ? "image" : "text",
             Content = content,
+            Attachments = attachments,
+            ReplyTo = replyTo,
+            ClientMessageId = clientKey,
             IsRead = false,
             SentAt = now
         };
 
-        await _chatRepository.AddMessageAsync(message, cancellationToken);
+        try { await _chatRepository.AddMessageAsync(message, cancellationToken); }
+        catch when (clientKey is not null)
+        {
+            var existing = await _chatRepository.GetMessageByClientIdAsync(room.Id!, senderId.ToString(), clientKey, cancellationToken);
+            if (existing is null) throw;
+            return (await MapMessagesAsync(room, [existing], cancellationToken)).Single();
+        }
+        persisted();
+        var preview = content.Length > 0 ? content : $"Đã gửi {attachments.Count} ảnh";
 
         room.LastMessage = new LastMessageDocument
         {
-            Text = content,
+            Text = preview,
             SenderId = senderId.ToString(),
             SentAt = now
         };
@@ -180,20 +204,23 @@ public class ChatService : IChatService
         await _realtimeDispatcher.SendMessageCreatedAsync(room.Id!, participantIds, new ChatMessageCreatedPayload
         {
             Message = messageResponse,
-            Room = roomResponse
+            Room = roomResponse,
+            RecipientUnreadCounts = new Dictionary<string, int>(room.UnreadCount)
         }, cancellationToken);
 
-        await NotifyRecipientsAsync(room, message.Id!, senderId, content, cancellationToken);
+        await NotifyRecipientsAsync(room, message.Id!, senderId, preview, cancellationToken);
         return messageResponse;
     }
 
     public async Task<ChatRoomResponse> MarkRoomAsReadAsync(string roomId, long readerUserId, CancellationToken cancellationToken = default)
     {
         var room = await GetAccessibleRoomAsync(roomId, readerUserId, cancellationToken);
-        await _chatRepository.MarkMessagesReadAsync(room.Id!, readerUserId, cancellationToken);
-        room.UnreadCount[readerUserId.ToString()] = 0;
-        room.UpdatedAt = DateTime.UtcNow;
-        await _chatRepository.ReplaceRoomAsync(room, cancellationToken);
+        var readThrough = room.LastMessage?.SentAt ?? DateTime.UtcNow;
+        await _chatRepository.MarkMessagesReadAsync(room.Id!, readerUserId, readThrough, cancellationToken);
+        // Update only the reader's counter. Replacing the room can overwrite a
+        // message arriving concurrently, and reading must not change its order.
+        room = await _chatRepository.MarkRoomReadAsync(room.Id!, readerUserId, readThrough, cancellationToken)
+            ?? throw new AppException(ErrorCode.NOT_FOUND, ["Chat room not found."]);
 
         var roomResponse = await MapRoomAsync(room, readerUserId, cancellationToken);
         await _realtimeDispatcher.SendRoomUpdatedAsync(room.Id!, [readerUserId], roomResponse, cancellationToken);
@@ -297,6 +324,9 @@ public class ChatService : IChatService
         }
 
         var bookingId = long.TryParse(room.BookingId, out var parsedBookingId) ? parsedBookingId : 0;
+        var replyIds = messages.Where(message => message.ReplyTo is not null).Select(message => message.ReplyTo!).Distinct().ToList();
+        var replies = replyIds.Count == 0 ? [] : await _chatRepository.GetMessagesByIdsAsync(room.Id!, replyIds, cancellationToken);
+        var replyMap = replies.ToDictionary(message => message.Id!);
         return messages
             .OrderBy(message => message.SentAt)
             .Select(message => new ChatMessageResponse
@@ -309,6 +339,13 @@ public class ChatService : IChatService
                 SenderRole = message.SenderRole,
                 MessageType = message.MessageType,
                 Content = message.Content ?? string.Empty,
+                Attachments = MapAttachments(message),
+                ReplyToId = message.ReplyTo,
+                ReplyTo = message.ReplyTo is not null && replyMap.TryGetValue(message.ReplyTo, out var reply) ? new ChatReplyResponse
+                {
+                    Id = reply.Id!, SenderName = participantNames.GetValueOrDefault(reply.SenderId, "Người dùng"),
+                    Content = reply.Content ?? "", MessageType = reply.MessageType, Attachments = MapAttachments(reply)
+                } : null,
                 IsRead = message.IsRead,
                 SentAt = message.SentAt
             })
@@ -323,7 +360,7 @@ public class ChatService : IChatService
         CancellationToken cancellationToken)
     {
         var senderUser = await _userRepository.GetByIdAsync(senderId, cancellationToken);
-        var senderName = senderUser?.FullName ?? "MoveVN user";
+        var senderName = senderUser?.FullName ?? "Người dùng MoveVN";
         var bookingId = long.TryParse(room.BookingId, out var parsedBookingId) ? parsedBookingId : 0;
 
         foreach (var recipientId in GetParticipantIds(room).Where(id => id != senderId))
@@ -332,7 +369,7 @@ public class ChatService : IChatService
             {
                 UserId = recipientId,
                 Type = "Chat",
-                Title = $"New message from {senderName}",
+                Title = $"Tin nhắn mới từ {senderName}",
                 Body = content.Length > 120 ? content[..117] + "..." : content,
                 DataJson = JsonSerializer.Serialize(new
                 {
@@ -356,6 +393,7 @@ public class ChatService : IChatService
             .Select(group => SelectCanonicalRoom(group))
             .OfType<ChatRoomDocument>()
             .OrderByDescending(GetRoomActivityAt)
+            .ThenBy(room => room.Id, StringComparer.Ordinal)
             .ToList();
 
     private static ChatRoomDocument? SelectCanonicalRoom(IEnumerable<ChatRoomDocument> rooms)
@@ -372,7 +410,7 @@ public class ChatService : IChatService
             return sentAt;
         }
 
-        return room.UpdatedAt != default ? room.UpdatedAt : room.CreatedAt;
+        return room.CreatedAt;
     }
 
     private static List<long> GetParticipantIds(ChatRoomDocument room)

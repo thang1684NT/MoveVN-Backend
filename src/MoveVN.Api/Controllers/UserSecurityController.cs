@@ -49,6 +49,15 @@ public class UserSecurityController : BaseApiController
         return Success(true, "Đổi mã PIN thành công.");
     }
 
+    [HttpPost("pin/verify")]
+    public async Task<ActionResult<ApiResponse<bool>>> VerifyPin(
+        [FromBody] VerifyPinRequest request,
+        CancellationToken cancellationToken)
+    {
+        await _pinService.VerifyCurrentUserPinAsync(request.PinCode, cancellationToken);
+        return Success(true, "Mã PIN chính xác.");
+    }
+
     [HttpPost("pin/verify-view-document")]
     public async Task<ActionResult<ApiResponse<ViewDocumentPlaintextResponse>>> VerifyPinAndViewDocument(
         [FromBody] VerifyPinViewDocumentRequest request,

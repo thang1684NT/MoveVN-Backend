@@ -5,7 +5,12 @@ namespace MoveVN.Application.Common.Helpers;
 /// <summary>One time zone and booking occupancy policy for rental search and calendars.</summary>
 public static class RentalAvailabilityRules
 {
-    public static readonly string[] BlockingStatuses = ["Pending", "Approved", "DepositPaid", "Confirmed", "InProgress"];
+    public const int TurnaroundMinutes = 60;
+    public static readonly string[] BlockingStatuses = ["Pending", "Approved", "DepositPaid", "Confirmed", "InProgress", "Returning"];
+    public static readonly string[] CommittedStatuses = ["DepositPaid", "Confirmed", "InProgress", "Returning"];
+    public static readonly string[] ReturnedStatuses = ["Returned", "Completed"];
+    public static DateTime PreparationStart(DateTime startUtc) => startUtc.AddMinutes(-TurnaroundMinutes);
+    public static DateTime ReadyAt(DateTime endUtc) => endUtc.AddMinutes(TurnaroundMinutes);
     public static IQueryable<Booking> BlockingBookings(IQueryable<Booking> bookings) =>
         bookings.Where(b => BlockingStatuses.Contains(b.Status));
 

@@ -20,6 +20,8 @@ public class CustomerDriverLicenseDto
     public string VehicleType { get; set; } = string.Empty;
     public string? DriverLicenseNumber { get; set; }
     public string? LicenseClass { get; set; }
+    public DateOnly? LicenseIssueDate { get; set; }
+    public string? LicenseExpiryStatus { get; set; }
     public string? FrontImageUrl { get; set; }
     public long VerificationRequestId { get; set; }
     public decimal? OcrConfidence { get; set; }

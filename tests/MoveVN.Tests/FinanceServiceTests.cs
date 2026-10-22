@@ -21,7 +21,7 @@ public class FinanceServiceTests
     }
 
     private static FinanceService CreateService(AppDbContext context)
-        => new(new WalletRepository(context), new WithdrawalRepository(context), new BookingRepository(context));
+        => new(new FinanceReadRepository(context));
 
     private static async Task SeedAsync(AppDbContext context)
     {
@@ -29,7 +29,7 @@ public class FinanceServiceTests
         context.Wallets.Add(wallet);
         await context.SaveChangesAsync();
 
-        var now = DateTime.UtcNow;
+        var now = DateTime.UtcNow.Date.AddHours(3);
         context.WalletTransactions.AddRange(
             new WalletTransaction
             {

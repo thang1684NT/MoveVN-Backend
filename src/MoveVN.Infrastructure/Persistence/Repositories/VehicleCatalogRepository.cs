@@ -309,6 +309,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 AutoMaxPrice = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.AutoMaxPrice).FirstOrDefault(),
                 CurrentPricePerDay = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => (decimal?)p.CurrentPricePerDay).FirstOrDefault(),
                 Status = v.Status,
+                IsModerationHeld = v.ModerationHoldReportId.HasValue,
                 FeaturedImage = _context.VehicleImages.Where(img => img.VehicleId == v.Id && img.IsPrimary).Select(img => img.ImageUrl).FirstOrDefault(),
                 CreatedAt = v.CreatedAt
             })
@@ -448,6 +449,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 Status = vehicle.Status,
                 DocumentStatus = _context.VehicleDocuments.Where(doc => doc.VehicleId == vehicle.Id && doc.IsCurrent).Select(doc => doc.VerificationStatus.ToString()).FirstOrDefault(),
                 DocumentVerified = _context.VehicleDocuments.Where(doc => doc.VehicleId == vehicle.Id && doc.IsCurrent).Select(doc => doc.Verified).FirstOrDefault(),
+                PrimaryImageUrl = _context.VehicleImages.Where(img => img.VehicleId == vehicle.Id).OrderByDescending(img => img.IsPrimary).ThenBy(img => img.SortOrder).Select(img => img.ImageUrl).FirstOrDefault(),
                 CreatedAt = vehicle.CreatedAt
             })
             .ToListAsync(cancellationToken);
@@ -493,7 +495,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         double? radiusKm = null,
         CancellationToken cancellationToken = default)
     {
-        var query = _context.Vehicles.Where(v => v.Status == VehicleStatus.Approved);
+        var query = _context.Vehicles.Where(v => v.Status == VehicleStatus.Approved && v.ModerationHoldReportId == null);
         if (!string.IsNullOrWhiteSpace(type)) query = query.Where(v => v.VehicleType == type);
         if (!string.IsNullOrWhiteSpace(brandIds))
         {
@@ -713,6 +715,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 AreaName = v.AreaId.HasValue ? _context.Area.Where(a => a.Id == v.AreaId.Value).Select(a => a.Province + " - " + a.District).FirstOrDefault() : null,
                 PricingMode = _context.VehiclePricing.Where(p => p.VehicleId == v.Id).Select(p => p.PricingMode).FirstOrDefault(),
                 Status = v.Status,
+                IsModerationHeld = v.ModerationHoldReportId.HasValue,
                 FeaturedImage = _context.VehicleImages.Where(img => img.VehicleId == v.Id && img.IsPrimary).Select(img => img.ImageUrl).FirstOrDefault(),
                 AverageRating = _context.Reviews.Where(r => r.VehicleId == v.Id && r.IsPublic).Select(r => (double?)r.Rating).Average() ?? 0,
                 ReviewCount = _context.Reviews.Count(r => r.VehicleId == v.Id && r.IsPublic),
@@ -842,59 +845,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         => _context.SaveChangesAsync(cancellationToken);
 
     private static HashSet<string> ExpandLicenseClassCodes(IEnumerable<string> licenseClassCodes)
-    {
-        var result = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var code in licenseClassCodes.Select(NormalizeLicenseClassCode).Where(code => !string.IsNullOrWhiteSpace(code)))
-        {
-            result.Add(code);
-
-            switch (code)
-            {
-                case "A1":
-                    result.Add("A1_LEGACY");
-                    break;
-                case "A2":
-                    result.Add("A2_LEGACY");
-                    break;
-                case "A3":
-                    result.Add("A3_LEGACY");
-                    break;
-                case "A4":
-                    result.Add("A4_LEGACY");
-                    break;
-                case "B1":
-                    result.Add("B1_LEGACY");
-                    result.Add("B1_AUTO_LEGACY");
-                    break;
-                case "B2":
-                    result.Add("B2_LEGACY");
-                    break;
-                case "C":
-                    result.Add("C_LEGACY");
-                    break;
-                case "D":
-                    result.Add("D_LEGACY");
-                    break;
-                case "E":
-                    result.Add("E_LEGACY");
-                    break;
-                case "FB2":
-                    result.Add("FB2_LEGACY");
-                    break;
-                case "FC":
-                    result.Add("FC_LEGACY");
-                    break;
-                case "FD":
-                    result.Add("FD_LEGACY");
-                    break;
-                case "FE":
-                    result.Add("FE_LEGACY");
-                    break;
-            }
-        }
-
-        return result;
-    }
+        => DriverLicenseClassCodes.Expand(licenseClassCodes);
 
     private static IEnumerable<string> InferVehicleTypesFromLicenseCode(string code)
     {
@@ -921,7 +872,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
     }
 
     private static string NormalizeLicenseClassCode(string value)
-        => value.Trim().ToUpperInvariant().Replace("-", string.Empty).Replace(" ", string.Empty);
+        => DriverLicenseClassCodes.Normalize(value);
 
     private static string NormalizeVehicleType(string value)
         => value.Trim().Equals("Motorcycle", StringComparison.OrdinalIgnoreCase) ? "Motorbike" : value.Trim();
@@ -935,13 +886,36 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .Where(bd => bd.VehicleId == vehicleId && bd.EndDate >= today)
             .Select(bd => new BusyPeriod { StartDate = bd.StartDate, EndDate = bd.EndDate, Type = "blocked" })
             .ToListAsync(cancellationToken);
-        var bookings = await RentalAvailabilityRules.BlockingBookings(_context.Bookings).AsNoTracking()
-            .Where(b => b.VehicleId == vehicleId && b.EndDate > now)
-            .Select(b => new { b.StartDate, b.EndDate }).ToListAsync(cancellationToken);
+        var preparationCutoff = now.AddMinutes(-RentalAvailabilityRules.TurnaroundMinutes);
+        var bookings = await _context.Bookings.AsNoTracking()
+            .Where(b => b.VehicleId == vehicleId
+                && (RentalAvailabilityRules.BlockingStatuses.Contains(b.Status)
+                    || RentalAvailabilityRules.ReturnedStatuses.Contains(b.Status)))
+            .Select(b => new
+            {
+                b.StartDate, b.EndDate, b.Status,
+                ActualStart = _context.BookingStatusHistory.Where(h => h.BookingId == b.Id && h.ToStatus == "InProgress")
+                    .Select(h => (DateTime?)h.CreatedAt).Min(),
+                ReturnAt = _context.InspectionReports.Where(r => r.BookingId == b.Id && r.Type == "CheckOut")
+                    .Select(r => r.ActualReturnAt).FirstOrDefault() ?? b.EndDate
+            })
+            .Where(b => RentalAvailabilityRules.ReturnedStatuses.Contains(b.Status)
+                ? b.ReturnAt > preparationCutoff : b.EndDate > preparationCutoff)
+            .ToListAsync(cancellationToken);
         foreach (var booking in bookings)
         {
-            var (start, end) = RentalAvailabilityRules.OccupiedDates(booking.StartDate, booking.EndDate);
-            busyPeriods.Add(new BusyPeriod { StartDate = start, EndDate = end, Type = "booking" });
+            var returned = RentalAvailabilityRules.ReturnedStatuses.Contains(booking.Status);
+            var occupiedStart = booking.ActualStart.HasValue && booking.ActualStart.Value < booking.StartDate ? booking.ActualStart.Value : booking.StartDate;
+            var from = returned ? booking.ReturnAt : RentalAvailabilityRules.PreparationStart(occupiedStart);
+            var until = RentalAvailabilityRules.ReadyAt(returned ? booking.ReturnAt : booking.EndDate);
+            var (start, end) = RentalAvailabilityRules.OccupiedDates(
+                returned ? booking.ReturnAt : occupiedStart, returned ? until : booking.EndDate);
+            busyPeriods.Add(new BusyPeriod
+            {
+                StartDate = start, EndDate = end, Type = returned ? "preparation" : "booking",
+                StartAt = returned ? booking.ReturnAt : occupiedStart, EndAt = returned ? booking.ReturnAt : booking.EndDate,
+                UnavailableFrom = from, UnavailableUntil = until
+            });
         }
         return busyPeriods;
     }

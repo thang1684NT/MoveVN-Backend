@@ -16,7 +16,8 @@ public record WithdrawalRequestDto(
     string? ProcessNote,
     string? ExternalTransactionRef,
     DateTime? ProcessedAt,
-    DateTime CreatedAt
+    DateTime CreatedAt,
+    bool IsPayoutAutomated = true
 );
 
 public class CreateWithdrawalRequest
