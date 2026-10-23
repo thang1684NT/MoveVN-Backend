@@ -566,6 +566,20 @@ public class BookingRepository : IBookingRepository
             .Take(batchSize)
             .ToListAsync(cancellationToken);
 
+    public async Task<List<Booking>> GetSettledWithPendingPlatformFeeAsync(int batchSize, CancellationToken cancellationToken = default)
+        => await _context.Bookings
+            .Where(b => b.EscrowSettledAt != null
+                && b.EscrowStatus != "Held"
+                && ((b.EscrowStatus == "Released" && b.PlatformFee > 0)
+                    || (b.EscrowStatus != "Released" && b.CancellationPlatformFee > 0))
+                && !_context.WalletTransactions.Any(t =>
+                    t.IdempotencyKey == "booking_platform_fee_" + b.Id
+                    || t.IdempotencyKey == "booking_cancel_platform_fee_" + b.Id))
+            .OrderBy(b => b.EscrowSettledAt)
+            .ThenBy(b => b.Id)
+            .Take(batchSize)
+            .ToListAsync(cancellationToken);
+
     public async Task AddReviewAsync(Review review, CancellationToken cancellationToken = default)
         => await _context.Reviews.AddAsync(review, cancellationToken);
 

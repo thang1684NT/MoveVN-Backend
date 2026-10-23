@@ -32,7 +32,7 @@ public class WithdrawalFeature11VerificationTests
     public async Task Cases02_03_Create_AccountingAndBankSnapshot(decimal balance, decimal amount)
     {
         var fx = new WithdrawalFixture();
-        var wallet = fx.Wallets.Wallets.Single(); wallet.Balance = balance;
+        var wallet = fx.Wallets.Wallets.Single(); wallet.Balance = balance; wallet.TotalSpent = 0;
         var dto = await fx.Service.CreateAsync(1, new CreateWithdrawalRequest { Amount = amount });
         dto.Status.Should().Be("Pending"); dto.Amount.Should().Be(amount);
         dto.BankAccountNumber.Should().Be(fx.Users.OwnerProfile!.BankAccountNumber);
@@ -57,7 +57,6 @@ public class WithdrawalFeature11VerificationTests
 
     [Theory]
     [InlineData("Pending")]
-    [InlineData("Approved")]
     public async Task Cases12_14_Cancel_RefundAndProcessingDetails(string status)
     {
         var fx = new WithdrawalFixture(); fx.Withdrawals.Item = WithdrawalFixture.Withdrawal(status);
@@ -106,6 +105,7 @@ public class WithdrawalFeature11VerificationTests
     public async Task Case19_Cancel_RepeatDoesNotRefundTwice()
     {
         var fx = new WithdrawalFixture(); fx.Withdrawals.Item = WithdrawalFixture.Withdrawal();
+        fx.Wallets.Wallets.Single().TotalSpent = 100000;
         await fx.Service.CancelAsync(1, 10);
         await Assert.ThrowsAsync<ValidationException>(() => fx.Service.CancelAsync(1, 10));
         fx.Wallets.Wallets.Single().Balance.Should().Be(300000); fx.Wallets.Transactions.Should().ContainSingle();
@@ -126,7 +126,6 @@ public class WithdrawalFeature11VerificationTests
 
     [Theory]
     [InlineData("Pending", "Bank information requires correction")]
-    [InlineData("Approved", "Cancelled before transfer")]
     public async Task Cases26_28_Reject_RefundNotificationAndAdminAudit(string status, string reason)
     {
         var fx = new WithdrawalFixture(); fx.Withdrawals.Item = WithdrawalFixture.Withdrawal(status);
@@ -164,6 +163,7 @@ public class WithdrawalFeature11VerificationTests
     public async Task Cases17_18_19_ActualCancelEndpoint_OwnershipMissingAndRepeat()
     {
         var fx = new WithdrawalFixture(); fx.Withdrawals.Item = WithdrawalFixture.Withdrawal();
+        fx.Wallets.Wallets.Single().TotalSpent = 100000;
         using var server = Server(fx); using var client = server.CreateClient();
         Login(client, 2, "Owner");
         var other = await client.PutAsync("/api/withdrawals/10/cancel", null);

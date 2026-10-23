@@ -346,7 +346,7 @@ public class WithdrawalService : IWithdrawalService
         if (withdrawal.UserId != userId)
             throw new ValidationException(new[] { "Bạn không có quyền hủy yêu cầu này." });
 
-        // Chỉ hủy được khi tiền chưa được chuyển (Pending) hoặc đã duyệt nhưng chưa phát sinh payout.
+        // Chỉ hủy được khi tiền chưa được chuyển (Pending).
         if (withdrawal.Status != "Pending" || !string.IsNullOrEmpty(withdrawal.ExternalTransactionRef))
             throw new ValidationException(new[] { "Không thể hủy yêu cầu đã được xử lý chuyển tiền." });
 
@@ -358,9 +358,7 @@ public class WithdrawalService : IWithdrawalService
             Type = WalletTransactionType.PayoutReversal,
             Amount = withdrawal.Amount,
             BalanceAfter = wallet.Balance + withdrawal.Amount,
-            // Chung key với Reject (withdrawal_refund_): cùng trạng thái cuối Rejected + cùng số tiền,
-            // nên Cancel||Reject song song cũng chỉ hoàn 1 lần (lớp chống trùng độc lập với concurrency token).
-            IdempotencyKey = $"withdrawal_refund_{withdrawalId}",
+            IdempotencyKey = $"withdrawal_cancel_refund_{withdrawalId}",
             Note = $"Hoàn tiền do hủy yêu cầu rút tiền #{withdrawalId}",
             Status = "Completed"
         };
@@ -882,6 +880,9 @@ public class WithdrawalService : IWithdrawalService
         await _auditLog.LogAsync(staffId, actorRole, $"Withdrawal.{action}", "WithdrawalRequest", withdrawalId,
             new { Status = oldStatus }, new { Status = newStatus, Note = note, withdrawal?.Amount, withdrawal?.UserId,
                 withdrawal?.WalletTransactionId, withdrawal?.ExternalTransactionRef }, ct: ct);
+        var actor = await _userRepo.GetByIdAsync(staffId, ct);
+        await _withdrawalAuditLog.LogAsync(withdrawalId, staffId, actor?.FullName ?? $"User #{staffId}", actorRole,
+            action, oldStatus, newStatus, note, ct);
     }
     private WithdrawalRequestDto MapToDto(WithdrawalRequest w, string? userFullName = null, string? userEmail = null, string? processedByName = null)
     {

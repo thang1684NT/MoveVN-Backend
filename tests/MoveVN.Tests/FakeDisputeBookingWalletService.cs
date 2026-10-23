@@ -14,9 +14,12 @@ internal sealed class FakeDisputeBookingWalletService : IBookingWalletService
     public Task<decimal> GetUserWalletBalanceAsync(long userId, CancellationToken ct = default) => Task.FromResult(PayerWalletBalance);
     public BookingCancellationQuote BuildCancellationQuote(Booking booking, decimal paidDeposit, DateTime now) => throw new NotImplementedException();
     public BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now, string? policyMessage = null) => throw new NotImplementedException();
+    public BookingCancellationQuote BuildAutoCancellationQuote(Booking booking, decimal paidDeposit, DateTime now, bool customerFault, bool ownerFault, bool pickupDelayed) => throw new NotImplementedException();
     public Task ReleaseCompletedEscrowAsync(Booking booking, DateTime settledAt, CancellationToken ct = default) => Task.CompletedTask;
     public Task ApplyCancellationWalletSettlementAsync(Booking booking, BookingCancellationQuote quote, DateTime cancelledAt, CancellationToken ct = default, string cancellationSource = "Customer") => throw new NotImplementedException();
     public Task<decimal> CreditPlatformFeeToAdminAsync(Booking booking, DateTime completedAt, CancellationToken ct, decimal? amountOverride = null, string? note = null) => throw new NotImplementedException();
+    public Task<bool> TrySettlePlatformFeeAsync(Booking booking, DateTime settledAt, CancellationToken ct = default) => Task.FromResult(true);
+    public Task<int> CollectPendingPlatformFeesAsync(int batchSize, CancellationToken ct = default) => Task.FromResult(0);
     public Task AutoPayoutToOwnerAsync(Booking booking, decimal ownerAmount, CancellationToken ct = default) => throw new NotImplementedException();
     public Task<decimal> TryCollectUnpaidSurchargesAsync(Booking booking, DateTime now, CancellationToken ct = default)
     {

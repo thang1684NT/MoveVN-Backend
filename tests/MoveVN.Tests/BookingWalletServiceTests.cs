@@ -182,14 +182,6 @@ public partial class BookingWalletServiceTests
         booking.EscrowStatus.Should().Be("Held");
     }
 
-    private sealed class FakeSettleLockService : MoveVN.Application.Common.Interfaces.IRedisLockService
-    {
-        public Task<MoveVN.Application.Common.Interfaces.RedisLock?> AcquireLockAsync(string lockKey, TimeSpan expiry, CancellationToken cancellationToken = default)
-            => Task.FromResult<MoveVN.Application.Common.Interfaces.RedisLock?>(new MoveVN.Application.Common.Interfaces.RedisLock(lockKey, "test", DateTime.UtcNow));
-        public Task ReleaseLockAsync(MoveVN.Application.Common.Interfaces.RedisLock lockObj, CancellationToken cancellationToken = default)
-            => Task.CompletedTask;
-    }
-
     private static async Task<Booking> SeedDepositPaidBookingAsync(AppDbContext ctx, DateTime startDate)
     {
         ctx.Users.AddRange(
@@ -285,8 +277,7 @@ public partial class BookingWalletServiceTests
 
     [Fact]
     public async Task ApplyCancellationWalletSettlementAsync_WithContractOverdueQuote_CreditsFullDepositAndRefundsPayment()
-    {
-        var (service, ctx) = CreateService("wallet-overdue-settle");
+    {        var (service, ctx) = CreateService("wallet-overdue-settle");
         var now = DateTime.UtcNow;
         var booking = await SeedDepositPaidBookingAsync(ctx, now.AddDays(-1));
         var quote = service.BuildContractOverdueQuote(booking, 500_000m, now);

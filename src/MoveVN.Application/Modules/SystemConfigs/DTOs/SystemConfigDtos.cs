@@ -27,6 +27,7 @@ public static class SystemConfigKeys
     public const string WithdrawalMaxAmount = "withdrawal_max_amount";
     public const string CheckoutAutoConfirmEnabled = "checkout_auto_confirm_enabled";
     public const string CheckoutAutoConfirmHours = "checkout_auto_confirm_hours";
+    public const string ReturningStuckHours = "returning_stuck_hours";
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [

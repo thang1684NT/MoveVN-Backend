@@ -730,6 +730,8 @@ public class PaymentService : IPaymentService
                 throw new ValidationException(new[] { "Bạn không có quyền thanh toán booking này." });
 
             var now = DateTime.UtcNow;
+            if (booking.StartDate <= now)
+                throw new ValidationException(new[] { "Đã đến giờ nhận xe, không thể thanh toán cọc." });
             if ((booking.PaymentDueAt ?? booking.StartDate) <= now)
                 throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
 
@@ -747,6 +749,8 @@ public class PaymentService : IPaymentService
 
                 if (liveBooking.Status != "Approved")
                     throw new ValidationException(new[] { "Booking không còn ở trạng thái chờ thanh toán cọc." });
+                if (liveBooking.StartDate <= DateTime.UtcNow)
+                    throw new ValidationException(new[] { "Đã đến giờ nhận xe, không thể thanh toán cọc." });
                 if ((liveBooking.PaymentDueAt ?? liveBooking.StartDate) <= DateTime.UtcNow)
                     throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
                 if (liveBooking.DepositAmount <= 0)
