@@ -50,6 +50,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MoveVN.Application.Modules.ViolationReports.IViolationReportService, ViolationReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
         services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IOwnerAnalyticsService, OwnerAnalyticsService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Calendar.IOwnerCalendarService, OwnerCalendarService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportExplorerService, ReportExplorerService>();
         services.AddSingleton<TimeProvider>(TimeProvider.System);
         services.AddScoped<MoveVN.Application.Modules.SupportQuality.ISupportQualityService, Services.SupportQuality.SupportQualityService>();
