@@ -157,6 +157,60 @@ public class PublicUserProfileServiceTests
         profile.TotalReviewsReceived.Should().Be(0);
     }
 
+    [Fact]
+    public async Task Reviews_are_split_by_the_role_of_the_reviewee_and_vehicle_links_are_public_only()
+    {
+        await using var context = CreateContext();
+        SeedUser(context, UserId, status: "Active");
+        context.OwnerProfiles.Add(new OwnerProfile { UserId = UserId, IsVerified = true });
+        SeedVehicle(context, id: 1, ownerId: UserId, status: VehicleStatus.Approved);
+
+        for (var i = 1; i <= 7; i++)
+        {
+            var review = NewReview(i, bookingId: i, reviewerId: 500 + i, revieweeId: UserId,
+                rating: (byte)(i % 5 + 1), isPublic: true, createdAt: DateTime.UtcNow.AddMinutes(-i));
+            review.VehicleId = 1;
+            context.Reviews.Add(review);
+        }
+
+        context.Reviews.Add(NewReview(20, bookingId: 20, reviewerId: 520, revieweeId: UserId,
+            rating: 5, isPublic: true, createdAt: DateTime.UtcNow));
+        context.Reviews.Add(NewReview(21, bookingId: 21, reviewerId: 521, revieweeId: UserId,
+            rating: 1, isPublic: false, createdAt: DateTime.UtcNow.AddMinutes(1)));
+        await context.SaveChangesAsync();
+
+        var service = CreateService(context);
+        var profile = await service.GetProfileAsync(UserId);
+
+        profile.OwnerReviewCount.Should().Be(7);
+        profile.CustomerReviewCount.Should().Be(1);
+        profile.TotalReviewsReceived.Should().Be(8);
+        profile.Reviews.Should().OnlyContain(r => r.RevieweeRole == "Owner" || r.RevieweeRole == "Customer");
+
+        var ownerPage1 = await service.GetReviewsAsync(UserId, revieweeIsOwner: true, page: 1, pageSize: 5, rating: null, sort: "recent");
+        var ownerPage2 = await service.GetReviewsAsync(UserId, revieweeIsOwner: true, page: 2, pageSize: 5, rating: null, sort: "recent");
+        var fiveStarPage = await service.GetReviewsAsync(UserId, revieweeIsOwner: true, page: 1, pageSize: 5, rating: 5, sort: "highest");
+        var customerPage = await service.GetReviewsAsync(UserId, revieweeIsOwner: false, page: 1, pageSize: 5, rating: null, sort: "recent");
+
+        ownerPage1.Total.Should().Be(7);
+        ownerPage1.Reviews.Should().HaveCount(5);
+        ownerPage1.Reviews.Should().OnlyContain(r => r.RevieweeRole == "Owner" && r.VehicleId == 1);
+        ownerPage1.Reviews.Should().OnlyContain(r => r.VehicleName == "Honda City");
+        ownerPage1.RatingCounts.Values.Sum().Should().Be(7);
+        ownerPage2.Total.Should().Be(7);
+        ownerPage2.Reviews.Should().HaveCount(2);
+        fiveStarPage.Total.Should().Be(1);
+        fiveStarPage.Reviews.Should().ContainSingle(r => r.Rating == 5);
+        fiveStarPage.RatingCounts.Values.Sum().Should().Be(7);
+        customerPage.Total.Should().Be(1);
+        customerPage.Reviews.Should().ContainSingle(r => r.RevieweeRole == "Customer" && r.VehicleId == null);
+
+        context.Vehicles.Single(v => v.Id == 1).Status = VehicleStatus.Pending;
+        await context.SaveChangesAsync();
+        var hiddenListingPage = await service.GetReviewsAsync(UserId, revieweeIsOwner: true, page: 1, pageSize: 5, rating: null, sort: "recent");
+        hiddenListingPage.Reviews.Should().OnlyContain(r => r.RevieweeRole == "Owner" && r.VehicleId == null && r.VehicleName == null);
+    }
+
     private static PublicUserProfileService CreateService(AppDbContext context)
         => new(
             new UserRepository(context, new StubEncryptionService()),

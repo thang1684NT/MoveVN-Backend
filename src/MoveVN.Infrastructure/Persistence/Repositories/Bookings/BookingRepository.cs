@@ -595,12 +595,72 @@ public class BookingRepository : IBookingRepository
         return (total, Math.Round(average, 1));
     }
 
+    public async Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAndRoleAsync(
+        long revieweeId, bool revieweeIsOwner, CancellationToken cancellationToken = default)
+    {
+        var query = _context.Reviews.Where(r => r.RevieweeId == revieweeId && r.IsPublic);
+        query = revieweeIsOwner
+            ? query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.OwnerId == revieweeId))
+            : query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.CustomerId == revieweeId));
+
+        var total = await query.CountAsync(cancellationToken);
+        if (total == 0)
+            return (0, null);
+
+        var average = await query.AverageAsync(r => (decimal)r.Rating, cancellationToken);
+        return (total, Math.Round(average, 1));
+    }
+
     public async Task<List<Review>> GetRecentPublicReviewsByRevieweeIdAsync(long revieweeId, int take, CancellationToken cancellationToken = default)
         => await _context.Reviews
             .Where(r => r.RevieweeId == revieweeId && r.IsPublic)
             .OrderByDescending(r => r.CreatedAt)
             .Take(take)
             .ToListAsync(cancellationToken);
+
+    public async Task<Dictionary<int, int>> GetPublicReviewRatingCountsByRevieweeIdAndRoleAsync(
+        long revieweeId, bool revieweeIsOwner, CancellationToken cancellationToken = default)
+    {
+        var query = _context.Reviews.Where(r => r.RevieweeId == revieweeId && r.IsPublic);
+        query = revieweeIsOwner
+            ? query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.OwnerId == revieweeId))
+            : query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.CustomerId == revieweeId));
+
+        var groups = await query
+            .GroupBy(r => r.Rating)
+            .Select(group => new { Rating = group.Key, Count = group.Count() })
+            .ToListAsync(cancellationToken);
+
+        return groups.ToDictionary(group => (int)group.Rating, group => group.Count);
+    }
+
+    public async Task<(int Total, List<Review> Reviews)> GetPublicReviewsByRevieweeIdAndRoleAsync(
+        long revieweeId, bool revieweeIsOwner, int skip, int take, byte? rating, string sort,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.Reviews.Where(r => r.RevieweeId == revieweeId && r.IsPublic);
+        query = revieweeIsOwner
+            ? query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.OwnerId == revieweeId))
+            : query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.CustomerId == revieweeId));
+
+        if (rating.HasValue)
+            query = query.Where(r => r.Rating == rating.Value);
+
+        var total = await query.CountAsync(cancellationToken);
+        IOrderedQueryable<Review> ordered = sort switch
+        {
+            "highest" => query.OrderByDescending(r => r.Rating).ThenByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id),
+            "lowest" => query.OrderBy(r => r.Rating).ThenByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id),
+            _ => query.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id),
+        };
+
+        var reviews = await ordered
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+
+        return (total, reviews);
+    }
 
     public Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default)
         => _context.Reviews.AnyAsync(r => r.BookingId == bookingId && r.ReviewerId == reviewerId, cancellationToken);
