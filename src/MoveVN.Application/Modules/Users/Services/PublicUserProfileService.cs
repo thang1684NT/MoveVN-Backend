@@ -97,6 +97,18 @@ public class PublicUserProfileService : IPublicUserProfileService
                     Rating = r.Rating,
                     Comment = r.Comment,
                     CreatedAt = r.CreatedAt,
+                    Reply = r.Reply is null ? null : new PublicProfileReviewReply
+                    {
+                        Id = r.Reply.Id,
+                        ReviewId = r.Reply.ReviewId,
+                        ReplierId = r.Reply.ReplierId,
+                        ReplierName = user.FullName,
+                        ReplierAvatar = user.AvatarUrl,
+                        Comment = r.Reply.Comment,
+                        CreatedAt = r.Reply.CreatedAt,
+                        UpdatedAt = r.Reply.UpdatedAt,
+                        Version = r.Reply.Version,
+                    },
                 };
             }).ToList(),
         };

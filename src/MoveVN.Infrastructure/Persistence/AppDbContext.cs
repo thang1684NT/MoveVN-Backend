@@ -82,6 +82,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<ReportSchedule> ReportSchedules => Set<ReportSchedule>();
     public DbSet<ReportExportJob> ReportExportJobs => Set<ReportExportJob>();
     public DbSet<Review> Reviews => Set<Review>();
+    public DbSet<ReviewReply> ReviewReplies => Set<ReviewReply>();
     public new DbSet<Role> Roles => Set<Role>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<StaffProfile> StaffProfiles => Set<StaffProfile>();
@@ -131,6 +132,20 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<AssistantConfirmation>().HasIndex(x => new { x.UserId, x.CreatedAt });
 
         builder.Entity<Wallet>();
+        builder.Entity<ReviewReply>().ToTable("ReviewReplies");
+        builder.Entity<ReviewReply>().HasIndex(reply => reply.ReviewId).IsUnique();
+        builder.Entity<ReviewReply>().Property(reply => reply.Comment).HasMaxLength(1000).IsRequired();
+        builder.Entity<ReviewReply>().Property(reply => reply.Version).IsConcurrencyToken().HasDefaultValue(1);
+        builder.Entity<ReviewReply>()
+            .HasOne(reply => reply.Review)
+            .WithOne(review => review.Reply)
+            .HasForeignKey<ReviewReply>(reply => reply.ReviewId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<ReviewReply>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(reply => reply.ReplierId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.Entity<AiProvider>().ToTable("ai_providers");
         builder.Entity<AiProvider>().HasIndex(entity => entity.Code).IsUnique();
         builder.Entity<AiProvider>().Property(entity => entity.Code).HasMaxLength(50);

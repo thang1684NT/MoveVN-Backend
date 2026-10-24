@@ -202,6 +202,9 @@ public partial class ChatSendMessageTests
         public Task<List<Booking>> GetCompletedWithHeldEscrowAsync(int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Booking>> GetReturnedAwaitingReceiptAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddReviewAsync(Review review, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Review?> GetReviewByIdAsync(long reviewId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddReviewReplyAsync(ReviewReply reply, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task SaveReviewReplyAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default) => throw new NotImplementedException();

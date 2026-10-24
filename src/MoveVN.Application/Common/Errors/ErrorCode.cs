@@ -31,6 +31,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode UNAUTHORIZED = new("401", "Chưa đăng nhập.", HttpStatusCode.Unauthorized);
     public static readonly ErrorCode FORBIDDEN = new("403", "Không có quyền truy cập.", HttpStatusCode.Forbidden);
     public static readonly ErrorCode NOT_FOUND = new("404", "Không tìm thấy tài nguyên.", HttpStatusCode.NotFound);
+    public static readonly ErrorCode REVIEW_REPLY_CONFLICT = new("REVIEW_REPLY_CONFLICT", "Phản hồi đã thay đổi. Vui lòng tải lại trang trước khi chỉnh sửa.", HttpStatusCode.Conflict);
 
     public static readonly ErrorCode EMAIL_EXISTED = new("AUTH_1001", "Email đã tồn tại.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode INVALID_CREDENTIALS = new("AUTH_1002", "Email hoặc mật khẩu không đúng.", HttpStatusCode.Unauthorized);
