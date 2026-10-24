@@ -3796,6 +3796,54 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("Reviews");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.ReviewReply", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("Comment")
+                        .IsRequired()
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("comment");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<long>("ReplierId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("replier_id");
+
+                    b.Property<long>("ReviewId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("review_id");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<int>("Version")
+                        .IsConcurrencyToken()
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ReplierId");
+
+                    b.HasIndex("ReviewId")
+                        .IsUnique();
+
+                    b.ToTable("ReviewReplies", (string)null);
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.Role", b =>
                 {
                     b.Property<int>("Id")
@@ -6486,6 +6534,23 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired();
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.ReviewReply", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("ReplierId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.Review", "Review")
+                        .WithOne("Reply")
+                        .HasForeignKey("MoveVN.Domain.Entities.ReviewReply", "ReviewId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Review");
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.SupportSlaCycle", b =>
                 {
                     b.HasOne("MoveVN.Domain.Entities.User", null)
@@ -6732,6 +6797,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
             modelBuilder.Entity("MoveVN.Domain.Entities.CmsPage", b =>
                 {
                     b.Navigation("Assets");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.Review", b =>
+                {
+                    b.Navigation("Reply");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.TrafficFineCase", b =>

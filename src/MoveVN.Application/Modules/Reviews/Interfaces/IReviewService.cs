@@ -9,4 +9,5 @@ public interface IReviewService
     Task<List<ReviewResponse>> GetBookingReviewsAsync(long bookingId, CancellationToken cancellationToken = default);
     Task<List<ReviewResponse>> GetVehicleReviewsAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<bool> HasReviewedAsync(long bookingId, long userId, CancellationToken cancellationToken = default);
+    Task<ReviewResponse> ReplyAsync(long reviewId, long userId, ReviewReplyRequest request, CancellationToken cancellationToken = default);
 }

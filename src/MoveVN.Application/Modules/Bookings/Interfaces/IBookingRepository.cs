@@ -59,6 +59,9 @@ public interface IBookingRepository
     Task<List<Booking>> GetSettledWithPendingPlatformFeeAsync(int batchSize, CancellationToken cancellationToken = default)
         => Task.FromResult(new List<Booking>());
     Task AddReviewAsync(Review review, CancellationToken cancellationToken = default);
+    Task<Review?> GetReviewByIdAsync(long reviewId, CancellationToken cancellationToken = default);
+    Task AddReviewReplyAsync(ReviewReply reply, CancellationToken cancellationToken = default);
+    Task SaveReviewReplyAsync(CancellationToken cancellationToken = default);
     Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default);
     Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default);
