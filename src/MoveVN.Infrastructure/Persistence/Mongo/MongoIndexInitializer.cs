@@ -38,11 +38,6 @@ public class MongoIndexInitializer
             new CreateIndexModel<PushTokenDocument>(Builders<PushTokenDocument>.IndexKeys.Ascending(x => x.LastUsedAt), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(90) })
         ], cancellationToken);
 
-        await _context.PushDeliveries.Indexes.CreateManyAsync([
-            new CreateIndexModel<PushDeliveryDocument>(Builders<PushDeliveryDocument>.IndexKeys.Ascending(x => x.Status).Ascending(x => x.NextAttemptAt)),
-            new CreateIndexModel<PushDeliveryDocument>(Builders<PushDeliveryDocument>.IndexKeys.Ascending(x => x.ExpiresAt), new CreateIndexOptions { ExpireAfter = TimeSpan.Zero })
-        ], cancellationToken);
-
         await _context.UserActivityLogs.Indexes.CreateManyAsync([
             new CreateIndexModel<UserActivityLogDocument>(Builders<UserActivityLogDocument>.IndexKeys.Ascending(x => x.Timestamp), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(90) }),
             new CreateIndexModel<UserActivityLogDocument>(Builders<UserActivityLogDocument>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.SessionId).Descending(x => x.Timestamp))

@@ -12,7 +12,6 @@ public class PushTokenDocument
     public string DeviceId { get; set; } = string.Empty;
     public string Platform { get; set; } = string.Empty;
     public string FcmToken { get; set; } = string.Empty;
-    public string? SessionId { get; set; }
     public string? AppVersion { get; set; }
     public bool IsActive { get; set; } = true;
     public DateTime LastUsedAt { get; set; } = DateTime.UtcNow;
