@@ -22,6 +22,7 @@ public class MongoDbContext
     public IMongoCollection<ChatMessageDocument> ChatMessages => Database.GetCollection<ChatMessageDocument>("ChatMessages");
     public IMongoCollection<NotificationQueueDocument> NotificationQueue => Database.GetCollection<NotificationQueueDocument>("NotificationQueue");
     public IMongoCollection<PushTokenDocument> PushTokens => Database.GetCollection<PushTokenDocument>("PushTokens");
+    public IMongoCollection<PushDeliveryDocument> PushDeliveries => Database.GetCollection<PushDeliveryDocument>("PushDeliveries");
     public IMongoCollection<PricingRuleDocument> PricingRules => Database.GetCollection<PricingRuleDocument>("pricing_rules");
     public IMongoCollection<WeatherSnapshotDocument> WeatherSnapshots => Database.GetCollection<WeatherSnapshotDocument>("weather_snapshots");
     public IMongoCollection<DemandSnapshotDocument> DemandSnapshots => Database.GetCollection<DemandSnapshotDocument>("demand_snapshots");
