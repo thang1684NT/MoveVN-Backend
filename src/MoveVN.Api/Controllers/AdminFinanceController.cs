@@ -27,6 +27,12 @@ public class AdminFinanceController : BaseApiController
         return Success(await _financeService.GetOverviewAsync(from, to, ct));
     }
 
+    [HttpGet("alerts")]
+    public async Task<ActionResult<ApiResponse<FinanceAlertResponse>>> GetAlerts(CancellationToken ct)
+    {
+        return Success(await _financeService.GetAlertsAsync(ct));
+    }
+
     [HttpGet("revenue")]
     public async Task<ActionResult<ApiResponse<RevenueReportResponse>>> GetRevenue(
         [FromQuery] DateTime? from,

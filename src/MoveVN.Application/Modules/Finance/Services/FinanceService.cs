@@ -1,10 +1,16 @@
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Modules.Finance.DTOs;
 using MoveVN.Application.Modules.Finance.Interfaces;
+using MoveVN.Application.Modules.Payments.Services;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 
 namespace MoveVN.Application.Modules.Finance.Services;
 
-public class FinanceService(IFinanceReadRepository repository) : IFinanceService
+public class FinanceService(
+    IFinanceReadRepository repository,
+    IPlatformWalletService? platformWalletService = null,
+    ISystemConfigService? systemConfigService = null) : IFinanceService
 {
     public static readonly string[] DetailKinds = ["fees", "held", "payouts", "transactions", "cancellations", "owner-earnings", "refunds"];
 
@@ -63,6 +69,41 @@ public class FinanceService(IFinanceReadRepository repository) : IFinanceService
             TotalPlatformFeeRevenue = points.Sum(p => p.PlatformFeeRevenue),
             TotalWithdrawalsPaid = points.Sum(p => p.WithdrawalsPaid),
         };
+    }
+
+    public async Task<FinanceAlertResponse> GetAlertsAsync(CancellationToken ct = default)
+    {
+        if (platformWalletService is null || systemConfigService is null)
+            throw new ValidationException(["Dịch vụ cảnh báo tài chính chưa được cấu hình đầy đủ."]);
+
+        var returningStuckHours = await systemConfigService.GetIntAsync(SystemConfigKeys.ReturningStuckHours, 24, ct);
+        var scan = await repository.GetStuckDepositScanAsync(DateTime.UtcNow, Math.Max(1, returningStuckHours), ct);
+
+        var platformWalletUserId = await platformWalletService.TryGetPlatformWalletUserIdAsync(ct);
+        var alerts = new FinanceAlertResponse
+        {
+            PlatformWalletConfigured = platformWalletUserId.HasValue,
+            PlatformWalletIssue = platformWalletUserId.HasValue ? null : "Chưa cấu hình ví nền tảng (biến môi trường PLATFORM_WALLET_USER_ID hoặc cấu hình platform_wallet_user_id). Phí nền tảng sẽ không ghi được cho tới khi cấu hình đúng.",
+            CompletedMissingCheckoutCount = scan.CompletedMissingCheckoutCount,
+            CompletedMissingCheckoutAmount = scan.CompletedMissingCheckoutAmount,
+            InProgressOverdueCount = scan.InProgressOverdueCount,
+            InProgressOverdueAmount = scan.InProgressOverdueAmount,
+            ReturningStuckCount = scan.ReturningStuckCount,
+            ReturningStuckAmount = scan.ReturningStuckAmount,
+            PendingPlatformFeeCount = scan.PendingPlatformFeeCount,
+        };
+
+        if (!alerts.PlatformWalletConfigured) alerts.Messages.Add(alerts.PlatformWalletIssue!);
+        if (alerts.CompletedMissingCheckoutCount > 0)
+            alerts.Messages.Add($"{alerts.CompletedMissingCheckoutCount} booking hoàn tất nhưng thiếu biên bản check-out, cọc {alerts.CompletedMissingCheckoutAmount:N0}đ chưa quyết toán được.");
+        if (alerts.InProgressOverdueCount > 0)
+            alerts.Messages.Add($"{alerts.InProgressOverdueCount} booking đang thuê đã quá hạn trả xe, cọc {alerts.InProgressOverdueAmount:N0}đ đang bị giữ.");
+        if (alerts.ReturningStuckCount > 0)
+            alerts.Messages.Add($"{alerts.ReturningStuckCount} booking chờ xác nhận trả xe quá {returningStuckHours} giờ, cọc {alerts.ReturningStuckAmount:N0}đ đang bị giữ.");
+        if (alerts.PendingPlatformFeeCount > 0)
+            alerts.Messages.Add($"{alerts.PendingPlatformFeeCount} booking đã quyết toán nhưng chưa ghi được phí nền tảng; job đối soát sẽ thu lại.");
+
+        return alerts;
     }
 
     private static DateTime BucketStart(DateTime date, string mode) => mode switch {

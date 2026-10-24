@@ -1,5 +1,7 @@
 using System.Text.Json;
 using Hangfire;
+using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Bookings.Services;
@@ -64,6 +66,7 @@ public class BookingAutoCancelJob
             await AutoCancelOverdueBookingsAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoReleaseCompletedEscrowAsync(scope.ServiceProvider, cancellationToken);
             await AutoConfirmOwnerReceiptAsync(scope.ServiceProvider, systemConfig, cancellationToken);
+            await CollectPendingPlatformFeesAsync(scope.ServiceProvider, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -290,6 +293,7 @@ public class BookingAutoCancelJob
         var contractService = serviceProvider.GetRequiredService<IContractService>();
         var walletService = serviceProvider.GetRequiredService<IBookingWalletService>();
         var disputeRepository = serviceProvider.GetRequiredService<IDisputeRepository>();
+        var lockService = serviceProvider.GetRequiredService<IRedisLockService>();
 
         var now = DateTime.UtcNow;
         var overdueHours = await systemConfig.GetIntAsync(SystemConfigKeys.OverdueCancelHours, 24, cancellationToken);
@@ -308,77 +312,102 @@ public class BookingAutoCancelJob
         var cancelledBookings = new List<Booking>();
         foreach (var booking in overdueBookings)
         {
-            var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
-            if (reloaded is null || reloaded.Status != "DepositPaid")
-                continue;
-            if (await disputeRepository.HasOpenDisputeForBookingAsync(reloaded.Id, cancellationToken))
-                continue;
-
-            var pendingCheckIn = await bookingRepository.GetInspectionReportAsync(reloaded.Id, "CheckIn", cancellationToken);
-            var hasSupport = await bookingRepository.HasOpenSupportAsync(reloaded.Id, cancellationToken);
-            if (pendingCheckIn?.RequiresRevision == true || hasSupport)
+            // Ổ khóa chung cho MỌI đường hủy booking (API + 2 job nền). Luồng tới sau thấy
+            // đang có người xử lý thì đi ra, chờ lần quét sau — tránh ghi đè chéo làm hỏng dữ liệu cọc.
+            var lockHandle = await lockService.AcquireLockAsync(
+                $"booking:cancel:{booking.Id}", TimeSpan.FromSeconds(60), cancellationToken);
+            if (lockHandle is null)
             {
-                _logger.LogInformation("Deferred no-show cancellation for booking {BookingId}: check-in revision awaits assistance.", reloaded.Id);
+                _logger.LogInformation("Booking {BookingId} đang được xử lý ở luồng khác; bỏ qua lần quét này.", booking.Id);
                 continue;
             }
 
-            var paidDeposit = await walletService.GetPaidDepositAmountAsync(reloaded.Id, cancellationToken);
-            var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, reloaded, now, cancellationToken);
-            var quote = pickupDelayed
-                ? walletService.BuildContractOverdueQuote(reloaded, paidDeposit, now, "Xe từ chuyến trước trả muộn: hoàn toàn bộ cọc cho khách bị ảnh hưởng.")
-                : walletService.BuildCancellationQuote(reloaded, paidDeposit, now);
-            var reason = pickupDelayed
-                ? "Xe không sẵn sàng đúng giờ do chuyến trước trả muộn. Hủy và hoàn toàn bộ cọc, không phạt khách."
-                : $"Khách không thực hiện nhận xe sau hơn {overdueHours:0} giờ. Hệ thống tự động hủy booking quá hạn.";
-
-            await disputeRepository.ExecuteInTransactionAsync(async ct =>
+            try
             {
-                await walletService.ApplyCancellationWalletSettlementAsync(reloaded, quote, now, ct,
-                    pickupDelayed ? "PreviousBookingLateReturn" : "OverdueNoShow");
-                await contractService.CancelLiveForBookingAsync(reloaded.Id, reason, null, ct);
+                var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
+                if (reloaded is null || reloaded.Status != "DepositPaid")
+                    continue;
+                if (await disputeRepository.HasOpenDisputeForBookingAsync(reloaded.Id, cancellationToken))
+                    continue;
 
-                var previousStatus = reloaded.Status;
-                reloaded.Status = "Cancelled";
-                reloaded.CancelReason = reason;
-                reloaded.CancelledAt = now;
-                reloaded.UpdatedAt = now;
-                reloaded.CancellationSource = pickupDelayed ? "PreviousBookingLateReturn" : "OverdueNoShow";
-                if (!quote.HasPaidDeposit)
-                    reloaded.CancellationPolicyTier = "UnpaidFree";
-                bookingRepository.Update(reloaded);
-
-                await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
+                var pendingCheckIn = await bookingRepository.GetInspectionReportAsync(reloaded.Id, "CheckIn", cancellationToken);
+                var hasSupport = await bookingRepository.HasOpenSupportAsync(reloaded.Id, cancellationToken);
+                if (pendingCheckIn?.RequiresRevision == true || hasSupport)
                 {
-                    BookingId = reloaded.Id,
-                    FromStatus = previousStatus,
-                    ToStatus = "Cancelled",
-                    ChangedBy = null,
-                    Note = $"{reason} Hoàn cọc: {quote.RefundAmount:N0}đ; khấu trừ: {quote.ForfeitedAmount:N0}đ.",
-                    CreatedAt = now
-                }, ct);
+                    _logger.LogInformation("Deferred no-show cancellation for booking {BookingId}: check-in revision awaits assistance.", reloaded.Id);
+                    continue;
+                }
 
-                await auditLogRepository.AddAsync(new AuditLog
+                var paidDeposit = await walletService.GetPaidDepositAmountAsync(reloaded.Id, cancellationToken);
+                var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, reloaded, now, cancellationToken);
+                // Chính sách hủy dùng chung: no-show là lỗi khách → theo chính sách ngày;
+                // xe chuyến trước trả muộn là không phải lỗi khách → hoàn 100%.
+                var quote = walletService.BuildAutoCancellationQuote(
+                    reloaded, paidDeposit, now, customerFault: true, ownerFault: false, pickupDelayed: pickupDelayed);
+                var reason = pickupDelayed
+                    ? "Xe không sẵn sàng đúng giờ do chuyến trước trả muộn. Hủy và hoàn toàn bộ cọc, không phạt khách."
+                    : $"Khách không thực hiện nhận xe sau hơn {overdueHours:0} giờ. Hệ thống tự động hủy booking quá hạn.";
+
+                await disputeRepository.ExecuteInTransactionAsync(async ct =>
                 {
-                    ActorId = null,
-                    ActorRole = "System",
-                    Action = "BookingAutoCancelled",
-                    EntityType = nameof(Booking),
-                    EntityId = reloaded.Id,
-                    OldValue = JsonSerializer.Serialize(new { Status = previousStatus }),
-                    NewValue = JsonSerializer.Serialize(new
+                    await walletService.ApplyCancellationWalletSettlementAsync(reloaded, quote, now, ct,
+                        pickupDelayed ? "PreviousBookingLateReturn" : "OverdueNoShow");
+                    await contractService.CancelLiveForBookingAsync(reloaded.Id, reason, null, ct);
+
+                    var previousStatus = reloaded.Status;
+                    reloaded.Status = "Cancelled";
+                    reloaded.CancelReason = reason;
+                    reloaded.CancelledAt = now;
+                    reloaded.UpdatedAt = now;
+                    reloaded.CancellationSource = pickupDelayed ? "PreviousBookingLateReturn" : "OverdueNoShow";
+                    if (!quote.HasPaidDeposit)
+                        reloaded.CancellationPolicyTier = "UnpaidFree";
+                    bookingRepository.Update(reloaded);
+
+                    await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
                     {
-                        reloaded.Status,
-                        reloaded.CancelReason,
-                        reloaded.CancellationSource,
-                        reloaded.CancelledAt
-                    }),
-                    CreatedAt = now
-                }, ct);
+                        BookingId = reloaded.Id,
+                        FromStatus = previousStatus,
+                        ToStatus = "Cancelled",
+                        ChangedBy = null,
+                        Note = $"{reason} Hoàn cọc: {quote.RefundAmount:N0}đ; khấu trừ: {quote.ForfeitedAmount:N0}đ.",
+                        CreatedAt = now
+                    }, ct);
 
-                await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
-                await bookingRepository.SaveChangesAsync(ct);
-            }, cancellationToken);
-            cancelledBookings.Add(reloaded);
+                    await auditLogRepository.AddAsync(new AuditLog
+                    {
+                        ActorId = null,
+                        ActorRole = "System",
+                        Action = "BookingAutoCancelled",
+                        EntityType = nameof(Booking),
+                        EntityId = reloaded.Id,
+                        OldValue = JsonSerializer.Serialize(new { Status = previousStatus }),
+                        NewValue = JsonSerializer.Serialize(new
+                        {
+                            reloaded.Status,
+                            reloaded.CancelReason,
+                            reloaded.CancellationSource,
+                            reloaded.CancelledAt
+                        }),
+                        CreatedAt = now
+                    }, ct);
+
+                    await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
+                    await bookingRepository.SaveChangesAsync(ct);
+                }, cancellationToken);
+                // Phí nền tảng ghi sau commit, transaction riêng — lỗi ví nền tảng không thể làm mất việc hủy.
+                await walletService.TrySettlePlatformFeeAsync(reloaded, now, cancellationToken);
+                cancelledBookings.Add(reloaded);
+            }
+            // Một booking bị luồng khác ghi trước chỉ bỏ qua chính nó, KHÔNG làm sập cả batch 50 booking.
+            catch (DbUpdateConcurrencyException)
+            {
+                _logger.LogInformation("Booking {BookingId} đã bị luồng khác thay đổi; bỏ qua.", booking.Id);
+            }
+            finally
+            {
+                await lockService.ReleaseLockAsync(lockHandle, cancellationToken);
+            }
         }
 
         foreach (var booking in cancelledBookings)
@@ -413,6 +442,26 @@ public class BookingAutoCancelJob
         var confirmedCount = await bookingService.AutoConfirmOwnerReceiptAsync(DefaultBatchSize, cancellationToken);
         if (confirmedCount > 0)
             _logger.LogInformation("Auto-confirmed owner receipt for {Count} returned booking(s).", confirmedCount);
+    }
+
+    /// <summary>
+    /// Đối soát phí nền tảng: quét booking đã quyết toán escrow nhưng phí chưa ghi vào ví sàn
+    /// (ví nền tảng sai cấu hình lúc quyết toán, job chết giữa chừng...) và thu lại.
+    /// Lỗi thu phí chỉ log — không bao giờ làm job chính fail.
+    /// </summary>
+    private async Task CollectPendingPlatformFeesAsync(IServiceProvider serviceProvider, CancellationToken cancellationToken)
+    {
+        var walletService = serviceProvider.GetRequiredService<IBookingWalletService>();
+        try
+        {
+            var collected = await walletService.CollectPendingPlatformFeesAsync(GetBatchSize(), cancellationToken);
+            if (collected > 0)
+                _logger.LogInformation("Collected pending platform fee for {Count} booking(s).", collected);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(exception, "Pending platform fee sweep failed; will retry on next run.");
+        }
     }
 
     private async Task NotifyBookingAutoRejectedAsync(

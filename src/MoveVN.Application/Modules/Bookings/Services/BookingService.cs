@@ -820,6 +820,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                     await _sponsorReversalService.ReverseForCancellationAsync(booking.Id, "Booking cancelled", ct);
                 await _repo.SaveChangesAsync(ct);
             }, cancellationToken);
+            await _walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
             await InvalidatePricingForBookingAsync(booking, cancellationToken);
 
             await _auditLog.LogAsync(customerId, "Customer", "Booking.Cancel", "Booking", booking.Id,
@@ -956,6 +957,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                     await _sponsorReversalService.ReverseForCancellationAsync(booking.Id, "Booking cancelled", ct);
                 await _repo.SaveChangesAsync(ct);
             }, cancellationToken);
+            await _walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
             await InvalidatePricingForBookingAsync(booking, cancellationToken);
 
             await _auditLog.LogAsync(ownerId, "Owner", "Booking.Cancel", "Booking", booking.Id,
@@ -1104,6 +1106,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
 
+        // Phí nền tảng ghi SAU commit (riêng transaction với tiền khách/chủ xe).
+        await _walletService.TrySettlePlatformFeeAsync(booking, DateTime.UtcNow, cancellationToken);
+
         // Thu hồi phạt trễ còn nợ (khách có thể đã nạp thêm trong 48h chờ). Không chặn giải ngân:
         // thiếu vẫn giữ Unpaid để thu ngoài, đã thu thì surcharge chuyển Charged.
         try
@@ -1151,6 +1156,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var now = DateTime.UtcNow;
         var candidates = await _repo.GetCompletedWithHeldEscrowAsync(batchSize, cancellationToken);
         var releasedCount = 0;
+        var stuckMissingCheckout = new List<Booking>();
 
         foreach (var candidate in candidates)
         {
@@ -1164,6 +1170,10 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
             if (checkOut is null)
             {
+                // Booking hoàn tất nhưng mất biên bản check-out: không thể quyết toán escrow tự động
+                // (điều kiện cọc theo docs). Đây là bất thường dữ liệu — leo thang nhân viên thay vì
+                // bỏ qua im lặng mãi mãi, để cọc không bị kẹt vô thời hạn.
+                stuckMissingCheckout.Add(booking);
                 continue;
             }
 
@@ -1180,6 +1190,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 await _repo.SaveChangesAsync(ct);
             }, cancellationToken);
 
+            await _walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
+
             try { await _walletService.TryCollectUnpaidSurchargesAsync(booking, now, cancellationToken); }
             catch (Exception ex)
             {
@@ -1190,9 +1202,59 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             _logger.LogInformation("Auto-released escrow for booking {BookingId} ({BookingCode}).", booking.Id, booking.BookingCode);
         }
 
+        if (stuckMissingCheckout.Count > 0)
+        {
+            await EscalateStuckCompletedEscrowAsync(stuckMissingCheckout, now, cancellationToken);
+        }
+
         if (releasedCount > 0)
             _logger.LogInformation("Auto-released escrow for {Count} completed booking(s).", releasedCount);
         return releasedCount;
+    }
+
+    /// <summary>
+    /// Cảnh báo nhân viên về booking đã Completed nhưng thiếu biên bản check-out khiến cọc kẹt.
+    /// Không tự quyết toán thay; dedupe theo mã booking để không spam lặp mỗi lần quét.
+    /// </summary>
+    private async Task EscalateStuckCompletedEscrowAsync(
+        List<Booking> stuckBookings,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var staffIds = await _disputeRepository.GetStaffUserIdsAsync(cancellationToken);
+        if (staffIds.Count == 0)
+        {
+            _logger.LogWarning("Có {Count} booking Completed-Held thiếu biên bản check-out nhưng không có nhân viên để cảnh báo.", stuckBookings.Count);
+            return;
+        }
+
+        foreach (var booking in stuckBookings)
+        {
+            await _auditLog.LogAsync(null, "System", "Booking.StuckEscrowMissingCheckout", "Booking", booking.Id,
+                booking.Status, JsonSerializer.Serialize(new { booking.EscrowAmount, booking.EscrowStatus }), ct: cancellationToken);
+
+            foreach (var staffId in staffIds)
+            {
+                try
+                {
+                    await NotifyUserAsync(
+                        staffId,
+                        booking,
+                        "Cọc kẹt: thiếu biên bản check-out",
+                        $"{booking.BookingCode}: Booking đã hoàn tất nhưng không có biên bản check-out nên chưa thể quyết toán khoản cọc {booking.EscrowAmount:N0}đ. Vui lòng kiểm tra và xử lý thủ công.",
+                        "staff",
+                        $"/staff/bookings/{booking.Id}",
+                        "StuckEscrowMissingCheckout",
+                        cancellationToken);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger.LogWarning(ex, "Không gửi được cảnh báo cọc kẹt cho booking {BookingId} tới nhân viên {StaffId}.", booking.Id, staffId);
+                }
+            }
+        }
+
+        _logger.LogWarning("Đã leo cảnh báo {Count} booking Completed-Held thiếu biên bản check-out.", stuckBookings.Count);
     }
 
     public async Task<int> AutoConfirmOwnerReceiptAsync(int batchSize, CancellationToken cancellationToken = default)
@@ -2042,6 +2104,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await _repo.ReturnPromotionUsageAsync(booking.Id, ct);
             await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
+        await _walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
 
         await _auditLog.LogAsync(customerId, "Customer", "Booking.OwnerNoShow", "Booking", booking.Id,
             "DepositPaid", JsonSerializer.Serialize(new { booking.BookingCode, status = "Cancelled", reason }), ct: cancellationToken);

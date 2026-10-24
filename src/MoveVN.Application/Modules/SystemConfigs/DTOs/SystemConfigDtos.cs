@@ -35,6 +35,7 @@ public static class SystemConfigKeys
     public const string SponsorBudgetTotal = "sponsor_budget_total";
     public const string SponsorBudgetPeriodDays = "sponsor_budget_period_days";
     public const string SponsorMaxPerVoucher = "sponsor_max_per_voucher";
+    public const string ReturningStuckHours = "returning_stuck_hours";
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
@@ -66,6 +67,7 @@ public static class SystemConfigKeys
         new(WithdrawalMaxAmount, "Finance", "Số tiền rút tối đa (VND)", "decimal", "100000000", "Số tiền tối đa cho mỗi yêu cầu rút tiền.", 0, 10000000000),
         new(CheckoutAutoConfirmEnabled, "Background jobs", "Tự động xác nhận đã trả xe", "bool", "true", "Cho phép job tự động chuyển booking Returned sang Completed khi không có tranh chấp sau khi trả xe."),
         new(CheckoutAutoConfirmHours, "Background jobs", "Giờ tự động xác nhận trả xe", "int", "72", "Số giờ sau khi khách trả xe mà không có tranh chấp thì hệ thống tự động xác nhận chủ đã nhận xe."),
+        new(ReturningStuckHours, "Finance", "Thời gian cảnh báo trả xe bị treo (giờ)", "int", "24", "Số giờ booking Returned chờ xác nhận trước khi xuất hiện trong cảnh báo tài chính.", 1, 720),
         new(SponsorObligationRecording, "Voucher", "Ghi nhận nghĩa vụ tài trợ", "bool", "false", "Bật để hệ thống ghi lại một khoản 'nghĩa vụ tài trợ' (trạng thái Pending, CHƯA chi tiền) ngay khi khách tạo booking có áp voucher. Mặc định TẮT. Bật cờ này chỉ để theo dõi công nợ, KHÔNG thay thế bước phê duyệt nghiệp vụ."),
         new(SponsorSystemSharedEnabled, "Voucher", "Bật voucher do nền tảng tài trợ (SYSTEM/SHARED)", "bool", "false", "Cho phép dùng voucher mà NỀN TẢNG (MoveVN) chịu tiền: SYSTEM = nền tảng chịu 100%; SHARED = nền tảng chịu theo tỷ lệ chia. Mặc định TẮT ở mọi môi trường. Chỉ bật sau khi đã kiểm chứng luồng tiền/hoàn tiền/giải ngân. Độc lập với cờ 'Ghi nhận nghĩa vụ tài trợ'."),
         new(SponsorBudgetTotal, "Voucher", "Ngân sách tài trợ tối đa mỗi kỳ (VND)", "decimal", "0", "Tổng số tiền nền tảng chịu cho voucher SYSTEM/SHARED trong MỘT KỲ ngân sách. Quá hạn mức này thì voucher SYSTEM/SHARED bị từ chối. Đặt 0 = không giới hạn (chỉ nên dùng khi thử nghiệm).", 0, 10000000000),

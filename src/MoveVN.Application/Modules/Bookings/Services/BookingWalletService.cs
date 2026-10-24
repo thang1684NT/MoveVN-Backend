@@ -119,6 +119,32 @@ public class BookingWalletService : IBookingWalletService
         };
     }
 
+    public BookingCancellationQuote BuildAutoCancellationQuote(
+        Booking booking,
+        decimal paidDeposit,
+        DateTime now,
+        bool customerFault,
+        bool ownerFault,
+        bool pickupDelayed)
+    {
+        // Khách KHÔNG có lỗi (xe chuyến trước trả muộn, hoặc chủ xe lỗi) → hoàn 100%.
+        // Chỉ khi lỗi thuộc về khách mới áp chính sách theo số ngày.
+        // Quy tắc thống nhất này chặn việc cùng một booking bị 2 job tự động xử lý
+        // với 2 kết luận khác nhau (100% hoàn vs khấu trừ toàn bộ).
+        var fullRefund = pickupDelayed || ownerFault || !customerFault;
+        if (fullRefund)
+        {
+            var message = pickupDelayed
+                ? "Xe chưa sẵn sàng do chuyến trước trả muộn: hoàn toàn bộ cọc, không phạt khách."
+                : ownerFault
+                    ? "Chủ xe không hoàn tất nghĩa vụ trước giờ nhận xe: hoàn 100% tiền cọc cho khách hàng."
+                    : "Booking bị hủy mà khách hàng không có lỗi: hoàn 100% tiền cọc.";
+            return BuildContractOverdueQuote(booking, paidDeposit, now, message);
+        }
+
+        return BuildCancellationQuote(booking, paidDeposit, now);
+    }
+
     public async Task ReleaseCompletedEscrowAsync(
         Booking booking,
         DateTime settledAt,
@@ -148,10 +174,11 @@ public class BookingWalletService : IBookingWalletService
         // Cọc = tiền thuê trả trước: khi hoàn tất, toàn bộ escrow là của chủ xe sau khi trừ
         // phí nền tảng. Không trừ bồi thường tranh chấp, hoàn cọc hay phạt trễ từ escrow —
         // các khoản đó chuyển qua ví của chính bên trả tiền (xem TransferBetweenUsersAsync).
+        // Phí nền tảng KHÔNG ghi trong transaction này (tiền người dùng all-or-nothing);
+        // caller gọi TrySettlePlatformFeeAsync sau khi commit để ghi doanh thu sàn riêng.
         var escrowAmount = booking.EscrowAmount;
         if (escrowAmount <= 0m)
             throw new ValidationException(["Không có tiền escrow thực thu để giải ngân; cần đối soát booking."]);
-
         // Phần tài trợ do SÀN chịu cho voucher (0 với voucher OWNER): lấy từ nghĩa vụ đã ghi.
         var sponsorSubsidy = 0m;
         if (_sponsorObligationRepo is not null)
@@ -384,31 +411,11 @@ public class BookingWalletService : IBookingWalletService
             }, ct);
         }
 
-        if (settlement.PlatformFee > 0m
-            && !await _walletRepo.TransactionExistsAsync($"booking_cancel_platform_fee_{booking.Id}", ct))
-        {
-            // Ví nền tảng tập trung (Admin nhỏ nhất, fallback Staff) — xem PlatformWalletService.
-            var platformWallet = await _platformWallet.GetOrCreatePlatformWalletAsync(cancelledAt, ct);
-            await _bookingRepo.SaveChangesAsync(ct);
-            var adminWallet = (await _walletRepo.FindAsync(w => w.UserId == platformWallet.UserId, ct)).FirstOrDefault() ?? platformWallet;
-
-            adminWallet.Balance += settlement.PlatformFee;
-            adminWallet.TotalEarned += settlement.PlatformFee;
-            adminWallet.UpdatedAt = cancelledAt;
-            _walletRepo.Update(adminWallet);
-            await _walletRepo.AddTransactionAsync(new WalletTransaction
-            {
-                WalletId = adminWallet.Id,
-                Type = WalletTransactionType.PlatformFeeRevenue,
-                Amount = settlement.PlatformFee,
-                BalanceAfter = adminWallet.Balance,
-                ReferenceId = booking.Id,
-                IdempotencyKey = $"booking_cancel_platform_fee_{booking.Id}",
-                Note = $"Phí nền tảng giữ lại khi khách hủy booking {booking.BookingCode}",
-                Status = "Completed",
-                CreatedAt = cancelledAt,
-            }, ct);
-        }
+        // Bước ghi phí nền tảng CỐ Ý không nằm trong transaction này:
+        // tiền hoàn khách + bồi thường chủ xe là TIỀN NGƯỜI DÙNG (all-or-nothing),
+        // phí nền tảng chỉ là doanh thu sàn — caller gọi TrySettlePlatformFeeAsync
+        // SAU KHI transaction này commit, lỗi cấu hình ví nền tảng không kéo sập hoàn cọc.
+        // Số phí vẫn được ghi trên booking (CancellationPlatformFee) để job đối soát thu lại.
 
         var paidPayments = await _paymentRepo.FindAsync(
             p => p.BookingId == booking.Id
@@ -491,6 +498,105 @@ public class BookingWalletService : IBookingWalletService
             }), ct: ct);
 
         return feeAmount;
+    }
+
+    /// <summary>
+    /// Phí nền tảng PHẢI thu cho một booking đã quyết toán escrow, kèm idempotency key tương ứng.
+    /// Hủy: dùng CancellationPlatformFee đã ghi khi quyết toán. Giải ngân: tính lại từ escrow + phí cấu hình.
+    /// </summary>
+    private static (decimal Fee, string Key, string Note) DescribeOwedPlatformFee(Booking booking)
+    {
+        if (booking.EscrowSettledAt is null || booking.EscrowStatus == "Held")
+            return (0m, string.Empty, string.Empty);
+
+        if (booking.EscrowStatus == "Released")
+        {
+            var fee = Math.Min(Math.Max(booking.PlatformFee, 0m), Math.Max(booking.EscrowAmount, 0m));
+            return (fee, $"booking_platform_fee_{booking.Id}",
+                $"Phí nền tảng từ booking {booking.BookingCode}: {fee:N0}đ");
+        }
+
+        // Trạng thái hủy đã phân bổ escrow: Refunded / PartiallyForfeited / Forfeited.
+        var cancellationFee = Math.Max(booking.CancellationPlatformFee, 0m);
+        return (cancellationFee, $"booking_cancel_platform_fee_{booking.Id}",
+            $"Phí nền tảng giữ lại khi hủy booking {booking.BookingCode}");
+    }
+
+    public async Task<bool> TrySettlePlatformFeeAsync(Booking booking, DateTime settledAt, CancellationToken ct = default)
+    {
+        var (feeAmount, idempotencyKey, note) = DescribeOwedPlatformFee(booking);
+        if (feeAmount <= 0m || string.IsNullOrEmpty(idempotencyKey))
+            return true;
+        if (await _walletRepo.TransactionExistsAsync(idempotencyKey, ct))
+            return true;
+
+        try
+        {
+            await _disputeRepository.ExecuteInTransactionAsync(async innerCt =>
+            {
+                if (await _walletRepo.TransactionExistsAsync(idempotencyKey, innerCt))
+                    return;
+
+                var adminWallet = await _platformWallet.TryGetOrCreatePlatformWalletAsync(settledAt, innerCt);
+                if (adminWallet is null)
+                    throw new ValidationException(["Chưa cấu hình ví nền tảng hợp lệ (platform_wallet_user_id)."]);
+                await _bookingRepo.SaveChangesAsync(innerCt);
+                adminWallet = (await _walletRepo.FindAsync(w => w.UserId == adminWallet.UserId, innerCt)).FirstOrDefault() ?? adminWallet;
+
+                adminWallet.Balance += feeAmount;
+                adminWallet.TotalEarned += feeAmount;
+                adminWallet.UpdatedAt = settledAt;
+                _walletRepo.Update(adminWallet);
+                await _walletRepo.AddTransactionAsync(new WalletTransaction
+                {
+                    WalletId = adminWallet.Id,
+                    Type = WalletTransactionType.PlatformFeeRevenue,
+                    Amount = feeAmount,
+                    BalanceAfter = adminWallet.Balance,
+                    ReferenceId = booking.Id,
+                    IdempotencyKey = idempotencyKey,
+                    Note = note,
+                    Status = "Completed",
+                    CreatedAt = settledAt,
+                }, innerCt);
+                await _bookingRepo.SaveChangesAsync(innerCt);
+
+                await _auditLog.LogAsync(null, "System", "Wallet.PlatformFee", "Wallet", adminWallet.Id,
+                    null, System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        bookingId = booking.Id,
+                        bookingCode = booking.BookingCode,
+                        feeAmount,
+                    }), ct: innerCt);
+            }, ct);
+            return true;
+        }
+        catch (Exception exception)
+        {
+            // KHÔNG ném exception ra ngoài: tiền khách/chủ xe đã quyết toán xong trong transaction
+            // riêng; phí nền tảng là doanh thu sàn — ghi log rõ lý do và để job đối soát thu lại sau.
+            var reason = exception is ValidationException validation
+                ? string.Join("; ", validation.Errors)
+                : exception.Message;
+            _logger.LogError(exception,
+                "Không thể ghi phí nền tảng {FeeAmount:N0}đ cho booking {BookingId} ({BookingCode}): {Reason}. " +
+                "Tiền khách/chủ xe đã quyết toán xong; phí nền tảng sẽ được job đối soát thu lại sau khi sửa cấu hình ví nền tảng.",
+                feeAmount, booking.Id, booking.BookingCode, reason);
+            return false;
+        }
+    }
+
+    public async Task<int> CollectPendingPlatformFeesAsync(int batchSize, CancellationToken ct = default)
+    {
+        var candidates = await _bookingRepo.GetSettledWithPendingPlatformFeeAsync(batchSize, ct);
+        var collected = 0;
+        foreach (var booking in candidates)
+        {
+            var settledAt = booking.EscrowSettledAt ?? DateTime.UtcNow;
+            if (await TrySettlePlatformFeeAsync(booking, settledAt, ct))
+                collected++;
+        }
+        return collected;
     }
 
     public async Task AutoPayoutToOwnerAsync(Booking booking, decimal ownerAmount, CancellationToken ct = default)
