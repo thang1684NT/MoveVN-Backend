@@ -60,4 +60,13 @@ public class ReviewsController : BaseApiController
         var result = await _reviewService.HasReviewedAsync(bookingId, userId, cancellationToken);
         return Success(result);
     }
+
+    [Authorize(Roles = "Customer,Owner")]
+    [HttpPut("{reviewId:long}/reply")]
+    public async Task<ActionResult<ApiResponse<ReviewResponse>>> Reply(long reviewId, ReviewReplyRequest request, CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var result = await _reviewService.ReplyAsync(reviewId, userId, request, cancellationToken);
+        return Success(result, "Đã lưu phản hồi đánh giá.");
+    }
 }

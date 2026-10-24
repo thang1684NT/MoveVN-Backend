@@ -64,4 +64,18 @@ public class PublicProfileReview
     public byte Rating { get; set; }
     public string? Comment { get; set; }
     public DateTime CreatedAt { get; set; }
+    public PublicProfileReviewReply? Reply { get; set; }
+}
+
+public class PublicProfileReviewReply
+{
+    public long Id { get; set; }
+    public long ReviewId { get; set; }
+    public long ReplierId { get; set; }
+    public string ReplierName { get; set; } = string.Empty;
+    public string? ReplierAvatar { get; set; }
+    public string Comment { get; set; } = string.Empty;
+    public DateTime CreatedAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+    public int Version { get; set; }
 }

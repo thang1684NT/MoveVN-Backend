@@ -3,7 +3,12 @@ using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Reviews.DTOs;
 using MoveVN.Application.Modules.Reviews.Interfaces;
+using MoveVN.Application.Modules.Notifications.DTOs;
+using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Domain.Entities;
+using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using MoveVN.Application.Common.Errors;
 
 namespace MoveVN.Application.Modules.Reviews.Services;
 
@@ -11,11 +16,15 @@ public class ReviewService : IReviewService
 {
     private readonly IBookingRepository _repo;
     private readonly IUserRepository _userRepo;
+    private readonly INotificationService _notificationService;
+    private readonly ILogger<ReviewService> _logger;
 
-    public ReviewService(IBookingRepository repo, IUserRepository userRepo)
+    public ReviewService(IBookingRepository repo, IUserRepository userRepo, INotificationService notificationService, ILogger<ReviewService> logger)
     {
         _repo = repo;
         _userRepo = userRepo;
+        _notificationService = notificationService;
+        _logger = logger;
     }
 
     public async Task<ReviewResponse> CreateCustomerReviewAsync(long bookingId, long customerId, CreateReviewRequest request, CancellationToken cancellationToken = default)
@@ -120,9 +129,90 @@ public class ReviewService : IReviewService
     public async Task<bool> HasReviewedAsync(long bookingId, long userId, CancellationToken cancellationToken = default)
         => await _repo.HasReviewAsync(bookingId, userId, cancellationToken);
 
+    public async Task<ReviewResponse> ReplyAsync(long reviewId, long userId, ReviewReplyRequest request, CancellationToken cancellationToken = default)
+    {
+        var review = await _repo.GetReviewByIdAsync(reviewId, cancellationToken)
+            ?? throw new NotFoundException("Đánh giá không tồn tại.");
+
+        if (!review.IsPublic)
+            throw new ValidationException(new[] { "Chỉ có thể phản hồi đánh giá công khai." });
+
+        if (review.RevieweeId != userId)
+            throw new AppException(ErrorCode.FORBIDDEN, ["Bạn chỉ có thể phản hồi đánh giá dành cho mình."]);
+
+        var booking = await _repo.GetByIdAsync(review.BookingId, cancellationToken)
+            ?? throw new NotFoundException("Booking không tồn tại.");
+        if (booking.Status != "Completed")
+            throw new ValidationException(["Chỉ có thể phản hồi sau khi chuyến đi hoàn thành."]);
+        var isCustomerReview = booking.CustomerId == review.ReviewerId && booking.OwnerId == review.RevieweeId;
+        var isOwnerReview = booking.OwnerId == review.ReviewerId && booking.CustomerId == review.RevieweeId;
+        if (review.ReviewerId == userId || (!isCustomerReview && !isOwnerReview))
+            throw new AppException(ErrorCode.FORBIDDEN);
+
+        var comment = request.Comment?.Trim() ?? string.Empty;
+        if (comment.Length is < 1 or > 1000)
+            throw new ValidationException(new[] { "Phản hồi phải có từ 1 đến 1000 ký tự." });
+
+        var now = DateTime.UtcNow;
+        var existingReply = review.Reply;
+        if ((existingReply is null && request.Version is not null) ||
+            (existingReply is not null && request.Version != existingReply.Version))
+            throw new AppException(ErrorCode.REVIEW_REPLY_CONFLICT);
+        if (existingReply is null)
+        {
+            review.Reply = new ReviewReply
+            {
+                ReviewId = review.Id,
+                ReplierId = userId,
+                Comment = comment,
+                CreatedAt = now,
+                UpdatedAt = now,
+            };
+            await _repo.AddReviewReplyAsync(review.Reply, cancellationToken);
+        }
+        else
+        {
+            existingReply.Comment = comment;
+            existingReply.UpdatedAt = now;
+            existingReply.Version++;
+        }
+
+        await _repo.SaveReviewReplyAsync(cancellationToken);
+
+        // Retry notification creation on subsequent saves if delivery previously failed.
+        // The deduplication key prevents edits or retries from producing duplicate alerts.
+        try
+        {
+            var replier = await _userRepo.GetByIdAsync(userId, cancellationToken);
+            await _notificationService.CreateAsync(new CreateNotificationRequest
+            {
+                UserId = review.ReviewerId,
+                Type = "ReviewReply",
+                Title = "Có phản hồi mới cho đánh giá của bạn",
+                Body = $"{replier?.FullName ?? "Người dùng MoveVN"} đã phản hồi đánh giá của bạn.",
+                DataJson = JsonSerializer.Serialize(new
+                {
+                    targetPath = $"/booking/{review.BookingId}",
+                    reviewId = review.Id,
+                    bookingId = review.BookingId,
+                }),
+                Channel = "InApp",
+                DeduplicationKey = $"review-reply:{review.Id}",
+            }, cancellationToken);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _logger.LogWarning(ex, "Review {ReviewId} reply was saved, but its notification could not be delivered", review.Id);
+        }
+
+        var reviewType = isCustomerReview ? "Customer" : "Owner";
+        return await MapAsync(review, reviewType, cancellationToken);
+    }
+
     private async Task<ReviewResponse> MapAsync(Review r, string reviewType, CancellationToken cancellationToken)
     {
         var reviewer = await _userRepo.GetByIdAsync(r.ReviewerId, cancellationToken);
+        var replier = r.Reply is null ? null : await _userRepo.GetByIdAsync(r.Reply.ReplierId, cancellationToken);
         return new ReviewResponse
         {
             Id = r.Id,
@@ -139,6 +229,18 @@ public class ReviewService : IReviewService
             Comment = r.Comment,
             ReviewType = reviewType,
             CreatedAt = r.CreatedAt,
+            Reply = r.Reply is null ? null : new ReviewReplyResponse
+            {
+                Id = r.Reply.Id,
+                ReviewId = r.Reply.ReviewId,
+                ReplierId = r.Reply.ReplierId,
+                ReplierName = replier?.FullName ?? "Người dùng MoveVN",
+                ReplierAvatar = replier?.AvatarUrl,
+                Comment = r.Reply.Comment,
+                CreatedAt = r.Reply.CreatedAt,
+                UpdatedAt = r.Reply.UpdatedAt,
+                Version = r.Reply.Version,
+            },
         };
     }
 }

@@ -400,14 +400,37 @@ public class BookingRepository : IBookingRepository
     public async Task AddReviewAsync(Review review, CancellationToken cancellationToken = default)
         => await _context.Reviews.AddAsync(review, cancellationToken);
 
+    public async Task<Review?> GetReviewByIdAsync(long reviewId, CancellationToken cancellationToken = default)
+        => await _context.Reviews
+            .Include(review => review.Reply)
+            .FirstOrDefaultAsync(review => review.Id == reviewId, cancellationToken);
+
+    public async Task AddReviewReplyAsync(ReviewReply reply, CancellationToken cancellationToken = default)
+        => await _context.ReviewReplies.AddAsync(reply, cancellationToken);
+
+    public async Task SaveReviewReplyAsync(CancellationToken cancellationToken = default)
+    {
+        try { await _context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new MoveVN.Application.Common.Exceptions.AppException(MoveVN.Application.Common.Errors.ErrorCode.REVIEW_REPLY_CONFLICT);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505", ConstraintName: "IX_ReviewReplies_review_id" })
+        {
+            throw new MoveVN.Application.Common.Exceptions.AppException(MoveVN.Application.Common.Errors.ErrorCode.REVIEW_REPLY_CONFLICT);
+        }
+    }
+
     public async Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default)
         => await _context.Reviews
-            .Where(r => r.BookingId == bookingId)
+            .Include(review => review.Reply)
+            .Where(r => r.BookingId == bookingId && r.IsPublic)
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync(cancellationToken);
 
     public async Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default)
         => await _context.Reviews
+            .Include(review => review.Reply)
             .Where(r => r.VehicleId == vehicleId && r.IsPublic)
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync(cancellationToken);
@@ -429,6 +452,7 @@ public class BookingRepository : IBookingRepository
 
     public async Task<List<Review>> GetRecentPublicReviewsByRevieweeIdAsync(long revieweeId, int take, CancellationToken cancellationToken = default)
         => await _context.Reviews
+            .Include(review => review.Reply)
             .Where(r => r.RevieweeId == revieweeId && r.IsPublic)
             .OrderByDescending(r => r.CreatedAt)
             .Take(take)
