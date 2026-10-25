@@ -16,6 +16,7 @@ public class MongoIndexInitializer
     {
         await DisableAuditTtlAsync(cancellationToken);
         await EnsureUniqueActiveBookingRoomIndexAsync(cancellationToken);
+        await EnsureGpsPointsCollectionAsync(cancellationToken);
 
         await _context.ChatRooms.Indexes.CreateManyAsync([
             new CreateIndexModel<ChatRoomDocument>(Builders<ChatRoomDocument>.IndexKeys.Ascending("participants.userId"))
@@ -121,6 +122,65 @@ public class MongoIndexInitializer
             new CreateIndexModel<ContractAuditLogDocument>(Builders<ContractAuditLogDocument>.IndexKeys.Ascending(x => x.ActorId).Descending(x => x.Timestamp)),
             new CreateIndexModel<ContractAuditLogDocument>(Builders<ContractAuditLogDocument>.IndexKeys.Descending(x => x.Timestamp).Descending(x => x.Id))
         ], cancellationToken);
+    }
+
+    /// <summary>
+    /// Collection "gps_points" là time-series (timeField = Timestamp, metaField = Meta)
+    /// với TTL 90 ngày ngay từ lúc tạo. Nếu collection đã tồn tại dạng thường
+    /// (tạo trước khi có time-series) thì fallback: TTL bằng index Timestamp.
+    /// </summary>
+    private async Task EnsureGpsPointsCollectionAsync(CancellationToken cancellationToken)
+    {
+        var names = await _context.Database.ListCollectionNamesAsync(
+            new ListCollectionNamesOptions { Filter = new MongoDB.Bson.BsonDocument("name", "gps_points") }, cancellationToken);
+        var exists = (await names.ToListAsync(cancellationToken)).Count > 0;
+
+        if (!exists)
+        {
+            try
+            {
+                // Tạo time-series bằng lệnh create trực tiếp (TTL 90 ngày ngay từ lúc tạo).
+                await _context.Database.RunCommandAsync(
+                    new MongoDB.Driver.BsonDocumentCommand<MongoDB.Bson.BsonDocument>(new MongoDB.Bson.BsonDocument
+                    {
+                        { "create", "gps_points" },
+                        { "timeseries", new MongoDB.Bson.BsonDocument
+                            {
+                                { "timeField", nameof(GpsPointDocument.Timestamp) },
+                                { "metaField", nameof(GpsPointDocument.Meta) },
+                                { "granularity", "seconds" },
+                            }
+                        },
+                        { "expireAfterSeconds", 90L * 24 * 3600 },
+                    }), cancellationToken: cancellationToken);
+                exists = false; // vừa tạo time-series: TTL đã nằm ở collection, không tạo index TTL
+            }
+            catch (MongoCommandException exception) when (exception.Code == 48)
+            {
+                exists = true; // NamespaceExists: đã có collection thường
+            }
+        }
+
+        var models = new List<CreateIndexModel<GpsPointDocument>>
+        {
+            new(Builders<GpsPointDocument>.IndexKeys.Ascending("Meta.BookingId").Ascending(point => point.Timestamp)),
+        };
+        if (exists)
+        {
+            models.Add(new CreateIndexModel<GpsPointDocument>(
+                Builders<GpsPointDocument>.IndexKeys.Ascending(point => point.Timestamp),
+                new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(90) }));
+        }
+
+        try
+        {
+            await _context.GpsPoints.Indexes.CreateManyAsync(models, cancellationToken);
+        }
+        catch (MongoCommandException exception) when (exception.CodeName == "InvalidOptions")
+        {
+            // Collection thực ra là time-series nên từ chối index TTL — chỉ giữ index meta+thời gian.
+            await _context.GpsPoints.Indexes.CreateOneAsync(models[0], cancellationToken: cancellationToken);
+        }
     }
 
     private async Task DisableAuditTtlAsync(CancellationToken ct)

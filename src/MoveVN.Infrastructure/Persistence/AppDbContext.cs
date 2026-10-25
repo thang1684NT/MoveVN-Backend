@@ -114,6 +114,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<WalletTransaction> WalletTransactions { get; set; }
     public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
     public DbSet<VoucherClaim> VoucherClaims => Set<VoucherClaim>();
+    public DbSet<TrackingSession> TrackingSessions => Set<TrackingSession>();
+    public DbSet<TripSummary> TripSummaries => Set<TripSummary>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -183,6 +185,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasIndex(entity => new { entity.UserId, entity.DeduplicationKey })
             .IsUnique()
             .HasFilter("deduplication_key IS NOT NULL");
+        builder.Entity<TrackingSession>().HasIndex(entity => entity.BookingId).IsUnique();
+        builder.Entity<TrackingSession>().HasIndex(entity => new { entity.State, entity.LastSeenAt });
+        builder.Entity<TripSummary>().HasIndex(entity => entity.BookingId).IsUnique();
         builder.Entity<SystemConfig>().HasIndex(entity => entity.ConfigKey).IsUnique();
         builder.Entity<RefreshToken>()
             .HasIndex(entity => entity.AccessTokenJti)

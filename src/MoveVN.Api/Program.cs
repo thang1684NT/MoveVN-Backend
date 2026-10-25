@@ -93,6 +93,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserContext, CurrentUserContext>();
 builder.Services.AddScoped<INotificationRealtimeDispatcher, SignalRNotificationRealtimeDispatcher>();
 builder.Services.AddScoped<IChatRealtimeDispatcher, SignalRChatRealtimeDispatcher>();
+builder.Services.AddScoped<MoveVN.Application.Modules.GpsTracking.Interfaces.IGpsRealtimeDispatcher, SignalRGpsRealtimeDispatcher>();
 builder.Services.AddControllers().AddJsonOptions(o =>
 {
     o.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
@@ -133,6 +134,7 @@ builder.Services.AddHostedService<ReportCenterBackgroundService>();
 builder.Services.AddHostedService<SupportQualityBackgroundService>();
 builder.Services.AddHostedService<BookingPayoutBackgroundService>();
     builder.Services.AddHostedService<ContractLifecycleBackgroundService>();
+builder.Services.AddHostedService<GpsStaleCheckBackgroundService>();
 
 const string frontendCorsPolicy = "Frontend";
 var allowedOrigins = builder.Configuration
@@ -218,7 +220,8 @@ builder.Services
                 if (!string.IsNullOrWhiteSpace(accessToken)
                     && (path.StartsWithSegments("/hubs/presence")
                         || path.StartsWithSegments("/hubs/notifications")
-                        || path.StartsWithSegments("/hubs/chat")))
+                        || path.StartsWithSegments("/hubs/chat")
+                        || path.StartsWithSegments("/hubs/tracking")))
                 {
                     context.Token = accessToken;
                 }
@@ -349,6 +352,7 @@ app.MapHealthChecks("/health/assistant");
 app.MapHub<PresenceHub>("/hubs/presence");
 app.MapHub<NotificationHub>("/hubs/notifications");
 app.MapHub<ChatHub>("/hubs/chat");
+app.MapHub<TrackingHub>("/hubs/tracking");
 
 app.Run();
 
