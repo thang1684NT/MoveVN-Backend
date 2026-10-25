@@ -31,6 +31,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Application.Modules.GpsTracking.Interfaces;
 using MoveVN.Infrastructure.Persistence.Repositories.Contracts;
 
 namespace MoveVN.Infrastructure.Extensions;
@@ -136,6 +137,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<INationalIdVerificationLogService, NationalIdVerificationLogService>();
         services.AddScoped<IGoongPlaceService, GoongPlaceService>();
         services.AddScoped<IBookingRepository, BookingRepository>();
+        services.AddScoped<ITrackingSessionRepository, TrackingSessionRepository>();
+        services.AddSingleton<IGpsLivePositionStore, RedisGpsLiveStore>();
         services.AddScoped<IAdminUserActivityRepository, AdminUserActivityRepository>();
         services.AddScoped<IInspectionPdfGenerator, Services.InspectionPdfGenerator>();
         services.AddHttpClient<IInspectionPdfImageLoader, Services.InspectionPdfImageLoader>(client => client.Timeout = TimeSpan.FromSeconds(15))
@@ -232,6 +235,7 @@ public static class ServiceCollectionExtensions
             services.AddScoped<IChatImageStorage, ChatImageStorage>();
             services.AddHttpClient("ChatMedia", client => client.Timeout = TimeSpan.FromSeconds(30));
             services.AddScoped<IBroadcastNotificationLogService, BroadcastNotificationLogService>();
+            services.AddScoped<IGpsPointLogService, MongoGpsPointLogService>();
 
             foreach (var migrationType in typeof(IMongoMigration).Assembly.GetTypes()
                 .Where(type => typeof(IMongoMigration).IsAssignableFrom(type)
@@ -243,6 +247,7 @@ public static class ServiceCollectionExtensions
         else
         {
             services.AddSingleton<IDynamicPricingAuditSink, NoOpDynamicPricingAuditSink>();
+            services.AddScoped<IGpsPointLogService, NoOpGpsPointLogService>();
         }
 
         return services;

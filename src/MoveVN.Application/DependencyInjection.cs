@@ -18,6 +18,8 @@ using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Disputes.Services;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.DynamicPricing.Services;
+using MoveVN.Application.Modules.GpsTracking.Interfaces;
+using MoveVN.Application.Modules.GpsTracking.Services;
 using MoveVN.Application.Modules.DriverLicenses.Interfaces;
 using MoveVN.Application.Modules.DriverLicenses.Services;
 using MoveVN.Application.Modules.Reviews.Interfaces;
@@ -139,6 +141,7 @@ public static class DependencyInjection
         services.AddScoped<IAiSystemService, AiSystemService>();
         services.AddScoped<IPinService, PinService>();
         services.AddScoped<IContractService, ContractService>();
+        services.AddScoped<IGpsTrackingService, GpsTrackingService>();
 
         return services;
     }
