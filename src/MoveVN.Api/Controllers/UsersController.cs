@@ -35,6 +35,34 @@ public class UsersController : BaseApiController
         return Ok(ApiResponse<PublicUserProfileResponse>.Succeeded(result));
     }
 
+    [AllowAnonymous]
+    [HttpGet("{id:long}/profile/reviews")]
+    public async Task<ActionResult<ApiResponse<PublicProfileReviewsPageResponse>>> GetPublicProfileReviews(
+        long id,
+        [FromQuery] string role = "customer",
+        [FromQuery] int page = 1,
+        [FromQuery] int pageSize = 5,
+        [FromQuery] byte? rating = null,
+        [FromQuery] string sort = "recent",
+        CancellationToken cancellationToken = default)
+    {
+        var normalizedRole = role.Trim().ToLowerInvariant();
+        if (normalizedRole is not ("owner" or "customer"))
+            return BadRequest(ApiResponse<object>.Failed("USER_9002", "Role must be owner or customer."));
+        if (page < 1 || pageSize is < 1 or > 20)
+            return BadRequest(ApiResponse<object>.Failed("USER_9002", "Page must be positive and pageSize must be between 1 and 20."));
+        if (rating is < 1 or > 5)
+            return BadRequest(ApiResponse<object>.Failed("USER_9002", "Rating must be between 1 and 5."));
+
+        var normalizedSort = sort.Trim().ToLowerInvariant();
+        if (normalizedSort is not ("recent" or "highest" or "lowest"))
+            return BadRequest(ApiResponse<object>.Failed("USER_9002", "Sort must be recent, highest, or lowest."));
+
+        var result = await _publicProfileService.GetReviewsAsync(
+            id, normalizedRole == "owner", page, pageSize, rating, normalizedSort, cancellationToken);
+        return Ok(ApiResponse<PublicProfileReviewsPageResponse>.Succeeded(result));
+    }
+
     [HttpPost("me/avatar")]
     public async Task<ActionResult<ApiResponse<object>>> UploadAvatar(
         IFormFile file,

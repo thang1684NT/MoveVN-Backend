@@ -26,6 +26,14 @@ public class PublicUserProfileResponse
     /// <summary>Average rating across all public reviews received (1 decimal). Null when none.</summary>
     public decimal? AverageRating { get; set; }
 
+    /// <summary>Reviews received when acting as a vehicle owner (customers reviewing the owner).</summary>
+    public int OwnerReviewCount { get; set; }
+    public decimal? OwnerAverageRating { get; set; }
+
+    /// <summary>Reviews received when acting as a renter (owners reviewing the customer).</summary>
+    public int CustomerReviewCount { get; set; }
+    public decimal? CustomerAverageRating { get; set; }
+
     /// <summary>Bookings completed by this user as the vehicle owner.</summary>
     public int CompletedTripsAsOwner { get; set; }
 
@@ -64,6 +72,11 @@ public class PublicProfileReview
     public byte Rating { get; set; }
     public string? Comment { get; set; }
     public DateTime CreatedAt { get; set; }
+    /// <summary>"Owner" for customer-to-owner reviews; "Customer" for owner-to-customer reviews.</summary>
+    public string RevieweeRole { get; set; } = "Customer";
+    /// <summary>Only returned when the related vehicle listing is still publicly approved.</summary>
+    public long? VehicleId { get; set; }
+    public string? VehicleName { get; set; }
     public PublicProfileReviewReply? Reply { get; set; }
 }
 
@@ -78,4 +91,13 @@ public class PublicProfileReviewReply
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
     public int Version { get; set; }
+}
+
+public class PublicProfileReviewsPageResponse
+{
+    public List<PublicProfileReview> Reviews { get; set; } = [];
+    public int Total { get; set; }
+    public int Page { get; set; }
+    public int PageSize { get; set; }
+    public Dictionary<int, int> RatingCounts { get; set; } = [];
 }

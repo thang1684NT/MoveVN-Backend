@@ -65,7 +65,15 @@ public interface IBookingRepository
     Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default);
     Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default);
     Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default);
+    Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAndRoleAsync(long revieweeId, bool revieweeIsOwner, CancellationToken cancellationToken = default)
+        => Task.FromResult<(int Total, decimal? AverageRating)>((0, null));
     Task<List<Review>> GetRecentPublicReviewsByRevieweeIdAsync(long revieweeId, int take, CancellationToken cancellationToken = default);
+    Task<Dictionary<int, int>> GetPublicReviewRatingCountsByRevieweeIdAndRoleAsync(long revieweeId, bool revieweeIsOwner, CancellationToken cancellationToken = default)
+        => Task.FromResult(new Dictionary<int, int>());
+    Task<(int Total, List<Review> Reviews)> GetPublicReviewsByRevieweeIdAndRoleAsync(
+        long revieweeId, bool revieweeIsOwner, int skip, int take, byte? rating, string sort,
+        CancellationToken cancellationToken = default)
+        => Task.FromResult<(int Total, List<Review> Reviews)>((0, []));
     Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default);
     Task<int> CountCompletedTripsAsOwnerAsync(long ownerId, CancellationToken cancellationToken = default);
     Task<int> CountCompletedTripsAsCustomerAsync(long customerId, CancellationToken cancellationToken = default);
