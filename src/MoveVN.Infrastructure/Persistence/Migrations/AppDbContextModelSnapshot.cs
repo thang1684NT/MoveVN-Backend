@@ -5177,6 +5177,65 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("Vehicles");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.VehicleAvailabilityAlert", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<DateTime?>("ClosedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("closed_at");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTime>("EndDate")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("end_date");
+
+                    b.Property<DateTime>("StartDate")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("start_date");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<long>("UserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("user_id");
+
+                    b.Property<long>("VehicleId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("vehicle_id");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("VehicleId");
+
+                    b.HasIndex("Status", "Id");
+
+                    b.HasIndex("UserId", "CreatedAt");
+
+                    b.HasIndex("UserId", "VehicleId", "StartDate", "EndDate")
+                        .IsUnique()
+                        .HasFilter("status = 'Active'");
+
+                    b.ToTable("VehicleAvailabilityAlerts", null, t =>
+                        {
+                            t.HasCheckConstraint("CK_AvailabilityAlert_Period", "end_date > start_date");
+
+                            t.HasCheckConstraint("CK_AvailabilityAlert_Status", "status IN ('Active', 'Notified', 'Cancelled', 'Expired', 'Booked')");
+                        });
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleBrand", b =>
                 {
                     b.Property<int>("Id")
@@ -6820,6 +6879,23 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Navigation("Owner");
 
                     b.Navigation("Variant");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.VehicleAvailabilityAlert", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.User", null)
+                        .WithMany()
+                        .HasForeignKey("UserId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.HasOne("MoveVN.Domain.Entities.Vehicle", "Vehicle")
+                        .WithMany()
+                        .HasForeignKey("VehicleId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Vehicle");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.VehicleEmbedding", b =>

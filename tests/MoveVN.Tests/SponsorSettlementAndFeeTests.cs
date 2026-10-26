@@ -137,6 +137,9 @@ public class SponsorSettlementAndFeeTests
         public const long PlatformUserId = 999;
 
         public Task<long> GetPlatformWalletUserIdAsync(CancellationToken ct = default) => Task.FromResult(PlatformUserId);
+        public Task<long?> TryGetPlatformWalletUserIdAsync(CancellationToken ct = default) => Task.FromResult<long?>(PlatformUserId);
+        public async Task<Wallet?> TryGetOrCreatePlatformWalletAsync(DateTime now, CancellationToken ct = default)
+            => await GetOrCreatePlatformWalletAsync(now, ct);
 
         public async Task<Wallet> GetOrCreatePlatformWalletAsync(DateTime now, CancellationToken ct = default)
         {

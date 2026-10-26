@@ -56,6 +56,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<EmailLog> EmailLogs => Set<EmailLog>();
     public DbSet<FeatureFlag> FeatureFlags => Set<FeatureFlag>();
     public DbSet<FavoriteVehicle> FavoriteVehicles => Set<FavoriteVehicle>();
+    public DbSet<VehicleAvailabilityAlert> VehicleAvailabilityAlerts => Set<VehicleAvailabilityAlert>();
     public DbSet<InspectionReport> InspectionReports => Set<InspectionReport>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
@@ -531,6 +532,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         ReportCenterEntityConfiguration.Configure(builder);
         ViolationReportConfiguration.Configure(builder);
         SupportQualityEntityConfiguration.Configure(builder);
+        VehicleAvailabilityAlertConfiguration.Configure(builder);
         ApplySnakeCaseColumnNames(builder);
 
         foreach (var entityType in builder.Model.GetEntityTypes())
