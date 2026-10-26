@@ -127,6 +127,8 @@ builder.Services.AddSignalR();
 builder.Services.AddHostedService<PresenceCleanupService>();
 builder.Services.AddHostedService<EmailDeliveryBackgroundService>();
 builder.Services.AddHostedService<BookingReminderBackgroundService>();
+builder.Services.AddScoped<MoveVN.Infrastructure.Services.VehicleAvailabilityAlertService>();
+builder.Services.AddHostedService<VehicleAvailabilityAlertBackgroundService>();
 builder.Services.AddHostedService<BookingPushBackgroundService>();
 builder.Services.AddHostedService<TrafficFineReminderBackgroundService>();
 builder.Services.AddHostedService<DisputeFollowUpBackgroundService>();
