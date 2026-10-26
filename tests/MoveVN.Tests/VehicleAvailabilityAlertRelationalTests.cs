@@ -3,7 +3,8 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
-using MoveVN.Infrastructure.Services;
+using MoveVN.Application.Modules.AvailabilityAlerts.Services;
+using MoveVN.Infrastructure.Persistence.Repositories;
 
 namespace MoveVN.Tests;
 
@@ -93,7 +94,7 @@ public class VehicleAvailabilityAlertRelationalTests
     {
         public AppDbContext Db => db;
         public DateTime Start { get; } = DateTime.UtcNow.Date.AddDays(20).AddHours(3);
-        public VehicleAvailabilityAlertService Service => new(db, new VehicleAvailabilityAlertTests.Realtime(), NullLogger<VehicleAvailabilityAlertService>.Instance);
+        public VehicleAvailabilityAlertService Service => new(new VehicleAvailabilityAlertRepository(db), new UnitOfWork(db), new VehicleAvailabilityAlertTests.Realtime(), NullLogger<VehicleAvailabilityAlertService>.Instance);
         public VehicleAvailabilityAlert Alert(long userId) => new() { UserId = userId, VehicleId = 10, StartDate = Start, EndDate = Start.AddDays(1) };
         public static async Task<Fixture> CreateAsync()
         {

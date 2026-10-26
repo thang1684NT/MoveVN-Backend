@@ -16,10 +16,13 @@ using MoveVN.Api.Controllers;
 using MoveVN.Api.Middleware;
 using MoveVN.Api.Services;
 using MoveVN.Application.Common.Interfaces;
+using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.AvailabilityAlerts.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
-using MoveVN.Infrastructure.Services;
+using MoveVN.Application.Modules.AvailabilityAlerts.Services;
+using MoveVN.Infrastructure.Persistence.Repositories;
 
 namespace MoveVN.Tests;
 
@@ -180,7 +183,9 @@ public class VehicleAvailabilityAlertApiTests
                 services.AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(name));
                 services.AddScoped<ICurrentUserContext, CurrentUserContext>();
                 services.AddSingleton<INotificationRealtimeDispatcher, VehicleAvailabilityAlertTests.Realtime>();
-                services.AddScoped<VehicleAvailabilityAlertService>();
+                services.AddScoped<IUnitOfWork, UnitOfWork>();
+                services.AddScoped<IVehicleAvailabilityAlertRepository, VehicleAvailabilityAlertRepository>();
+                services.AddScoped<IVehicleAvailabilityAlertService, VehicleAvailabilityAlertService>();
                 services.AddAuthentication("AvailabilityTest").AddScheme<AuthenticationSchemeOptions, TestAuth>("AvailabilityTest", _ => { });
                 services.AddAuthorization(); services.AddControllers().AddApplicationPart(typeof(VehicleAvailabilityAlertsController).Assembly);
             }).Configure(app =>

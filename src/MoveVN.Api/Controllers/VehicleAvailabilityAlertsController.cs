@@ -1,18 +1,17 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
-using System.ComponentModel.DataAnnotations;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Modules.Auth.Interfaces;
-using MoveVN.Infrastructure.Services;
+using MoveVN.Application.Modules.AvailabilityAlerts.DTOs;
+using MoveVN.Application.Modules.AvailabilityAlerts.Interfaces;
 
 namespace MoveVN.Api.Controllers;
 
 [Authorize(Roles = "Customer,Owner")]
 [Route("api/vehicle-availability-alerts")]
-public class VehicleAvailabilityAlertsController(VehicleAvailabilityAlertService service, ICurrentUserContext user) : BaseApiController
+public class VehicleAvailabilityAlertsController(IVehicleAvailabilityAlertService service, ICurrentUserContext user) : BaseApiController
 {
-    public record RegisterRequest([Range(1, long.MaxValue)] long VehicleId, DateTime StartDate, DateTime EndDate);
     private long UserId => user.UserId is > 0 ? user.UserId.Value : throw new AppException(ErrorCode.UNAUTHORIZED);
 
     [HttpGet]
@@ -20,10 +19,10 @@ public class VehicleAvailabilityAlertsController(VehicleAvailabilityAlertService
         Ok(MoveVN.Application.Common.Models.ApiResponse<object>.Succeeded(await service.ListAsync(UserId, vehicleId, page, pageSize, ct)));
 
     [HttpPost]
-    public async Task<IActionResult> Register(RegisterRequest request, CancellationToken ct)
+    public async Task<IActionResult> Register(RegisterAvailabilityAlertRequest request, CancellationToken ct)
     {
         var alert = await service.RegisterAsync(UserId, request.VehicleId, request.StartDate, request.EndDate, ct);
-        return Ok(MoveVN.Application.Common.Models.ApiResponse<object>.Succeeded(new { alert.Id, alert.VehicleId, alert.StartDate, alert.EndDate, alert.Status }));
+        return Ok(MoveVN.Application.Common.Models.ApiResponse<AvailabilityAlertRegistrationResponse>.Succeeded(alert));
     }
 
     [HttpDelete("{id:long}")]

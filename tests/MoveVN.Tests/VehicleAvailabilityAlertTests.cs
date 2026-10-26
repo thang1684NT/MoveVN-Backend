@@ -6,7 +6,8 @@ using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
-using MoveVN.Infrastructure.Services;
+using MoveVN.Application.Modules.AvailabilityAlerts.Services;
+using MoveVN.Infrastructure.Persistence.Repositories;
 
 namespace MoveVN.Tests;
 
@@ -14,7 +15,7 @@ public partial class VehicleAvailabilityAlertTests
 {
     private static DateTime Start => DateTime.UtcNow.Date.AddDays(10).AddHours(3);
     private static VehicleAvailabilityAlert Alert(long userId = 1) => new() { UserId = userId, VehicleId = 10, StartDate = Start, EndDate = Start.AddDays(1) };
-    private static VehicleAvailabilityAlertService Service(AppDbContext db) => new(db, new Realtime(), NullLogger<VehicleAvailabilityAlertService>.Instance);
+    private static VehicleAvailabilityAlertService Service(AppDbContext db) => new(new VehicleAvailabilityAlertRepository(db), new UnitOfWork(db), new Realtime(), NullLogger<VehicleAvailabilityAlertService>.Instance);
     private static async Task<AppDbContext> Db()
     {
         var db = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
