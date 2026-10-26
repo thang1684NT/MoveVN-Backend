@@ -23,10 +23,12 @@ using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Services;
+using MoveVN.Application.Modules.Owner.Analytics.Services;
+using MoveVN.Infrastructure.Persistence.Repositories;
 
 namespace MoveVN.Tests;
 
-public class OwnerAnalyticsTests
+public partial class OwnerAnalyticsTests
 {
     private static DateTime Utc(string localDate) => DateTime.SpecifyKind(DateTime.Parse(localDate, System.Globalization.CultureInfo.InvariantCulture), DateTimeKind.Utc).AddHours(-7);
     private static OwnerAnalyticsRequest Query(long? vehicleId = null) => new() { FromDate = new(2026, 10, 1), ToDate = new(2026, 10, 7), Granularity = "day", VehicleId = vehicleId };
@@ -193,7 +195,7 @@ public class OwnerAnalyticsTests
     {
         private readonly SqliteConnection connection = new("Data Source=:memory:");
         public AppDbContext Db { get; private set; } = null!;
-        public OwnerAnalyticsService Service => new(Db, new Clock());
+        public OwnerAnalyticsService Service => new(new OwnerAnalyticsRepository(Db), new OwnerAnalyticsWorkbookWriter(), new Clock());
         public static async Task<Fixture> Create()
         {
             var f = new Fixture(); await f.connection.OpenAsync();

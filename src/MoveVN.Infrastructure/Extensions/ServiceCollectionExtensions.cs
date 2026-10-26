@@ -51,7 +51,8 @@ public static class ServiceCollectionExtensions
         services.AddMemoryCache();
         services.AddScoped<MoveVN.Application.Modules.ViolationReports.IViolationReportService, ViolationReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
-        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IOwnerAnalyticsService, OwnerAnalyticsService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IOwnerAnalyticsRepository, OwnerAnalyticsRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IOwnerAnalyticsWorkbookWriter, OwnerAnalyticsWorkbookWriter>();
         services.AddScoped<MoveVN.Application.Modules.Owner.Calendar.IOwnerCalendarService, OwnerCalendarService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportExplorerService, ReportExplorerService>();
         services.AddSingleton<TimeProvider>(TimeProvider.System);

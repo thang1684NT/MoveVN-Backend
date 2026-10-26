@@ -88,6 +88,8 @@ public static class DependencyInjection
         services.AddValidatorsFromAssembly(Assembly.GetExecutingAssembly());
         services.AddScoped<IAuthService, AuthService>();
         services.AddScoped<IVehicleAvailabilityAlertService, VehicleAvailabilityAlertService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IOwnerAnalyticsService, MoveVN.Application.Modules.Owner.Analytics.Services.OwnerAnalyticsService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IAdminVehicleAnalyticsService, MoveVN.Application.Modules.Owner.Analytics.Services.OwnerAnalyticsService>();
         services.AddScoped<IAdminUserService, AdminUserService>();
         services.AddScoped<IAdminUserActivityService, AdminUserActivityService>();
         services.AddScoped<IAdminPostManagementService, AdminPostManagementService>();

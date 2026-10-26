@@ -13,19 +13,23 @@ public sealed class OwnerAnalyticsRequest
     public string Sort { get; set; } = "income";
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 10;
+    public int BookingPage { get; set; } = 1;
+    public int DisputePage { get; set; } = 1;
 
     public ReportPeriod Validate(DateTime now)
     {
-        if (VehicleId is <= 0 || Page is < 1 or > 100000 || PageSize is < 1 or > 50)
+        if (VehicleId is <= 0 || Page is < 1 or > 100000 || PageSize is < 1 or > 50
+            || BookingPage is < 1 or > 100000 || DisputePage is < 1 or > 100000)
             throw new ArgumentException("Bộ lọc xe hoặc phân trang không hợp lệ.");
-        if (Sort is not ("income" or "bookings" or "utilization"))
-            throw new ArgumentException("Cách sắp xếp phải là income, bookings hoặc utilization.");
+        if (Sort is not ("income" or "bookings" or "utilization" or "disputes" or "platformRevenue"))
+            throw new ArgumentException("Cách sắp xếp không hợp lệ.");
         return ReportPeriod.Create(new() { FromDate = FromDate, ToDate = ToDate, Granularity = Granularity }, now);
     }
 }
 
 public sealed class OwnerAnalyticsResponse
 {
+    public bool IsSystemScope { get; init; }
     public required ReportPeriod Period { get; init; }
     public required ReportPeriod ComparisonPeriod { get; init; }
     public DateTime GeneratedAt { get; init; }
@@ -38,6 +42,8 @@ public sealed class OwnerAnalyticsResponse
     public List<OwnerVehicleAnalytics> TopBookedVehicles { get; init; } = [];
     public List<OwnerVehicleAnalytics> TopIncomeVehicles { get; init; } = [];
     public PagedResult<OwnerVehicleAnalytics> Vehicles { get; init; } = new();
+    public PagedResult<VehicleAnalyticsBooking> BookingHistory { get; init; } = new();
+    public PagedResult<VehicleAnalyticsDispute> Disputes { get; init; } = new();
     public List<OwnerAnalyticsDefinition> Definitions { get; init; } = [];
     [JsonIgnore] public List<OwnerVehicleAnalytics> AllVehicles { get; init; } = [];
 }
@@ -60,6 +66,12 @@ public class OwnerAnalyticsMetrics
     public int VehiclesWithoutBookings { get; init; }
     public int ReviewCount { get; init; }
     public decimal? AverageRating { get; init; }
+    public decimal PlatformRevenue { get; init; }
+    public int DisputesCreated { get; init; }
+    public int OpenDisputes { get; init; }
+    public int ResolvedDisputes { get; init; }
+    public int LifetimeDisputes { get; init; }
+    public int DisputedBookings { get; init; }
     public decimal CancellationRate => BookingsCreated == 0 ? 0 : Math.Round(100m * CancelledBookings / BookingsCreated, 2);
     public decimal UtilizationRate => FleetDays == 0 ? 0 : Math.Round(100m * BookedDays / FleetDays, 2);
 }
@@ -78,9 +90,7 @@ public sealed record OwnerVehicleOption(long VehicleId, string Name, string Lice
 public sealed record OwnerTrendPoint(string Period, string Label, int BookingsCreated, int ConfirmedBookings,
     int CompletedTrips, decimal CompletedTripValue, decimal WalletIncome);
 public sealed record OwnerAnalyticsDefinition(string Key, string Label, string Description);
-
-public interface IOwnerAnalyticsService
-{
-    Task<OwnerAnalyticsResponse> GetAsync(long ownerId, OwnerAnalyticsRequest request, CancellationToken ct = default);
-    Task<byte[]> ExportAsync(long ownerId, OwnerAnalyticsRequest request, CancellationToken ct = default);
-}
+public sealed record VehicleAnalyticsBooking(long Id, string BookingCode, DateTime CreatedAt,
+    DateTime StartDate, DateTime EndDate, string Status, decimal TotalAmount);
+public sealed record VehicleAnalyticsDispute(long Id, long BookingId, string BookingCode,
+    DateTime CreatedAt, string Status, DateTime? ResolvedAt, bool IsTrafficFine);
