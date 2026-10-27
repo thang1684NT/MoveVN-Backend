@@ -1,4 +1,4 @@
-using MoveVN.Infrastructure.Services;
+using MoveVN.Application.Modules.AvailabilityAlerts.Interfaces;
 
 namespace MoveVN.Api.Services;
 
@@ -13,7 +13,7 @@ public class VehicleAvailabilityAlertBackgroundService(IServiceScopeFactory scop
             try
             {
                 using var scope = scopes.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<VehicleAvailabilityAlertService>().ScanAsync(stoppingToken);
+                await scope.ServiceProvider.GetRequiredService<IVehicleAvailabilityAlertService>().ScanAsync(stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
             catch (Exception ex) { logger.LogWarning(ex, "Vehicle availability scan failed; retrying next minute"); }

@@ -3,7 +3,8 @@ using Microsoft.Extensions.Logging.Abstractions;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
-using MoveVN.Infrastructure.Services;
+using MoveVN.Application.Modules.AvailabilityAlerts.Services;
+using MoveVN.Infrastructure.Persistence.Repositories;
 using Npgsql;
 
 namespace MoveVN.Tests;
@@ -96,7 +97,7 @@ public class VehicleAvailabilityAlertPostgresTests
     public async Task Realtime_failure_keeps_durable_inbox_and_does_not_duplicate_on_retry()
     {
         await using var f = await Fixture.CreateAsync(); await using var db = f.Context();
-        var service = new VehicleAvailabilityAlertService(db, new VehicleAvailabilityAlertTests.Realtime { Fail = true }, NullLogger<VehicleAvailabilityAlertService>.Instance);
+        var service = new VehicleAvailabilityAlertService(new VehicleAvailabilityAlertRepository(db), new UnitOfWork(db), new VehicleAvailabilityAlertTests.Realtime { Fail = true }, NullLogger<VehicleAvailabilityAlertService>.Instance);
         await service.RegisterAsync(1, 10, f.Start, f.End, default);
         await db.Bookings.ExecuteUpdateAsync(s => s.SetProperty(x => x.Status, "Cancelled")); db.ChangeTracker.Clear();
         await service.ScanAsync(default); await service.ScanAsync(default);
@@ -118,7 +119,7 @@ public class VehicleAvailabilityAlertPostgresTests
             cs.SearchPath = schema; connectionString = cs.ConnectionString;
         }
         public AppDbContext Context() => new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options);
-        public VehicleAvailabilityAlertService Service(AppDbContext db) => new(db, new VehicleAvailabilityAlertTests.Realtime(), NullLogger<VehicleAvailabilityAlertService>.Instance);
+        public VehicleAvailabilityAlertService Service(AppDbContext db) => new(new VehicleAvailabilityAlertRepository(db), new UnitOfWork(db), new VehicleAvailabilityAlertTests.Realtime(), NullLogger<VehicleAvailabilityAlertService>.Instance);
         public static async Task<Fixture> CreateAsync()
         {
             var f = new Fixture();

@@ -13,6 +13,15 @@
 
 ## API
 
+### Cấu trúc backend
+
+- `MoveVN.Application/Modules/AvailabilityAlerts/DTOs`: request và response của tính năng.
+- `MoveVN.Application/Modules/AvailabilityAlerts/Interfaces`: `IVehicleAvailabilityAlertService` và `IVehicleAvailabilityAlertRepository`.
+- `MoveVN.Application/Modules/AvailabilityAlerts/Services/VehicleAvailabilityAlertService`: kiểm tra nghiệp vụ và điều phối giao dịch qua `IUnitOfWork`; không truy cập `AppDbContext`, EF hoặc SQL.
+- `MoveVN.Infrastructure/Persistence/Repositories/VehicleAvailabilityAlertRepository`: toàn bộ truy vấn EF/SQL, khóa hàng, ghi đăng ký và cập nhật hủy. Dùng chung `VehicleAvailabilityQuery` để tính lịch bận.
+- Controller và worker chỉ phụ thuộc interface service. Service được đăng ký tại `AddApplication`, repository tại `AddInfrastructure`.
+- Việc tạo thông báo và đổi trạng thái vẫn lưu trong một giao dịch. Realtime chỉ chạy sau khi commit; cấu trúc mới không thay đổi schema hoặc API web/mobile.
+
 | Phương thức | Đường dẫn | Chức năng |
 | --- | --- | --- |
 | GET | `/api/vehicle-availability-alerts?page=1&pageSize=20&vehicleId=10` | Danh sách riêng, tùy chọn lọc xe; ưu tiên đăng ký đang theo dõi |
@@ -25,7 +34,7 @@ Metadata thông báo gồm `vehicleId`, `startDate`, `endDate`, `availabilityAle
 
 Migration mới: `20261025160143_AddVehicleAvailabilityAlerts`. Migration chỉ tạo bảng đăng ký, ràng buộc và chỉ mục; không cập nhật dữ liệu booking hay bảng thông báo cũ. File Designer và snapshot do EF Core sinh.
 
-Chưa áp dụng migration vào database ứng dụng. Khi triển khai, dừng API cũ và chạy từ thư mục `MoveVN-Backend/src/MoveVN.Infrastructure` với kết nối database đúng môi trường:
+Database phát triển đã được cập nhật. Với môi trường chưa có migration, khi triển khai chạy từ thư mục `MoveVN-Backend/src/MoveVN.Infrastructure` với kết nối database đúng môi trường:
 
 ```powershell
 dotnet ef database update 20261025160143_AddVehicleAvailabilityAlerts --startup-project ../MoveVN.Api
@@ -40,6 +49,7 @@ Các file backend nằm trong `tests/MoveVN.Tests`:
 | File | Phạm vi |
 | --- | --- |
 | `VehicleAvailabilityAlertTests.cs` | Kiểm tra đầu vào, vòng đời, gửi thông báo và quyền xem dữ liệu |
+| `VehicleAvailabilityAlertServiceTests.cs` | Nghiệp vụ qua interface giả lập, không dùng EF: khóa trước khi kiểm tra giới hạn và chỉ gửi realtime sau commit |
 | `VehicleAvailabilityAlertWorkflowTests.cs` | Ma trận trạng thái booking, nhận xe sớm, trả thực tế, chuẩn bị xe, mốc nửa đêm Việt Nam và phân trang |
 | `VehicleAvailabilityAlertApiTests.cs` | HTTP thật trong TestServer: xác thực, vai trò, chống giả mạo userId, model binding và cấu trúc phản hồi |
 | `VehicleAvailabilityAlertRelationalTests.cs` | SQLite trong bộ nhớ: cập nhật hủy, unique index, check constraints, khóa ngoại và xóa liên đới |
@@ -81,7 +91,7 @@ Không cần cài thêm thư viện cho chức năng này. Bộ thư viện mobi
 ## Kết quả xác minh khi triển khai
 
 - API biên dịch đạt với thư mục đầu ra riêng, không dừng backend đang chạy. Web `tsc --noEmit` đạt.
-- 115 kiểm thử backend của module đạt khi chạy từ project kiểm thử chính; 5 kiểm thử PostgreSQL được bỏ qua vì chưa cấu hình database kiểm thử riêng. Không dùng SQLite để khẳng định cơ chế khóa PostgreSQL đã được xác minh.
+- Sau khi tách service/repository, 122 kiểm thử backend của module đạt khi chạy từ project kiểm thử chính; 5 kiểm thử PostgreSQL được bỏ qua vì chưa cấu hình database kiểm thử riêng. Không dùng SQLite hoặc fake repository để khẳng định cơ chế khóa PostgreSQL đã được xác minh.
 - 77 kiểm thử mobile về ngày giờ, API client và điều hướng theo phiên đạt. 21 kiểm thử web về hợp đồng ngày giờ/metadata đạt.
 - Đã cập nhật hai fake cũ trong `ContractServiceTests` và `SponsorSettlementAndFeeTests` để project kiểm thử biên dịch được với các interface hiện tại; 61 kiểm thử của hai nhóm đó cũng đạt. Chưa chạy toàn bộ suite của cả dự án.
 - API dùng ID tài khoản dương từ phiên đăng nhập; thiếu ID hợp lệ trả 401 thay vì lỗi 500. Mã xe không dương bị model validation từ chối. Kiểm thử POST chạy qua model binding thật để kiểm tra attribute trên constructor parameter của record.

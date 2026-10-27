@@ -1,4 +1,6 @@
 using AutoMapper;
+using MoveVN.Application.Modules.AvailabilityAlerts.Interfaces;
+using MoveVN.Application.Modules.AvailabilityAlerts.Services;
 using FluentValidation;
 using MoveVN.Application.Modules.Admin.Interfaces;
 using MoveVN.Application.Modules.Admin.Services;
@@ -85,6 +87,9 @@ public static class DependencyInjection
         services.AddSingleton(mapperConfig.CreateMapper());
         services.AddValidatorsFromAssembly(Assembly.GetExecutingAssembly());
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<IVehicleAvailabilityAlertService, VehicleAvailabilityAlertService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IOwnerAnalyticsService, MoveVN.Application.Modules.Owner.Analytics.Services.OwnerAnalyticsService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IAdminVehicleAnalyticsService, MoveVN.Application.Modules.Owner.Analytics.Services.OwnerAnalyticsService>();
         services.AddScoped<IAdminUserService, AdminUserService>();
         services.AddScoped<IAdminUserActivityService, AdminUserActivityService>();
         services.AddScoped<IAdminPostManagementService, AdminPostManagementService>();
