@@ -27,9 +27,11 @@ public class GpsTrackingService : IGpsTrackingService
     private readonly ITrackingSessionRepository _trackingSessionRepository;
     private readonly IGpsLivePositionStore _gpsLivePositionStore;
     private readonly IGpsPointLogService _gpsPointLogService;
+    private readonly IGpsIngestPolicy _gpsIngestPolicy;
     private readonly IGpsRealtimeDispatcher _gpsRealtimeDispatcher;
     private readonly INotificationService _notificationService;
     private readonly IGoongPlaceService _goongPlaceService;
+    private readonly IOsrmMapMatcher _osrmMapMatcher;
     private readonly IMemoryCache _memoryCache;
     private readonly IConfiguration _configuration;
     private readonly ILogger<GpsTrackingService> _logger;
@@ -40,9 +42,11 @@ public class GpsTrackingService : IGpsTrackingService
         ITrackingSessionRepository trackingSessionRepository,
         IGpsLivePositionStore gpsLivePositionStore,
         IGpsPointLogService gpsPointLogService,
+        IGpsIngestPolicy gpsIngestPolicy,
         IGpsRealtimeDispatcher gpsRealtimeDispatcher,
         INotificationService notificationService,
         IGoongPlaceService goongPlaceService,
+        IOsrmMapMatcher osrmMapMatcher,
         IMemoryCache memoryCache,
         IConfiguration configuration,
         ILogger<GpsTrackingService> logger)
@@ -52,9 +56,11 @@ public class GpsTrackingService : IGpsTrackingService
         _trackingSessionRepository = trackingSessionRepository;
         _gpsLivePositionStore = gpsLivePositionStore;
         _gpsPointLogService = gpsPointLogService;
+        _gpsIngestPolicy = gpsIngestPolicy;
         _gpsRealtimeDispatcher = gpsRealtimeDispatcher;
         _notificationService = notificationService;
         _goongPlaceService = goongPlaceService;
+        _osrmMapMatcher = osrmMapMatcher;
         _memoryCache = memoryCache;
         _configuration = configuration;
         _logger = logger;
@@ -99,9 +105,44 @@ public class GpsTrackingService : IGpsTrackingService
         }
 
         var now = DateTime.UtcNow;
+        // Lọc nhiễu + giãn nhịp ghi: điện thoại gửi mỗi ~8s nhưng Mongo/Redis/Postgres
+        // chỉ cần ghi thưa hơn rất nhiều (xem GpsIngestPolicy).
+        var decisions = _gpsIngestPolicy.Evaluate(booking.Id, request.Points, now);
+        var acceptedPoints = new List<GpsPointRequest>(request.Points.Count);
+        var logPoints = new List<GpsPointRequest>();
+        GpsPointRequest? livePoint = null;
+        GpsPointRequest? sessionPoint = null;
+        for (var index = 0; index < request.Points.Count; index++)
+        {
+            var decision = decisions[index];
+            if (!decision.Accepted)
+            {
+                continue;
+            }
+
+            var point = request.Points[index];
+            acceptedPoints.Add(point);
+            if (decision.PersistLog) logPoints.Add(point);
+            if (decision.PersistLivePosition) livePoint = point;
+            if (decision.PersistSession) sessionPoint = point;
+        }
+
         var session = await _trackingSessionRepository.GetByBookingIdAsync(bookingId, cancellationToken);
+        if (acceptedPoints.Count == 0)
+        {
+            // Cả batch là nhiễu: vẫn trả 200 để app không retry, nhưng không ghi gì.
+            return new GpsPointsAcceptedResponse
+            {
+                BookingId = booking.Id,
+                SessionId = session?.Id ?? 0,
+                AcceptedCount = request.Points.Count,
+                TrackingActive = true,
+            };
+        }
+
         var restored = false;
         var isNewSession = false;
+        var sessionTouched = false;
         if (session is null)
         {
             // Gửi điểm đầu tiên = khách đồng ý chia sẻ vị trí cho chuyến này.
@@ -117,52 +158,67 @@ public class GpsTrackingService : IGpsTrackingService
                 State = "Active",
             };
             isNewSession = true;
+            sessionTouched = true;
             await _trackingSessionRepository.AddAsync(session, cancellationToken);
         }
         else if (session.State == "Stale")
         {
             session.State = "Active";
             restored = true;
+            sessionTouched = true;
         }
 
-        var last = request.Points[^1];
-        session.LastSeenAt = now;
-        session.LastLatitude = (decimal)last.Latitude;
-        session.LastLongitude = (decimal)last.Longitude;
+        var last = acceptedPoints[^1];
+        if (sessionPoint is not null)
+        {
+            session.LastSeenAt = now;
+            session.LastLatitude = (decimal)sessionPoint.Latitude;
+            session.LastLongitude = (decimal)sessionPoint.Longitude;
+            sessionTouched = true;
+        }
         // Session vừa AddAsync đã nằm trong ChangeTracker (state Added) nên KHÔNG được
         // gọi Update — Id vẫn là giá trị tạm và EF sẽ từ chối đổi sang Modified.
-        if (!isNewSession)
+        if (sessionTouched)
         {
-            _trackingSessionRepository.Update(session);
+            if (!isNewSession)
+            {
+                _trackingSessionRepository.Update(session);
+            }
+            await _trackingSessionRepository.SaveChangesAsync(cancellationToken);
         }
-        await _trackingSessionRepository.SaveChangesAsync(cancellationToken);
 
         // Vị trí sống: Redis TTL tự hết hạn → chủ xe thấy "mất tín hiệu" mà không cần quét.
         var liveTtl = TimeSpan.FromSeconds(Math.Max(60, GetConfigInt("GpsTracking:LiveTtlSeconds", 120)));
-        await _gpsLivePositionStore.SetAsync(new GpsLivePosition(
-            booking.Id, last.Latitude, last.Longitude, last.SpeedKmh, last.Heading, last.IsMock,
-            NormalizeStatus(last.Status), now), liveTtl, cancellationToken);
+        if (livePoint is not null)
+        {
+            await _gpsLivePositionStore.SetAsync(new GpsLivePosition(
+                booking.Id, livePoint.Latitude, livePoint.Longitude, livePoint.SpeedKmh, livePoint.Heading, livePoint.IsMock,
+                NormalizeStatus(livePoint.Status), now), liveTtl, cancellationToken);
+        }
 
         // Log thô xuống MongoDB — lỗi log không được chặn luồng realtime.
-        try
+        if (logPoints.Count > 0)
         {
-            var documents = request.Points.Select(point => new GpsPointDocument
+            try
             {
-                Timestamp = point.ClientTimestamp is { } clientTime ? clientTime.ToUniversalTime() : now,
-                Meta = new GpsPointMeta { BookingId = booking.Id, VehicleId = booking.VehicleId, CustomerId = booking.CustomerId },
-                Latitude = point.Latitude,
-                Longitude = point.Longitude,
-                SpeedKmh = point.SpeedKmh,
-                AccuracyMeters = point.AccuracyMeters,
-                Heading = point.Heading,
-                IsMock = point.IsMock,
-                Status = NormalizeStatus(point.Status),
-            }).ToList();
-            await _gpsPointLogService.AddPointsAsync(documents, cancellationToken);
-        }
-        catch (Exception exception)
-        {
-            _logger.LogWarning(exception, "Failed to persist GPS points for booking {BookingId}; realtime tracking continues.", bookingId);
+                var documents = logPoints.Select(point => new GpsPointDocument
+                {
+                    Timestamp = point.ClientTimestamp is { } clientTime ? clientTime.ToUniversalTime() : now,
+                    Meta = new GpsPointMeta { BookingId = booking.Id, VehicleId = booking.VehicleId, CustomerId = booking.CustomerId },
+                    Latitude = point.Latitude,
+                    Longitude = point.Longitude,
+                    SpeedKmh = point.SpeedKmh,
+                    AccuracyMeters = point.AccuracyMeters,
+                    Heading = point.Heading,
+                    IsMock = point.IsMock,
+                    Status = NormalizeStatus(point.Status),
+                }).ToList();
+                await _gpsPointLogService.AddPointsAsync(documents, cancellationToken);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "Failed to persist GPS points for booking {BookingId}; realtime tracking continues.", bookingId);
+            }
         }
 
         var payload = new GpsLocationUpdatedPayload
@@ -379,6 +435,102 @@ public class GpsTrackingService : IGpsTrackingService
             entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10);
             return await _goongPlaceService.ReverseGeocodeAsync(latitude, longitude, cancellationToken);
         });
+    }
+
+    /// <summary>
+    /// Polyline phát lại chuyến: lấy log Mongo, decimate về ≤ 95 điểm (giới hạn của
+    /// OSRM public server) rồi map matching. Kết quả cache 30 phút theo booking.
+    /// OSRM lỗi/không match → fallback nối thẳng các điểm decimate (Matched=false).
+    /// </summary>
+    public async Task<GpsRoadPathResponse> GetRoadPathAsync(long bookingId, CancellationToken cancellationToken = default)
+    {
+        var booking = await GetAccessibleBookingAsync(bookingId, cancellationToken);
+
+        var cacheKey = $"gps_roadpath:{bookingId}";
+        if (_memoryCache.TryGetValue(cacheKey, out GpsRoadPathResponse? cached) && cached is not null)
+        {
+            return cached;
+        }
+
+        var session = await _trackingSessionRepository.GetByBookingIdAsync(bookingId, cancellationToken);
+        var points = await _gpsPointLogService.GetRouteAsync(
+            bookingId, session?.StartedAt, DateTime.UtcNow, GetConfigInt("GpsTracking:RouteLimit", 2000) * 2, cancellationToken);
+
+        var response = new GpsRoadPathResponse { BookingId = booking.Id };
+        if (points.Count < 2)
+        {
+            _memoryCache.Set(cacheKey, response, TimeSpan.FromMinutes(2));
+            return response;
+        }
+
+        // Decimate giữ đều các điểm (OSRM public nhận tối đa ~100 tọa độ/request).
+        const int maxPointsForMatching = 95;
+        var step = Math.Max(1, (int)Math.Ceiling(points.Count / (double)maxPointsForMatching));
+        var sampled = points.Where((_, index) => index % step == 0).ToList();
+        if (sampled[^1] != points[^1])
+        {
+            sampled.Add(points[^1]);
+        }
+
+        var latLngs = sampled.Select(point => new[] { point.Latitude, point.Longitude }).ToList();
+        var matched = await _osrmMapMatcher.MatchAsync(latLngs, cancellationToken);
+        if (matched is { Count: >= 2 } path)
+        {
+            response.Matched = true;
+            response.Path = path.Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] }).ToList();
+        }
+        else
+        {
+            response.Path = latLngs.Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] }).ToList();
+        }
+
+        // Chuyến chưa kết thúc hoặc chưa khớp được đường thì cache ngắn để mở lại trang
+        // thấy điểm mới và tự thử lại khi OSRM hoạt động trở lại.
+        var cacheTtl = !response.Matched
+            ? TimeSpan.FromMinutes(5)
+            : IsActiveBooking(booking) ? TimeSpan.FromMinutes(2) : TimeSpan.FromMinutes(30);
+        _memoryCache.Set(cacheKey, response, cacheTtl);
+        return response;
+    }
+
+    public async Task<GpsTripSummaryResponse> GetSummaryAsync(long bookingId, CancellationToken cancellationToken = default)
+    {
+        var booking = await GetAccessibleBookingAsync(bookingId, cancellationToken);
+        var session = await _trackingSessionRepository.GetByBookingIdAsync(bookingId, cancellationToken);
+        var persisted = await _trackingSessionRepository.GetSummaryByBookingIdAsync(bookingId, cancellationToken);
+
+        if (persisted is not null)
+        {
+            return new GpsTripSummaryResponse
+            {
+                BookingId = booking.Id,
+                DistanceKm = persisted.DistanceKm,
+                MaxSpeedKmh = persisted.MaxSpeedKmh,
+                AvgSpeedKmh = persisted.AvgSpeedKmh,
+                PointCount = persisted.PointCount,
+                SignalLostCount = persisted.SignalLostCount,
+                StartedAt = persisted.StartedAt,
+                EndedAt = persisted.EndedAt,
+                Persisted = true,
+            };
+        }
+
+        // Chưa có bản tổng hợp (chuyến còn diễn ra, Mongo trống hoặc job chưa chạy): tính tạm.
+        var from = session?.StartedAt ?? booking.StartDate;
+        var points = await _gpsPointLogService.GetRouteAsync(bookingId, from, DateTime.UtcNow, GetConfigInt("GpsTracking:RouteLimit", 2000) * 2, cancellationToken);
+        var speeds = points.Where(point => point.SpeedKmh.HasValue).Select(point => point.SpeedKmh!.Value).ToList();
+        return new GpsTripSummaryResponse
+        {
+            BookingId = booking.Id,
+            DistanceKm = (decimal)ComputeTotalDistanceKm(points),
+            MaxSpeedKmh = (decimal)(speeds.Count > 0 ? speeds.Max() : 0),
+            AvgSpeedKmh = (decimal)(speeds.Count > 0 ? speeds.Average() : 0),
+            PointCount = points.Count,
+            SignalLostCount = session?.SignalLostCount ?? 0,
+            StartedAt = session?.StartedAt,
+            EndedAt = session?.EndedAt,
+            Persisted = false,
+        };
     }
 
     public async Task<Booking> GetAccessibleBookingAsync(long bookingId, CancellationToken cancellationToken = default)

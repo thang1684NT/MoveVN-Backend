@@ -32,7 +32,7 @@ if (envFilePath is not null)
     Env.Load(envFilePath, new LoadOptions(clobberExistingVars: false));
 }
 
-Console.WriteLine($"[Startup] CWD={Directory.GetCurrentDirectory()} Env={Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")} EnvFile={envFilePath ?? "(none)"} HasPayOsKeys={!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ClientId")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ApiKey")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ChecksumKey"))}");
+Console.WriteLine($"[Startup] CWD={Directory.GetCurrentDirectory()} Env={Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")} EnvFile={envFilePath ?? "(none)"} HasOsrm={!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OSRM_BASE_URL"))} HasPayOsKeys={!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ClientId")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ApiKey")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ChecksumKey"))}");
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -136,6 +136,7 @@ builder.Services.AddHostedService<SupportQualityBackgroundService>();
 builder.Services.AddHostedService<BookingPayoutBackgroundService>();
     builder.Services.AddHostedService<ContractLifecycleBackgroundService>();
 builder.Services.AddHostedService<GpsStaleCheckBackgroundService>();
+builder.Services.AddHostedService<GpsRetentionBackgroundService>();
 
 const string frontendCorsPolicy = "Frontend";
 var allowedOrigins = builder.Configuration

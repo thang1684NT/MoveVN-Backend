@@ -142,6 +142,7 @@ public static class DependencyInjection
         services.AddScoped<IPinService, PinService>();
         services.AddScoped<IContractService, ContractService>();
         services.AddScoped<IGpsTrackingService, GpsTrackingService>();
+        services.AddScoped<IGpsIngestPolicy, GpsIngestPolicy>();
 
         return services;
     }

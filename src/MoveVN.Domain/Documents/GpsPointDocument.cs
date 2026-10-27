@@ -2,7 +2,7 @@ namespace MoveVN.Domain.Documents;
 
 /// <summary>
 /// Một điểm GPS trong lộ trình chuyến đi, lưu trong MongoDB time-series collection
-/// "gps_points" (timeField = Timestamp, metaField = Meta, TTL 90 ngày).
+/// "gps_points" (timeField = Timestamp, metaField = Meta, TTL cấu hình — mặc định 60 ngày).
 /// Collection time-series tự sinh _id phía server nên document không khai báo Id.
 /// Các trường không đổi trong suốt phiên (BookingId, VehicleId, CustomerId) phải nằm
 /// trong Meta để MongoDB nén hiệu quả.
