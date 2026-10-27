@@ -36,6 +36,10 @@ public static class SystemConfigKeys
     public const string SponsorBudgetPeriodDays = "sponsor_budget_period_days";
     public const string SponsorMaxPerVoucher = "sponsor_max_per_voucher";
     public const string ReturningStuckHours = "returning_stuck_hours";
+    public const string GpsRetentionDays = "gps_retention_days";
+
+    /// <summary>Mặc định số ngày giữ điểm GPS thô trong Mongo (admin đổi được).</summary>
+    public const int GpsRetentionDaysDefault = 60;
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
@@ -73,6 +77,7 @@ public static class SystemConfigKeys
         new(SponsorBudgetTotal, "Voucher", "Ngân sách tài trợ tối đa mỗi kỳ (VND)", "decimal", "0", "Tổng số tiền nền tảng chịu cho voucher SYSTEM/SHARED trong MỘT KỲ ngân sách. Quá hạn mức này thì voucher SYSTEM/SHARED bị từ chối. Đặt 0 = không giới hạn (chỉ nên dùng khi thử nghiệm).", 0, 10000000000),
         new(SponsorBudgetPeriodDays, "Voucher", "Độ dài kỳ ngân sách (ngày)", "int", "30", "Số ngày của một kỳ ngân sách tài trợ. Hạn mức được cấp lại theo từng kỳ; phần đã cam kết trong kỳ hiện tại dùng để kiểm tra còn đủ ngân sách hay không.", 1, 366),
         new(SponsorMaxPerVoucher, "Voucher", "Trần tài trợ cho mỗi lượt voucher (VND)", "decimal", "0", "Số tiền tối đa nền tảng chịu cho MỘT lượt áp voucher SYSTEM/SHARED. Nếu phần nền tảng phải chịu vượt trần này, lượt áp voucher bị từ chối. Đặt 0 = không giới hạn.", 0, 1000000000),
+        new(GpsRetentionDays, "GPS", "Số ngày lưu điểm GPS (MongoDB)", "int", GpsRetentionDaysDefault.ToString(), "Điểm GPS thô tự động bị xoá sau số ngày này. Giảm xuống sẽ dọn dữ liệu cũ hơn ngưỡng mới ngay trong lần áp dụng kế tiếp (tối đa 10 phút).", 1, 365),
     ];
 }
 

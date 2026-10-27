@@ -48,6 +48,16 @@ public class TrackingController : BaseApiController
         CancellationToken cancellationToken = default)
         => Success(await _gpsTrackingService.GetAddressAsync(bookingId, lat, lng, cancellationToken));
 
+    /// <summary>Polyline phát lại chuyến theo đúng đường phố (OSRM map matching).</summary>
+    [HttpGet("{bookingId}/route/road")]
+    public async Task<ActionResult<ApiResponse<GpsRoadPathResponse>>> GetRoadPath(long bookingId, CancellationToken cancellationToken = default)
+        => Success(await _gpsTrackingService.GetRoadPathAsync(bookingId, cancellationToken));
+
+    /// <summary>Tổng hợp chuyến đi: quãng đường, tốc độ max/TB, số lần mất tín hiệu.</summary>
+    [HttpGet("{bookingId}/summary")]
+    public async Task<ActionResult<ApiResponse<GpsTripSummaryResponse>>> GetSummary(long bookingId, CancellationToken cancellationToken = default)
+        => Success(await _gpsTrackingService.GetSummaryAsync(bookingId, cancellationToken));
+
     [HttpGet("{bookingId}/session")]
     public async Task<ActionResult<ApiResponse<GpsTrackingSessionResponse>>> GetSession(long bookingId, CancellationToken cancellationToken = default)
         => Success(await _gpsTrackingService.GetSessionAsync(bookingId, cancellationToken));

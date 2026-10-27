@@ -17,6 +17,12 @@ public interface IGpsTrackingService
     /// <summary>Tọa độ → địa chỉ chi tiết (Goong reverse geocode, cache 10 phút theo lưới ~11m).</summary>
     Task<string?> GetAddressAsync(long bookingId, double latitude, double longitude, CancellationToken cancellationToken = default);
 
+    /// <summary>Polyline phát lại chuyến đi theo đúng đường phố (OSRM map matching, fallback nối thẳng).</summary>
+    Task<GpsRoadPathResponse> GetRoadPathAsync(long bookingId, CancellationToken cancellationToken = default);
+
+    /// <summary>Tổng hợp chuyến đi: đọc TripSummaries nếu có, không thì tính tạm từ log Mongo.</summary>
+    Task<GpsTripSummaryResponse> GetSummaryAsync(long bookingId, CancellationToken cancellationToken = default);
+
     Task<GpsTrackingSessionResponse> GetSessionAsync(long bookingId, CancellationToken cancellationToken = default);
 
     /// <summary>Chủ xe yêu cầu khách bật lại GPS (gửi thông báo, không thể bật hộ).</summary>

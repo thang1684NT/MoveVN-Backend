@@ -1,4 +1,6 @@
 using MoveVN.Api.Middleware;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Mongo;
 using MoveVN.Infrastructure.Persistence.Mongo.Migrations;
@@ -59,13 +61,29 @@ public static class ApplicationBuilderExtensions
             app.Logger.LogWarning(ex, "Skipped MongoDB migration: MongoDB is unavailable.");
         }
 
+        // TTL điểm GPS lấy từ cấu hình admin (mặc định 60 ngày); đọc lỗi thì dùng mặc định.
+        var gpsRetentionDays = SystemConfigKeys.GpsRetentionDaysDefault;
+        try
+        {
+            var systemConfigService = scope.ServiceProvider.GetService<ISystemConfigService>();
+            if (systemConfigService is not null)
+            {
+                gpsRetentionDays = await systemConfigService.GetIntAsync(SystemConfigKeys.GpsRetentionDays, gpsRetentionDays);
+            }
+        }
+        catch (Exception ex)
+        {
+            app.Logger.LogWarning(ex, "Không đọc được cấu hình {Key}, dùng mặc định {Days} ngày.",
+                SystemConfigKeys.GpsRetentionDays, gpsRetentionDays);
+        }
+
         var mongoIndexInitializer = default(MongoIndexInitializer);
         try
         {
             mongoIndexInitializer = scope.ServiceProvider.GetService<MongoIndexInitializer>();
             if (mongoIndexInitializer is not null)
             {
-                await mongoIndexInitializer.CreateIndexesAsync();
+                await mongoIndexInitializer.CreateIndexesAsync(gpsRetentionDays);
             }
         }
         catch (Exception ex)

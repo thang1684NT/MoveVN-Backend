@@ -51,6 +51,35 @@ public class GpsRoutePointResponse
     public string Status { get; set; } = "ok";
 }
 
+public class GpsLatLngPoint
+{
+    public double Latitude { get; set; }
+    public double Longitude { get; set; }
+}
+
+/// <summary>Polyline lộ trình để phát lại chuyến đi. Matched=true nghĩa là đã map matching theo đường phố (OSRM).</summary>
+public class GpsRoadPathResponse
+{
+    public long BookingId { get; set; }
+    public bool Matched { get; set; }
+    public List<GpsLatLngPoint> Path { get; set; } = [];
+}
+
+public class GpsTripSummaryResponse
+{
+    public long BookingId { get; set; }
+    public decimal DistanceKm { get; set; }
+    public decimal MaxSpeedKmh { get; set; }
+    public decimal AvgSpeedKmh { get; set; }
+    public int PointCount { get; set; }
+    public int SignalLostCount { get; set; }
+    public DateTime? StartedAt { get; set; }
+    public DateTime? EndedAt { get; set; }
+
+    /// <summary>true: đọc từ bảng TripSummaries; false: tính tạm từ log Mongo (chuyến chưa kết thúc).</summary>
+    public bool Persisted { get; set; }
+}
+
 public class GpsTrackingSessionResponse
 {
     public long Id { get; set; }
