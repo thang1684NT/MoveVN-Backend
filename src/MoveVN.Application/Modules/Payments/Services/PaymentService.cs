@@ -28,6 +28,7 @@ public class PaymentService : IPaymentService
     private readonly IRedisLockService _lockService;
     private readonly INotificationService _notificationService;
     private readonly IDisputeRepository _disputeRepository;
+    private readonly MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService? _sponsorReversalService;
 
     public PaymentService(
         IPaymentRepository paymentRepo,
@@ -38,7 +39,8 @@ public class PaymentService : IPaymentService
         ILogger<PaymentService> logger,
         IRedisLockService lockService,
         INotificationService notificationService,
-        IDisputeRepository disputeRepository)
+        IDisputeRepository disputeRepository,
+        MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService? sponsorReversalService = null)
     {
         _paymentRepo = paymentRepo;
         _walletRepo = walletRepo;
@@ -49,6 +51,7 @@ public class PaymentService : IPaymentService
         _lockService = lockService;
         _notificationService = notificationService;
         _disputeRepository = disputeRepository;
+        _sponsorReversalService = sponsorReversalService;
     }
 
     public async Task<CreatePaymentLinkResponse> CreatePaymentLinkAsync(long bookingId, long customerId, string? returnUrl = null, CancellationToken cancellationToken = default)
@@ -705,7 +708,8 @@ public class PaymentService : IPaymentService
                 "BookingCancelled",
                 ct);
 
-            await _bookingRepo.ReturnPromotionUsageAsync(overlap.Id, ct);
+            await MoveVN.Application.Modules.Bookings.Services.BookingCancellationFinalizer.FinalizeAsync(
+                _bookingRepo, _sponsorReversalService, overlap.Id, "Booking cancelled because another booking paid the deposit first", ct);
         }
     }
 

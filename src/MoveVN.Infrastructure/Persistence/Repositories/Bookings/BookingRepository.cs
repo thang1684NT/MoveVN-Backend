@@ -137,24 +137,93 @@ public class BookingRepository : IBookingRepository
         }
     }
 
+    /// <summary>
+    /// Returns the voucher quota consumed by this booking. History-preserving and
+    /// idempotent: usage rows stay on disk and are only flagged released, the
+    /// promotion counter is decremented once, and a claimed wallet voucher for the
+    /// same booking goes back to "unused".
+    /// Must run inside the caller's cancellation transaction.
+    /// </summary>
     public async Task ReturnPromotionUsageAsync(long bookingId, CancellationToken cancellationToken = default)
     {
-        var usage = await _context.PromotionUsages
-            .FirstOrDefaultAsync(u => u.BookingId == bookingId, cancellationToken);
-        if (usage is null)
-            return;
+        var now = DateTime.UtcNow;
+        const string reason = "Booking cancelled/rejected; voucher quota returned";
 
-        var promo = await _context.Promotions
-            .FirstOrDefaultAsync(p => p.Id == usage.PromotionId, cancellationToken);
-        if (promo is not null)
+        // Work per promotion so the counter is decremented by exactly the number of
+        // rows released by THIS call. Counting every historical row for the booking
+        // would over-decrement if a previous attempt already released some of them.
+        var promotionIds = await _context.PromotionUsages
+            .Where(u => u.BookingId == bookingId && !u.IsReleased)
+            .Select(u => u.PromotionId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        foreach (var promotionId in promotionIds)
         {
-            if (promo.UsageCount > 0)
-                promo.UsageCount--;
-            promo.UpdatedAt = DateTime.UtcNow;
-            _context.Promotions.Update(promo);
+            int released;
+            if (_context.Database.IsRelational())
+            {
+                // Conditional UPDATE is the idempotency guard: a concurrent or
+                // repeated call matches zero rows and cannot decrement twice.
+                released = await _context.PromotionUsages
+                    .Where(u => u.BookingId == bookingId && u.PromotionId == promotionId && !u.IsReleased)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(u => u.IsReleased, true)
+                        .SetProperty(u => u.ReleasedAt, now)
+                        .SetProperty(u => u.ReleaseReason, reason), cancellationToken);
+            }
+            else
+            {
+                // In-memory provider (unit tests) has no ExecuteUpdate.
+                var pending = await _context.PromotionUsages
+                    .Where(u => u.BookingId == bookingId && u.PromotionId == promotionId && !u.IsReleased)
+                    .ToListAsync(cancellationToken);
+                foreach (var usage in pending)
+                {
+                    usage.IsReleased = true;
+                    usage.ReleasedAt = now;
+                    usage.ReleaseReason = reason;
+                }
+                released = pending.Count;
+            }
+
+            if (released == 0)
+                continue;
+
+            if (_context.Database.IsRelational())
+            {
+                await _context.Promotions
+                    .Where(p => p.Id == promotionId)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(p => p.UsageCount,
+                            p => p.UsageCount >= released ? p.UsageCount - released : 0)
+                        .SetProperty(p => p.UpdatedAt, now), cancellationToken);
+            }
+            else
+            {
+                var promo = await _context.Promotions
+                    .FirstOrDefaultAsync(p => p.Id == promotionId, cancellationToken);
+                if (promo is not null)
+                {
+                    promo.UsageCount = Math.Max(0, promo.UsageCount - released);
+                    promo.UpdatedAt = now;
+                }
+            }
         }
 
-        _context.PromotionUsages.Remove(usage);
+        // The "voucher wallet" claim must become usable again when the booking it
+        // was spent on is cancelled. Scoped by BookingId so a claim used by another
+        // (still live) booking is never touched. This runs even when no row was
+        // released in this call: it is the repair step for a retry after a crash
+        // between the release and the claim reset.
+        var claims = await _context.VoucherClaims
+            .Where(c => c.BookingId == bookingId)
+            .ToListAsync(cancellationToken);
+        foreach (var claim in claims)
+        {
+            claim.UsedAt = null;
+            claim.BookingId = null;
+        }
     }
 
     public async Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default)

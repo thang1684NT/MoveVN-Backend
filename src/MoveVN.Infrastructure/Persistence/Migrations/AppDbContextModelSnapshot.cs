@@ -3399,6 +3399,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("numeric")
                         .HasColumnName("discount_amount");
 
+                    b.Property<bool>("IsReleased")
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_released");
+
                     b.Property<decimal>("OwnerPaidAmount")
                         .HasColumnType("numeric")
                         .HasColumnName("owner_paid_amount");
@@ -3406,6 +3410,15 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<long>("PromotionId")
                         .HasColumnType("bigint")
                         .HasColumnName("promotion_id");
+
+                    b.Property<string>("ReleaseReason")
+                        .HasMaxLength(200)
+                        .HasColumnType("character varying(200)")
+                        .HasColumnName("release_reason");
+
+                    b.Property<DateTime?>("ReleasedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("released_at");
 
                     b.Property<decimal>("SystemPaidAmount")
                         .HasColumnType("numeric")
@@ -3416,6 +3429,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("user_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("BookingId", "IsReleased");
+
+                    b.HasIndex("PromotionId", "UserId");
 
                     b.ToTable("PromotionUsages");
                 });

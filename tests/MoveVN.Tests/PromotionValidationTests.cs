@@ -62,6 +62,17 @@ public class PromotionValidationTests
         public Task AddUsageAsync(PromotionUsage usage, CancellationToken ct = default)
             => throw new NotSupportedException();
 
+        public Task<bool> TryConsumeUsageAsync(long promotionId, CancellationToken ct = default)
+        {
+            if (Stored is null || Stored.Id != promotionId || Stored.UsageCount >= Stored.MaxUsageCount)
+                return Task.FromResult(false);
+            Stored.UsageCount++;
+            return Task.FromResult(true);
+        }
+
+        public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
+            => Task.FromResult(0);
+
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
             => throw new NotSupportedException();
 

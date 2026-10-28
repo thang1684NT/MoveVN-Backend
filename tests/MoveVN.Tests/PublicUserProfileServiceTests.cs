@@ -165,6 +165,14 @@ public class PublicUserProfileServiceTests
         context.OwnerProfiles.Add(new OwnerProfile { UserId = UserId, IsVerified = true });
         SeedVehicle(context, id: 1, ownerId: UserId, status: VehicleStatus.Approved);
 
+        // The role split is derived from the booking (owner vs customer), so the
+        // reviews need their bookings present.
+        for (var i = 1; i <= 7; i++)
+        {
+            context.Bookings.Add(NewBooking(i, customerId: 500 + i, ownerId: UserId, status: "Completed"));
+        }
+        context.Bookings.Add(NewBooking(20, customerId: UserId, ownerId: 520, status: "Completed"));
+
         for (var i = 1; i <= 7; i++)
         {
             var review = NewReview(i, bookingId: i, reviewerId: 500 + i, revieweeId: UserId,

@@ -54,16 +54,20 @@ public class SponsorBudgetReservationTests
         Assert.Null(await repo.GetReservationByKeyAsync("k2"));
     }
 
-    [Fact]
-    public async Task Reserve_is_unlimited_when_total_is_zero()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(-1)]
+    public async Task Reserve_fails_closed_when_budget_is_not_positive(decimal budgetTotal)
     {
         var (ctx, conn) = await CreateDbAsync();
         await using var _ = conn;
         var repo = Repo(ctx);
 
-        Assert.True(await repo.TryReserveAsync(Period, 0m, 5_000_000m, 7, 1, "k1"));
-        Assert.True(await repo.TryReserveAsync(Period, 0m, 5_000_000m, 7, 2, "k2"));
-        Assert.Equal(10_000_000m, await repo.GetCommittedAsync(Period));
+        Assert.False(await repo.TryReserveAsync(Period, budgetTotal, 5_000_000m, 7, 1, "k1"));
+        Assert.False(await repo.TryReserveAsync(Period, budgetTotal, 5_000_000m, 7, 2, "k2"));
+
+        Assert.Equal(0m, await repo.GetCommittedAsync(Period));
+        Assert.Null(await repo.GetReservationByKeyAsync("k1"));
     }
 
     [Fact]

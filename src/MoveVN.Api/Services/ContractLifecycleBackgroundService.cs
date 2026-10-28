@@ -67,6 +67,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
             var disputeRepository = scope.ServiceProvider.GetRequiredService<IDisputeRepository>();
             var auditLogRepository = scope.ServiceProvider.GetRequiredService<IAuditLogRepository>();
             var lockService = scope.ServiceProvider.GetRequiredService<IRedisLockService>();
+            var sponsorReversal = scope.ServiceProvider.GetService<MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService>();
             var now = DateTime.UtcNow;
 
             // Keep the contract signable through the same short pickup/payment grace period.
@@ -85,6 +86,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
                     auditLogRepository,
                     notificationService,
                     lockService,
+                    sponsorReversal,
                     overdueBookingIds,
                     now,
                     cancellationToken);
@@ -167,6 +169,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
         IAuditLogRepository auditLogRepository,
         INotificationService notificationService,
         IRedisLockService lockService,
+        MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService? sponsorReversal,
         IReadOnlyCollection<(long BookingId, string OwnerSignStatus, string CustomerSignStatus)> overdueContracts,
         DateTime now,
         CancellationToken cancellationToken)
@@ -264,7 +267,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
                         CreatedAt = now
                     }, ct);
 
-                    await bookingRepository.ReturnPromotionUsageAsync(booking.Id, ct);
+                    await BookingCancellationFinalizer.FinalizeAsync(
+                        bookingRepository, sponsorReversal, booking.Id, reason, ct);
                     await dbContext.SaveChangesAsync(ct);
                 }, cancellationToken);
 

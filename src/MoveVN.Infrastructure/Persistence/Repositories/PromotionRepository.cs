@@ -82,6 +82,34 @@ public class PromotionRepository : IPromotionRepository
     public async Task AddUsageAsync(PromotionUsage usage, CancellationToken ct = default)
         => await _ctx.PromotionUsages.AddAsync(usage, ct);
 
+    public async Task<bool> TryConsumeUsageAsync(long promotionId, CancellationToken ct = default)
+    {
+        if (_ctx.Database.IsRelational())
+        {
+            // Single conditional UPDATE: the row is locked and the predicate is
+            // re-evaluated against the latest committed value, so concurrent
+            // bookings can never push UsageCount past MaxUsageCount.
+            var affected = await _ctx.Promotions
+                .Where(p => p.Id == promotionId && p.UsageCount < p.MaxUsageCount)
+                .ExecuteUpdateAsync(s => s
+                    .SetProperty(p => p.UsageCount, p => p.UsageCount + 1)
+                    .SetProperty(p => p.UpdatedAt, DateTime.UtcNow), ct);
+            return affected == 1;
+        }
+
+        // In-memory provider (unit tests) has no ExecuteUpdate.
+        var promo = await _ctx.Promotions.FirstOrDefaultAsync(p => p.Id == promotionId, ct);
+        if (promo is null || promo.UsageCount >= promo.MaxUsageCount)
+            return false;
+        promo.UsageCount++;
+        promo.UpdatedAt = DateTime.UtcNow;
+        return true;
+    }
+
+    public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
+        => _ctx.PromotionUsages
+            .CountAsync(u => u.PromotionId == promotionId && u.UserId == userId && !u.IsReleased, ct);
+
     public async Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
         => await _ctx.Vehicles.FindAsync(new object[] { id }, ct);
 

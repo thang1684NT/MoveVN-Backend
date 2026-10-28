@@ -77,6 +77,16 @@ public class ApplyPromotionRequest
     public string Code { get; set; } = string.Empty;
     public long VehicleId { get; set; }
     public decimal TotalAmount { get; set; }
+
+    /// <summary>
+    /// Optional rental window. When both are supplied the server prices the rental
+    /// itself (same quote + long-rental tiers as booking creation) and ignores
+    /// <see cref="TotalAmount"/>, so the preview can never be steered by a
+    /// client-supplied price. Without them the endpoint stays in legacy
+    /// code-only validation mode using <see cref="TotalAmount"/>.
+    /// </summary>
+    public DateTime? StartDate { get; set; }
+    public DateTime? EndDate { get; set; }
 }
 
 public class ApplyPromotionResponse
@@ -89,6 +99,11 @@ public class ApplyPromotionResponse
     public decimal SystemPaidAmount { get; set; }
     public decimal OwnerPaidAmount { get; set; }
     public decimal FinalAmount { get; set; }
+
+    /// <summary>Rental amount the discount was computed on (server price when dates were sent).</summary>
+    public decimal RentalAmount { get; set; }
+    /// <summary>True when <see cref="RentalAmount"/> came from the server pricing quote, not the client.</summary>
+    public bool PricedByServer { get; set; }
 }
 
 public class PromotionUsageResponse
@@ -104,6 +119,9 @@ public class PromotionUsageResponse
     public decimal SystemPaidAmount { get; set; }
     public decimal OwnerPaidAmount { get; set; }
     public DateTime CreatedAt { get; set; }
+    public bool IsReleased { get; set; }
+    public DateTime? ReleasedAt { get; set; }
+    public string? ReleaseReason { get; set; }
 }
 
 /// <summary>

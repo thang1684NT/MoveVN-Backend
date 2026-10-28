@@ -37,6 +37,15 @@ public class PromotionValidateGuardTests
             => throw new NotSupportedException();
         public Task AddUsageAsync(PromotionUsage usage, CancellationToken ct = default)
             => throw new NotSupportedException();
+        public Task<bool> TryConsumeUsageAsync(long promotionId, CancellationToken ct = default)
+        {
+            if (Stored is null || Stored.Id != promotionId || Stored.UsageCount >= Stored.MaxUsageCount)
+                return Task.FromResult(false);
+            Stored.UsageCount++;
+            return Task.FromResult(true);
+        }
+        public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
+            => Task.FromResult(0);
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
             => throw new NotSupportedException();
         public Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default)
@@ -161,5 +170,79 @@ public class PromotionValidateGuardTests
         Assert.True(res.Success);
         Assert.Equal(200_000m, res.DiscountAmount);
         Assert.Equal(150_000m, res.FinalAmount);
+    }
+
+    // ---- shared eligibility rule (PromotionEligibility) ----
+    // OWNER/SHARED vouchers are created as "Pending" and stay unapproved until the
+    // owner acts. The preview must reject them, and creation now uses the same
+    // rule, so a code shown as usable here is also accepted at checkout.
+
+    [Theory]
+    [InlineData("Pending", "chờ chủ xe duyệt")]
+    [InlineData("Rejected", "từ chối")]
+    public async Task Validate_UnapprovedVoucher_IsRejected(string approvalStatus, string expectedMessage)
+    {
+        var promo = NewPromo();
+        promo.ApprovalStatus = approvalStatus;
+        var (svc, _) = CreateService(promo);
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 500_000m), customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+        Assert.Contains(expectedMessage, res.Message);
+        Assert.Equal(0m, res.DiscountAmount);
+    }
+
+    [Fact]
+    public async Task Validate_ExhaustedQuota_IsRejected()
+    {
+        var promo = NewPromo();
+        promo.MaxUsageCount = 5;
+        promo.UsageCount = 5;
+        var (svc, _) = CreateService(promo);
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 500_000m), customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+        Assert.Contains("hết lượt", res.Message);
+    }
+
+    [Fact]
+    public async Task Validate_StartAtInFuture_IsRejected()
+    {
+        var promo = NewPromo();
+        promo.StartAt = DateTime.UtcNow.AddHours(1);
+        var (svc, _) = CreateService(promo);
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 500_000m), customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+        Assert.Contains("chưa đến hạn", res.Message);
+    }
+
+    [Fact]
+    public async Task Validate_EndAtInPast_IsRejected()
+    {
+        var promo = NewPromo();
+        promo.EndAt = DateTime.UtcNow.AddMinutes(-1);
+        var (svc, _) = CreateService(promo);
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 500_000m), customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+        Assert.Contains("hết hạn", res.Message);
+    }
+
+    [Fact]
+    public async Task Validate_InactiveVoucher_IsRejected()
+    {
+        var promo = NewPromo();
+        promo.IsActive = false;
+        var (svc, _) = CreateService(promo);
+
+        var res = await svc.ValidateAndCalculateAsync(Req("TEST", 500_000m), customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+        Assert.Contains("vô hiệu hóa", res.Message);
     }
 }

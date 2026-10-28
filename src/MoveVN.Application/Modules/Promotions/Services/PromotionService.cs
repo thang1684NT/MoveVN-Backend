@@ -1,7 +1,11 @@
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Helpers;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.Promotions.DTOs;
 using MoveVN.Application.Modules.Promotions.Interfaces;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Entities;
 
 namespace MoveVN.Application.Modules.Promotions.Services;
@@ -17,10 +21,23 @@ public class PromotionService : IPromotionService
         MaxPromotionAmount.ToString("N0", System.Globalization.CultureInfo.GetCultureInfo("vi-VN"));
 
     private readonly IPromotionRepository _repo;
+    private readonly IDynamicPricingService? _pricingService;
+    private readonly ISystemConfigService? _systemConfigService;
+    private readonly ISponsorBudgetRepository? _sponsorBudgetRepo;
+    private readonly ISponsorObligationRepository? _sponsorObligationRepo;
 
-    public PromotionService(IPromotionRepository repo)
+    public PromotionService(
+        IPromotionRepository repo,
+        IDynamicPricingService? pricingService = null,
+        ISystemConfigService? systemConfigService = null,
+        ISponsorBudgetRepository? sponsorBudgetRepo = null,
+        ISponsorObligationRepository? sponsorObligationRepo = null)
     {
         _repo = repo;
+        _pricingService = pricingService;
+        _systemConfigService = systemConfigService;
+        _sponsorBudgetRepo = sponsorBudgetRepo;
+        _sponsorObligationRepo = sponsorObligationRepo;
     }
 
     public async Task<PromotionResponse> CreateAsync(CreatePromotionRequest req, long? ownerIdOverride, CancellationToken ct = default)
@@ -48,6 +65,18 @@ public class PromotionService : IPromotionService
         ValidateVehicleType(vehicleType);
         ValidateWhoBears(whoBears);
         ValidateCreateFinancials(discountType, whoBears, req);
+
+        // When the platform sponsor feature is ON, its mandatory limits must be
+        // valid before a new SYSTEM/SHARED voucher is created. Zero/negative limits
+        // fail closed instead of meaning an unbounded commitment. With the feature
+        // OFF, creation keeps the existing behavior (the voucher cannot be used).
+        if (whoBears != "Owner"
+            && _systemConfigService is not null
+            && await _systemConfigService.GetBoolAsync(SystemConfigKeys.SponsorSystemSharedEnabled, false, ct)
+            && await SponsorConfigurationRules.ValidateAsync(_systemConfigService, ct) is { } sponsorConfigError)
+        {
+            throw new ValidationException([sponsorConfigError]);
+        }
 
         var entity = new Promotion
         {
@@ -171,21 +200,35 @@ public class PromotionService : IPromotionService
         var promo = await _repo.GetByCodeAsync(code, ct);
         if (promo is null)
             return Fail("Mã khuyến mãi không tồn tại.");
-        if (!promo.IsActive)
-            return Fail("Mã khuyến mãi đã bị vô hiệu hóa.");
-        var now = DateTime.UtcNow;
-        if (promo.ApprovalStatus == "Pending")
-            return Fail("Mã khuyến mãi đang chờ chủ xe duyệt.");
-        if (promo.ApprovalStatus == "Rejected")
-            return Fail("Mã khuyến mãi đã bị chủ xe từ chối.");
-        if (promo.StartAt.Date > now.Date)
-            return Fail("Mã khuyến mãi chưa đến hạn sử dụng.");
-        if (promo.EndAt.HasValue && promo.EndAt.Value.Date < now.Date)
-            return Fail("Mã khuyến mãi đã hết hạn.");
-        if (promo.UsageCount >= promo.MaxUsageCount)
-            return Fail("Mã khuyến mãi đã hết lượt sử dụng.");
+        // One shared rule for preview AND creation, so the UI can never advertise a
+        // code that checkout rejects (see PromotionEligibility).
+        if (PromotionEligibility.Check(promo, DateTime.UtcNow) is { } ineligible)
+            return Fail(ineligible);
 
-        if (promo.MinOrderAmount.HasValue && req.TotalAmount < promo.MinOrderAmount.Value)
+        // Authoritative order amount. When the client sends the rental window the
+        // server prices it exactly like booking creation (dynamic quote + long-rental
+        // tier discount) instead of trusting the posted TotalAmount.
+        var orderAmount = req.TotalAmount;
+        var pricedByServer = false;
+        if (_pricingService is not null && req.VehicleId > 0
+            && req.StartDate.HasValue && req.EndDate.HasValue)
+        {
+            var start = RentalAvailabilityRules.InputToUtc(req.StartDate.Value);
+            var end = RentalAvailabilityRules.InputToUtc(req.EndDate.Value);
+            if (end <= start)
+                return Fail("Thời gian thuê không hợp lệ.");
+
+            var totalDays = Math.Max(1, (int)Math.Ceiling((end - start).TotalDays));
+            var quote = await _pricingService.CreateQuoteAsync(
+                req.VehicleId, start, end, persistQuote: false, ct);
+            orderAmount = PromotionDiscountCalculator.ApplyRentalTierDiscount(quote.TotalDynamicPrice, totalDays);
+            pricedByServer = true;
+        }
+
+        if (orderAmount <= 0m)
+            return Fail("Không xác định được giá trị đơn thuê.");
+
+        if (promo.MinOrderAmount.HasValue && orderAmount < promo.MinOrderAmount.Value)
             return Fail($"Đơn hàng tối thiểu {promo.MinOrderAmount.Value:N0}đ để sử dụng mã này.");
 
         if (promo.VehicleType != "All")
@@ -209,21 +252,38 @@ public class PromotionService : IPromotionService
                 return Fail("Mã này không áp dụng cho xe này.");
         }
 
-        decimal discount = promo.DiscountType == "Fixed"
-            ? promo.DiscountValue
-            : Math.Round(req.TotalAmount * promo.DiscountValue / 100m, 0);
-
-        if (promo.MaxDiscountAmount.HasValue && discount > promo.MaxDiscountAmount.Value)
-            discount = promo.MaxDiscountAmount.Value;
-
-        discount = Math.Min(discount, req.TotalAmount);
+        // Same arithmetic as booking creation (single calculator).
+        var discount = PromotionDiscountCalculator.Calculate(
+            orderAmount, promo.DiscountType, promo.DiscountValue, promo.MaxDiscountAmount);
 
         // Guard: a voucher may never consume the whole order. If the discount
         // equals or exceeds the rental value the resulting order would be 0đ
         // (invalid at booking creation), so reject it here for a clear UX.
-        // Skipped when TotalAmount is unknown/0 (code-only validation).
-        if (req.TotalAmount > 0m && discount >= req.TotalAmount)
+        if (discount >= orderAmount)
             return Fail("Mã giảm giá vượt quá giá trị đơn thuê; vui lòng chọn đơn có giá trị lớn hơn.");
+
+        // SYSTEM/SHARED gate must agree with creation, otherwise the UI says OK
+        // and checkout fails. Skipped only when the service has no config deps
+        // (legacy unit tests constructing PromotionService(repo)).
+        if (promo.WhoBears != "Owner"
+            && _systemConfigService is not null
+            && await SponsorVoucherGate.CheckAsync(
+                promo, discount, _systemConfigService, _sponsorBudgetRepo, _sponsorObligationRepo, ct) is { } sponsorFailure)
+        {
+            return Fail(sponsorFailure);
+        }
+
+        // Per-customer cap (0 = unlimited), same config key as creation.
+        if (_systemConfigService is not null)
+        {
+            var perCustomerCap = await _systemConfigService.GetIntAsync(
+                SystemConfigKeys.PromotionMaxUsesPerCustomer, 0, ct);
+            if (perCustomerCap > 0
+                && await _repo.CountActiveUsagesByUserAsync(promo.Id, customerId, ct) >= perCustomerCap)
+            {
+                return Fail("Bạn đã dùng hết số lượt cho phép của mã khuyến mãi này.");
+            }
+        }
 
         // Attribution only — see VoucherSponsorshipCalculator: SystemShare is an
         // annotation for PromotionUsage, not evidence of an actual transfer.
@@ -238,7 +298,9 @@ public class PromotionService : IPromotionService
             DiscountAmount = discount,
             SystemPaidAmount = systemPaid,
             OwnerPaidAmount = ownerPaid,
-            FinalAmount = req.TotalAmount - discount,
+            FinalAmount = orderAmount - discount,
+            RentalAmount = orderAmount,
+            PricedByServer = pricedByServer,
         };
     }
 
@@ -255,16 +317,22 @@ public class PromotionService : IPromotionService
             SystemPaidAmount = u.SystemPaidAmount,
             OwnerPaidAmount = u.OwnerPaidAmount,
             CreatedAt = u.CreatedAt,
+            IsReleased = u.IsReleased,
+            ReleasedAt = u.ReleasedAt,
+            ReleaseReason = u.ReleaseReason,
         }).ToList();
     }
 
     /// <summary>
-    /// Read-only attribution totals for monitoring (F1). Sums PromotionUsage
-    /// annotations — NOT cash movement. See <see cref="SponsorAttributionSummary"/>.
+    /// Read-only attribution totals for monitoring (F1). Sums live PromotionUsage
+    /// annotations — NOT cash movement, and released (cancelled/rejected) rows are
+    /// excluded. See <see cref="SponsorAttributionSummary"/>.
     /// </summary>
     public async Task<SponsorAttributionSummary> GetSponsorAttributionSummaryAsync(long promotionId, CancellationToken ct)
     {
-        var usages = await _repo.GetUsagesAsync(promotionId, ct);
+        var usages = (await _repo.GetUsagesAsync(promotionId, ct))
+            .Where(u => !u.IsReleased)
+            .ToList();
         return new SponsorAttributionSummary
         {
             PromotionId = promotionId,

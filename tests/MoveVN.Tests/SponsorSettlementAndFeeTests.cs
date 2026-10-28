@@ -83,24 +83,38 @@ public class SponsorSettlementAndFeeTests
 
     // ---------------- Pure: budget gate ----------------
 
-    [Fact]
-    public void BudgetGate_allows_when_unlimited()
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(0, 100_000)]
+    [InlineData(1_000_000, 0)]
+    [InlineData(-1, 100_000)]
+    [InlineData(1_000_000, -1)]
+    public void BudgetGate_fails_closed_when_limits_are_not_positive(decimal budgetTotal, decimal perVoucherCap)
     {
-        var d = SponsorBudgetGate.Evaluate(500_000m, 0m, budgetTotal: 0m, perVoucherCap: 0m);
+        // Zero/negative is an invalid configuration, never "unlimited".
+        var d = SponsorBudgetGate.Evaluate(500_000m, 0m, budgetTotal, perVoucherCap);
+        Assert.Equal(SponsorBudgetOutcome.InvalidConfiguration, d.Outcome);
+        Assert.False(string.IsNullOrWhiteSpace(d.Reason));
+    }
+
+    [Fact]
+    public void BudgetGate_allows_within_valid_limits()
+    {
+        var d = SponsorBudgetGate.Evaluate(500_000m, 0m, budgetTotal: 1_000_000m, perVoucherCap: 600_000m);
         Assert.Equal(SponsorBudgetOutcome.Allowed, d.Outcome);
     }
 
     [Fact]
     public void BudgetGate_blocks_per_voucher_cap()
     {
-        var d = SponsorBudgetGate.Evaluate(120_000m, 0m, 0m, perVoucherCap: 100_000m);
+        var d = SponsorBudgetGate.Evaluate(120_000m, 0m, 1_000_000m, perVoucherCap: 100_000m);
         Assert.Equal(SponsorBudgetOutcome.ExceedsPerVoucherCap, d.Outcome);
     }
 
     [Fact]
     public void BudgetGate_blocks_total_budget()
     {
-        var d = SponsorBudgetGate.Evaluate(120_000m, committedInPeriod: 950_000m, budgetTotal: 1_000_000m, perVoucherCap: 0m);
+        var d = SponsorBudgetGate.Evaluate(120_000m, committedInPeriod: 950_000m, budgetTotal: 1_000_000m, perVoucherCap: 1_000_000m);
         Assert.Equal(SponsorBudgetOutcome.ExceedsBudget, d.Outcome);
     }
 

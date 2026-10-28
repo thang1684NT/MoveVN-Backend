@@ -10,6 +10,7 @@ using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Payments.Interfaces;
+using MoveVN.Application.Modules.Promotions.Services;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Entities;
@@ -86,6 +87,7 @@ public class BookingAutoCancelJob
         var auditLogRepository = serviceProvider.GetRequiredService<IAuditLogRepository>();
         var contractService = serviceProvider.GetRequiredService<IContractService>();
         var disputeRepository = serviceProvider.GetRequiredService<IDisputeRepository>();
+        var sponsorReversal = serviceProvider.GetService<ISponsorReversalService>();
         var now = DateTime.UtcNow;
         var expiredBookings = (await bookingRepository.GetExpiredApprovedAsync(now, cancellationToken))
             .Take(GetBatchSize())
@@ -139,7 +141,8 @@ public class BookingAutoCancelJob
                     }),
                     CreatedAt = now
                 }, ct);
-                await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
+                await BookingCancellationFinalizer.FinalizeAsync(
+                    bookingRepository, sponsorReversal, reloaded.Id, reason, ct);
                 await bookingRepository.SaveChangesAsync(ct);
             }, cancellationToken);
             cancelledBookings.Add(reloaded);
@@ -162,7 +165,9 @@ public class BookingAutoCancelJob
         var bookingRepository = serviceProvider.GetRequiredService<IBookingRepository>();
         var notificationService = serviceProvider.GetRequiredService<INotificationService>();
         var auditLogRepository = serviceProvider.GetRequiredService<IAuditLogRepository>();
+        var disputeRepository = serviceProvider.GetRequiredService<IDisputeRepository>();
 
+        var sponsorReversal = serviceProvider.GetService<ISponsorReversalService>();
         var now = DateTime.UtcNow;
         var pendingTimeout = await GetPendingTimeoutAsync(systemConfig, cancellationToken);
         var threshold = now.Subtract(pendingTimeout);
@@ -187,43 +192,52 @@ public class BookingAutoCancelJob
             var previousStatus = reloaded.Status;
             var reason = $"Chủ xe không phản hồi trong {pendingTimeout.TotalHours:0} giờ. Hệ thống tự động từ chối booking.";
 
-            reloaded.Status = "Rejected";
-            reloaded.CancelReason = reason;
-            reloaded.CancelledAt = now;
-            reloaded.UpdatedAt = now;
+            // One transaction per booking: the status change, audit row, voucher
+            // quota return and sponsor reversal must not be applied partially. The
+            // finalizer writes with raw SQL/ExecuteUpdate, so a batch-level
+            // SaveChanges would leave the financial side effects committed even if
+            // the booking row itself failed to save.
+            await disputeRepository.ExecuteInTransactionAsync(async ct =>
+            {
+                reloaded.Status = "Rejected";
+                reloaded.CancelReason = reason;
+                reloaded.CancelledAt = now;
+                reloaded.UpdatedAt = now;
 
-            bookingRepository.Update(reloaded);
-            await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
-            {
-                BookingId = reloaded.Id,
-                FromStatus = previousStatus,
-                ToStatus = "Rejected",
-                ChangedBy = null,
-                Note = reason,
-                CreatedAt = now
-            }, cancellationToken);
-            await auditLogRepository.AddAsync(new AuditLog
-            {
-                ActorId = null,
-                ActorRole = "System",
-                Action = "BookingAutoRejected",
-                EntityType = nameof(Booking),
-                EntityId = reloaded.Id,
-                OldValue = JsonSerializer.Serialize(new { Status = previousStatus }),
-                NewValue = JsonSerializer.Serialize(new
+                bookingRepository.Update(reloaded);
+                await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
                 {
-                    reloaded.Status,
-                    reloaded.CancelReason,
-                    reloaded.CancelledAt
-                }),
-                CreatedAt = now
+                    BookingId = reloaded.Id,
+                    FromStatus = previousStatus,
+                    ToStatus = "Rejected",
+                    ChangedBy = null,
+                    Note = reason,
+                    CreatedAt = now
+                }, ct);
+                await auditLogRepository.AddAsync(new AuditLog
+                {
+                    ActorId = null,
+                    ActorRole = "System",
+                    Action = "BookingAutoRejected",
+                    EntityType = nameof(Booking),
+                    EntityId = reloaded.Id,
+                    OldValue = JsonSerializer.Serialize(new { Status = previousStatus }),
+                    NewValue = JsonSerializer.Serialize(new
+                    {
+                        reloaded.Status,
+                        reloaded.CancelReason,
+                        reloaded.CancelledAt
+                    }),
+                    CreatedAt = now
+                }, ct);
+
+                await BookingCancellationFinalizer.FinalizeAsync(
+                    bookingRepository, sponsorReversal, reloaded.Id, reason, ct);
+                await bookingRepository.SaveChangesAsync(ct);
             }, cancellationToken);
 
-            await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, cancellationToken);
             rejectedBookings.Add(reloaded);
         }
-
-        await bookingRepository.SaveChangesAsync(cancellationToken);
 
         foreach (var booking in rejectedBookings)
         {
@@ -294,6 +308,7 @@ public class BookingAutoCancelJob
         var walletService = serviceProvider.GetRequiredService<IBookingWalletService>();
         var disputeRepository = serviceProvider.GetRequiredService<IDisputeRepository>();
         var lockService = serviceProvider.GetRequiredService<IRedisLockService>();
+        var sponsorReversal = serviceProvider.GetService<ISponsorReversalService>();
 
         var now = DateTime.UtcNow;
         var overdueHours = await systemConfig.GetIntAsync(SystemConfigKeys.OverdueCancelHours, 24, cancellationToken);
@@ -392,7 +407,8 @@ public class BookingAutoCancelJob
                         CreatedAt = now
                     }, ct);
 
-                    await bookingRepository.ReturnPromotionUsageAsync(reloaded.Id, ct);
+                    await BookingCancellationFinalizer.FinalizeAsync(
+                        bookingRepository, sponsorReversal, reloaded.Id, reason, ct);
                     await bookingRepository.SaveChangesAsync(ct);
                 }, cancellationToken);
                 // Phí nền tảng ghi sau commit, transaction riêng — lỗi ví nền tảng không thể làm mất việc hủy.

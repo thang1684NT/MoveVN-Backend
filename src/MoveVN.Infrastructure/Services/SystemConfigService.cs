@@ -7,6 +7,7 @@ using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Modules.AuditLogs.Interfaces;
+using MoveVN.Application.Modules.Promotions.Services;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Entities;
@@ -53,8 +54,20 @@ public class SystemConfigService : ISystemConfigService
         await EnsureDefaultsAsync(cancellationToken);
         var definitions = SystemConfigKeys.Definitions.ToDictionary(x => x.ConfigKey, StringComparer.OrdinalIgnoreCase);
         var keys = request.Items.Select(x => x.ConfigKey.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        // When the request touches sponsorship keys, also load the rest of that group
+        // so the effective flag/limits can be validated together before saving.
+        var sponsorKeys = new[]
+        {
+            SystemConfigKeys.SponsorSystemSharedEnabled,
+            SystemConfigKeys.SponsorBudgetTotal,
+            SystemConfigKeys.SponsorMaxPerVoucher,
+        };
+        var touchesSponsorConfig = keys.Any(key => sponsorKeys.Contains(key, StringComparer.OrdinalIgnoreCase));
+        var keysToLoad = touchesSponsorConfig
+            ? keys.Union(sponsorKeys, StringComparer.OrdinalIgnoreCase).ToList()
+            : keys;
         var configs = await _context.SystemConfig
-            .Where(x => keys.Contains(x.ConfigKey))
+            .Where(x => keysToLoad.Contains(x.ConfigKey))
             .ToListAsync(cancellationToken);
         var configByKey = SelectLatestByKey(configs);
         var changes = new List<(SystemConfig Config, string? OldValue, string NewValue)>();
@@ -91,6 +104,9 @@ public class SystemConfigService : ISystemConfigService
             if (!string.Equals(oldValue, value, StringComparison.Ordinal))
                 changes.Add((config, oldValue, value));
         }
+
+        if (touchesSponsorConfig)
+            ValidateSponsorConfiguration(configByKey, definitions);
 
         await _context.SaveChangesAsync(cancellationToken);
         await RemoveSharedCacheAsync(cancellationToken);
@@ -238,6 +254,47 @@ public class SystemConfigService : ISystemConfigService
             })
             .ToList();
     }
+
+    private static void ValidateSponsorConfiguration(
+        Dictionary<string, SystemConfig> configByKey,
+        Dictionary<string, SystemConfigDefinition> definitions)
+    {
+        if (!ReadBool(configByKey, definitions, SystemConfigKeys.SponsorSystemSharedEnabled))
+            return;
+
+        var budgetTotal = ReadDecimal(configByKey, definitions, SystemConfigKeys.SponsorBudgetTotal);
+        var perVoucherCap = ReadDecimal(configByKey, definitions, SystemConfigKeys.SponsorMaxPerVoucher);
+        if (SponsorConfigurationRules.Validate(budgetTotal, perVoucherCap) is { } error)
+            throw new ValidationException([error]);
+    }
+
+    private static string? EffectiveValue(
+        Dictionary<string, SystemConfig> configByKey,
+        Dictionary<string, SystemConfigDefinition> definitions,
+        string key)
+    {
+        if (configByKey.TryGetValue(key, out var config) && !string.IsNullOrWhiteSpace(config.ConfigValue))
+            return config.ConfigValue;
+        return definitions.TryGetValue(key, out var definition) ? definition.DefaultValue : null;
+    }
+
+    private static bool ReadBool(
+        Dictionary<string, SystemConfig> configByKey,
+        Dictionary<string, SystemConfigDefinition> definitions,
+        string key)
+        => bool.TryParse(EffectiveValue(configByKey, definitions, key), out var parsed) && parsed;
+
+    private static decimal ReadDecimal(
+        Dictionary<string, SystemConfig> configByKey,
+        Dictionary<string, SystemConfigDefinition> definitions,
+        string key)
+        => decimal.TryParse(
+            EffectiveValue(configByKey, definitions, key),
+            System.Globalization.NumberStyles.Number,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out var parsed)
+            ? parsed
+            : 0m;
 
     private static Dictionary<string, SystemConfig> SelectLatestByKey(IEnumerable<SystemConfig> configs)
     {
