@@ -19,6 +19,7 @@ using MoveVN.Application.Modules.Promotions.DTOs;
 using MoveVN.Application.Modules.Promotions.Services;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
+using MoveVN.Application.Modules.VoucherClaims.Interfaces;
 using Microsoft.Extensions.Logging;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
@@ -51,14 +52,8 @@ public class BookingService : IBookingService
     private readonly ISponsorObligationRepository? _sponsorObligationRepo;
     private readonly ISponsorBudgetRepository? _sponsorBudgetRepo;
     private readonly ISponsorReversalService? _sponsorReversalService;
+    private readonly IVoucherClaimRepository? _voucherClaimRepo;
 
-    private static readonly (int MinDays, int MaxDays, decimal DiscountPercent)[] RentalDiscountTiers =
-    {
-        (3, 4, 5m),
-        (5, 6, 10m),
-        (7, 29, 15m),
-        (30, int.MaxValue, 25m),
-    };
 
     public BookingService(
         IBookingRepository repo,
@@ -82,7 +77,8 @@ public class BookingService : IBookingService
         ISponsorObligationService? sponsorObligationService = null,
         ISponsorObligationRepository? sponsorObligationRepo = null,
         ISponsorBudgetRepository? sponsorBudgetRepo = null,
-        ISponsorReversalService? sponsorReversalService = null)
+        ISponsorReversalService? sponsorReversalService = null,
+        IVoucherClaimRepository? voucherClaimRepo = null)
     {
         _repo = repo;
         _emailSender = emailSender;
@@ -106,6 +102,7 @@ public class BookingService : IBookingService
         _sponsorObligationRepo = sponsorObligationRepo;
         _sponsorBudgetRepo = sponsorBudgetRepo;
         _sponsorReversalService = sponsorReversalService;
+        _voucherClaimRepo = voucherClaimRepo;
     }
 
     /// <summary>
@@ -116,38 +113,10 @@ public class BookingService : IBookingService
     /// </summary>
     private async Task ValidateSponsorVoucherAsync(Promotion promo, decimal promoDiscount, CancellationToken ct)
     {
-        var enabled = await _systemConfigService.GetBoolAsync(SystemConfigKeys.SponsorSystemSharedEnabled, false, ct);
-        if (!enabled)
-            throw new ValidationException(["Mã khuyến mãi do nền tảng tài trợ (System/Shared) hiện chưa được bật."]);
-
-        if (!string.Equals(promo.ApprovalStatus, "Approved", StringComparison.OrdinalIgnoreCase))
-            throw new ValidationException(["Mã khuyến mãi do nền tảng tài trợ cần được Admin phê duyệt trước khi áp dụng."]);
-
-        var (_, systemShare) = VoucherSponsorshipCalculator.Split(promoDiscount, promo.WhoBears, promo.OwnerBearsPercent);
-
-        var perVoucherCap = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.SponsorMaxPerVoucher, 0m, ct);
-        var budgetTotal = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.SponsorBudgetTotal, 0m, ct);
-        var periodDays = await _systemConfigService.GetIntAsync(SystemConfigKeys.SponsorBudgetPeriodDays, 30, ct);
-
-        decimal committed = 0m;
-        if (budgetTotal > 0m)
-        {
-            var periodStart = SponsorBudgetGate.PeriodStart(DateTime.UtcNow, periodDays);
-            if (_sponsorBudgetRepo is not null)
-            {
-                // Counter is the authoritative committed total (P1); it is also the value
-                // the atomic reservation updates, so the pre-check agrees with the reserve.
-                committed = await _sponsorBudgetRepo.GetCommittedAsync(SponsorBudgetGate.PeriodKey(DateTime.UtcNow, periodDays), ct);
-            }
-            else if (_sponsorObligationRepo is not null)
-            {
-                committed = await _sponsorObligationRepo.GetCommittedTotalSinceAsync(periodStart, ct);
-            }
-        }
-
-        var decision = SponsorBudgetGate.Evaluate(systemShare, committed, budgetTotal, perVoucherCap);
-        if (decision.Outcome != SponsorBudgetOutcome.Allowed)
-            throw new ValidationException([decision.Reason]);
+        var failure = await SponsorVoucherGate.CheckAsync(
+            promo, promoDiscount, _systemConfigService, _sponsorBudgetRepo, _sponsorObligationRepo, ct);
+        if (failure is not null)
+            throw new ValidationException([failure]);
     }
 
     public async Task<BookingResponse> CreateAsync(CreateBookingRequest request, long customerId, CancellationToken cancellationToken = default)
@@ -287,14 +256,12 @@ public class BookingService : IBookingService
             var promo = await _promoRepo.GetByCodeAsync(promoCodeTrimmed, cancellationToken);
             if (promo is null)
                 throw new ValidationException(["Mã khuyến mãi không tồn tại."]);
-            if (!promo.IsActive)
-                throw new ValidationException(["Mã khuyến mãi đã bị vô hiệu hóa."]);
-            if (promo.StartAt > DateTime.UtcNow)
-                throw new ValidationException(["Mã khuyến mãi chưa đến hạn sử dụng."]);
-            if (promo.EndAt.HasValue && promo.EndAt.Value < DateTime.UtcNow)
-                throw new ValidationException(["Mã khuyến mãi đã hết hạn."]);
-            if (promo.UsageCount >= promo.MaxUsageCount)
-                throw new ValidationException(["Mã khuyến mãi đã hết lượt sử dụng."]);
+            // Same shared rule as the preview endpoint. Owner/Shared vouchers are
+            // created as "Pending"; without the approval check here a customer could
+            // spend an owner-funded discount before the owner ever approved it.
+            // The authoritative quota consumption below stays inside the transaction.
+            if (PromotionEligibility.Check(promo, DateTime.UtcNow) is { } ineligible)
+                throw new ValidationException([ineligible]);
             if (promo.MinOrderAmount.HasValue && totalAmount < promo.MinOrderAmount.Value)
                 throw new ValidationException([$"Đơn hàng tối thiểu {promo.MinOrderAmount.Value:N0}đ để sử dụng mã này."]);
 
@@ -309,12 +276,8 @@ public class BookingService : IBookingService
             if (promo.WhoBears == "Owner" && promo.OwnerId.HasValue && vehicle.OwnerId != promo.OwnerId.Value)
                 throw new ValidationException(["Mã này không áp dụng cho xe này."]);
 
-            promoDiscount = promo.DiscountType == "Fixed"
-                ? promo.DiscountValue
-                : Math.Round(totalAmount * promo.DiscountValue / 100m, 0);
-            if (promo.MaxDiscountAmount.HasValue && promoDiscount > promo.MaxDiscountAmount.Value)
-                promoDiscount = promo.MaxDiscountAmount.Value;
-            promoDiscount = Math.Min(promoDiscount, totalAmount);
+            promoDiscount = PromotionDiscountCalculator.Calculate(
+                totalAmount, promo.DiscountType, promo.DiscountValue, promo.MaxDiscountAmount);
 
             // Guard: voucher không được ăn hết giá trị đơn thuê (tổng sau giảm
             // phải > 0). Nếu không, đơn sẽ về 0đ và bị chặn ở kiểm tra tổng bên dưới.
@@ -330,9 +293,6 @@ public class BookingService : IBookingService
             promoCode = promo.Code;
             totalAmount -= promoDiscount;
             depositAmount = Math.Round(totalAmount * effectiveDepositPercent / 100, 0);
-
-            promo.UsageCount++;
-            _promoRepo.Update(promo);
         }
 
         // Phi giao xe tan noi (neu co) cong vao tong sau khi tru khuyen mai.
@@ -438,6 +398,39 @@ public class BookingService : IBookingService
             if (promoId.HasValue)
             {
                 var promo2 = await _promoRepo.GetByIdAsync(promoId.Value, ct);
+
+                // Re-check the sponsor gate inside the booking transaction. The config
+                // (flag, approval, strictly positive limits, remaining budget) may have
+                // changed after the pre-check; no quota, reservation or obligation may
+                // be written when the current configuration is not valid.
+                if (promo2 is not null && promo2.WhoBears != SponsorType.Owner)
+                {
+                    var recheck = await SponsorVoucherGate.CheckAsync(
+                        promo2, promoDiscount, _systemConfigService, _sponsorBudgetRepo, _sponsorObligationRepo, ct);
+                    if (recheck is not null)
+                        throw new ValidationException([recheck]);
+                }
+
+                // Authoritative quota consumption: conditional UPDATE inside this
+                // transaction, so two bookings on different vehicles cannot both take
+                // the last slot and a rollback returns the quota automatically.
+                if (!await _promoRepo.TryConsumeUsageAsync(promoId.Value, ct))
+                    throw new ValidationException(["Mã khuyến mãi đã hết lượt sử dụng."]);
+
+                // Per-customer cap is configurable and OFF by default (0 = unlimited),
+                // so turning it on is an explicit business decision. The check runs
+                // AFTER the quota UPDATE on purpose: that statement holds a row lock
+                // on the promotion until commit, which serializes concurrent bookings
+                // of the same code so both cannot pass the count below.
+                var perCustomerCap = await _systemConfigService.GetIntAsync(
+                    SystemConfigKeys.PromotionMaxUsesPerCustomer, 0, ct);
+                if (perCustomerCap > 0)
+                {
+                    var usedByCustomer = await _promoRepo.CountActiveUsagesByUserAsync(promoId.Value, customerId, ct);
+                    if (usedByCustomer >= perCustomerCap)
+                        throw new ValidationException(["Bạn đã dùng hết số lượt cho phép của mã khuyến mãi này."]);
+                }
+
                 // Attribution only — see VoucherSponsorshipCalculator: systemPaid is an
                 // annotation for PromotionUsage, not evidence of an actual transfer.
                 var (ownerPaid, systemPaid) = promo2 is not null
@@ -454,6 +447,14 @@ public class BookingService : IBookingService
                     && await _systemConfigService.GetBoolAsync(SystemConfigKeys.SponsorSystemSharedEnabled, false, ct))
                 {
                     var budgetTotal = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.SponsorBudgetTotal, 0m, ct);
+                    var perVoucherCap = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.SponsorMaxPerVoucher, 0m, ct);
+                    // Re-validate the exact limits used for the reservation: zero/negative
+                    // must never turn into an unbounded commitment.
+                    if (SponsorConfigurationRules.Validate(budgetTotal, perVoucherCap) is { } configurationError)
+                        throw new ValidationException([configurationError]);
+                    if (systemPaid > perVoucherCap)
+                        throw new ValidationException([$"Phần sàn chịu {systemPaid:N0}đ vượt trần mỗi voucher {perVoucherCap:N0}đ."]);
+
                     var periodDays = await _systemConfigService.GetIntAsync(SystemConfigKeys.SponsorBudgetPeriodDays, 30, ct);
                     var periodKey = SponsorBudgetGate.PeriodKey(DateTime.UtcNow, periodDays);
                     var reserved = await _sponsorBudgetRepo.TryReserveAsync(
@@ -478,6 +479,20 @@ public class BookingService : IBookingService
                     OwnerPaidAmount = ownerPaid,
                 }, ct);
                 await _promoRepo.SaveChangesAsync(ct);
+
+                // A voucher claimed in the customer's wallet is spent by this booking.
+                // Claiming stays optional (any public code can still be used), but when
+                // the claim exists it must reflect reality instead of staying "unused".
+                if (_voucherClaimRepo is not null)
+                {
+                    var claim = await _voucherClaimRepo.GetClaimAsync(customerId, promoId.Value, ct);
+                    if (claim is not null && claim.UsedAt is null)
+                    {
+                        claim.UsedAt = DateTime.UtcNow;
+                        claim.BookingId = booking.Id;
+                        await _voucherClaimRepo.SaveChangesAsync(ct);
+                    }
+                }
 
                 // Sponsor obligation recording: dormant unless the
                 // SponsorObligationRecording flag is ON (default OFF).
@@ -701,25 +716,35 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             throw new ValidationException(new[] { "Booking không ở trạng thái chờ duyệt." });
 
         var oldStatus = booking.Status;
-        booking.Status = "Rejected";
-        booking.CancelReason = request.Reason;
-        booking.CancelledAt = DateTime.UtcNow;
-        booking.UpdatedAt = DateTime.UtcNow;
-        _repo.Update(booking);
+        var now = DateTime.UtcNow;
 
-        await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+        // Rejection returns voucher quota and reverses sponsor accounting, so the
+        // booking state and both financial side effects must commit atomically.
+        // Without this the finalizer's raw updates would survive a failed
+        // SaveChanges, leaving a still-Pending booking with a refunded voucher and
+        // a cancelled sponsor obligation.
+        await _disputeRepository.ExecuteInTransactionAsync(async ct =>
         {
-            BookingId = booking.Id,
-            FromStatus = oldStatus,
-            ToStatus = "Rejected",
-            ChangedBy = ownerId,
-            Note = request.Reason,
+            booking.Status = "Rejected";
+            booking.CancelReason = request.Reason;
+            booking.CancelledAt = now;
+            booking.UpdatedAt = now;
+            _repo.Update(booking);
+
+            await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+            {
+                BookingId = booking.Id,
+                FromStatus = oldStatus,
+                ToStatus = "Rejected",
+                ChangedBy = ownerId,
+                Note = request.Reason,
+            }, ct);
+
+            await BookingCancellationFinalizer.FinalizeAsync(
+                _repo, _sponsorReversalService, booking.Id, "Booking rejected", ct);
+            await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        await _repo.ReturnPromotionUsageAsync(booking.Id, cancellationToken);
-        if (_sponsorReversalService is not null)
-            await _sponsorReversalService.ReverseForCancellationAsync(booking.Id, "Booking rejected", cancellationToken);
-        await _repo.SaveChangesAsync(cancellationToken);
         await InvalidatePricingForBookingAsync(booking, cancellationToken);
 
         await _auditLog.LogAsync(ownerId, "Owner", "Booking.Reject", "Booking", booking.Id,
@@ -815,9 +840,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                     CreatedAt = now,
                 }, ct);
 
-                await _repo.ReturnPromotionUsageAsync(booking.Id, ct);
-                if (_sponsorReversalService is not null)
-                    await _sponsorReversalService.ReverseForCancellationAsync(booking.Id, "Booking cancelled", ct);
+                await BookingCancellationFinalizer.FinalizeAsync(
+                    _repo, _sponsorReversalService, booking.Id, "Booking cancelled by customer", ct);
                 await _repo.SaveChangesAsync(ct);
             }, cancellationToken);
             await _walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
@@ -952,9 +976,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                     CreatedAt = now
                 }, ct);
 
-                await _repo.ReturnPromotionUsageAsync(booking.Id, ct);
-                if (_sponsorReversalService is not null)
-                    await _sponsorReversalService.ReverseForCancellationAsync(booking.Id, "Booking cancelled", ct);
+                await BookingCancellationFinalizer.FinalizeAsync(
+                    _repo, _sponsorReversalService, booking.Id, "Booking cancelled by owner", ct);
                 await _repo.SaveChangesAsync(ct);
             }, cancellationToken);
             await _walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
@@ -2101,7 +2124,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             }, ct);
 
             await ApplyTrustPenaltyAsync(booking.OwnerId, ct);
-            await _repo.ReturnPromotionUsageAsync(booking.Id, ct);
+            await BookingCancellationFinalizer.FinalizeAsync(
+                _repo, _sponsorReversalService, booking.Id, "Owner no-show", ct);
             await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
         await _walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
@@ -2234,14 +2258,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
     }
 
     public static decimal GetDiscountPercent(int totalDays)
-    {
-        foreach (var tier in RentalDiscountTiers.OrderByDescending(t => t.MinDays))
-        {
-            if (totalDays >= tier.MinDays && totalDays <= tier.MaxDays)
-                return tier.DiscountPercent;
-        }
-        return 0;
-    }
+        => PromotionDiscountCalculator.RentalDiscountPercent(totalDays);
 
     private static decimal CalculatePlatformFee(decimal totalAmount, string feeType, decimal feeValue, decimal? minFee, decimal? maxFee)
     {

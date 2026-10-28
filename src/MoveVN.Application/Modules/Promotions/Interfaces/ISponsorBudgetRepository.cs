@@ -12,9 +12,10 @@ public interface ISponsorBudgetRepository
     /// <summary>
     /// Atomically reserves <paramref name="amount"/> from the period budget. Uses a
     /// conditional UPDATE on the period counter row (row-lock) so concurrent callers
-    /// serialize and can never overshoot <paramref name="budgetTotal"/> (0 = unlimited).
-    /// Idempotent by <paramref name="idempotencyKey"/>. Returns false when the period
-    /// budget would be exceeded.
+    /// serialize and can never overshoot <paramref name="budgetTotal"/>. A non-positive
+    /// budget is invalid and is rejected (never treated as unlimited). Idempotent by
+    /// <paramref name="idempotencyKey"/>. Returns false when the period budget would
+    /// be exceeded or the configuration is invalid.
     /// </summary>
     Task<bool> TryReserveAsync(
         string periodKey,

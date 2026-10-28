@@ -318,6 +318,11 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
+        // Promotion usage rows are kept forever for reconciliation. Release only
+        // flips IsReleased and returns quota; rows are never deleted.
+        builder.Entity<PromotionUsage>().Property(u => u.ReleaseReason).HasMaxLength(200);
+        builder.Entity<PromotionUsage>().HasIndex(u => new { u.BookingId, u.IsReleased });
+        builder.Entity<PromotionUsage>().HasIndex(u => new { u.PromotionId, u.UserId });
         // Sponsor obligations: loose references (no FK) on purpose — BookingId/PromotionId
         // are audit links, and cascade semantics await the approved D5 wiring decision.
         // Per-booking uniqueness is NOT enforced: multi-promo policy is undecided.

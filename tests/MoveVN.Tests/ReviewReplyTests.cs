@@ -183,9 +183,13 @@ public class ReviewReplyTests
     {
         using var db = new DesignTimeDbContextFactory().CreateDbContext(["--offline"]);
         var migrations = db.Database.GetMigrations().ToList();
-        migrations.Last().Should().EndWith("_AddReviewReplies");
+        // Later additive migrations may follow this one; find it by name instead of
+        // assuming it is still the last migration in the assembly.
+        var replyMigration = migrations.Single(m => m.EndsWith("_AddReviewReplies"));
+        var replyIndex = migrations.IndexOf(replyMigration);
+        replyIndex.Should().BeGreaterThan(0, "the reply migration needs a predecessor to diff against");
         db.Database.HasPendingModelChanges().Should().BeFalse();
-        var sql = db.GetService<IMigrator>().GenerateScript(migrations[^2], migrations[^1]);
+        var sql = db.GetService<IMigrator>().GenerateScript(migrations[replyIndex - 1], replyMigration);
         sql.Should().Contain("CREATE TABLE \"ReviewReplies\"").And.Contain("UNIQUE INDEX \"IX_ReviewReplies_review_id\"");
         sql.Should().NotContain("ALTER TABLE").And.NotContain("DROP TABLE");
     }

@@ -68,8 +68,12 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     ORDER BY user_role.user_id
                     LIMIT 1;
 
+                    -- Migrations run before DbInitializer seeds the admin account on a brand-new
+                    -- database. There cannot be any completed booking/deposit to correct yet,
+                    -- so defer this one-off backfill instead of aborting the first deploy.
                     IF admin_user_id IS NULL THEN
-                        RAISE EXCEPTION 'Cannot correct deposit allocation because no admin account exists.';
+                        RAISE NOTICE 'No admin account yet; deposit allocation correction is deferred.';
+                        RETURN;
                     END IF;
 
                     SELECT id INTO admin_wallet_id FROM "Wallets" WHERE user_id = admin_user_id LIMIT 1;

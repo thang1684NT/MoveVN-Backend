@@ -60,7 +60,11 @@ public class BookingReminderEmailTests
         public Fixture()
         {
             var name = "booking-reminder-email-" + Guid.NewGuid();
-            provider = new ServiceCollection().AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(name)).BuildServiceProvider();
+            provider = new ServiceCollection()
+                .AddDbContext<AppDbContext>(o => o.UseInMemoryDatabase(name))
+                // QueuedEmailSender needs the encryption service for the content preview.
+                .AddScoped<IEncryptionService, PassthroughEncryptionService>()
+                .BuildServiceProvider();
             scope = provider.CreateScope();
             Db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var users = DispatchProxy.Create<IUserRepository, UserLookup>();
@@ -183,5 +187,11 @@ public class BookingReminderEmailTests
         (await f.Db.EmailLogs.CountAsync()).Should().Be(0);
         f.Settings.ReminderHours = 3; await f.Scan("CheckOut");
         (await f.Db.EmailLogs.CountAsync()).Should().Be(2);
+    }
+
+    private sealed class PassthroughEncryptionService : IEncryptionService
+    {
+        public string? Encrypt(string? plainText) => plainText;
+        public string? Decrypt(string? cipherTextBase64) => cipherTextBase64;
     }
 }

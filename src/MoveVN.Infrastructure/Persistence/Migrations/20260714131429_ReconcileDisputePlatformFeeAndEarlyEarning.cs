@@ -69,16 +69,20 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     ORDER BY user_role.user_id
                     LIMIT 1;
 
+                    -- Fresh deployments run migrations before DbInitializer seeds the admin
+                    -- account. There is nothing to reconcile yet in that case, so defer the
+                    -- platform-fee credit instead of aborting the whole migration (which
+                    -- previously made the first deploy impossible). Customer refunds below
+                    -- do not depend on the admin account and still run.
                     IF admin_user_id IS NULL THEN
-                        RAISE EXCEPTION 'Cannot reconcile platform fees because no admin account exists.';
-                    END IF;
-
-                    SELECT id INTO admin_wallet_id FROM "Wallets" WHERE user_id = admin_user_id LIMIT 1;
-                    IF admin_wallet_id IS NULL THEN
-                        INSERT INTO "Wallets" (user_id, balance, total_earned, total_spent, updated_at)
-                        VALUES (admin_user_id, 0, 0, 0, NOW())
-                        RETURNING id INTO admin_wallet_id;
-                    END IF;
+                        RAISE NOTICE 'No admin account yet; platform fee reconciliation is deferred.';
+                    ELSE
+                        SELECT id INTO admin_wallet_id FROM "Wallets" WHERE user_id = admin_user_id LIMIT 1;
+                        IF admin_wallet_id IS NULL THEN
+                            INSERT INTO "Wallets" (user_id, balance, total_earned, total_spent, updated_at)
+                            VALUES (admin_user_id, 0, 0, 0, NOW())
+                            RETURNING id INTO admin_wallet_id;
+                        END IF;
 
                     FOR fee IN
                         SELECT DISTINCT ON (booking.id)
@@ -116,6 +120,7 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                             'Completed',
                             NOW());
                     END LOOP;
+                    END IF;
 
                     FOR refund IN
                         SELECT DISTINCT ON (booking.id)

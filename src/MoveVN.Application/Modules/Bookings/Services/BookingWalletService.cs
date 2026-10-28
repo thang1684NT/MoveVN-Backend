@@ -34,6 +34,7 @@ public class BookingWalletService : IBookingWalletService
     private readonly IFeeReceivableService? _feeReceivableService;
     private readonly ISponsorDisbursementService? _sponsorDisbursementService;
     private readonly ISponsorObligationRepository? _sponsorObligationRepo;
+    private readonly ISponsorBudgetRepository? _sponsorBudgetRepo;
 
     public BookingWalletService(
         IWalletRepository walletRepo,
@@ -49,7 +50,8 @@ public class BookingWalletService : IBookingWalletService
         IWithdrawalRepository? withdrawalRepo = null,
         IFeeReceivableService? feeReceivableService = null,
         ISponsorDisbursementService? sponsorDisbursementService = null,
-        ISponsorObligationRepository? sponsorObligationRepo = null)
+        ISponsorObligationRepository? sponsorObligationRepo = null,
+        ISponsorBudgetRepository? sponsorBudgetRepo = null)
     {
         _walletRepo = walletRepo;
         _paymentRepo = paymentRepo;
@@ -65,6 +67,7 @@ public class BookingWalletService : IBookingWalletService
         _feeReceivableService = feeReceivableService;
         _sponsorDisbursementService = sponsorDisbursementService;
         _sponsorObligationRepo = sponsorObligationRepo;
+        _sponsorBudgetRepo = sponsorBudgetRepo;
     }
 
     public async Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default)
@@ -299,6 +302,14 @@ public class BookingWalletService : IBookingWalletService
         booking.EscrowStatus = "Released";
         booking.EscrowSettledAt = settledAt;
         _bookingRepo.Update(booking);
+
+        // Budget reservation lifecycle: the money is now definitively spent, so the
+        // reservation stops being "Held". Idempotent (WHERE status = 'Held') and does
+        // not touch the period counter — the budget stays consumed, as intended.
+        if (_sponsorBudgetRepo is not null)
+        {
+            await _sponsorBudgetRepo.CommitByBookingAsync(booking.Id, ct);
+        }
 
         await _auditLog.LogAsync(null, "System", "Booking.EscrowRelease", "Booking", booking.Id,
             "Held", System.Text.Json.JsonSerializer.Serialize(new
