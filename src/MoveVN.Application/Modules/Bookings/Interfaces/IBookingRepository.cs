@@ -53,6 +53,19 @@ public interface IBookingRepository
         Task<List<Booking>> GetReturnedAwaitingReceiptAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Booking Returning (đã có biên bản trả) nhưng khách không xác nhận, không có thay đổi
+    /// nào trong khoảng thời gian chờ. Dùng cho job tự xác nhận biên bản trả thay khách.
+    /// </summary>
+    Task<List<Booking>> GetReturningAwaitingCustomerConfirmAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default)
+        => Task.FromResult(new List<Booking>());
+
+    /// <summary>
+    /// Gateway của giao dịch cọc hoàn tất gần nhất ("PayOS"/"Wallet"); null nếu chưa thanh toán cọc.
+    /// </summary>
+    Task<string?> GetDepositPaymentMethodAsync(long bookingId, CancellationToken cancellationToken = default)
+        => Task.FromResult<string?>(null);
+
+    /// <summary>
     /// Booking đã quyết toán escrow (không còn Held) nhưng phí nền tảng chưa ghi được vào ví sàn
     /// (ví nền tảng lỗi cấu hình, job chết giữa chừng...). Dùng cho job đối soát thu lại phí.
     /// </summary>

@@ -3,6 +3,7 @@ using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Domain.Enums;
 
 namespace MoveVN.Infrastructure.Persistence.Repositories.Bookings;
 
@@ -396,6 +397,21 @@ public class BookingRepository : IBookingRepository
             .ThenBy(b => b.Id)
             .Take(batchSize)
             .ToListAsync(cancellationToken);
+
+    public async Task<List<Booking>> GetReturningAwaitingCustomerConfirmAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default)
+        => await _context.Bookings
+            .Where(b => b.Status == "Returning" && b.UpdatedAt < threshold)
+            .OrderBy(b => b.UpdatedAt)
+            .ThenBy(b => b.Id)
+            .Take(batchSize)
+            .ToListAsync(cancellationToken);
+
+    public async Task<string?> GetDepositPaymentMethodAsync(long bookingId, CancellationToken cancellationToken = default)
+        => await _context.Payments.AsNoTracking()
+            .Where(p => p.BookingId == bookingId && p.Type == "BookingDeposit" && p.Status == PaymentStatus.Paid)
+            .OrderByDescending(p => p.PaidAt)
+            .Select(p => p.Gateway)
+            .FirstOrDefaultAsync(cancellationToken);
 
     public async Task<List<Booking>> GetSettledWithPendingPlatformFeeAsync(int batchSize, CancellationToken cancellationToken = default)
         => await _context.Bookings

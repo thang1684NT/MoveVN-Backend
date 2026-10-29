@@ -1327,6 +1327,100 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         return confirmedCount;
     }
 
+    public async Task<int> AutoConfirmCustomerCheckoutAsync(int batchSize, CancellationToken cancellationToken = default)
+    {
+        var autoConfirmHours = await _systemConfigService.GetIntAsync(
+            SystemConfigKeys.CheckoutCustomerAutoConfirmHours, 72, cancellationToken);
+        var threshold = DateTime.UtcNow.AddHours(-autoConfirmHours);
+        var candidates = await _repo.GetReturningAwaitingCustomerConfirmAsync(threshold, batchSize, cancellationToken);
+        var confirmedCount = 0;
+
+        foreach (var candidate in candidates)
+        {
+            var booking = await _repo.GetByIdAsync(candidate.Id, cancellationToken);
+            if (booking is null || booking.Status != "Returning")
+                continue;
+
+            // Không tự quyết thay khách khi có tranh chấp hoặc yêu cầu hỗ trợ đang mở.
+            if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
+                continue;
+            if (await _repo.HasOpenSupportAsync(booking.Id, cancellationToken))
+                continue;
+
+            var report = await _repo.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
+            if (report is null || report.RequiresRevision)
+                continue;
+            // Biên bản vừa được chủ xe sửa lại: khách cần thời gian kiểm tra bản mới.
+            if (booking.UpdatedAt >= threshold)
+                continue;
+            if (DateTime.UtcNow < await CheckoutReportService.CheckoutStartAsync(_repo, booking, cancellationToken))
+                continue;
+
+            var now = DateTime.UtcNow;
+            var oldStatus = booking.Status;
+            await _disputeRepository.ExecuteInTransactionAsync(async ct =>
+            {
+                booking.Status = "Returned";
+                booking.ReturnedAt = now;
+                booking.UpdatedAt = now;
+                _repo.Update(booking);
+
+                await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+                {
+                    BookingId = booking.Id,
+                    FromStatus = oldStatus,
+                    ToStatus = "Returned",
+                    ChangedBy = null,
+                    CreatedAt = now,
+                    Note = $"Hệ thống tự xác nhận biên bản trả xe sau {autoConfirmHours} giờ khách không phản hồi và không có tranh chấp/yêu cầu hỗ trợ. Phụ thu chuyển sang chờ thu, xử lý ở bước quyết toán escrow.",
+                }, ct);
+
+                // Không tự thu tiền từ ví khách ở đây; phụ thu chuyển Unpaid và được
+                // xử lý tiếp ở bước giải ngân escrow như luồng xác nhận thông thường.
+                var pendingFees = (await _repo.GetSurchargesAsync(booking.Id, ct))
+                    .Where(f => CheckoutReportService.IsCheckoutFee(f.FeeType) && f.Status == "PendingConfirmation").ToList();
+                foreach (var fee in pendingFees)
+                {
+                    fee.Status = "Unpaid";
+                    fee.UpdatedAt = now;
+                }
+
+                await _repo.SaveChangesAsync(ct);
+            }, cancellationToken);
+
+            await _auditLog.LogAsync(null, "System", "Booking.AutoCheckoutConfirm", "Booking", booking.Id,
+                oldStatus, "Returned",
+                JsonSerializer.Serialize(new { autoConfirmedAt = now, autoConfirmHours }), ct: cancellationToken);
+
+            await NotifyUserAsync(
+                booking.CustomerId,
+                booking,
+                "Hệ thống đã xác nhận trả xe",
+                $"{booking.BookingCode}: Hệ thống đã tự xác nhận biên bản trả xe sau {autoConfirmHours} giờ không có phản hồi từ bạn. Chủ xe sẽ kiểm tra và xác nhận nhận lại xe.",
+                "customer",
+                $"/customer/bookings/{booking.Id}",
+                "BookingAutoCheckedOut",
+                cancellationToken);
+
+            await NotifyUserAsync(
+                booking.OwnerId,
+                booking,
+                "Hệ thống đã xác nhận khách trả xe",
+                $"{booking.BookingCode}: Hệ thống đã tự xác nhận biên bản trả xe thay khách sau {autoConfirmHours} giờ. Vui lòng kiểm tra xe và xác nhận đã nhận lại.",
+                "owner",
+                $"/owner/bookings/{booking.Id}",
+                "BookingAutoCheckedOut",
+                cancellationToken);
+
+            confirmedCount++;
+            _logger.LogInformation("Auto-confirmed customer checkout for booking {BookingId} ({BookingCode}).", booking.Id, booking.BookingCode);
+        }
+
+        if (confirmedCount > 0)
+            _logger.LogInformation("Auto-confirmed customer checkout for {Count} booking(s).", confirmedCount);
+        return confirmedCount;
+    }
+
     private const int EarlyCheckInHours = 2;
 
     private async Task<string?> GetCheckInUnavailableReasonAsync(Booking booking, CancellationToken ct)
@@ -2441,6 +2535,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             PlatformFeeType = b.PlatformFeeType,
             PlatformFeeValue = b.PlatformFeeValue,
             DepositAmount = b.DepositAmount,
+            DepositPaymentMethod = await _repo.GetDepositPaymentMethodAsync(b.Id, cancellationToken),
             TotalAmount = b.TotalAmount,
             EscrowAmount = b.EscrowAmount,
             EscrowStatus = b.EscrowStatus,

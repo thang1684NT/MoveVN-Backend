@@ -45,6 +45,7 @@ public class SponsorObligationBookingIntegrationTests
                 typeof(VehicleSurchargePolicy),
                 typeof(Booking), typeof(BookingPricingDetail),
                 typeof(BookingStatusHistory), typeof(BookingSurchargeTerm), typeof(BookingSurcharge),
+                typeof(Payment),
                 typeof(Promotion), typeof(PromotionUsage), typeof(SponsorObligation),
                 typeof(BlockedDate), typeof(InspectionReport), typeof(PlatformFeeRule),
             ];
