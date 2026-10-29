@@ -165,6 +165,11 @@ public class SponsorSettlementAndFeeTests
             }
             return wallet;
         }
+
+        public Task<long?> TryGetPlatformWalletUserIdAsync(CancellationToken ct = default) => Task.FromResult<long?>(PlatformUserId);
+
+        public Task<Wallet?> TryGetOrCreatePlatformWalletAsync(DateTime now, CancellationToken ct = default)
+            => GetOrCreatePlatformWalletAsync(now, ct).ContinueWith(t => (Wallet?)t.Result, ct);
     }
 
     private sealed class NoopAudit : IAuditLogService
