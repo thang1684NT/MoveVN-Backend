@@ -52,6 +52,42 @@ public static class RateLimitPolicies
         options.AddPolicy("PaymentCheck", Partition("PaymentCheck", 20, TimeSpan.FromMinutes(1)));
     }
 
+    /// <summary>
+    /// Hợp đồng: OTP/PIN đã có khoá theo bản ghi (5 lần sai) nên lớp này chỉ chặn
+    /// spam ở tầng HTTP — gửi OTP hàng loạt, thử PIN trên nhiều hợp đồng, xuất PDF
+    /// liên tục. Mọi endpoint hợp đồng đều [Authorize] nên khoá theo user.
+    /// </summary>
+    public static void AddContractPolicies(this RateLimiterOptions options)
+    {
+        options.AddPolicy("ContractOtpSend", UserPartition("ContractOtpSend", 5, TimeSpan.FromMinutes(10)));
+        options.AddPolicy("ContractOtpVerify", UserPartition("ContractOtpVerify", 10, TimeSpan.FromMinutes(5)));
+        options.AddPolicy("ContractPin", UserPartition("ContractPin", 5, TimeSpan.FromMinutes(5)));
+        options.AddPolicy("ContractWrite", UserPartition("ContractWrite", 20, TimeSpan.FromMinutes(1)));
+        options.AddPolicy("ContractPdf", UserPartition("ContractPdf", 10, TimeSpan.FromMinutes(5)));
+    }
+
+    private static Func<HttpContext, RateLimitPartition<string>> UserPartition(
+        string policyName,
+        int permitLimit,
+        TimeSpan window)
+    {
+        return context => RateLimitPartition.GetFixedWindowLimiter(
+            $"{policyName}:{UserKey(context)}",
+            _ => new FixedWindowRateLimiterOptions
+            {
+                PermitLimit = permitLimit,
+                Window = window,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+                QueueLimit = 0
+            });
+    }
+
+    private static string UserKey(HttpContext context)
+    {
+        var userId = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        return string.IsNullOrWhiteSpace(userId) ? ClientKey(context) : "u:" + userId;
+    }
+
     private static Func<HttpContext, RateLimitPartition<string>> Partition(
         string policyName,
         int permitLimit,
