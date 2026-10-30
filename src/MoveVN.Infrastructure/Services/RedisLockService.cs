@@ -10,9 +10,11 @@ namespace MoveVN.Infrastructure.Services;
 public class RedisLockService : IRedisLockService
 {
     private const string HttpClientName = "UpstashRedis";
+    private static readonly TimeSpan DegradedLogInterval = TimeSpan.FromMinutes(1);
     private readonly IConfiguration _configuration;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly ILogger<RedisLockService> _logger;
+    private long _lastDegradedLogTicks;
 
     public RedisLockService(
         IConfiguration configuration,
@@ -26,9 +28,11 @@ public class RedisLockService : IRedisLockService
 
     public async Task<RedisLock?> AcquireLockAsync(string lockKey, TimeSpan expiry, CancellationToken cancellationToken = default)
     {
+        // Fail-open khi Redis chưa cấu hình: trả lock no-op để luồng nghiệp vụ vẫn chạy
+        // (idempotency ở DB là lớp bảo vệ chính), thay vì chặn toàn bộ đặt xe/thanh toán.
         if (!IsConfigured())
         {
-            return null;
+            return CreateDegradedLock(lockKey, "Redis lock is not configured. Continuing without a distributed lock.");
         }
 
         var lockValue = Guid.NewGuid().ToString("N");
@@ -45,18 +49,18 @@ public class RedisLockService : IRedisLockService
                 return new RedisLock(lockKey, lockValue, DateTime.UtcNow);
             }
 
+            // Redis khoẻ nhưng key đang bị giữ → trả null để caller fail-closed.
             return null;
         }
         catch (Exception exception) when (IsUpstashFailure(exception, cancellationToken))
         {
-            _logger.LogWarning(exception, "Upstash Redis is unavailable. Lock was not acquired.");
-            return null;
+            return CreateDegradedLock(lockKey, "Upstash Redis is unavailable. Continuing without a distributed lock.", exception);
         }
     }
 
     public async Task ReleaseLockAsync(RedisLock lockObj, CancellationToken cancellationToken = default)
     {
-        if (!IsConfigured())
+        if (lockObj.IsNoOp || !IsConfigured())
         {
             return;
         }
@@ -79,6 +83,23 @@ public class RedisLockService : IRedisLockService
         {
             _logger.LogWarning(exception, "Upstash Redis is unavailable. Lock release was skipped.");
         }
+    }
+
+    /// <summary>
+    /// Lock "rỗng" dùng khi Redis không khả dụng: caller vẫn chạy tiếp, ReleaseLockAsync
+    /// bỏ qua, và cảnh báo chỉ ghi tối đa 1 lần/phút để không ngập log.
+    /// </summary>
+    private RedisLock CreateDegradedLock(string lockKey, string reason, Exception? exception = null)
+    {
+        var now = DateTime.UtcNow;
+        var lastLogTicks = Interlocked.Read(ref _lastDegradedLogTicks);
+        if (now.Ticks - lastLogTicks >= DegradedLogInterval.Ticks
+            && Interlocked.CompareExchange(ref _lastDegradedLogTicks, now.Ticks, lastLogTicks) == lastLogTicks)
+        {
+            _logger.LogWarning(exception, "{Reason} LockKey={LockKey}", reason, lockKey);
+        }
+
+        return new RedisLock(lockKey, string.Empty, now, IsNoOp: true);
     }
 
     private bool IsConfigured()

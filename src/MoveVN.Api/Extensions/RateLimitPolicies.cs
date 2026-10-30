@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Claims;
 using System.Text.Json;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.RateLimiting;
@@ -30,100 +31,86 @@ public static class RateLimitPolicies
             await context.HttpContext.Response.WriteAsync(json, cancellationToken);
         };
 
-        options.AddFixedWindowLimiter("AuthLogin", config =>
-        {
-            config.PermitLimit = 5;
-            config.Window = TimeSpan.FromMinutes(1);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
-
-        options.AddFixedWindowLimiter("AuthRegister", config =>
-        {
-            config.PermitLimit = 3;
-            config.Window = TimeSpan.FromMinutes(5);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
-
-        options.AddFixedWindowLimiter("AuthForgotPassword", config =>
-        {
-            config.PermitLimit = 3;
-            config.Window = TimeSpan.FromMinutes(5);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
-
-        options.AddFixedWindowLimiter("AuthResetPassword", config =>
-        {
-            config.PermitLimit = 3;
-            config.Window = TimeSpan.FromMinutes(5);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
-
-        options.AddFixedWindowLimiter("AuthVerifyOtp", config =>
-        {
-            config.PermitLimit = 5;
-            config.Window = TimeSpan.FromMinutes(2);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
-
-        options.AddFixedWindowLimiter("AuthResendOtp", config =>
-        {
-            config.PermitLimit = 3;
-            config.Window = TimeSpan.FromMinutes(5);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
-
-        options.AddFixedWindowLimiter("AuthChangePassword", config =>
-        {
-            config.PermitLimit = 5;
-            config.Window = TimeSpan.FromMinutes(1);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
-
-        options.AddFixedWindowLimiter("AuthRefresh", config =>
-        {
-            config.PermitLimit = 10;
-            config.Window = TimeSpan.FromMinutes(1);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
+        options.AddPolicy("AuthLogin", Partition("AuthLogin", 5, TimeSpan.FromMinutes(1)));
+        options.AddPolicy("AuthRegister", Partition("AuthRegister", 3, TimeSpan.FromMinutes(5)));
+        options.AddPolicy("AuthForgotPassword", Partition("AuthForgotPassword", 3, TimeSpan.FromMinutes(5)));
+        options.AddPolicy("AuthResetPassword", Partition("AuthResetPassword", 3, TimeSpan.FromMinutes(5)));
+        options.AddPolicy("AuthVerifyOtp", Partition("AuthVerifyOtp", 5, TimeSpan.FromMinutes(2)));
+        options.AddPolicy("AuthResendOtp", Partition("AuthResendOtp", 3, TimeSpan.FromMinutes(5)));
+        options.AddPolicy("AuthChangePassword", Partition("AuthChangePassword", 5, TimeSpan.FromMinutes(1)));
+        options.AddPolicy("AuthRefresh", Partition("AuthRefresh", 10, TimeSpan.FromMinutes(1)));
     }
 
     public static void AddMiscPolicies(this RateLimiterOptions options)
     {
-        options.AddFixedWindowLimiter("NationalIdUpload", config =>
-        {
-            config.PermitLimit = 5;
-            config.Window = TimeSpan.FromMinutes(1);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
-
-        options.AddFixedWindowLimiter("PublicVehicleSearch", config =>
-        {
-            config.PermitLimit = 30;
-            config.Window = TimeSpan.FromMinutes(1);
-            config.QueueProcessingOrder = QueueProcessingOrder.OldestFirst;
-            config.QueueLimit = 0;
-        });
+        options.AddPolicy("NationalIdUpload", Partition("NationalIdUpload", 5, TimeSpan.FromMinutes(1)));
+        options.AddPolicy("PublicVehicleSearch", Partition("PublicVehicleSearch", 30, TimeSpan.FromMinutes(1)));
 
         // Tra cứu thanh toán theo orderCode: giới hạn theo từng user (rơi về IP nếu chưa
         // đăng nhập) để chặn dò mã đơn hàng loạt. Luồng polling hợp lệ chỉ cần
         // tối đa ~10 attempt/3s cho mỗi lượt thanh toán nên 20/phút là dư dả.
-        options.AddPolicy("PaymentCheck", context => RateLimitPartition.GetFixedWindowLimiter(
-            context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
-                ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
+        options.AddPolicy("PaymentCheck", Partition("PaymentCheck", 20, TimeSpan.FromMinutes(1)));
+    }
+
+    private static Func<HttpContext, RateLimitPartition<string>> Partition(
+        string policyName,
+        int permitLimit,
+        TimeSpan window)
+    {
+        return context => RateLimitPartition.GetFixedWindowLimiter(
+            $"{policyName}:{ClientKey(context)}",
             _ => new FixedWindowRateLimiterOptions
             {
-                PermitLimit = 20,
-                Window = TimeSpan.FromMinutes(1),
+                PermitLimit = permitLimit,
+                Window = window,
+                QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
                 QueueLimit = 0
-            }));
+            });
+    }
+
+    private static string ClientKey(HttpContext context)
+    {
+        var userId = context.User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (!string.IsNullOrWhiteSpace(userId))
+        {
+            return "u:" + userId;
+        }
+
+        var remoteIp = context.Connection.RemoteIpAddress;
+        var forwardedFor = context.Request.Headers["X-Forwarded-For"].ToString();
+        // Chỉ tin X-Forwarded-For khi request đến từ proxy nội bộ (Render/Cloudflare...).
+        // Lấy entry cuối vì đó là IP do proxy gần nhất ghi nhận, tránh giả mạo entry đầu.
+        if (!string.IsNullOrWhiteSpace(forwardedFor) && (remoteIp is null || IsPrivateNetwork(remoteIp)))
+        {
+            var last = forwardedFor
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .LastOrDefault();
+            if (IPAddress.TryParse(last, out var forwardedIp))
+            {
+                return "ip:" + forwardedIp;
+            }
+        }
+
+        return "ip:" + (remoteIp?.ToString() ?? "unknown");
+    }
+
+    private static bool IsPrivateNetwork(IPAddress address)
+    {
+        if (IPAddress.IsLoopback(address))
+        {
+            return true;
+        }
+
+        if (address.IsIPv4MappedToIPv6)
+        {
+            address = address.MapToIPv4();
+        }
+
+        var bytes = address.GetAddressBytes();
+        return address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork
+            && (bytes[0] == 10
+                || bytes[0] == 127
+                || bytes[0] == 192 && bytes[1] == 168
+                || bytes[0] == 172 && bytes[1] >= 16 && bytes[1] <= 31);
     }
 }

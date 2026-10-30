@@ -912,7 +912,7 @@ public class PaymentService : IPaymentService
             walletId = wallet.Id;
         }
 
-        var orderCode = long.Parse(DateTimeOffset.UtcNow.ToString("yyMMddHHmmss") + new Random().Next(10, 99));
+        var orderCode = await GenerateUniqueOrderCodeAsync(cancellationToken);
 
         var payment = new Payment
         {

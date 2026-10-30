@@ -310,6 +310,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasForeignKey(r => r.InspectionReportId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Booking>().Property(b => b.Revision).IsConcurrencyToken();
         builder.Entity<Payment>().Property(p => p.Revision).IsConcurrencyToken();
+        // OrderCode là khoá tra cứu duy nhất phía PayOS; unique index chặn 2 payment
+        // trùng mã khi sinh song song (NULL vẫn cho phép nhiều dòng cho payment nội bộ).
+        builder.Entity<Payment>().HasIndex(p => p.OrderCode).IsUnique();
         builder.Entity<Contract>().Property(c => c.Revision).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>().Property(w => w.Version).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>()
