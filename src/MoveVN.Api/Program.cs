@@ -290,7 +290,9 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
-builder.Services.AddHealthChecks().AddCheck<AssistantStorageHealthCheck>("assistant-storage");
+builder.Services.AddHealthChecks()
+    .AddCheck<AssistantStorageHealthCheck>("assistant-storage")
+    .AddCheck<UpstashRedisHealthCheck>("redis-lock");
 
 var app = builder.Build();
 
@@ -351,7 +353,14 @@ app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
-app.MapHealthChecks("/health/assistant");
+app.MapHealthChecks("/health/assistant", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = check => check.Name == "assistant-storage"
+});
+app.MapHealthChecks("/health/redis", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = check => check.Name == "redis-lock"
+});
 app.MapHub<PresenceHub>("/hubs/presence");
 app.MapHub<NotificationHub>("/hubs/notifications");
 app.MapHub<ChatHub>("/hubs/chat");
