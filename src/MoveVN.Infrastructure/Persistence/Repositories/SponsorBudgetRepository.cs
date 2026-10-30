@@ -31,7 +31,9 @@ public class SponsorBudgetRepository : ISponsorBudgetRepository
         string idempotencyKey,
         CancellationToken ct = default)
     {
-        if (amount < 0m)
+        // Fail closed: a non-positive budget is an invalid configuration, never
+        // "unlimited". Callers must validate the config before reserving.
+        if (amount < 0m || budgetTotal <= 0m)
         {
             return false;
         }
@@ -52,12 +54,13 @@ public class SponsorBudgetRepository : ISponsorBudgetRepository
             ct);
 
         // Atomic guard: only commit the increment when the period budget allows it.
-        // budgetTotal = 0 means unlimited. CAST(... AS NUMERIC) keeps decimal math and
-        // comparison correct on both PostgreSQL (numeric) and Sqlite (decimal stored as TEXT).
+        // The SQL no longer carries a "0 = unlimited" branch; a non-positive budget
+        // was rejected above. CAST(... AS NUMERIC) keeps decimal math and comparison
+        // correct on both PostgreSQL (numeric) and Sqlite (decimal stored as TEXT).
         var affected = await _db.Database.ExecuteSqlRawAsync(
             "UPDATE sponsor_budget_counters " +
             "SET committed = CAST(committed AS NUMERIC) + CAST({0} AS NUMERIC), budget_total = {1}, updated_at = {2} " +
-            "WHERE period_key = {3} AND (CAST({1} AS NUMERIC) = 0 OR CAST(committed AS NUMERIC) + CAST({0} AS NUMERIC) <= CAST({1} AS NUMERIC))",
+            "WHERE period_key = {3} AND CAST(committed AS NUMERIC) + CAST({0} AS NUMERIC) <= CAST({1} AS NUMERIC)",
             new object[] { amount, budgetTotal, now, periodKey },
             ct);
 
@@ -109,8 +112,11 @@ public class SponsorBudgetRepository : ISponsorBudgetRepository
 
     public async Task<int> ReleaseByBookingAsync(long bookingId, CancellationToken ct = default)
     {
+        // Only reservations that are still "Held" may be freed. "Committed" is set
+        // by CommitByBookingAsync once the escrow settled (money already disbursed),
+        // so a later cancellation/reversal must never return that budget to the pool.
         var keys = await _db.SponsorBudgetReservations
-            .Where(r => r.BookingId == bookingId && r.Status != "Released")
+            .Where(r => r.BookingId == bookingId && r.Status == "Held")
             .Select(r => r.IdempotencyKey)
             .ToListAsync(ct);
 

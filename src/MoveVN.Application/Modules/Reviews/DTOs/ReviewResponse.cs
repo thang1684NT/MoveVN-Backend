@@ -16,4 +16,5 @@ public class ReviewResponse
     public string? Comment { get; set; }
     public string ReviewType { get; set; } = string.Empty;
     public DateTime CreatedAt { get; set; }
+    public ReviewReplyResponse? Reply { get; set; }
 }

@@ -1,3 +1,4 @@
+using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Modules.Promotions.DTOs;
 using MoveVN.Application.Modules.Promotions.Interfaces;
@@ -39,6 +40,15 @@ public class PromotionServiceProtectionTests
             => throw new NotSupportedException();
         public Task AddUsageAsync(PromotionUsage usage, CancellationToken ct = default)
             => throw new NotSupportedException();
+        public Task<bool> TryConsumeUsageAsync(long promotionId, CancellationToken ct = default)
+        {
+            if (Stored is null || Stored.Id != promotionId || Stored.UsageCount >= Stored.MaxUsageCount)
+                return Task.FromResult(false);
+            Stored.UsageCount++;
+            return Task.FromResult(true);
+        }
+        public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
+            => Task.FromResult(0);
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
             => throw new NotSupportedException();
         public Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default)
@@ -75,8 +85,11 @@ public class PromotionServiceProtectionTests
     {
         var (svc, _) = CreateService(NewPromo(usageCount: 3));
 
-        await Assert.ThrowsAsync<ValidationException>(() =>
+        // D9 policy lock intentionally raises the dedicated error code so the UI can
+        // explain "create a new code" instead of a generic validation message.
+        var ex = await Assert.ThrowsAsync<AppException>(() =>
             svc.UpdateAsync(1, new UpdatePromotionRequest { DiscountValue = 100_000m }, CancellationToken.None));
+        Assert.Equal(ErrorCode.PROMO_POLICY_LOCKED, ex.ErrorCode);
     }
 
     [Fact]
@@ -84,8 +97,9 @@ public class PromotionServiceProtectionTests
     {
         var (svc, _) = CreateService(NewPromo(usageCount: 1));
 
-        await Assert.ThrowsAsync<ValidationException>(() =>
+        var ex = await Assert.ThrowsAsync<AppException>(() =>
             svc.UpdateAsync(1, new UpdatePromotionRequest { WhoBears = "Shared", OwnerBearsPercent = 50m }, CancellationToken.None));
+        Assert.Equal(ErrorCode.PROMO_POLICY_LOCKED, ex.ErrorCode);
     }
 
     [Fact]

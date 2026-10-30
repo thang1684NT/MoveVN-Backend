@@ -61,6 +61,15 @@ public class QueuedEmailSenderTests
         var services = new ServiceCollection();
         services.AddDbContext<AppDbContext>(options => options.UseInMemoryDatabase(databaseName));
         services.AddScoped<IEmailSender, QueuedEmailSender>();
+        // QueuedEmailSender redacts the content preview with the encryption service;
+        // production registers the real one, tests only need a pass-through.
+        services.AddScoped<IEncryptionService, PassthroughEncryptionService>();
         return services.BuildServiceProvider();
+    }
+
+    private sealed class PassthroughEncryptionService : IEncryptionService
+    {
+        public string? Encrypt(string? plainText) => plainText;
+        public string? Decrypt(string? cipherTextBase64) => cipherTextBase64;
     }
 }

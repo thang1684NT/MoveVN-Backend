@@ -31,6 +31,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode UNAUTHORIZED = new("401", "Chưa đăng nhập.", HttpStatusCode.Unauthorized);
     public static readonly ErrorCode FORBIDDEN = new("403", "Không có quyền truy cập.", HttpStatusCode.Forbidden);
     public static readonly ErrorCode NOT_FOUND = new("404", "Không tìm thấy tài nguyên.", HttpStatusCode.NotFound);
+    public static readonly ErrorCode REVIEW_REPLY_CONFLICT = new("REVIEW_REPLY_CONFLICT", "Phản hồi đã thay đổi. Vui lòng tải lại trang trước khi chỉnh sửa.", HttpStatusCode.Conflict);
 
     public static readonly ErrorCode EMAIL_EXISTED = new("AUTH_1001", "Email đã tồn tại.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode INVALID_CREDENTIALS = new("AUTH_1002", "Email hoặc mật khẩu không đúng.", HttpStatusCode.Unauthorized);
@@ -167,6 +168,11 @@ public sealed class ErrorCode
 
     public static readonly ErrorCode PROMO_CODE_DUPLICATED = new("PROMO_CODE_DUPLICATED", "Mã khuyến mãi đã tồn tại.", HttpStatusCode.Conflict);
     public static readonly ErrorCode PROMO_POLICY_LOCKED = new("PROMO_POLICY_LOCKED", "Mã khuyến mãi đã phát sinh lượt sử dụng nên không được sửa chính sách. Hãy tạo mã mới.", HttpStatusCode.Conflict);
+
+    public static readonly ErrorCode GPS_BOOKING_NOT_ACTIVE = new("GPS_13001", "Chỉ theo dõi vị trí khi chuyến đi đang diễn ra.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode GPS_POINTS_INVALID = new("GPS_13002", "Dữ liệu vị trí không hợp lệ.", HttpStatusCode.UnprocessableEntity);
+    public static readonly ErrorCode GPS_TRACKING_NOT_FOUND = new("GPS_13003", "Không tìm thấy phiên theo dõi vị trí.", HttpStatusCode.NotFound);
+    public static readonly ErrorCode GPS_TOO_MANY_POINTS = new("GPS_13004", "Gửi quá nhiều điểm vị trí trong một lần.", HttpStatusCode.BadRequest);
 
     public override string ToString() => $"{Code}: {Message}";
 }

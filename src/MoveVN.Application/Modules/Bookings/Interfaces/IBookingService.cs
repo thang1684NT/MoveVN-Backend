@@ -22,6 +22,8 @@ public interface IBookingService
     Task<BookingResponse> RequestSettlementAsync(long bookingId, long ownerId, CancellationToken cancellationToken = default);
     Task<int> AutoReleaseCompletedEscrowAsync(int batchSize, CancellationToken cancellationToken = default);
     Task<int> AutoConfirmOwnerReceiptAsync(int batchSize, CancellationToken cancellationToken = default);
+    /// <summary>Tự xác nhận biên bản trả thay khách cho booking Returning sau thời gian chờ (không tranh chấp/yêu cầu hỗ trợ đang mở).</summary>
+    Task<int> AutoConfirmCustomerCheckoutAsync(int batchSize, CancellationToken cancellationToken = default);
     Task<InspectionReportResponse> CreateCheckInReportAsync(long bookingId, long ownerId, CreateInspectionReportRequest request, CancellationToken cancellationToken = default);
     Task<InspectionReportResponse> CreateCheckOutReportAsync(long bookingId, long ownerId, CreateInspectionReportRequest request, CancellationToken cancellationToken = default);
     Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);

@@ -102,6 +102,43 @@ public sealed class FinanceReadRepository(AppDbContext db) : IFinanceReadReposit
         };
     }
 
+    public async Task<FinanceAlertScan> GetStuckDepositScanAsync(DateTime now, int returningStuckHours, CancellationToken ct)
+    {
+        var held = db.Bookings.AsNoTracking().Where(b => b.EscrowStatus == "Held" && b.EscrowSettledAt == null);
+
+        var completedMissingCheckout = held.Where(b => b.Status == "Completed"
+            && !db.InspectionReports.Any(r => r.BookingId == b.Id && r.Type == "CheckOut"));
+
+        var inProgressOverdue = held.Where(b => b.Status == "InProgress" && b.EndDate < now);
+
+        var returningThreshold = now.AddHours(-Math.Max(1, returningStuckHours));
+        var returningStuck = held.Where(b => b.Status == "Returning" && b.UpdatedAt <= returningThreshold);
+
+        var completedAgg = await completedMissingCheckout.GroupBy(b => 1)
+            .Select(g => new { Amount = g.Sum(b => b.EscrowAmount), Count = g.Count() }).SingleOrDefaultAsync(ct);
+        var inProgressAgg = await inProgressOverdue.GroupBy(b => 1)
+            .Select(g => new { Amount = g.Sum(b => b.EscrowAmount), Count = g.Count() }).SingleOrDefaultAsync(ct);
+        var returningAgg = await returningStuck.GroupBy(b => 1)
+            .Select(g => new { Amount = g.Sum(b => b.EscrowAmount), Count = g.Count() }).SingleOrDefaultAsync(ct);
+
+        return new FinanceAlertScan(
+            completedAgg?.Count ?? 0, completedAgg?.Amount ?? 0m,
+            inProgressAgg?.Count ?? 0, inProgressAgg?.Amount ?? 0m,
+            returningAgg?.Count ?? 0, returningAgg?.Amount ?? 0m,
+            await PendingPlatformFeeCountAsync(ct));
+    }
+
+    private async Task<int> PendingPlatformFeeCountAsync(CancellationToken ct)
+        => await db.Bookings.AsNoTracking()
+            .Where(b => b.EscrowSettledAt != null
+                && b.EscrowStatus != "Held"
+                && ((b.EscrowStatus == "Released" && b.PlatformFee > 0)
+                    || (b.EscrowStatus != "Released" && b.CancellationPlatformFee > 0))
+                && !db.WalletTransactions.Any(t =>
+                    t.IdempotencyKey == "booking_platform_fee_" + b.Id
+                    || t.IdempotencyKey == "booking_cancel_platform_fee_" + b.Id))
+            .CountAsync(ct);
+
     internal IQueryable<FinanceEntryResponse> BuildDetailsQuery(FinanceDetailRequest request, DateTime? fromUtc, DateTime? toExclusiveUtc)
     {
         IQueryable<FinanceEntryResponse> query;

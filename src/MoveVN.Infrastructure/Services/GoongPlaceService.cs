@@ -102,6 +102,43 @@ public class GoongPlaceService : IGoongPlaceService
         };
     }
 
+    public async Task<string?> ReverseGeocodeAsync(double latitude, double longitude, CancellationToken cancellationToken = default)
+    {
+        if (Math.Abs(latitude) > 90 || Math.Abs(longitude) > 180 || (latitude == 0 && longitude == 0))
+        {
+            return null;
+        }
+
+        // Goong reverse geocode dùng tham số "latlng" (giống Google): /Geocode?latlng=lat,lng
+        var uri = BuildUri("/Geocode", new Dictionary<string, string?>
+        {
+            ["latlng"] = $"{latitude.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture)},{longitude.ToString("0.######", System.Globalization.CultureInfo.InvariantCulture)}",
+        });
+
+        try
+        {
+            var client = _httpClientFactory.CreateClient();
+            var response = await client.GetFromJsonAsync<GoongReverseGeocodeApiResponse>(uri, JsonOptions, cancellationToken);
+            return response?.Results?.FirstOrDefault()?.FormattedAddress;
+        }
+        catch (Exception exception) when (exception is HttpRequestException or System.Text.Json.JsonException or TaskCanceledException)
+        {
+            // Địa chỉ chỉ là tiện ích hiển thị — lỗi geocode không được làm hỏng luồng tracking.
+            return null;
+        }
+    }
+
+    private sealed class GoongReverseGeocodeApiResponse
+    {
+        public List<GoongReverseGeocodeResult> Results { get; set; } = [];
+    }
+
+    private sealed class GoongReverseGeocodeResult
+    {
+        [System.Text.Json.Serialization.JsonPropertyName("formatted_address")]
+        public string FormattedAddress { get; set; } = string.Empty;
+    }
+
     private Uri BuildUri(string path, Dictionary<string, string?> query)
     {
         var apiKey = _configuration["GOONG_API_KEY"]

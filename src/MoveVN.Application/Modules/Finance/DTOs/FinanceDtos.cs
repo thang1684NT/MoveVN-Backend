@@ -95,3 +95,32 @@ public class RevenueReportResponse
     public decimal TotalPlatformFeeRevenue { get; set; }
     public decimal TotalWithdrawalsPaid { get; set; }
 }
+
+/// <summary>
+/// Cảnh báo tài chính cần người xử lý: ví nền tảng cấu hình sai, cọc bị kẹt vô thời hạn.
+/// Read-only để admin/staff biết mà đối soát tay, không tự chuyển tiền.
+/// </summary>
+public class FinanceAlertResponse
+{
+    /// <summary>Ví nền tảng có xác định được chủ sở hữu hợp lệ không (phí nền tảng ghi được không).</summary>
+    public bool PlatformWalletConfigured { get; set; }
+    /// <summary>Lý do ví nền tảng chưa cấu hình được (nếu có).</summary>
+    public string? PlatformWalletIssue { get; set; }
+
+    /// <summary>Booking Completed + escrow Held nhưng thiếu biên bản check-out (không thể quyết toán tự động).</summary>
+    public int CompletedMissingCheckoutCount { get; set; }
+    public decimal CompletedMissingCheckoutAmount { get; set; }
+
+    /// <summary>Booking InProgress quá hạn trả xe chưa có biên bản check-out (cọc kẹt).</summary>
+    public int InProgressOverdueCount { get; set; }
+    public decimal InProgressOverdueAmount { get; set; }
+
+    /// <summary>Booking Returning kẹt chờ xác nhận quá ngưỡng (cọc kẹt).</summary>
+    public int ReturningStuckCount { get; set; }
+    public decimal ReturningStuckAmount { get; set; }
+
+    /// <summary>Escrow đã quyết toán nhưng phí nền tảng chưa ghi vào ví sàn (job đối soát còn nợ).</summary>
+    public int PendingPlatformFeeCount { get; set; }
+
+    public List<string> Messages { get; set; } = [];
+}

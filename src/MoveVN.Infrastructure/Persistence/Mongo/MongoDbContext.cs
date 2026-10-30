@@ -22,6 +22,7 @@ public class MongoDbContext
     public IMongoCollection<ChatMessageDocument> ChatMessages => Database.GetCollection<ChatMessageDocument>("ChatMessages");
     public IMongoCollection<NotificationQueueDocument> NotificationQueue => Database.GetCollection<NotificationQueueDocument>("NotificationQueue");
     public IMongoCollection<PushTokenDocument> PushTokens => Database.GetCollection<PushTokenDocument>("PushTokens");
+    public IMongoCollection<PushDeliveryDocument> PushDeliveries => Database.GetCollection<PushDeliveryDocument>("PushDeliveries");
     public IMongoCollection<PricingRuleDocument> PricingRules => Database.GetCollection<PricingRuleDocument>("pricing_rules");
     public IMongoCollection<WeatherSnapshotDocument> WeatherSnapshots => Database.GetCollection<WeatherSnapshotDocument>("weather_snapshots");
     public IMongoCollection<DemandSnapshotDocument> DemandSnapshots => Database.GetCollection<DemandSnapshotDocument>("demand_snapshots");
@@ -35,6 +36,7 @@ public class MongoDbContext
     public IMongoCollection<SearchLogDocument> SearchLogs => Database.GetCollection<SearchLogDocument>("search_logs");
     public IMongoCollection<UserManagementAuditLogDocument> UserManagementAuditLogs => Database.GetCollection<UserManagementAuditLogDocument>("user_management_audit_logs");
     public IMongoCollection<BroadcastNotificationLogDocument> BroadcastNotificationLogs => Database.GetCollection<BroadcastNotificationLogDocument>("broadcast_notification_logs");
+    public IMongoCollection<GpsPointDocument> GpsPoints => Database.GetCollection<GpsPointDocument>("gps_points");
     public IMongoCollection<AuditLogDocument> AuditLogs => Database.GetCollection<AuditLogDocument>("audit_logs");
     public IMongoCollection<WithdrawalAuditLogDocument> WithdrawalAuditLogs => Database.GetCollection<WithdrawalAuditLogDocument>("withdrawal_audit_logs");
     public IMongoCollection<ContractAuditLogDocument> ContractAuditLogs => Database.GetCollection<ContractAuditLogDocument>("contract_audit_logs");

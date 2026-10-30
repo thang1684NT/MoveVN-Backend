@@ -28,6 +28,7 @@ public class PaymentService : IPaymentService
     private readonly IRedisLockService _lockService;
     private readonly INotificationService _notificationService;
     private readonly IDisputeRepository _disputeRepository;
+    private readonly MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService? _sponsorReversalService;
 
     public PaymentService(
         IPaymentRepository paymentRepo,
@@ -38,7 +39,8 @@ public class PaymentService : IPaymentService
         ILogger<PaymentService> logger,
         IRedisLockService lockService,
         INotificationService notificationService,
-        IDisputeRepository disputeRepository)
+        IDisputeRepository disputeRepository,
+        MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService? sponsorReversalService = null)
     {
         _paymentRepo = paymentRepo;
         _walletRepo = walletRepo;
@@ -49,6 +51,7 @@ public class PaymentService : IPaymentService
         _lockService = lockService;
         _notificationService = notificationService;
         _disputeRepository = disputeRepository;
+        _sponsorReversalService = sponsorReversalService;
     }
 
     public async Task<CreatePaymentLinkResponse> CreatePaymentLinkAsync(long bookingId, long customerId, string? returnUrl = null, CancellationToken cancellationToken = default)
@@ -705,7 +708,8 @@ public class PaymentService : IPaymentService
                 "BookingCancelled",
                 ct);
 
-            await _bookingRepo.ReturnPromotionUsageAsync(overlap.Id, ct);
+            await MoveVN.Application.Modules.Bookings.Services.BookingCancellationFinalizer.FinalizeAsync(
+                _bookingRepo, _sponsorReversalService, overlap.Id, "Booking cancelled because another booking paid the deposit first", ct);
         }
     }
 
@@ -730,6 +734,8 @@ public class PaymentService : IPaymentService
                 throw new ValidationException(new[] { "Bạn không có quyền thanh toán booking này." });
 
             var now = DateTime.UtcNow;
+            if (booking.StartDate <= now)
+                throw new ValidationException(new[] { "Đã đến giờ nhận xe, không thể thanh toán cọc." });
             if ((booking.PaymentDueAt ?? booking.StartDate) <= now)
                 throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
 
@@ -747,6 +753,8 @@ public class PaymentService : IPaymentService
 
                 if (liveBooking.Status != "Approved")
                     throw new ValidationException(new[] { "Booking không còn ở trạng thái chờ thanh toán cọc." });
+                if (liveBooking.StartDate <= DateTime.UtcNow)
+                    throw new ValidationException(new[] { "Đã đến giờ nhận xe, không thể thanh toán cọc." });
                 if ((liveBooking.PaymentDueAt ?? liveBooking.StartDate) <= DateTime.UtcNow)
                     throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
                 if (liveBooking.DepositAmount <= 0)
@@ -904,7 +912,7 @@ public class PaymentService : IPaymentService
             walletId = wallet.Id;
         }
 
-        var orderCode = long.Parse(DateTimeOffset.UtcNow.ToString("yyMMddHHmmss") + new Random().Next(10, 99));
+        var orderCode = await GenerateUniqueOrderCodeAsync(cancellationToken);
 
         var payment = new Payment
         {

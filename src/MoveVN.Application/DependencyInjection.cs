@@ -1,4 +1,6 @@
 using AutoMapper;
+using MoveVN.Application.Modules.AvailabilityAlerts.Interfaces;
+using MoveVN.Application.Modules.AvailabilityAlerts.Services;
 using FluentValidation;
 using MoveVN.Application.Modules.Admin.Interfaces;
 using MoveVN.Application.Modules.Admin.Services;
@@ -18,6 +20,8 @@ using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Disputes.Services;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.DynamicPricing.Services;
+using MoveVN.Application.Modules.GpsTracking.Interfaces;
+using MoveVN.Application.Modules.GpsTracking.Services;
 using MoveVN.Application.Modules.DriverLicenses.Interfaces;
 using MoveVN.Application.Modules.DriverLicenses.Services;
 using MoveVN.Application.Modules.Reviews.Interfaces;
@@ -83,6 +87,9 @@ public static class DependencyInjection
         services.AddSingleton(mapperConfig.CreateMapper());
         services.AddValidatorsFromAssembly(Assembly.GetExecutingAssembly());
         services.AddScoped<IAuthService, AuthService>();
+        services.AddScoped<IVehicleAvailabilityAlertService, VehicleAvailabilityAlertService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IOwnerAnalyticsService, MoveVN.Application.Modules.Owner.Analytics.Services.OwnerAnalyticsService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IAdminVehicleAnalyticsService, MoveVN.Application.Modules.Owner.Analytics.Services.OwnerAnalyticsService>();
         services.AddScoped<IAdminUserService, AdminUserService>();
         services.AddScoped<IAdminUserActivityService, AdminUserActivityService>();
         services.AddScoped<IAdminPostManagementService, AdminPostManagementService>();
@@ -139,6 +146,8 @@ public static class DependencyInjection
         services.AddScoped<IAiSystemService, AiSystemService>();
         services.AddScoped<IPinService, PinService>();
         services.AddScoped<IContractService, ContractService>();
+        services.AddScoped<IGpsTrackingService, GpsTrackingService>();
+        services.AddScoped<IGpsIngestPolicy, GpsIngestPolicy>();
 
         return services;
     }

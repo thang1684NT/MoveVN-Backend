@@ -32,7 +32,7 @@ if (envFilePath is not null)
     Env.Load(envFilePath, new LoadOptions(clobberExistingVars: false));
 }
 
-Console.WriteLine($"[Startup] CWD={Directory.GetCurrentDirectory()} Env={Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")} EnvFile={envFilePath ?? "(none)"} HasPayOsKeys={!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ClientId")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ApiKey")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ChecksumKey"))}");
+Console.WriteLine($"[Startup] CWD={Directory.GetCurrentDirectory()} Env={Environment.GetEnvironmentVariable("ASPNETCORE_ENVIRONMENT")} EnvFile={envFilePath ?? "(none)"} HasOsrm={!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("OSRM_BASE_URL"))} HasPayOsKeys={!string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ClientId")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ApiKey")) && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("PAYOS__ChecksumKey"))}");
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -93,6 +93,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.AddScoped<ICurrentUserContext, CurrentUserContext>();
 builder.Services.AddScoped<INotificationRealtimeDispatcher, SignalRNotificationRealtimeDispatcher>();
 builder.Services.AddScoped<IChatRealtimeDispatcher, SignalRChatRealtimeDispatcher>();
+builder.Services.AddScoped<MoveVN.Application.Modules.GpsTracking.Interfaces.IGpsRealtimeDispatcher, SignalRGpsRealtimeDispatcher>();
 builder.Services.AddControllers().AddJsonOptions(o =>
 {
     o.JsonSerializerOptions.PropertyNameCaseInsensitive = true;
@@ -126,6 +127,8 @@ builder.Services.AddSignalR();
 builder.Services.AddHostedService<PresenceCleanupService>();
 builder.Services.AddHostedService<EmailDeliveryBackgroundService>();
 builder.Services.AddHostedService<BookingReminderBackgroundService>();
+builder.Services.AddHostedService<VehicleAvailabilityAlertBackgroundService>();
+builder.Services.AddHostedService<BookingPushBackgroundService>();
 builder.Services.AddHostedService<TrafficFineReminderBackgroundService>();
 builder.Services.AddHostedService<DisputeFollowUpBackgroundService>();
 builder.Services.AddHostedService<AuditOutboxBackgroundService>();
@@ -133,6 +136,8 @@ builder.Services.AddHostedService<ReportCenterBackgroundService>();
 builder.Services.AddHostedService<SupportQualityBackgroundService>();
 builder.Services.AddHostedService<BookingPayoutBackgroundService>();
     builder.Services.AddHostedService<ContractLifecycleBackgroundService>();
+builder.Services.AddHostedService<GpsStaleCheckBackgroundService>();
+builder.Services.AddHostedService<GpsRetentionBackgroundService>();
 
 const string frontendCorsPolicy = "Frontend";
 var allowedOrigins = builder.Configuration
@@ -218,7 +223,8 @@ builder.Services
                 if (!string.IsNullOrWhiteSpace(accessToken)
                     && (path.StartsWithSegments("/hubs/presence")
                         || path.StartsWithSegments("/hubs/notifications")
-                        || path.StartsWithSegments("/hubs/chat")))
+                        || path.StartsWithSegments("/hubs/chat")
+                        || path.StartsWithSegments("/hubs/tracking")))
                 {
                     context.Token = accessToken;
                 }
@@ -284,7 +290,9 @@ builder.Services.AddRateLimiter(options =>
         _ => new FixedWindowRateLimiterOptions { PermitLimit = 20, Window = TimeSpan.FromMinutes(1), QueueLimit = 0 }));
 });
 
-builder.Services.AddHealthChecks().AddCheck<AssistantStorageHealthCheck>("assistant-storage");
+builder.Services.AddHealthChecks()
+    .AddCheck<AssistantStorageHealthCheck>("assistant-storage")
+    .AddCheck<UpstashRedisHealthCheck>("redis-lock");
 
 var app = builder.Build();
 
@@ -345,10 +353,18 @@ app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
 app.MapControllers();
-app.MapHealthChecks("/health/assistant");
+app.MapHealthChecks("/health/assistant", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = check => check.Name == "assistant-storage"
+});
+app.MapHealthChecks("/health/redis", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
+{
+    Predicate = check => check.Name == "redis-lock"
+});
 app.MapHub<PresenceHub>("/hubs/presence");
 app.MapHub<NotificationHub>("/hubs/notifications");
 app.MapHub<ChatHub>("/hubs/chat");
+app.MapHub<TrackingHub>("/hubs/tracking");
 
 app.Run();
 

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Bookings.Services;
@@ -65,6 +66,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
             var walletService = scope.ServiceProvider.GetRequiredService<IBookingWalletService>();
             var disputeRepository = scope.ServiceProvider.GetRequiredService<IDisputeRepository>();
             var auditLogRepository = scope.ServiceProvider.GetRequiredService<IAuditLogRepository>();
+            var lockService = scope.ServiceProvider.GetRequiredService<IRedisLockService>();
+            var sponsorReversal = scope.ServiceProvider.GetService<MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService>();
             var now = DateTime.UtcNow;
 
             // Keep the contract signable through the same short pickup/payment grace period.
@@ -82,6 +85,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
                     disputeRepository,
                     auditLogRepository,
                     notificationService,
+                    lockService,
+                    sponsorReversal,
                     overdueBookingIds,
                     now,
                     cancellationToken);
@@ -163,6 +168,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
         IDisputeRepository disputeRepository,
         IAuditLogRepository auditLogRepository,
         INotificationService notificationService,
+        IRedisLockService lockService,
+        MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService? sponsorReversal,
         IReadOnlyCollection<(long BookingId, string OwnerSignStatus, string CustomerSignStatus)> overdueContracts,
         DateTime now,
         CancellationToken cancellationToken)
@@ -175,82 +182,109 @@ public class ContractLifecycleBackgroundService : BackgroundService
         var cancelledBookings = new List<Booking>();
         foreach (var overdue in overdueContracts)
         {
-            var booking = await bookingRepository.GetByIdAsync(overdue.BookingId, cancellationToken);
-            if (booking is null)
-                continue;
-            if (booking.Status != "DepositPaid" && booking.Status != "Approved")
-                continue;
-            if (await disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
-                continue;
-
-            // Lỗi thuộc về chủ xe: khách đã ký nhưng chủ xe chưa ký → HOÀN 100% tiền cọc + trừ điểm uy tín chủ xe.
-            // Lỗi thuộc về khách: khách chưa ký (kể cả khi chủ xe cũng chưa ký) → bỏ tiền cọc theo chính sách hủy.
-            var ownerFault = overdue.CustomerSignStatus == ContractSignStatus.Signed
-                && overdue.OwnerSignStatus != ContractSignStatus.Signed;
-            var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, booking, now, cancellationToken);
-
-            var paidDeposit = await walletService.GetPaidDepositAmountAsync(booking.Id, cancellationToken);
-            var reason = pickupDelayed ? "Xe chưa sẵn sàng do chuyến trước trả muộn: hoàn toàn bộ cọc, không phạt khách." : ownerFault ? ownerFaultReason : customerFaultReason;
-            var quote = ownerFault || pickupDelayed
-                ? walletService.BuildContractOverdueQuote(booking, paidDeposit, now, reason)
-                // The grace period has elapsed, so the scheduled pickup time is already past.
-                : walletService.BuildCancellationQuote(booking, paidDeposit, now);
-            var previousStatus = booking.Status;
-
-            await disputeRepository.ExecuteInTransactionAsync(async ct =>
+            // Ổ khóa chung với mọi đường hủy khác (API + job no-show) để hai job không ghi đè chéo.
+            var lockHandle = await lockService.AcquireLockAsync(
+                $"booking:cancel:{overdue.BookingId}", TimeSpan.FromSeconds(60), cancellationToken);
+            if (lockHandle is null)
             {
-                await walletService.ApplyCancellationWalletSettlementAsync(
-                    booking, quote, now, ct, cancellationSource: pickupDelayed ? "PreviousBookingLateReturn" : "ContractOverdue");
-                await contractService.CancelLiveForBookingAsync(booking.Id, reason, null, ct);
+                _logger.LogInformation("Booking {BookingId} đang được xử lý ở luồng khác; bỏ qua lần quét này.", overdue.BookingId);
+                continue;
+            }
 
-                booking.Status = "Cancelled";
-                booking.CancelReason = reason;
-                booking.CancelledAt = now;
-                booking.UpdatedAt = now;
-                booking.CancellationSource = pickupDelayed ? "PreviousBookingLateReturn" : "ContractOverdue";
-                booking.CancellationPolicyTier = ownerFault || pickupDelayed
-                    ? quote.HasPaidDeposit ? "ContractOverdueFullRefund" : "UnpaidFree"
-                    : quote.HasPaidDeposit ? "ContractOverdueCustomerForfeit" : "UnpaidFree";
-                bookingRepository.Update(booking);
+            try
+            {
+                var booking = await bookingRepository.GetByIdAsync(overdue.BookingId, cancellationToken);
+                if (booking is null)
+                    continue;
+                if (booking.Status != "DepositPaid" && booking.Status != "Approved")
+                    continue;
+                if (await disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
+                    continue;
 
-                await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
+                // Lỗi thuộc về chủ xe: khách đã ký nhưng chủ xe chưa ký → HOÀN 100% tiền cọc + trừ điểm uy tín chủ xe.
+                // Lỗi thuộc về khách: khách chưa ký (kể cả khi chủ xe cũng chưa ký) → bỏ tiền cọc theo chính sách hủy.
+                var ownerFault = overdue.CustomerSignStatus == ContractSignStatus.Signed
+                    && overdue.OwnerSignStatus != ContractSignStatus.Signed;
+                var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, booking, now, cancellationToken);
+
+                var paidDeposit = await walletService.GetPaidDepositAmountAsync(booking.Id, cancellationToken);
+                var reason = pickupDelayed ? "Xe chưa sẵn sàng do chuyến trước trả muộn: hoàn toàn bộ cọc, không phạt khách." : ownerFault ? ownerFaultReason : customerFaultReason;
+                // Chính sách hủy dùng CHUNG với job no-show (BuildAutoCancellationQuote) để hai job
+                // không bao giờ ra hai kết luận trái ngược cho cùng một booking.
+                var quote = walletService.BuildAutoCancellationQuote(
+                    booking, paidDeposit, now,
+                    customerFault: !ownerFault,
+                    ownerFault: ownerFault,
+                    pickupDelayed: pickupDelayed);
+                var previousStatus = booking.Status;
+
+                await disputeRepository.ExecuteInTransactionAsync(async ct =>
                 {
-                    BookingId = booking.Id,
-                    FromStatus = previousStatus,
-                    ToStatus = "Cancelled",
-                    ChangedBy = null,
-                    Note = $"{reason} Hoàn cọc: {quote.RefundAmount:N0}đ; khấu trừ: {quote.ForfeitedAmount:N0}đ.",
-                    CreatedAt = now
-                }, ct);
+                    await walletService.ApplyCancellationWalletSettlementAsync(
+                        booking, quote, now, ct, cancellationSource: pickupDelayed ? "PreviousBookingLateReturn" : "ContractOverdue");
+                    await contractService.CancelLiveForBookingAsync(booking.Id, reason, null, ct);
 
-                if (ownerFault)
-                {
-                    await bookingRepository.BumpTrustPenaltyAsync(booking.OwnerId, 1, ct);
-                }
+                    booking.Status = "Cancelled";
+                    booking.CancelReason = reason;
+                    booking.CancelledAt = now;
+                    booking.UpdatedAt = now;
+                    booking.CancellationSource = pickupDelayed ? "PreviousBookingLateReturn" : "ContractOverdue";
+                    booking.CancellationPolicyTier = ownerFault || pickupDelayed
+                        ? quote.HasPaidDeposit ? "ContractOverdueFullRefund" : "UnpaidFree"
+                        : quote.HasPaidDeposit ? "ContractOverdueCustomerForfeit" : "UnpaidFree";
+                    bookingRepository.Update(booking);
 
-                await auditLogRepository.AddAsync(new AuditLog
-                {
-                    ActorId = null,
-                    ActorRole = "System",
-                    Action = "BookingAutoCancelled",
-                    EntityType = nameof(Booking),
-                    EntityId = booking.Id,
-                    OldValue = JsonSerializer.Serialize(new { Status = previousStatus }),
-                    NewValue = JsonSerializer.Serialize(new
+                    await bookingRepository.AddStatusHistoryAsync(new BookingStatusHistory
                     {
-                        booking.Status,
-                        booking.CancelReason,
-                        booking.CancellationSource,
-                        booking.CancelledAt
-                    }),
-                    CreatedAt = now
-                }, ct);
+                        BookingId = booking.Id,
+                        FromStatus = previousStatus,
+                        ToStatus = "Cancelled",
+                        ChangedBy = null,
+                        Note = $"{reason} Hoàn cọc: {quote.RefundAmount:N0}đ; khấu trừ: {quote.ForfeitedAmount:N0}đ.",
+                        CreatedAt = now
+                    }, ct);
 
-                await bookingRepository.ReturnPromotionUsageAsync(booking.Id, ct);
-                await dbContext.SaveChangesAsync(ct);
-            }, cancellationToken);
+                    if (ownerFault)
+                    {
+                        await bookingRepository.BumpTrustPenaltyAsync(booking.OwnerId, 1, ct);
+                    }
 
-            cancelledBookings.Add(booking);
+                    await auditLogRepository.AddAsync(new AuditLog
+                    {
+                        ActorId = null,
+                        ActorRole = "System",
+                        Action = "BookingAutoCancelled",
+                        EntityType = nameof(Booking),
+                        EntityId = booking.Id,
+                        OldValue = JsonSerializer.Serialize(new { Status = previousStatus }),
+                        NewValue = JsonSerializer.Serialize(new
+                        {
+                            booking.Status,
+                            booking.CancelReason,
+                            booking.CancellationSource,
+                            booking.CancelledAt
+                        }),
+                        CreatedAt = now
+                    }, ct);
+
+                    await BookingCancellationFinalizer.FinalizeAsync(
+                        bookingRepository, sponsorReversal, booking.Id, reason, ct);
+                    await dbContext.SaveChangesAsync(ct);
+                }, cancellationToken);
+
+                // Phí nền tảng ghi sau commit, transaction riêng — lỗi ví nền tảng không thể làm mất việc hủy.
+                await walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
+
+                cancelledBookings.Add(booking);
+            }
+            catch (DbUpdateConcurrencyException)
+            {
+                _logger.LogInformation("Booking {BookingId} đã bị luồng khác thay đổi; bỏ qua.", overdue.BookingId);
+            }
+            finally
+            {
+                await lockService.ReleaseLockAsync(lockHandle, cancellationToken);
+            }
         }
 
         foreach (var booking in cancelledBookings)

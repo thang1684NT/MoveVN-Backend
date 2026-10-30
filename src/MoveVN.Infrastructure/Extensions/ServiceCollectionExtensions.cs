@@ -1,4 +1,5 @@
 using MoveVN.Application.Interfaces;
+using MoveVN.Application.Modules.AvailabilityAlerts.Interfaces;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.AuditLogs.Interfaces;
@@ -31,6 +32,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Application.Modules.GpsTracking.Interfaces;
 using MoveVN.Infrastructure.Persistence.Repositories.Contracts;
 
 namespace MoveVN.Infrastructure.Extensions;
@@ -49,6 +51,9 @@ public static class ServiceCollectionExtensions
         services.AddMemoryCache();
         services.AddScoped<MoveVN.Application.Modules.ViolationReports.IViolationReportService, ViolationReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IOwnerAnalyticsRepository, OwnerAnalyticsRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Analytics.IOwnerAnalyticsWorkbookWriter, OwnerAnalyticsWorkbookWriter>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Calendar.IOwnerCalendarService, OwnerCalendarService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IReportExplorerService, ReportExplorerService>();
         services.AddSingleton<TimeProvider>(TimeProvider.System);
         services.AddScoped<MoveVN.Application.Modules.SupportQuality.ISupportQualityService, Services.SupportQuality.SupportQualityService>();
@@ -77,6 +82,7 @@ public static class ServiceCollectionExtensions
 
         services.AddScoped(typeof(IGenericRepository<>), typeof(Persistence.Repositories.GenericRepository<>));
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IVehicleAvailabilityAlertRepository, VehicleAvailabilityAlertRepository>();
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IDriverLicenseVerificationRepository, DriverLicenseVerificationRepository>();
         services.AddScoped<ICustomerDriverLicenseRepository, CustomerDriverLicenseRepository>();
@@ -134,6 +140,14 @@ public static class ServiceCollectionExtensions
         services.AddScoped<INationalIdVerificationLogService, NationalIdVerificationLogService>();
         services.AddScoped<IGoongPlaceService, GoongPlaceService>();
         services.AddScoped<IBookingRepository, BookingRepository>();
+        services.AddScoped<ITrackingSessionRepository, TrackingSessionRepository>();
+        services.AddSingleton<IGpsLivePositionStore, RedisGpsLiveStore>();
+        services.AddHttpClient<IOsrmMapMatcher, OsrmMapMatcher>(client =>
+        {
+            client.Timeout = TimeSpan.FromSeconds(15);
+            // OSRM demo trả 403 khi request không có User-Agent (HttpClient mặc định không gửi).
+            client.DefaultRequestHeaders.UserAgent.ParseAdd("MoveVN/1.0");
+        });
         services.AddScoped<IAdminUserActivityRepository, AdminUserActivityRepository>();
         services.AddScoped<IInspectionPdfGenerator, Services.InspectionPdfGenerator>();
         services.AddHttpClient<IInspectionPdfImageLoader, Services.InspectionPdfImageLoader>(client => client.Timeout = TimeSpan.FromSeconds(15))
@@ -230,6 +244,7 @@ public static class ServiceCollectionExtensions
             services.AddScoped<IChatImageStorage, ChatImageStorage>();
             services.AddHttpClient("ChatMedia", client => client.Timeout = TimeSpan.FromSeconds(30));
             services.AddScoped<IBroadcastNotificationLogService, BroadcastNotificationLogService>();
+            services.AddScoped<IGpsPointLogService, MongoGpsPointLogService>();
 
             foreach (var migrationType in typeof(IMongoMigration).Assembly.GetTypes()
                 .Where(type => typeof(IMongoMigration).IsAssignableFrom(type)
@@ -241,6 +256,7 @@ public static class ServiceCollectionExtensions
         else
         {
             services.AddSingleton<IDynamicPricingAuditSink, NoOpDynamicPricingAuditSink>();
+            services.AddScoped<IGpsPointLogService, NoOpGpsPointLogService>();
         }
 
         return services;

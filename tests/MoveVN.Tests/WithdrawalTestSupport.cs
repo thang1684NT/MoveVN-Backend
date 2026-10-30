@@ -274,6 +274,14 @@ internal sealed class FakePayOsService : IPayOsService{
     public Task<PaymentLinkResult> CreatePaymentLinkAsync(CreatePaymentLinkInput input) => throw new NotImplementedException();
     public Task<PaymentLinkInfo> GetPaymentLinkInfoAsync(long orderCode) => throw new NotImplementedException();
     public Task CancelPaymentLinkAsync(long orderCode, string reason) => throw new NotImplementedException();
-    public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotImplementedException();
+    public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => Task.FromResult(new PayoutInfo
+    {
+        PayoutId = payoutId,
+        ReferenceId = "WD10",
+        Amount = 100000,
+        ToAccountNumber = "123456789",
+        ToBin = "970422",
+        State = "SUCCEEDED"
+    });
     public bool VerifyWebhookSignature(string rawBody, string signature) => throw new NotImplementedException();
 }

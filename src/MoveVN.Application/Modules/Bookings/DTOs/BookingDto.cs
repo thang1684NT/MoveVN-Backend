@@ -26,6 +26,8 @@ public class BookingResponse
     public decimal ExternalPendingSurchargeAmount { get; set; }
     public decimal ExternalPaidSurchargeAmount { get; set; }
     public decimal OutstandingSurchargeAmount { get; set; }
+    /// <summary>Phương thức đã thanh toán cọc: "PayOS" | "Wallet"; null nếu chưa có giao dịch cọc hoàn tất.</summary>
+    public string? DepositPaymentMethod { get; set; }
     public long Id { get; set; }
     public string BookingCode { get; set; } = string.Empty;
     public long CustomerId { get; set; }

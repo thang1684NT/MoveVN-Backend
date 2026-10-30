@@ -14,5 +14,7 @@ public class Review
     public string? Comment { get; set; }
     public bool IsPublic { get; set; } = true;
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
+
+    public ReviewReply? Reply { get; set; }
 }
 

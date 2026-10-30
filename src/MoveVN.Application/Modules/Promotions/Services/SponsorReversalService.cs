@@ -16,7 +16,10 @@ public interface ISponsorReversalService
     ///  - obligation not yet paid  -> Cancelled (and budget reservation released)
     ///  - obligation already paid  -> RecoveryPending (budget stays spent; a human
     ///    must approve recovery — no automatic debit of the owner wallet)
-    /// Idempotent: terminal obligations are left untouched.
+    /// Idempotent: terminal obligations are left untouched, and a retry after a
+    /// paid obligation was flagged never releases the budget as if nothing was paid.
+    /// "Paid" is decided by <c>PaidAmount &gt; 0</c>, so a partially disbursed
+    /// obligation also keeps the budget spent.
     /// </summary>
     Task<SponsorReversalResult> ReverseForCancellationAsync(long bookingId, string reason, CancellationToken ct = default);
 }
@@ -51,12 +54,22 @@ public class SponsorReversalService : ISponsorReversalService
 
         foreach (var obligation in obligations)
         {
+            // Money-moved guard. RecoveryPending means an earlier reversal already
+            // detected a payout; PaidAmount covers partial disbursements that never
+            // reached the terminal Paid status. Releasing the period budget in any
+            // of these states would treat spent money as if it were still reserved.
+            if (obligation.PaidAmount > 0m
+                || obligation.Status == SponsorObligationStatus.Paid
+                || obligation.Status == SponsorObligationStatus.RecoveryPending)
+            {
+                anyPaid = true;
+            }
+
             if (obligation.Status == SponsorObligationStatus.Paid)
             {
                 SponsorObligationLifecycle.FlagForRecovery(obligation, reason);
                 _obligations.Update(obligation);
                 flagged++;
-                anyPaid = true;
             }
             else if (obligation.Status != SponsorObligationStatus.Cancelled
                      && obligation.Status != SponsorObligationStatus.RecoveryPending)

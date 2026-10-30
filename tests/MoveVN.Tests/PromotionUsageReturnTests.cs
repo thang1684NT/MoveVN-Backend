@@ -47,6 +47,12 @@ public class PromotionUsageReturnTests
 
         (await db.Promotions.AsNoTracking().FirstAsync(p => p.Id == 1))
             .UsageCount.Should().Be(4);
-        (await db.PromotionUsages.CountAsync()).Should().Be(0);
+
+        // History is preserved: the row is flagged released, never deleted, so
+        // reconciliation can still explain historical discounts.
+        var usage = await db.PromotionUsages.AsNoTracking().SingleAsync();
+        usage.IsReleased.Should().BeTrue();
+        usage.ReleasedAt.Should().NotBeNull();
+        usage.DiscountAmount.Should().Be(50_000m);
     }
 }

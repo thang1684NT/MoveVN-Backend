@@ -30,11 +30,19 @@ public static class SystemConfigKeys
     public const string WithdrawalMaxAmount = "withdrawal_max_amount";
     public const string CheckoutAutoConfirmEnabled = "checkout_auto_confirm_enabled";
     public const string CheckoutAutoConfirmHours = "checkout_auto_confirm_hours";
+    public const string CheckoutCustomerAutoConfirmEnabled = "checkout_customer_auto_confirm_enabled";
+    public const string CheckoutCustomerAutoConfirmHours = "checkout_customer_auto_confirm_hours";
     public const string SponsorObligationRecording = "sponsor_obligation_recording_enabled";
     public const string SponsorSystemSharedEnabled = "sponsor_system_shared_enabled";
     public const string SponsorBudgetTotal = "sponsor_budget_total";
     public const string SponsorBudgetPeriodDays = "sponsor_budget_period_days";
     public const string SponsorMaxPerVoucher = "sponsor_max_per_voucher";
+    public const string PromotionMaxUsesPerCustomer = "promotion_max_uses_per_customer";
+    public const string ReturningStuckHours = "returning_stuck_hours";
+    public const string GpsRetentionDays = "gps_retention_days";
+
+    /// <summary>Mặc định số ngày giữ điểm GPS thô trong Mongo (admin đổi được).</summary>
+    public const int GpsRetentionDaysDefault = 60;
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
@@ -66,11 +74,16 @@ public static class SystemConfigKeys
         new(WithdrawalMaxAmount, "Finance", "Số tiền rút tối đa (VND)", "decimal", "100000000", "Số tiền tối đa cho mỗi yêu cầu rút tiền.", 0, 10000000000),
         new(CheckoutAutoConfirmEnabled, "Background jobs", "Tự động xác nhận đã trả xe", "bool", "true", "Cho phép job tự động chuyển booking Returned sang Completed khi không có tranh chấp sau khi trả xe."),
         new(CheckoutAutoConfirmHours, "Background jobs", "Giờ tự động xác nhận trả xe", "int", "72", "Số giờ sau khi khách trả xe mà không có tranh chấp thì hệ thống tự động xác nhận chủ đã nhận xe."),
+        new(CheckoutCustomerAutoConfirmEnabled, "Background jobs", "Tự xác nhận biên bản trả thay khách", "bool", "true", "Cho phép job tự động xác nhận biên bản trả xe thay khách khi khách không phản hồi sau thời gian chờ và không có tranh chấp/yêu cầu hỗ trợ đang mở. Phụ thu chuyển Unpaid và được xử lý ở bước quyết toán escrow."),
+        new(CheckoutCustomerAutoConfirmHours, "Background jobs", "Giờ chờ khách xác nhận trả xe", "int", "72", "Số giờ sau khi có biên bản trả xe mà khách không xác nhận thì hệ thống tự xác nhận thay khách (chỉ khi không có tranh chấp/yêu cầu hỗ trợ đang mở).", 1, 720),
+        new(ReturningStuckHours, "Finance", "Thời gian cảnh báo trả xe bị treo (giờ)", "int", "24", "Số giờ booking Returned chờ xác nhận trước khi xuất hiện trong cảnh báo tài chính.", 1, 720),
         new(SponsorObligationRecording, "Voucher", "Ghi nhận nghĩa vụ tài trợ", "bool", "false", "Bật để hệ thống ghi lại một khoản 'nghĩa vụ tài trợ' (trạng thái Pending, CHƯA chi tiền) ngay khi khách tạo booking có áp voucher. Mặc định TẮT. Bật cờ này chỉ để theo dõi công nợ, KHÔNG thay thế bước phê duyệt nghiệp vụ."),
-        new(SponsorSystemSharedEnabled, "Voucher", "Bật voucher do nền tảng tài trợ (SYSTEM/SHARED)", "bool", "false", "Cho phép dùng voucher mà NỀN TẢNG (MoveVN) chịu tiền: SYSTEM = nền tảng chịu 100%; SHARED = nền tảng chịu theo tỷ lệ chia. Mặc định TẮT ở mọi môi trường. Chỉ bật sau khi đã kiểm chứng luồng tiền/hoàn tiền/giải ngân. Độc lập với cờ 'Ghi nhận nghĩa vụ tài trợ'."),
-        new(SponsorBudgetTotal, "Voucher", "Ngân sách tài trợ tối đa mỗi kỳ (VND)", "decimal", "0", "Tổng số tiền nền tảng chịu cho voucher SYSTEM/SHARED trong MỘT KỲ ngân sách. Quá hạn mức này thì voucher SYSTEM/SHARED bị từ chối. Đặt 0 = không giới hạn (chỉ nên dùng khi thử nghiệm).", 0, 10000000000),
+        new(SponsorSystemSharedEnabled, "Voucher", "Bật voucher do nền tảng tài trợ (SYSTEM/SHARED)", "bool", "false", "Cho phép dùng voucher mà NỀN TẢNG (MoveVN) chịu tiền: SYSTEM = nền tảng chịu 100%; SHARED = nền tảng chịu theo tỷ lệ chia. Mặc định TẮT ở mọi môi trường. Chỉ bật sau khi đã kiểm chứng luồng tiền/hoàn tiền/giải ngân VÀ đã nhập ngân sách kỳ + trần mỗi voucher lớn hơn 0. Độc lập với cờ 'Ghi nhận nghĩa vụ tài trợ'."),
+        new(SponsorBudgetTotal, "Voucher", "Ngân sách tài trợ tối đa mỗi kỳ (VND)", "decimal", "0", "Tổng số tiền nền tảng chịu cho voucher SYSTEM/SHARED trong MỘT KỲ ngân sách. Bắt buộc lớn hơn 0 khi bật voucher tài trợ; quá hạn mức thì voucher SYSTEM/SHARED bị từ chối. Giá trị 0/âm/thiếu KHÔNG phải là không giới hạn — hệ thống sẽ từ chối mọi lượt áp voucher tài trợ mới.", 0, 10000000000),
         new(SponsorBudgetPeriodDays, "Voucher", "Độ dài kỳ ngân sách (ngày)", "int", "30", "Số ngày của một kỳ ngân sách tài trợ. Hạn mức được cấp lại theo từng kỳ; phần đã cam kết trong kỳ hiện tại dùng để kiểm tra còn đủ ngân sách hay không.", 1, 366),
-        new(SponsorMaxPerVoucher, "Voucher", "Trần tài trợ cho mỗi lượt voucher (VND)", "decimal", "0", "Số tiền tối đa nền tảng chịu cho MỘT lượt áp voucher SYSTEM/SHARED. Nếu phần nền tảng phải chịu vượt trần này, lượt áp voucher bị từ chối. Đặt 0 = không giới hạn.", 0, 1000000000),
+        new(SponsorMaxPerVoucher, "Voucher", "Trần tài trợ cho mỗi lượt voucher (VND)", "decimal", "0", "Số tiền tối đa nền tảng chịu cho MỘT lượt áp voucher SYSTEM/SHARED. Bắt buộc lớn hơn 0 khi bật voucher tài trợ; phần nền tảng phải chịu vượt trần thì lượt áp voucher bị từ chối. Giá trị 0/âm/thiếu KHÔNG phải là không giới hạn.", 0, 1000000000),
+        new(PromotionMaxUsesPerCustomer, "Voucher", "Số lượt dùng tối đa mỗi khách cho một voucher", "int", "0", "Giới hạn số booking còn hiệu lực mà MỘT khách được dùng cùng một mã khuyến mãi. Lượt đã hủy được trả lại nên không tính. Đặt 0 = không giới hạn (giữ nguyên hành vi cũ).", 0, 1000),
+        new(GpsRetentionDays, "GPS", "Số ngày lưu điểm GPS (MongoDB)", "int", GpsRetentionDaysDefault.ToString(), "Điểm GPS thô tự động bị xoá sau số ngày này. Giảm xuống sẽ dọn dữ liệu cũ hơn ngưỡng mới ngay trong lần áp dụng kế tiếp (tối đa 10 phút).", 1, 365),
     ];
 }
 

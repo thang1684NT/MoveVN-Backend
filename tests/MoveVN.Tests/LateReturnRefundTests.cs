@@ -54,6 +54,7 @@ public partial class BookingWalletServiceTests
             .AddSingleton<IBookingWalletService>(wallet)
             .AddSingleton<IDisputeRepository>(new DisputeRepository(db))
             .AddSingleton<IAuditLogRepository>(new AuditLogRepository(db))
+            .AddSingleton<MoveVN.Application.Common.Interfaces.IRedisLockService>(new MoveVN.Tests.FakeSettleLockService())
             .AddSingleton(contracts)
             .AddSingleton(DispatchProxy.Create<INotificationService, CheckoutReminderTests.NotificationProxy>())
             .BuildServiceProvider();
@@ -91,6 +92,7 @@ public partial class BookingWalletServiceTests
             .AddSingleton<IBookingWalletService>(wallet)
             .AddSingleton<IDisputeRepository>(new DisputeRepository(db))
             .AddSingleton<IAuditLogRepository>(new AuditLogRepository(db))
+            .AddSingleton<MoveVN.Application.Common.Interfaces.IRedisLockService>(new MoveVN.Tests.FakeSettleLockService())
             .AddSingleton(contracts)
             .AddSingleton(DispatchProxy.Create<INotificationService, CheckoutReminderTests.NotificationProxy>())
             .BuildServiceProvider();

@@ -894,8 +894,10 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .Select(b => new
             {
                 b.StartDate, b.EndDate, b.Status,
-                ActualStart = _context.BookingStatusHistory.Where(h => h.BookingId == b.Id && h.ToStatus == "InProgress")
-                    .Select(h => (DateTime?)h.CreatedAt).Min(),
+                ActualStartAt = _context.BookingStatusHistory
+                    .Where(h => h.BookingId == b.Id && h.ToStatus == "InProgress")
+                    .OrderBy(h => h.CreatedAt)
+                    .Select(h => (DateTime?)h.CreatedAt).FirstOrDefault(),
                 ReturnAt = _context.InspectionReports.Where(r => r.BookingId == b.Id && r.Type == "CheckOut")
                     .Select(r => r.ActualReturnAt).FirstOrDefault() ?? b.EndDate
             })
@@ -905,7 +907,11 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         foreach (var booking in bookings)
         {
             var returned = RentalAvailabilityRules.ReturnedStatuses.Contains(booking.Status);
-            var occupiedStart = booking.ActualStart.HasValue && booking.ActualStart.Value < booking.StartDate ? booking.ActualStart.Value : booking.StartDate;
+            // Bàn giao sớm: khoảng chiếm dụng thực tế bắt đầu từ thời điểm check-in, sớm hơn
+            // StartDate kế hoạch, nên phải hiện đúng ngày thực tế trên lịch.
+            var occupiedStart = booking.ActualStartAt.HasValue && booking.ActualStartAt.Value < booking.StartDate
+                ? booking.ActualStartAt.Value
+                : booking.StartDate;
             var from = returned ? booking.ReturnAt : RentalAvailabilityRules.PreparationStart(occupiedStart);
             var until = RentalAvailabilityRules.ReadyAt(returned ? booking.ReturnAt : booking.EndDate);
             var (start, end) = RentalAvailabilityRules.OccupiedDates(

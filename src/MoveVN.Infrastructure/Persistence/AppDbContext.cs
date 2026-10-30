@@ -56,6 +56,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<EmailLog> EmailLogs => Set<EmailLog>();
     public DbSet<FeatureFlag> FeatureFlags => Set<FeatureFlag>();
     public DbSet<FavoriteVehicle> FavoriteVehicles => Set<FavoriteVehicle>();
+    public DbSet<VehicleAvailabilityAlert> VehicleAvailabilityAlerts => Set<VehicleAvailabilityAlert>();
     public DbSet<InspectionReport> InspectionReports => Set<InspectionReport>();
     public DbSet<Notification> Notifications => Set<Notification>();
     public DbSet<NotificationPreference> NotificationPreferences => Set<NotificationPreference>();
@@ -82,6 +83,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<ReportSchedule> ReportSchedules => Set<ReportSchedule>();
     public DbSet<ReportExportJob> ReportExportJobs => Set<ReportExportJob>();
     public DbSet<Review> Reviews => Set<Review>();
+    public DbSet<ReviewReply> ReviewReplies => Set<ReviewReply>();
     public new DbSet<Role> Roles => Set<Role>();
     public DbSet<RolePermission> RolePermissions => Set<RolePermission>();
     public DbSet<StaffProfile> StaffProfiles => Set<StaffProfile>();
@@ -113,6 +115,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<WalletTransaction> WalletTransactions { get; set; }
     public DbSet<WithdrawalRequest> WithdrawalRequests { get; set; }
     public DbSet<VoucherClaim> VoucherClaims => Set<VoucherClaim>();
+    public DbSet<TrackingSession> TrackingSessions => Set<TrackingSession>();
+    public DbSet<TripSummary> TripSummaries => Set<TripSummary>();
 
     protected override void OnModelCreating(ModelBuilder builder)
     {
@@ -131,6 +135,20 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<AssistantConfirmation>().HasIndex(x => new { x.UserId, x.CreatedAt });
 
         builder.Entity<Wallet>();
+        builder.Entity<ReviewReply>().ToTable("ReviewReplies");
+        builder.Entity<ReviewReply>().HasIndex(reply => reply.ReviewId).IsUnique();
+        builder.Entity<ReviewReply>().Property(reply => reply.Comment).HasMaxLength(1000).IsRequired();
+        builder.Entity<ReviewReply>().Property(reply => reply.Version).IsConcurrencyToken().HasDefaultValue(1);
+        builder.Entity<ReviewReply>()
+            .HasOne(reply => reply.Review)
+            .WithOne(review => review.Reply)
+            .HasForeignKey<ReviewReply>(reply => reply.ReviewId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<ReviewReply>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(reply => reply.ReplierId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.Entity<AiProvider>().ToTable("ai_providers");
         builder.Entity<AiProvider>().HasIndex(entity => entity.Code).IsUnique();
         builder.Entity<AiProvider>().Property(entity => entity.Code).HasMaxLength(50);
@@ -168,6 +186,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasIndex(entity => new { entity.UserId, entity.DeduplicationKey })
             .IsUnique()
             .HasFilter("deduplication_key IS NOT NULL");
+        builder.Entity<TrackingSession>().HasIndex(entity => entity.BookingId).IsUnique();
+        builder.Entity<TrackingSession>().HasIndex(entity => new { entity.State, entity.LastSeenAt });
+        builder.Entity<TripSummary>().HasIndex(entity => entity.BookingId).IsUnique();
         builder.Entity<SystemConfig>().HasIndex(entity => entity.ConfigKey).IsUnique();
         builder.Entity<RefreshToken>()
             .HasIndex(entity => entity.AccessTokenJti)
@@ -289,6 +310,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasForeignKey(r => r.InspectionReportId).OnDelete(DeleteBehavior.Restrict);
         builder.Entity<Booking>().Property(b => b.Revision).IsConcurrencyToken();
         builder.Entity<Payment>().Property(p => p.Revision).IsConcurrencyToken();
+        // OrderCode là khoá tra cứu duy nhất phía PayOS; unique index chặn 2 payment
+        // trùng mã khi sinh song song (NULL vẫn cho phép nhiều dòng cho payment nội bộ).
+        builder.Entity<Payment>().HasIndex(p => p.OrderCode).IsUnique();
         builder.Entity<Contract>().Property(c => c.Revision).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>().Property(w => w.Version).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>()
@@ -297,6 +321,11 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
         builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
         builder.Entity<VoucherClaim>().ToTable("voucher_claims");
+        // Promotion usage rows are kept forever for reconciliation. Release only
+        // flips IsReleased and returns quota; rows are never deleted.
+        builder.Entity<PromotionUsage>().Property(u => u.ReleaseReason).HasMaxLength(200);
+        builder.Entity<PromotionUsage>().HasIndex(u => new { u.BookingId, u.IsReleased });
+        builder.Entity<PromotionUsage>().HasIndex(u => new { u.PromotionId, u.UserId });
         // Sponsor obligations: loose references (no FK) on purpose — BookingId/PromotionId
         // are audit links, and cascade semantics await the approved D5 wiring decision.
         // Per-booking uniqueness is NOT enforced: multi-promo policy is undecided.
@@ -511,6 +540,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         ReportCenterEntityConfiguration.Configure(builder);
         ViolationReportConfiguration.Configure(builder);
         SupportQualityEntityConfiguration.Configure(builder);
+        VehicleAvailabilityAlertConfiguration.Configure(builder);
         ApplySnakeCaseColumnNames(builder);
 
         foreach (var entityType in builder.Model.GetEntityTypes())

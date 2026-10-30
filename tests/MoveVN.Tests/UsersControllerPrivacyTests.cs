@@ -62,6 +62,11 @@ public class UsersControllerPrivacyTests
     {
         public Task<PublicUserProfileResponse> GetProfileAsync(long userId, CancellationToken cancellationToken = default)
             => Task.FromResult(new PublicUserProfileResponse { UserId = userId, FullName = "Public user" });
+
+        public Task<PublicProfileReviewsPageResponse> GetReviewsAsync(
+            long userId, bool revieweeIsOwner, int page, int pageSize, byte? rating, string sort,
+            CancellationToken cancellationToken = default)
+            => Task.FromResult(new PublicProfileReviewsPageResponse { Page = page, PageSize = pageSize });
     }
 
     private sealed class RecordingUserService : IUserService

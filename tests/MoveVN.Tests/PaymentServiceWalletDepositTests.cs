@@ -214,7 +214,7 @@ public partial class PaymentServiceWalletDepositTests
 
         var act = async () => await service.PayDepositWithWalletAsync(bookingId, customerId);
 
-        (await act.Should().ThrowAsync<ValidationException>()).Which.Errors.Should().ContainSingle(e => e.Contains("Đã hết hạn thanh toán tiền cọc"));
+        (await act.Should().ThrowAsync<ValidationException>()).Which.Errors.Should().ContainSingle(e => e.Contains("Đã đến giờ nhận xe"));
         ctx.Bookings.Single().Status.Should().Be("Approved");
         ctx.Wallets.Single().Balance.Should().Be(1_000_000m);
         ctx.WalletTransactions.Should().BeEmpty();

@@ -3,6 +3,7 @@ using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Domain.Enums;
 
 namespace MoveVN.Infrastructure.Persistence.Repositories.Bookings;
 
@@ -137,24 +138,93 @@ public class BookingRepository : IBookingRepository
         }
     }
 
+    /// <summary>
+    /// Returns the voucher quota consumed by this booking. History-preserving and
+    /// idempotent: usage rows stay on disk and are only flagged released, the
+    /// promotion counter is decremented once, and a claimed wallet voucher for the
+    /// same booking goes back to "unused".
+    /// Must run inside the caller's cancellation transaction.
+    /// </summary>
     public async Task ReturnPromotionUsageAsync(long bookingId, CancellationToken cancellationToken = default)
     {
-        var usage = await _context.PromotionUsages
-            .FirstOrDefaultAsync(u => u.BookingId == bookingId, cancellationToken);
-        if (usage is null)
-            return;
+        var now = DateTime.UtcNow;
+        const string reason = "Booking cancelled/rejected; voucher quota returned";
 
-        var promo = await _context.Promotions
-            .FirstOrDefaultAsync(p => p.Id == usage.PromotionId, cancellationToken);
-        if (promo is not null)
+        // Work per promotion so the counter is decremented by exactly the number of
+        // rows released by THIS call. Counting every historical row for the booking
+        // would over-decrement if a previous attempt already released some of them.
+        var promotionIds = await _context.PromotionUsages
+            .Where(u => u.BookingId == bookingId && !u.IsReleased)
+            .Select(u => u.PromotionId)
+            .Distinct()
+            .ToListAsync(cancellationToken);
+
+        foreach (var promotionId in promotionIds)
         {
-            if (promo.UsageCount > 0)
-                promo.UsageCount--;
-            promo.UpdatedAt = DateTime.UtcNow;
-            _context.Promotions.Update(promo);
+            int released;
+            if (_context.Database.IsRelational())
+            {
+                // Conditional UPDATE is the idempotency guard: a concurrent or
+                // repeated call matches zero rows and cannot decrement twice.
+                released = await _context.PromotionUsages
+                    .Where(u => u.BookingId == bookingId && u.PromotionId == promotionId && !u.IsReleased)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(u => u.IsReleased, true)
+                        .SetProperty(u => u.ReleasedAt, now)
+                        .SetProperty(u => u.ReleaseReason, reason), cancellationToken);
+            }
+            else
+            {
+                // In-memory provider (unit tests) has no ExecuteUpdate.
+                var pending = await _context.PromotionUsages
+                    .Where(u => u.BookingId == bookingId && u.PromotionId == promotionId && !u.IsReleased)
+                    .ToListAsync(cancellationToken);
+                foreach (var usage in pending)
+                {
+                    usage.IsReleased = true;
+                    usage.ReleasedAt = now;
+                    usage.ReleaseReason = reason;
+                }
+                released = pending.Count;
+            }
+
+            if (released == 0)
+                continue;
+
+            if (_context.Database.IsRelational())
+            {
+                await _context.Promotions
+                    .Where(p => p.Id == promotionId)
+                    .ExecuteUpdateAsync(s => s
+                        .SetProperty(p => p.UsageCount,
+                            p => p.UsageCount >= released ? p.UsageCount - released : 0)
+                        .SetProperty(p => p.UpdatedAt, now), cancellationToken);
+            }
+            else
+            {
+                var promo = await _context.Promotions
+                    .FirstOrDefaultAsync(p => p.Id == promotionId, cancellationToken);
+                if (promo is not null)
+                {
+                    promo.UsageCount = Math.Max(0, promo.UsageCount - released);
+                    promo.UpdatedAt = now;
+                }
+            }
         }
 
-        _context.PromotionUsages.Remove(usage);
+        // The "voucher wallet" claim must become usable again when the booking it
+        // was spent on is cancelled. Scoped by BookingId so a claim used by another
+        // (still live) booking is never touched. This runs even when no row was
+        // released in this call: it is the repair step for a retry after a crash
+        // between the release and the claim reset.
+        var claims = await _context.VoucherClaims
+            .Where(c => c.BookingId == bookingId)
+            .ToListAsync(cancellationToken);
+        foreach (var claim in claims)
+        {
+            claim.UsedAt = null;
+            claim.BookingId = null;
+        }
     }
 
     public async Task<BookingCustomerReviewStats> GetOwnerReviewStatsForCustomerAsync(long customerId, CancellationToken cancellationToken = default)
@@ -397,17 +467,69 @@ public class BookingRepository : IBookingRepository
             .Take(batchSize)
             .ToListAsync(cancellationToken);
 
+    public async Task<List<Booking>> GetReturningAwaitingCustomerConfirmAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default)
+        => await _context.Bookings
+            .Where(b => b.Status == "Returning" && b.UpdatedAt < threshold)
+            .OrderBy(b => b.UpdatedAt)
+            .ThenBy(b => b.Id)
+            .Take(batchSize)
+            .ToListAsync(cancellationToken);
+
+    public async Task<string?> GetDepositPaymentMethodAsync(long bookingId, CancellationToken cancellationToken = default)
+        => await _context.Payments.AsNoTracking()
+            .Where(p => p.BookingId == bookingId && p.Type == "BookingDeposit" && p.Status == PaymentStatus.Paid)
+            .OrderByDescending(p => p.PaidAt)
+            .Select(p => p.Gateway)
+            .FirstOrDefaultAsync(cancellationToken);
+
+    public async Task<List<Booking>> GetSettledWithPendingPlatformFeeAsync(int batchSize, CancellationToken cancellationToken = default)
+        => await _context.Bookings
+            .Where(b => b.EscrowSettledAt != null
+                && b.EscrowStatus != "Held"
+                && ((b.EscrowStatus == "Released" && b.PlatformFee > 0)
+                    || (b.EscrowStatus != "Released" && b.CancellationPlatformFee > 0))
+                && !_context.WalletTransactions.Any(t =>
+                    t.IdempotencyKey == "booking_platform_fee_" + b.Id
+                    || t.IdempotencyKey == "booking_cancel_platform_fee_" + b.Id))
+            .OrderBy(b => b.EscrowSettledAt)
+            .ThenBy(b => b.Id)
+            .Take(batchSize)
+            .ToListAsync(cancellationToken);
+
     public async Task AddReviewAsync(Review review, CancellationToken cancellationToken = default)
         => await _context.Reviews.AddAsync(review, cancellationToken);
 
+    public async Task<Review?> GetReviewByIdAsync(long reviewId, CancellationToken cancellationToken = default)
+        => await _context.Reviews
+            .Include(review => review.Reply)
+            .FirstOrDefaultAsync(review => review.Id == reviewId, cancellationToken);
+
+    public async Task AddReviewReplyAsync(ReviewReply reply, CancellationToken cancellationToken = default)
+        => await _context.ReviewReplies.AddAsync(reply, cancellationToken);
+
+    public async Task SaveReviewReplyAsync(CancellationToken cancellationToken = default)
+    {
+        try { await _context.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateConcurrencyException)
+        {
+            throw new MoveVN.Application.Common.Exceptions.AppException(MoveVN.Application.Common.Errors.ErrorCode.REVIEW_REPLY_CONFLICT);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23505", ConstraintName: "IX_ReviewReplies_review_id" })
+        {
+            throw new MoveVN.Application.Common.Exceptions.AppException(MoveVN.Application.Common.Errors.ErrorCode.REVIEW_REPLY_CONFLICT);
+        }
+    }
+
     public async Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default)
         => await _context.Reviews
-            .Where(r => r.BookingId == bookingId)
+            .Include(review => review.Reply)
+            .Where(r => r.BookingId == bookingId && r.IsPublic)
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync(cancellationToken);
 
     public async Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default)
         => await _context.Reviews
+            .Include(review => review.Reply)
             .Where(r => r.VehicleId == vehicleId && r.IsPublic)
             .OrderByDescending(r => r.CreatedAt)
             .ToListAsync(cancellationToken);
@@ -427,12 +549,73 @@ public class BookingRepository : IBookingRepository
         return (total, Math.Round(average, 1));
     }
 
+    public async Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAndRoleAsync(
+        long revieweeId, bool revieweeIsOwner, CancellationToken cancellationToken = default)
+    {
+        var query = _context.Reviews.Where(r => r.RevieweeId == revieweeId && r.IsPublic);
+        query = revieweeIsOwner
+            ? query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.OwnerId == revieweeId))
+            : query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.CustomerId == revieweeId));
+
+        var total = await query.CountAsync(cancellationToken);
+        if (total == 0)
+            return (0, null);
+
+        var average = await query.AverageAsync(r => (decimal)r.Rating, cancellationToken);
+        return (total, Math.Round(average, 1));
+    }
+
     public async Task<List<Review>> GetRecentPublicReviewsByRevieweeIdAsync(long revieweeId, int take, CancellationToken cancellationToken = default)
         => await _context.Reviews
+            .Include(review => review.Reply)
             .Where(r => r.RevieweeId == revieweeId && r.IsPublic)
             .OrderByDescending(r => r.CreatedAt)
             .Take(take)
             .ToListAsync(cancellationToken);
+
+    public async Task<Dictionary<int, int>> GetPublicReviewRatingCountsByRevieweeIdAndRoleAsync(
+        long revieweeId, bool revieweeIsOwner, CancellationToken cancellationToken = default)
+    {
+        var query = _context.Reviews.Where(r => r.RevieweeId == revieweeId && r.IsPublic);
+        query = revieweeIsOwner
+            ? query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.OwnerId == revieweeId))
+            : query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.CustomerId == revieweeId));
+
+        var groups = await query
+            .GroupBy(r => r.Rating)
+            .Select(group => new { Rating = group.Key, Count = group.Count() })
+            .ToListAsync(cancellationToken);
+
+        return groups.ToDictionary(group => (int)group.Rating, group => group.Count);
+    }
+
+    public async Task<(int Total, List<Review> Reviews)> GetPublicReviewsByRevieweeIdAndRoleAsync(
+        long revieweeId, bool revieweeIsOwner, int skip, int take, byte? rating, string sort,
+        CancellationToken cancellationToken = default)
+    {
+        var query = _context.Reviews.Where(r => r.RevieweeId == revieweeId && r.IsPublic);
+        query = revieweeIsOwner
+            ? query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.OwnerId == revieweeId))
+            : query.Where(r => _context.Bookings.Any(b => b.Id == r.BookingId && b.CustomerId == revieweeId));
+
+        if (rating.HasValue)
+            query = query.Where(r => r.Rating == rating.Value);
+
+        var total = await query.CountAsync(cancellationToken);
+        IOrderedQueryable<Review> ordered = sort switch
+        {
+            "highest" => query.OrderByDescending(r => r.Rating).ThenByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id),
+            "lowest" => query.OrderBy(r => r.Rating).ThenByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id),
+            _ => query.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id),
+        };
+
+        var reviews = await ordered
+            .Skip(skip)
+            .Take(take)
+            .ToListAsync(cancellationToken);
+
+        return (total, reviews);
+    }
 
     public Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default)
         => _context.Reviews.AnyAsync(r => r.BookingId == bookingId && r.ReviewerId == reviewerId, cancellationToken);

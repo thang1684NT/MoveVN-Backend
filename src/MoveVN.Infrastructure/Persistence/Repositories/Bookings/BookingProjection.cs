@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Domain.Entities;
+using MoveVN.Domain.Enums;
 using MoveVN.Infrastructure.Persistence;
 
 namespace MoveVN.Infrastructure.Persistence.Repositories.Bookings;
@@ -30,6 +31,11 @@ public static class BookingProjection
             PlatformFeeType = b.PlatformFeeType,
             PlatformFeeValue = b.PlatformFeeValue,
             DepositAmount = b.DepositAmount,
+            DepositPaymentMethod = context.Payments
+                .Where(p => p.BookingId == b.Id && p.Type == "BookingDeposit" && p.Status == PaymentStatus.Paid)
+                .OrderByDescending(p => p.PaidAt)
+                .Select(p => p.Gateway)
+                .FirstOrDefault(),
             TotalAmount = b.TotalAmount,
             EscrowAmount = b.EscrowAmount,
             EscrowStatus = b.EscrowStatus,

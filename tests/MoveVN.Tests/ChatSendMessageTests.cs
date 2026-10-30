@@ -202,10 +202,16 @@ public partial class ChatSendMessageTests
         public Task<List<Booking>> GetCompletedWithHeldEscrowAsync(int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Booking>> GetReturnedAwaitingReceiptAsync(DateTime threshold, int batchSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddReviewAsync(Review review, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Review?> GetReviewByIdAsync(long reviewId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task AddReviewReplyAsync(ReviewReply reply, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task SaveReviewReplyAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByBookingIdAsync(long bookingId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<Review>> GetReviewsByVehicleIdAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAsync(long revieweeId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<(int Total, decimal? AverageRating)> GetPublicReviewStatsByRevieweeIdAndRoleAsync(long revieweeId, bool revieweeIsOwner, CancellationToken cancellationToken = default) => Task.FromResult<(int Total, decimal? AverageRating)>((0, null));
         public Task<List<Review>> GetRecentPublicReviewsByRevieweeIdAsync(long revieweeId, int take, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<Dictionary<int, int>> GetPublicReviewRatingCountsByRevieweeIdAndRoleAsync(long revieweeId, bool revieweeIsOwner, CancellationToken cancellationToken = default) => Task.FromResult(new Dictionary<int, int>());
+        public Task<(int Total, List<Review> Reviews)> GetPublicReviewsByRevieweeIdAndRoleAsync(long revieweeId, bool revieweeIsOwner, int skip, int take, byte? rating, string sort, CancellationToken cancellationToken = default) => Task.FromResult<(int Total, List<Review> Reviews)>((0, []));
         public Task<bool> HasReviewAsync(long bookingId, long reviewerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<int> CountCompletedTripsAsOwnerAsync(long ownerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<int> CountCompletedTripsAsCustomerAsync(long customerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();

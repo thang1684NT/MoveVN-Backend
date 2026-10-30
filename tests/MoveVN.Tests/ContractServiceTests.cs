@@ -173,15 +173,12 @@ public class ContractServiceTests
             => throw new NotSupportedException();
         public Task ChangePinAsync(ChangePinRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
-        public Task VerifyCurrentUserPinAsync(string pinCode, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
         public Task VerifyPinAsync(long userId, string pinCode, CancellationToken cancellationToken = default)
         {
             if (pinCode != ValidPin)
                 throw new ValidationException(["Mã PIN không chính xác."]);
             return Task.CompletedTask;
         }
-
         public Task VerifyCurrentUserPinAsync(string pinCode, CancellationToken cancellationToken = default)
             => VerifyPinAsync(0, pinCode, cancellationToken);
         public Task<ViewDocumentPlaintextResponse> VerifyPinAndViewDocumentAsync(VerifyPinViewDocumentRequest request, CancellationToken cancellationToken = default)
