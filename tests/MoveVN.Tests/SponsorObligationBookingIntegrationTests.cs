@@ -40,12 +40,13 @@ public class SponsorObligationBookingIntegrationTests
             base.OnModelCreating(builder);
             Type[] allowed =
             [
-                typeof(User), typeof(CustomerProfile), typeof(TrustScore), typeof(Review),
+                typeof(User), typeof(UserRole), typeof(Role), typeof(CustomerProfile), typeof(TrustScore), typeof(Review),
                 typeof(Vehicle), typeof(VehicleBrand), typeof(VehicleModel),
                 typeof(VehicleSurchargePolicy),
                 typeof(Booking), typeof(BookingPricingDetail),
                 typeof(BookingStatusHistory), typeof(BookingSurchargeTerm), typeof(BookingSurcharge),
                 typeof(Promotion), typeof(PromotionUsage), typeof(SponsorObligation),
+                typeof(OwnerPromotionParticipation),
                 typeof(SponsorBudgetCounter), typeof(SponsorBudgetReservation),
                 typeof(BlockedDate), typeof(InspectionReport), typeof(PlatformFeeRule),
             ];
@@ -213,7 +214,9 @@ public class SponsorObligationBookingIntegrationTests
                     new PaymentRepository(ctx),
                     budgetRepo: new SponsorBudgetRepository(ctx)),
                 sponsorObligationRepo: new SponsorObligationRepository(ctx),
-                sponsorBudgetRepo: new SponsorBudgetRepository(ctx));
+                sponsorBudgetRepo: new SponsorBudgetRepository(ctx),
+                voucherClaimRepo: null,
+                participationRepo: new OwnerPromotionParticipationRepository(ctx));
         }
 
         public PromotionService NewPromotionService() => new(
@@ -221,7 +224,9 @@ public class SponsorObligationBookingIntegrationTests
             pricingService: null,
             systemConfigService: Config,
             sponsorBudgetRepo: new SponsorBudgetRepository(Db),
-            sponsorObligationRepo: new SponsorObligationRepository(Db));
+            sponsorObligationRepo: new SponsorObligationRepository(Db),
+            participationRepo: new OwnerPromotionParticipationRepository(Db),
+            userRepo: new UserRepository(Db, null!));
 
         public static async Task<Fixture> CreateAsync(
             bool sponsorRecording,
@@ -234,7 +239,15 @@ public class SponsorObligationBookingIntegrationTests
 
             fx.Db.Users.AddRange(
                 new User { Id = 4, Email = "owner@example.com", FullName = "Chu xe", Phone = "0901111222", Status = "Active", CreatedAt = DateTime.UtcNow },
+                new User { Id = 5, Email = "ownerb@example.com", FullName = "Chu xe B", Phone = "0905555666", Status = "Active", CreatedAt = DateTime.UtcNow },
                 new User { Id = 3, Email = "customer@example.com", FullName = "Khach", Phone = "0903333444", Status = "Active", CreatedAt = DateTime.UtcNow });
+            fx.Db.Set<Role>().AddRange(
+                new Role { Id = 1, Name = "Admin" },
+                new Role { Id = 2, Name = "Owner" },
+                new Role { Id = 3, Name = "Customer" });
+            fx.Db.Set<UserRole>().AddRange(
+                new UserRole { Id = 1, UserId = 4, RoleId = 2 },
+                new UserRole { Id = 2, UserId = 5, RoleId = 2 });
             fx.Db.Set<CustomerProfile>().Add(new CustomerProfile { UserId = 3, NationalIdVerified = true, DriverLicenseVerified = true });
             fx.Db.Vehicles.AddRange(
                 new Vehicle
@@ -245,6 +258,11 @@ public class SponsorObligationBookingIntegrationTests
                 new Vehicle
                 {
                     Id = 11, OwnerId = 4, VehicleType = "Motorbike", Status = "Approved",
+                    DepositPercent = 100, SecurityRequiresDeposit = false,
+                },
+                new Vehicle
+                {
+                    Id = 12, OwnerId = 5, VehicleType = "Motorbike", Status = "Approved",
                     DepositPercent = 100, SecurityRequiresDeposit = false,
                 });
             fx.Db.Promotions.AddRange(
@@ -269,6 +287,15 @@ public class SponsorObligationBookingIntegrationTests
                     StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100, UsageCount = 0,
                     IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Admin",
                 });
+            // SHARED200 is an Admin-published global campaign: owner 4 must opt in
+            // before it can be used on owner 4's vehicles.
+            fx.Db.OwnerPromotionParticipations.Add(new OwnerPromotionParticipation
+            {
+                PromotionId = 9,
+                OwnerId = 4,
+                Status = OwnerPromotionParticipationStatuses.Accepted,
+                AcceptedAt = DateTime.UtcNow.AddHours(-1),
+            });
             await fx.Db.SaveChangesAsync();
             return fx;
         }
@@ -663,6 +690,419 @@ public class SponsorObligationBookingIntegrationTests
         Assert.Equal(750_000m, response.TotalAmount);
         Assert.Equal(0, await fx.Db.Set<SponsorObligation>().CountAsync());
         Assert.Equal(0, await fx.Db.Set<SponsorBudgetReservation>().CountAsync());
+    }
+
+    // ---- owner scope, global-campaign opt-in and authorization ----
+
+    [Fact]
+    public async Task GlobalOwnerCampaign_RequiresOptIn_PerOwner_AndSnapshotsChargedOwner()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        fx.Db.Promotions.Add(new Promotion
+        {
+            Id = 70, Code = "GLOBAL200", Name = "Global", DiscountType = "Fixed",
+            DiscountValue = 200_000m, VehicleType = "All", WhoBears = "Owner",
+            OwnerId = null, StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100,
+            UsageCount = 0, IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Admin",
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var promotionService = fx.NewPromotionService();
+        var previewRequest = new ApplyPromotionRequest
+        {
+            Code = "GLOBAL200",
+            VehicleId = 12, // vehicle of owner 5, not opted in
+            TotalAmount = 950_000m,
+        };
+
+        var pendingPreview = await promotionService.ValidateAndCalculateAsync(
+            previewRequest, customerId: 3, CancellationToken.None);
+        Assert.False(pendingPreview.Success);
+        Assert.Contains("chưa đăng ký", pendingPreview.Message);
+
+        var bookingService = fx.NewService();
+        var error = await Assert.ThrowsAsync<ValidationException>(() =>
+            bookingService.CreateAsync(fx.NewRequest("GLOBAL200", vehicleId: 12), 3, CancellationToken.None));
+        Assert.Contains("chưa đăng ký", string.Join(" ", error.Errors));
+        Assert.Equal(0, await fx.Db.Bookings.CountAsync());
+
+        var participationRepo = new OwnerPromotionParticipationRepository(fx.Db);
+
+        // Owner A (4) opting in must not unlock owner B's (5) vehicles.
+        await participationRepo.UpsertAsync(
+            70, 4, OwnerPromotionParticipationStatuses.Accepted, DateTime.UtcNow);
+        var otherOwnerPreview = await promotionService.ValidateAndCalculateAsync(
+            previewRequest, customerId: 3, CancellationToken.None);
+        Assert.False(otherOwnerPreview.Success);
+
+        // The vehicle owner opts in: preview and checkout must agree.
+        await participationRepo.UpsertAsync(
+            70, 5, OwnerPromotionParticipationStatuses.Accepted, DateTime.UtcNow);
+        var acceptedPreview = await promotionService.ValidateAndCalculateAsync(
+            previewRequest, customerId: 3, CancellationToken.None);
+        Assert.True(acceptedPreview.Success);
+        Assert.Equal(200_000m, acceptedPreview.DiscountAmount);
+
+        var booking = await bookingService.CreateAsync(
+            fx.NewRequest("GLOBAL200", vehicleId: 12), 3, CancellationToken.None);
+        var usage = await fx.Db.PromotionUsages.SingleAsync(u => u.BookingId == booking.Id);
+        Assert.Equal("Owner", usage.WhoBears);
+        Assert.Equal(5, usage.PromotionOwnerId);
+        Assert.Equal(200_000m, usage.OwnerPaidAmount);
+        Assert.Equal(0m, usage.SystemPaidAmount);
+    }
+
+    [Fact]
+    public async Task SharedPromotion_ScopedToOwnerA_IsRejectedForOwnerBVehicle()
+    {
+        await using var fx = await Fixture.CreateAsync(
+            sponsorRecording: false, SponsorConfig(true, 1_000_000m, 500_000m));
+        fx.Db.Promotions.Add(new Promotion
+        {
+            Id = 71, Code = "OWNSHARED", Name = "Owner shared", DiscountType = "Fixed",
+            DiscountValue = 200_000m, VehicleType = "All", WhoBears = "Shared",
+            OwnerBearsPercent = 50m, OwnerId = 4, StartAt = DateTime.UtcNow.AddDays(-1),
+            MaxUsageCount = 100, UsageCount = 0, IsActive = true,
+            ApprovalStatus = "Approved", CreatedByRole = "Admin",
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var bookingService = fx.NewService();
+        var error = await Assert.ThrowsAsync<ValidationException>(() =>
+            bookingService.CreateAsync(fx.NewRequest("OWNSHARED", vehicleId: 12), 3, CancellationToken.None));
+        Assert.Contains("chủ xe được chỉ định", string.Join(" ", error.Errors));
+        Assert.Equal(0, await fx.Db.Bookings.CountAsync());
+
+        var booking = await bookingService.CreateAsync(
+            fx.NewRequest("OWNSHARED", vehicleId: 10), 3, CancellationToken.None);
+        var usage = await fx.Db.PromotionUsages.SingleAsync(u => u.BookingId == booking.Id);
+        Assert.Equal(100_000m, usage.OwnerPaidAmount);
+        Assert.Equal(4, usage.PromotionOwnerId);
+    }
+
+    [Fact]
+    public async Task Owner_CannotCreateSystemPromotion()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        var service = fx.NewPromotionService();
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() => service.CreateAsync(new CreatePromotionRequest
+        {
+            Code = "HACKSYSTEM",
+            Name = "Hack",
+            DiscountType = "Fixed",
+            DiscountValue = 50_000m,
+            VehicleType = "All",
+            WhoBears = "System",
+            StartAt = DateTime.UtcNow,
+            MaxUsageCount = 10,
+        }, PromotionActor.Owner(4), CancellationToken.None));
+
+        Assert.Contains("nền tảng", string.Join(" ", error.Errors));
+        Assert.Equal(0, await fx.Db.Promotions.CountAsync(p => p.Code == "HACKSYSTEM"));
+    }
+
+    [Fact]
+    public async Task Owner_CannotUpdateOwnPromotionToSystem_OrAnotherOwnersPromotion()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        fx.Db.Promotions.Add(new Promotion
+        {
+            Id = 73, Code = "OWNEREDIT", Name = "Owner edit", DiscountType = "Fixed",
+            DiscountValue = 50_000m, VehicleType = "All", WhoBears = "Owner", OwnerId = 4,
+            StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100, UsageCount = 0,
+            IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Owner",
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var service = fx.NewPromotionService();
+
+        await Assert.ThrowsAsync<ValidationException>(() => service.UpdateAsync(
+            73, new UpdatePromotionRequest { WhoBears = "System" }, PromotionActor.Owner(4), CancellationToken.None));
+
+        await Assert.ThrowsAsync<AppException>(() => service.UpdateAsync(
+            73, new UpdatePromotionRequest { Name = "stolen" }, PromotionActor.Owner(5), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task Admin_CreatesSystemAndGlobalCampaigns_ButOwnerScopedWaitsForOwner()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        var service = fx.NewPromotionService();
+
+        var system = await service.CreateAsync(new CreatePromotionRequest
+        {
+            Code = "ADMINSYS", Name = "Admin system", DiscountType = "Fixed", DiscountValue = 50_000m,
+            VehicleType = "All", WhoBears = "System", StartAt = DateTime.UtcNow, MaxUsageCount = 10,
+        }, PromotionActor.Admin(1), CancellationToken.None);
+        Assert.Equal("Approved", system.ApprovalStatus);
+        Assert.Null(system.OwnerId);
+        Assert.Equal("System", system.Scope);
+
+        var global = await service.CreateAsync(new CreatePromotionRequest
+        {
+            Code = "ADMINGLOBAL", Name = "Admin global", DiscountType = "Fixed", DiscountValue = 50_000m,
+            VehicleType = "All", WhoBears = "Owner", StartAt = DateTime.UtcNow, MaxUsageCount = 10,
+        }, PromotionActor.Admin(1), CancellationToken.None);
+        Assert.Equal("Approved", global.ApprovalStatus);
+        Assert.Null(global.OwnerId);
+        Assert.Equal("GlobalOwnerCampaign", global.Scope);
+
+        var ownerScoped = await service.CreateAsync(new CreatePromotionRequest
+        {
+            Code = "ADMINOWNER", Name = "Admin owner", DiscountType = "Fixed", DiscountValue = 50_000m,
+            VehicleType = "All", WhoBears = "Owner", OwnerId = 4,
+            StartAt = DateTime.UtcNow, MaxUsageCount = 10,
+        }, PromotionActor.Admin(1), CancellationToken.None);
+        Assert.Equal("Pending", ownerScoped.ApprovalStatus);
+        Assert.Equal("OwnerSpecific", ownerScoped.Scope);
+        Assert.Equal("Chu xe", ownerScoped.OwnerName);
+    }
+
+    [Fact]
+    public async Task Participation_Upsert_IsUnique_AndWithdrawBlockedWhileUsageIsLive()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        fx.Db.Promotions.Add(new Promotion
+        {
+            Id = 74, Code = "WITHDRAW", Name = "Withdraw", DiscountType = "Fixed",
+            DiscountValue = 50_000m, VehicleType = "All", WhoBears = "Owner", OwnerId = null,
+            StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100, UsageCount = 0,
+            IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Admin",
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var repo = new OwnerPromotionParticipationRepository(fx.Db);
+        await repo.UpsertAsync(74, 5, OwnerPromotionParticipationStatuses.Accepted, DateTime.UtcNow);
+        await repo.UpsertAsync(74, 5, OwnerPromotionParticipationStatuses.Accepted, DateTime.UtcNow);
+        await repo.UpsertAsync(74, 5, OwnerPromotionParticipationStatuses.Rejected, DateTime.UtcNow);
+        await repo.UpsertAsync(74, 5, OwnerPromotionParticipationStatuses.Accepted, DateTime.UtcNow);
+
+        var rows = await fx.Db.OwnerPromotionParticipations
+            .Where(p => p.PromotionId == 74 && p.OwnerId == 5)
+            .ToListAsync();
+        Assert.Single(rows);
+        Assert.Equal(OwnerPromotionParticipationStatuses.Accepted, rows[0].Status);
+
+        // A live usage on this owner's vehicle freezes opt-out: history and the
+        // money behind it may not be rewritten.
+        var booking = new Booking
+        {
+            BookingCode = "WITHDRAW1",
+            CustomerId = 3,
+            VehicleId = 12,
+            OwnerId = 5,
+            StartDate = DateTime.UtcNow.AddDays(1),
+            EndDate = DateTime.UtcNow.AddDays(2),
+            Status = "Pending",
+            CreatedAt = DateTime.UtcNow,
+            UpdatedAt = DateTime.UtcNow,
+        };
+        fx.Db.Bookings.Add(booking);
+        await fx.Db.SaveChangesAsync();
+        fx.Db.PromotionUsages.Add(new PromotionUsage
+        {
+            PromotionId = 74,
+            BookingId = booking.Id,
+            UserId = 3,
+            DiscountAmount = 50_000m,
+            OwnerPaidAmount = 50_000m,
+            WhoBears = "Owner",
+            PromotionOwnerId = 5,
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var service = fx.NewPromotionService();
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            service.SetParticipationAsync(74, 5, accept: false, CancellationToken.None));
+
+        // Releasing the usage (cancelled booking) allows a future opt-out, but the
+        // released row stays as audit history.
+        var usage = await fx.Db.PromotionUsages.SingleAsync(u => u.BookingId == booking.Id);
+        usage.IsReleased = true;
+        usage.ReleasedAt = DateTime.UtcNow;
+        await fx.Db.SaveChangesAsync();
+
+        var response = await service.SetParticipationAsync(74, 5, accept: false, CancellationToken.None);
+        Assert.Equal(OwnerPromotionParticipationStatuses.Withdrawn, response.ParticipationStatus);
+        Assert.Equal(1, await fx.Db.PromotionUsages.CountAsync(u => u.BookingId == booking.Id));
+    }
+
+    [Fact]
+    public async Task OwnerOptions_ReturnOnlyOwnerAccounts_ForAdminPicker()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        var service = fx.NewPromotionService();
+
+        var options = await service.GetOwnerOptionsAsync(CancellationToken.None);
+
+        Assert.Equal(new long[] { 4, 5 }, options.Select(o => o.Id).OrderBy(id => id).ToArray());
+        Assert.Contains(options, o => o.FullName == "Chu xe" && o.Email == "owner@example.com");
+        Assert.DoesNotContain(options, o => o.Id == 3);
+    }
+
+    [Fact]
+    public async Task ActiveList_NoVehicle_HidesGlobalCampaign_UntilAnOwnerAccepts()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        fx.Db.Promotions.Add(new Promotion
+        {
+            Id = 76, Code = "NOVEHICLE", Name = "Global picker", DiscountType = "Fixed",
+            DiscountValue = 100_000m, VehicleType = "All", WhoBears = "Owner",
+            OwnerId = null, StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100,
+            UsageCount = 0, IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Admin",
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var service = fx.NewPromotionService();
+
+        // Nobody accepted yet: a global owner-funded campaign is not a real offer.
+        var before = await service.GetActiveForCustomerAsync(vehicleId: null, CancellationToken.None);
+        Assert.DoesNotContain(before, p => p.Code == "NOVEHICLE");
+
+        await new OwnerPromotionParticipationRepository(fx.Db).UpsertAsync(
+            76, 5, OwnerPromotionParticipationStatuses.Accepted, DateTime.UtcNow);
+
+        var after = await service.GetActiveForCustomerAsync(vehicleId: null, CancellationToken.None);
+        Assert.Contains(after, p => p.Code == "NOVEHICLE");
+
+        // Vehicle-aware listing still applies the per-owner opt-in rule.
+        var acceptedVehicle = await service.GetActiveForCustomerAsync(vehicleId: 12, CancellationToken.None);
+        Assert.Contains(acceptedVehicle, p => p.Code == "NOVEHICLE");
+
+        var unacceptedVehicle = await service.GetActiveForCustomerAsync(vehicleId: 10, CancellationToken.None);
+        Assert.DoesNotContain(unacceptedVehicle, p => p.Code == "NOVEHICLE");
+    }
+
+    [Fact]
+    public async Task Admin_CannotScopePromotionToNonOwnerAccount()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        var service = fx.NewPromotionService();
+
+        // User 3 is the customer, not an owner: a promotion scoped to it could never
+        // match a vehicle, so it must be rejected instead of silently created.
+        var error = await Assert.ThrowsAsync<ValidationException>(() => service.CreateAsync(new CreatePromotionRequest
+        {
+            Code = "DEADOWNER", Name = "Dead scope", DiscountType = "Fixed", DiscountValue = 50_000m,
+            VehicleType = "All", WhoBears = "System", OwnerId = 3,
+            StartAt = DateTime.UtcNow, MaxUsageCount = 10,
+        }, PromotionActor.Admin(1), CancellationToken.None));
+
+        Assert.Contains("chủ xe", string.Join(" ", error.Errors));
+        Assert.Equal(0, await fx.Db.Promotions.CountAsync(p => p.Code == "DEADOWNER"));
+    }
+
+    [Fact]
+    public async Task Invitations_OnlyListActiveAdminGlobalCampaignsRequiringOptIn()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        fx.Db.Promotions.AddRange(
+            new Promotion
+            {
+                Id = 80, Code = "INVITEON", Name = "Active invite", DiscountType = "Fixed",
+                DiscountValue = 50_000m, VehicleType = "All", WhoBears = "Owner", OwnerId = null,
+                StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100, UsageCount = 0,
+                IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Admin",
+            },
+            new Promotion
+            {
+                Id = 81, Code = "INVITEOFF", Name = "Inactive invite", DiscountType = "Fixed",
+                DiscountValue = 50_000m, VehicleType = "All", WhoBears = "Owner", OwnerId = null,
+                StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100, UsageCount = 0,
+                IsActive = false, ApprovalStatus = "Approved", CreatedByRole = "Admin",
+            },
+            new Promotion
+            {
+                Id = 82, Code = "INVITESYS", Name = "System global", DiscountType = "Fixed",
+                DiscountValue = 50_000m, VehicleType = "All", WhoBears = "System", OwnerId = null,
+                StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100, UsageCount = 0,
+                IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Admin",
+            });
+        await fx.Db.SaveChangesAsync();
+
+        var service = fx.NewPromotionService();
+        var invitations = await service.GetInvitationsForOwnerAsync(4, CancellationToken.None);
+
+        Assert.Contains(invitations, p => p.Code == "INVITEON");
+        Assert.DoesNotContain(invitations, p => p.Code == "INVITEOFF");
+        Assert.DoesNotContain(invitations, p => p.Code == "INVITESYS");
+    }
+
+    [Fact]
+    public async Task Update_FixedToPercentage_WithoutNewValue_IsRejected()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        fx.Db.Promotions.Add(new Promotion
+        {
+            Id = 83, Code = "TYPEONLY", Name = "Type only", DiscountType = "Fixed",
+            DiscountValue = 200_000m, VehicleType = "All", WhoBears = "Owner", OwnerId = 4,
+            StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100, UsageCount = 0,
+            IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Owner",
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var service = fx.NewPromotionService();
+
+        // Keeping the old 200.000 VND value as "percent" would create an impossible
+        // voucher; the type change must be rejected without a matching value.
+        var error = await Assert.ThrowsAsync<ValidationException>(() => service.UpdateAsync(
+            83, new UpdatePromotionRequest { DiscountType = "Percentage" },
+            PromotionActor.Owner(4), CancellationToken.None));
+        Assert.Contains("100%", string.Join(" ", error.Errors));
+
+        var stored = await fx.Db.Promotions.AsNoTracking().SingleAsync(p => p.Id == 83);
+        Assert.Equal("Fixed", stored.DiscountType);
+        Assert.Equal(200_000m, stored.DiscountValue);
+    }
+
+    [Fact]
+    public async Task Update_SharedSplit_CanChangeWithoutRepeatingWhoBears()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        fx.Db.Promotions.Add(new Promotion
+        {
+            Id = 84, Code = "SPLITONLY", Name = "Split only", DiscountType = "Fixed",
+            DiscountValue = 100_000m, VehicleType = "All", WhoBears = "Shared", OwnerBearsPercent = 50m,
+            OwnerId = 4, StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100, UsageCount = 0,
+            IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Owner",
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var service = fx.NewPromotionService();
+
+        var updated = await service.UpdateAsync(
+            84, new UpdatePromotionRequest { OwnerBearsPercent = 30m },
+            PromotionActor.Owner(4), CancellationToken.None);
+        Assert.Equal(30m, updated.OwnerBearsPercent);
+
+        await Assert.ThrowsAsync<ValidationException>(() => service.UpdateAsync(
+            84, new UpdatePromotionRequest { OwnerBearsPercent = 100m },
+            PromotionActor.Owner(4), CancellationToken.None));
+    }
+
+    [Fact]
+    public async Task OwnerScopedSystemVoucher_SnapshotsNoOwnerPayer()
+    {
+        await using var fx = await Fixture.CreateAsync(
+            sponsorRecording: false, SponsorConfig(true, 1_000_000m, 500_000m));
+        fx.Db.Promotions.Add(new Promotion
+        {
+            Id = 85, Code = "OWNSYS", Name = "Owner scoped system", DiscountType = "Fixed",
+            DiscountValue = 50_000m, VehicleType = "All", WhoBears = "System", OwnerId = 4,
+            StartAt = DateTime.UtcNow.AddDays(-1), MaxUsageCount = 100, UsageCount = 0,
+            IsActive = true, ApprovalStatus = "Approved", CreatedByRole = "Admin",
+        });
+        await fx.Db.SaveChangesAsync();
+
+        var svc = fx.NewService();
+        await svc.CreateAsync(fx.NewRequest("OWNSYS", vehicleId: 10), 3, CancellationToken.None);
+
+        var usage = await fx.Db.PromotionUsages.SingleAsync();
+        Assert.Equal("System", usage.WhoBears);
+        Assert.Null(usage.PromotionOwnerId);
+        Assert.Equal(0m, usage.OwnerPaidAmount);
+        Assert.Equal(50_000m, usage.SystemPaidAmount);
     }
 
     private static async Task AssertNoSponsorSideEffects(Fixture fx)

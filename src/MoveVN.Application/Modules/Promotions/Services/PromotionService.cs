@@ -1,6 +1,7 @@
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Helpers;
+using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.Promotions.DTOs;
 using MoveVN.Application.Modules.Promotions.Interfaces;
@@ -25,22 +26,41 @@ public class PromotionService : IPromotionService
     private readonly ISystemConfigService? _systemConfigService;
     private readonly ISponsorBudgetRepository? _sponsorBudgetRepo;
     private readonly ISponsorObligationRepository? _sponsorObligationRepo;
+    private readonly IOwnerPromotionParticipationRepository? _participationRepo;
+    private readonly IUserRepository? _userRepo;
 
     public PromotionService(
         IPromotionRepository repo,
         IDynamicPricingService? pricingService = null,
         ISystemConfigService? systemConfigService = null,
         ISponsorBudgetRepository? sponsorBudgetRepo = null,
-        ISponsorObligationRepository? sponsorObligationRepo = null)
+        ISponsorObligationRepository? sponsorObligationRepo = null,
+        IOwnerPromotionParticipationRepository? participationRepo = null,
+        IUserRepository? userRepo = null)
     {
         _repo = repo;
         _pricingService = pricingService;
         _systemConfigService = systemConfigService;
         _sponsorBudgetRepo = sponsorBudgetRepo;
         _sponsorObligationRepo = sponsorObligationRepo;
+        _participationRepo = participationRepo;
+        _userRepo = userRepo;
     }
 
-    public async Task<PromotionResponse> CreateAsync(CreatePromotionRequest req, long? ownerIdOverride, CancellationToken ct = default)
+    // ---------------------------------------------------------------- create
+
+    /// <summary>Legacy entry point: null override = Admin, non-null = that Owner.</summary>
+    public Task<PromotionResponse> CreateAsync(CreatePromotionRequest request, long? ownerIdOverride, CancellationToken ct = default)
+        => CreateCoreAsync(
+            request,
+            ownerIdOverride.HasValue ? PromotionActor.Owner(ownerIdOverride.Value) : PromotionActor.Admin(),
+            ct);
+
+    public Task<PromotionResponse> CreateAsync(CreatePromotionRequest request, PromotionActor actor, CancellationToken ct = default)
+        => CreateCoreAsync(request, actor, ct);
+
+    private async Task<PromotionResponse> CreateCoreAsync(
+        CreatePromotionRequest req, PromotionActor actor, CancellationToken ct)
     {
         if (string.IsNullOrWhiteSpace(req.Code))
             throw new ValidationException(new[] { "Mã khuyến mãi là bắt buộc." });
@@ -66,6 +86,26 @@ public class PromotionService : IPromotionService
         ValidateWhoBears(whoBears);
         ValidateCreateFinancials(discountType, whoBears, req);
 
+        // An Owner may never create a platform-funded (System) promotion, and may
+        // never act on behalf of another owner. Owner identity always comes from the
+        // authenticated actor, never from the request body.
+        if (actor.IsOwner && whoBears == "System")
+            throw new ValidationException(["Chủ xe không được tạo khuyến mãi do nền tảng chịu toàn bộ chi phí."]);
+
+        long? ownerId = actor.IsOwner ? actor.UserId : req.OwnerId;
+
+        if (actor.IsAdmin && ownerId.HasValue && _userRepo is not null)
+        {
+            // The target must be an actual, active Owner account. Without this an
+            // admin could scope a promotion to a customer/staff id that no vehicle
+            // can ever match, silently creating a dead campaign.
+            var owners = await _userRepo.GetUsersByRoleAsync(["Owner"], ct);
+            var owner = owners.FirstOrDefault(o => o.Id == ownerId.Value)
+                ?? throw new ValidationException(["Không tìm thấy chủ xe được chỉ định."]);
+            if (!string.Equals(owner.Status, "Active", StringComparison.Ordinal))
+                throw new ValidationException(["Chủ xe được chỉ định không ở trạng thái hoạt động."]);
+        }
+
         // When the platform sponsor feature is ON, its mandatory limits must be
         // valid before a new SYSTEM/SHARED voucher is created. Zero/negative limits
         // fail closed instead of meaning an unbounded commitment. With the feature
@@ -77,6 +117,10 @@ public class PromotionService : IPromotionService
         {
             throw new ValidationException([sponsorConfigError]);
         }
+
+        // Admin-published global campaigns (OwnerId = null, Owner/Shared) take effect
+        // per owner only after that owner opts in, so they are Approved immediately.
+        var isGlobalCampaign = !ownerId.HasValue && whoBears is "Owner" or "Shared";
 
         var entity = new Promotion
         {
@@ -90,13 +134,15 @@ public class PromotionService : IPromotionService
             VehicleType = vehicleType,
             WhoBears = whoBears,
             OwnerBearsPercent = whoBears == "Shared" ? req.OwnerBearsPercent : null,
-            OwnerId = ownerIdOverride ?? (whoBears == "System" ? null : req.OwnerId),
+            OwnerId = ownerId,
             StartAt = ToUtc(req.StartAt),
             EndAt = req.EndAt.HasValue ? ToUtc(req.EndAt.Value) : null,
             MaxUsageCount = req.MaxUsageCount,
             IsActive = true,
-            ApprovalStatus = whoBears == "System" && ownerIdOverride == null ? "Approved" : "Pending",
-            CreatedByRole = ownerIdOverride.HasValue ? "Owner" : "Admin",
+            ApprovalStatus = actor.IsOwner
+                ? "Pending"
+                : (whoBears == "System" || isGlobalCampaign) ? "Approved" : "Pending",
+            CreatedByRole = actor.IsOwner ? "Owner" : "Admin",
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
         };
@@ -104,18 +150,37 @@ public class PromotionService : IPromotionService
         await _repo.AddAsync(entity, ct);
         await _repo.SaveChangesAsync(ct);
 
-        return MapToResponse(entity);
+        return await MapOneAsync(entity, actor.IsOwner ? actor.UserId : null, ct);
     }
 
-    public async Task<PromotionResponse> UpdateAsync(long id, UpdatePromotionRequest req, CancellationToken ct)
+    // ---------------------------------------------------------------- update
+
+    /// <summary>Legacy entry point used by tests/admin flows; treats the caller as Admin.</summary>
+    public Task<PromotionResponse> UpdateAsync(long id, UpdatePromotionRequest request, CancellationToken ct = default)
+        => UpdateCoreAsync(id, request, PromotionActor.Admin(), ct);
+
+    public Task<PromotionResponse> UpdateAsync(long id, UpdatePromotionRequest request, PromotionActor actor, CancellationToken ct = default)
+        => UpdateCoreAsync(id, request, actor, ct);
+
+    private async Task<PromotionResponse> UpdateCoreAsync(
+        long id, UpdatePromotionRequest req, PromotionActor actor, CancellationToken ct)
     {
         var entity = await _repo.GetByIdAsync(id, ct)
             ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
 
+        if (actor.IsOwner)
+        {
+            // Owners may only edit promotions they created for themselves.
+            if (entity.CreatedByRole != "Owner" || entity.OwnerId != actor.UserId)
+                throw new AppException(ErrorCode.FORBIDDEN);
+            if (entity.WhoBears == "System")
+                throw new ValidationException(["Chủ xe không được sửa khuyến mãi do nền tảng chịu chi phí."]);
+            if (string.Equals(req.WhoBears, "System", StringComparison.Ordinal))
+                throw new ValidationException(["Chủ xe không được chuyển khuyến mãi sang loại nền tảng chịu chi phí."]);
+        }
+
         if (req.Name is not null && string.IsNullOrWhiteSpace(req.Name))
             throw new ValidationException(new[] { "Tên khuyến mãi là bắt buộc." });
-
-        ValidateUpdateFinancials(entity, req);
 
         // D9: bookings đã dùng voucher phải giữ snapshot chính sách tại thời điểm
         // áp dụng. Chặn sửa các trường ảnh hưởng tài chính sau khi đã phát sinh
@@ -125,6 +190,8 @@ public class PromotionService : IPromotionService
         // trường (form chỉnh sửa gửi toàn bộ trường).
         if (entity.UsageCount > 0 && HasFinancialPolicyChange(entity, req))
             throw new AppException(ErrorCode.PROMO_POLICY_LOCKED, new[] { "Mã đã phát sinh lượt sử dụng, không được sửa chính sách (giá trị giảm, giới hạn, loại xe, bên chịu, thời hạn, quota). Hãy tạo mã mới." });
+
+        ValidateUpdateFinancials(entity, req);
 
         if (req.Name is not null) entity.Name = req.Name.Trim();
         if (req.Description is not null) entity.Description = req.Description;
@@ -140,6 +207,11 @@ public class PromotionService : IPromotionService
             entity.WhoBears = req.WhoBears;
             entity.OwnerBearsPercent = req.WhoBears == "Shared" ? req.OwnerBearsPercent : null;
         }
+        else if (entity.WhoBears == "Shared" && req.OwnerBearsPercent.HasValue)
+        {
+            // Partial update that only changes the split, not the funding type.
+            entity.OwnerBearsPercent = req.OwnerBearsPercent.Value;
+        }
         if (req.StartAt.HasValue) entity.StartAt = ToUtc(req.StartAt.Value);
         if (req.EndAt.HasValue) entity.EndAt = ToUtc(req.EndAt.Value);
         else if (req.ClearEndAt == true) entity.EndAt = null;
@@ -149,7 +221,7 @@ public class PromotionService : IPromotionService
 
         _repo.Update(entity);
         await _repo.SaveChangesAsync(ct);
-        return MapToResponse(entity);
+        return await MapOneAsync(entity, actor.IsOwner ? actor.UserId : null, ct);
     }
 
     public async Task<bool> DeleteAsync(long id, CancellationToken ct)
@@ -179,7 +251,7 @@ public class PromotionService : IPromotionService
     public async Task<PromotionResponse?> GetByIdAsync(long id, CancellationToken ct)
     {
         var entity = await _repo.GetByIdAsync(id, ct);
-        return entity is null ? null : MapToResponse(entity);
+        return entity is null ? null : await MapOneAsync(entity, null, ct);
     }
 
     public async Task<(List<PromotionResponse> Items, int TotalCount)> GetListAsync(
@@ -187,8 +259,10 @@ public class PromotionService : IPromotionService
     {
         var total = await _repo.GetListCountAsync(keyword, isActive, ct);
         var items = await _repo.GetListAsync(keyword, isActive, page, pageSize, ct);
-        return (items.Select(MapToResponse).ToList(), total);
+        return (await MapManyAsync(items, null, ct), total);
     }
+
+    // -------------------------------------------------------------- validate
 
     public async Task<ApplyPromotionResponse> ValidateAndCalculateAsync(
         ApplyPromotionRequest req, long customerId, CancellationToken ct)
@@ -196,14 +270,16 @@ public class PromotionService : IPromotionService
         if (string.IsNullOrWhiteSpace(req.Code))
             return Fail("Mã khuyến mãi là bắt buộc.");
 
+        var now = DateTime.UtcNow;
         var code = req.Code.Trim().ToUpperInvariant();
         var promo = await _repo.GetByCodeAsync(code, ct);
         if (promo is null)
             return Fail("Mã khuyến mãi không tồn tại.");
+
         // One shared rule for preview AND creation, so the UI can never advertise a
         // code that checkout rejects (see PromotionEligibility).
-        if (PromotionEligibility.Check(promo, DateTime.UtcNow) is { } ineligible)
-            return Fail(ineligible);
+        if (PromotionEligibility.CheckBasics(promo, now) is { } basicFailure)
+            return Fail(basicFailure);
 
         // Authoritative order amount. When the client sends the rental window the
         // server prices it exactly like booking creation (dynamic quote + long-rental
@@ -228,28 +304,31 @@ public class PromotionService : IPromotionService
         if (orderAmount <= 0m)
             return Fail("Không xác định được giá trị đơn thuê.");
 
-        if (promo.MinOrderAmount.HasValue && orderAmount < promo.MinOrderAmount.Value)
-            return Fail($"Đơn hàng tối thiểu {promo.MinOrderAmount.Value:N0}đ để sử dụng mã này.");
+        var enforceParticipation = _participationRepo is not null;
+        var requiresParticipation = enforceParticipation && PromotionEligibility.RequiresOwnerOptIn(promo);
+        var needsVehicle = promo.VehicleType != "All" || promo.OwnerId.HasValue || requiresParticipation;
 
-        if (promo.VehicleType != "All")
+        Vehicle? vehicle = null;
+        if (needsVehicle)
         {
-            var vehicle = await _repo.GetVehicleByIdAsync(req.VehicleId, ct);
+            if (req.VehicleId <= 0)
+                return Fail("Không xác định được xe áp dụng mã khuyến mãi.");
+            vehicle = await _repo.GetVehicleByIdAsync(req.VehicleId, ct);
             if (vehicle is null)
                 return Fail("Không tìm thấy xe.");
-
-            if (promo.VehicleType == "Motorbike" && vehicle.VehicleType != "Motorbike")
-                return Fail("Mã này chỉ áp dụng cho xe máy.");
-            if (promo.VehicleType == "Car" && vehicle.VehicleType != "Car")
-                return Fail("Mã này chỉ áp dụng cho ô tô.");
         }
 
-        if (promo.WhoBears == "Owner" && promo.OwnerId.HasValue)
+        string? participationStatus = null;
+        if (requiresParticipation && vehicle is not null)
         {
-            var vehicle = await _repo.GetVehicleByIdAsync(req.VehicleId, ct);
-            if (vehicle is null)
-                return Fail("Không tìm thấy xe.");
-            if (vehicle.OwnerId != promo.OwnerId.Value)
-                return Fail("Mã này không áp dụng cho xe này.");
+            var participation = await _participationRepo!.GetAsync(promo.Id, vehicle.OwnerId, ct);
+            participationStatus = participation?.Status ?? OwnerPromotionParticipationStatuses.Pending;
+        }
+
+        if (PromotionEligibility.Check(
+                promo, now, vehicle, orderAmount, participationStatus, enforceParticipation) is { } ineligible)
+        {
+            return Fail(ineligible);
         }
 
         // Same arithmetic as booking creation (single calculator).
@@ -316,6 +395,8 @@ public class PromotionService : IPromotionService
             DiscountAmount = u.DiscountAmount,
             SystemPaidAmount = u.SystemPaidAmount,
             OwnerPaidAmount = u.OwnerPaidAmount,
+            WhoBears = u.WhoBears,
+            PromotionOwnerId = u.PromotionOwnerId,
             CreatedAt = u.CreatedAt,
             IsReleased = u.IsReleased,
             ReleasedAt = u.ReleasedAt,
@@ -344,19 +425,367 @@ public class PromotionService : IPromotionService
         };
     }
 
+    /// <summary>
+    /// Active promotions usable by a customer. With a vehicle, the full shared
+    /// eligibility rule is applied (owner scope, opt-in, type, window, quota).
+    /// Without a vehicle, only owner-agnostic public offers are returned so an
+    /// owner-scoped voucher is never advertised as universally usable.
+    /// </summary>
     public async Task<List<PromotionResponse>> GetActiveForCustomerAsync(long? vehicleId, CancellationToken ct)
     {
-        var promos = await _repo.GetActivePromotionsAsync(DateTime.UtcNow, ct);
+        var now = DateTime.UtcNow;
+        var promos = await _repo.GetActivePromotionsAsync(now, ct);
 
-        if (vehicleId.HasValue)
+        if (!vehicleId.HasValue)
         {
-            var vehicle = await _repo.GetVehicleByIdAsync(vehicleId.Value, ct);
-            if (vehicle is not null)
-                promos = promos.Where(p => p.VehicleType == "All" || p.VehicleType == vehicle.VehicleType).ToList();
+            var publicOnly = promos.Where(p => !p.OwnerId.HasValue).ToList();
+
+            // A global Owner/Shared campaign is only a real offer once at least
+            // one owner has opted in. Advertising it before any owner accepts
+            // would promise a code nobody can use yet.
+            if (_participationRepo is not null)
+            {
+                var optInIds = publicOnly
+                    .Where(PromotionEligibility.RequiresOwnerOptIn)
+                    .Select(p => p.Id)
+                    .ToList();
+                if (optInIds.Count > 0)
+                {
+                    var counts = await _participationRepo.GetCountsAsync(optInIds, ct);
+                    publicOnly = publicOnly
+                        .Where(p => !PromotionEligibility.RequiresOwnerOptIn(p)
+                            || (counts.TryGetValue(p.Id, out var c) && c.Accepted > 0))
+                        .ToList();
+                }
+            }
+
+            return await MapManyAsync(publicOnly, null, ct);
         }
 
-        return promos.Select(MapToResponse).ToList();
+        var vehicle = await _repo.GetVehicleByIdAsync(vehicleId.Value, ct);
+        if (vehicle is null)
+            return [];
+
+        var enforceParticipation = _participationRepo is not null;
+        var participationByPromotion = new Dictionary<long, string?>();
+        if (enforceParticipation)
+        {
+            var campaignsRequiringOptIn = promos
+                .Where(PromotionEligibility.RequiresOwnerOptIn)
+                .Select(p => p.Id)
+                .ToList();
+            if (campaignsRequiringOptIn.Count > 0)
+            {
+                var rows = await _participationRepo!.GetByPromotionsAsync(campaignsRequiringOptIn, vehicle.OwnerId, ct);
+                participationByPromotion = rows.ToDictionary(
+                    r => r.PromotionId,
+                    r => (string?)r.Status);
+            }
+        }
+
+        var eligible = new List<Promotion>();
+        foreach (var promo in promos)
+        {
+            string? status = null;
+            if (PromotionEligibility.RequiresOwnerOptIn(promo) && enforceParticipation)
+            {
+                status = participationByPromotion.TryGetValue(promo.Id, out var accepted)
+                    ? accepted
+                    : OwnerPromotionParticipationStatuses.Pending;
+            }
+
+            if (PromotionEligibility.Check(
+                    promo, now, vehicle, orderAmount: null, status, enforceParticipation) is null)
+            {
+                eligible.Add(promo);
+            }
+        }
+
+        return await MapManyAsync(eligible, vehicle.OwnerId, ct);
     }
+
+    // ------------------------------------------------------------ owner flows
+
+    public async Task<PromotionResponse> ApproveAsync(long id, long ownerId, CancellationToken ct)
+    {
+        var entity = await _repo.GetByIdAsync(id, ct)
+            ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
+        if (entity.CreatedByRole != "Admin")
+            throw new ValidationException(["Chỉ duyệt được mã do admin tạo."]);
+        if (entity.OwnerId is null)
+            throw new ValidationException(["Chiến dịch chung được tham gia bằng đăng ký tham gia, không duyệt toàn hệ thống."]);
+        if (entity.OwnerId != ownerId)
+            throw new ValidationException(["Bạn không có quyền duyệt mã này."]);
+        if (entity.ApprovalStatus != "Pending")
+            throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
+        entity.ApprovalStatus = "Approved";
+        entity.UpdatedAt = DateTime.UtcNow;
+        _repo.Update(entity);
+        await _repo.SaveChangesAsync(ct);
+        return await MapOneAsync(entity, ownerId, ct);
+    }
+
+    public async Task<PromotionResponse> RejectAsync(long id, long ownerId, CancellationToken ct)
+    {
+        var entity = await _repo.GetByIdAsync(id, ct)
+            ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
+        if (entity.CreatedByRole != "Admin")
+            throw new ValidationException(["Chỉ từ chối được mã do admin tạo."]);
+        if (entity.OwnerId is null)
+            throw new ValidationException(["Chiến dịch chung được từ chối bằng thao tác tham gia, không từ chối toàn hệ thống."]);
+        if (entity.OwnerId != ownerId)
+            throw new ValidationException(["Bạn không có quyền từ chối mã này."]);
+        if (entity.ApprovalStatus != "Pending")
+            throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
+        entity.ApprovalStatus = "Rejected";
+        entity.UpdatedAt = DateTime.UtcNow;
+        _repo.Update(entity);
+        await _repo.SaveChangesAsync(ct);
+        return await MapOneAsync(entity, ownerId, ct);
+    }
+
+    public async Task<List<PromotionResponse>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct)
+    {
+        var items = await _repo.GetPendingForOwnerAsync(ownerId, ct);
+        return await MapManyAsync(items, ownerId, ct);
+    }
+
+    public async Task<List<PromotionResponse>> GetMyPromotionsAsync(long ownerId, CancellationToken ct)
+    {
+        var items = await _repo.GetMyPromotionsAsync(ownerId, ct);
+        return await MapManyAsync(items, ownerId, ct);
+    }
+
+    public async Task<PromotionResponse> AdminUpdateApprovalAsync(long id, string status, CancellationToken ct)
+    {
+        var entity = await _repo.GetByIdAsync(id, ct)
+            ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
+        if (entity.CreatedByRole != "Owner")
+            throw new ValidationException(["Admin chỉ duyệt/từ chối mã do chủ xe tạo."]);
+        if (entity.ApprovalStatus != "Pending")
+            throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
+        entity.ApprovalStatus = status;
+        entity.UpdatedAt = DateTime.UtcNow;
+        _repo.Update(entity);
+        await _repo.SaveChangesAsync(ct);
+        return await MapOneAsync(entity, null, ct);
+    }
+
+    /// <summary>
+    /// Admin-published global campaigns this owner is invited to. Includes expired
+    /// ones so the owner UI can show "Đã hết hạn" instead of silently hiding them.
+    /// </summary>
+    public async Task<List<PromotionResponse>> GetInvitationsForOwnerAsync(long ownerId, CancellationToken ct)
+    {
+        // Reuse the paged list contract (large page) rather than adding another
+        // repository method: only Admin-created global campaigns qualify.
+        var candidates = await _repo.GetListAsync(null, null, 1, 1000, ct);
+        var campaigns = candidates
+            .Where(p => p.OwnerId is null
+                        && p.IsActive
+                        && p.CreatedByRole == "Admin"
+                        && p.ApprovalStatus == "Approved"
+                        && PromotionEligibility.RequiresOwnerOptIn(p))
+            .ToList();
+
+        return await MapManyAsync(campaigns, ownerId, ct);
+    }
+
+    /// <summary>
+    /// Owner opt-in/opt-out for a global campaign. The owner identity is supplied by
+    /// the authenticated controller, never by the client body.
+    ///
+    /// Opt-out is refused once this owner has live (not released) usages: the
+    /// bookings and their sponsorship snapshots stay valid, so the platform must not
+    /// pretend the participation — and the money behind it — never happened.
+    /// </summary>
+    public async Task<PromotionResponse> SetParticipationAsync(
+        long promotionId, long ownerId, bool accept, CancellationToken ct)
+    {
+        if (_participationRepo is null)
+            throw new ValidationException(["Chức năng đăng ký tham gia chiến dịch chưa được cấu hình."]);
+
+        var promo = await _repo.GetByIdAsync(promotionId, ct)
+            ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
+
+        if (!PromotionEligibility.RequiresOwnerOptIn(promo))
+            throw new ValidationException(["Mã này không phải chiến dịch chung cần chủ xe đăng ký tham gia."]);
+        if (promo.CreatedByRole != "Admin")
+            throw new ValidationException(["Chỉ được tham gia chiến dịch do Admin phát hành."]);
+        if (promo.ApprovalStatus != "Approved")
+            throw new ValidationException(["Chiến dịch chưa được Admin phát hành."]);
+
+        var current = await _participationRepo.GetAsync(promotionId, ownerId, ct);
+        var now = DateTime.UtcNow;
+        string status;
+
+        if (accept)
+        {
+            // Opting in to a campaign that can no longer be used would toast a
+            // success the checkout then contradicts on every booking.
+            if (!promo.IsActive)
+                throw new ValidationException(["Chiến dịch đã bị tạm dừng, không thể đăng ký tham gia."]);
+            if (promo.EndAt.HasValue && promo.EndAt.Value < now)
+                throw new ValidationException(["Chiến dịch đã hết hạn, không thể đăng ký tham gia."]);
+            status = OwnerPromotionParticipationStatuses.Accepted;
+        }
+        else if (current?.Status == OwnerPromotionParticipationStatuses.Accepted)
+        {
+            var liveUsages = await _participationRepo.CountLiveUsagesForOwnerAsync(promotionId, ownerId, ct);
+            if (liveUsages > 0)
+                throw new ValidationException([
+                    "Không thể rút khỏi chiến dịch khi đã có booking sử dụng mã này. Các nghĩa vụ tài chính đã phát sinh vẫn được giữ nguyên."]);
+            status = OwnerPromotionParticipationStatuses.Withdrawn;
+        }
+        else if (current?.Status == OwnerPromotionParticipationStatuses.Withdrawn)
+        {
+            status = OwnerPromotionParticipationStatuses.Withdrawn;
+        }
+        else
+        {
+            status = OwnerPromotionParticipationStatuses.Rejected;
+        }
+
+        await _participationRepo.UpsertAsync(promotionId, ownerId, status, now, ct);
+        return await MapOneAsync(promo, ownerId, ct);
+    }
+
+    public async Task<PromotionParticipationResponse?> GetParticipationAsync(
+        long promotionId, long ownerId, CancellationToken ct)
+    {
+        if (_participationRepo is null)
+            return null;
+        var row = await _participationRepo.GetAsync(promotionId, ownerId, ct);
+        return row is null
+            ? null
+            : new PromotionParticipationResponse
+            {
+                PromotionId = row.PromotionId,
+                OwnerId = row.OwnerId,
+                Status = row.Status,
+                AcceptedAt = row.AcceptedAt,
+                RejectedAt = row.RejectedAt,
+                WithdrawnAt = row.WithdrawnAt,
+                UpdatedAt = row.UpdatedAt,
+            };
+    }
+
+    public async Task<List<PromotionOwnerOptionResponse>> GetOwnerOptionsAsync(CancellationToken ct)
+    {
+        if (_userRepo is null)
+            return [];
+        var owners = await _userRepo.GetUsersByRoleAsync(["Owner"], ct);
+        return owners
+            .Where(o => string.Equals(o.Status, "Active", StringComparison.Ordinal))
+            .OrderBy(o => o.FullName)
+            .Select(o => new PromotionOwnerOptionResponse
+            {
+                Id = o.Id,
+                FullName = o.FullName,
+                Email = o.Email,
+                Phone = o.Phone,
+            })
+            .ToList();
+    }
+
+    // ---------------------------------------------------------------- mapping
+
+    private async Task<PromotionResponse> MapOneAsync(Promotion promo, long? viewerOwnerId, CancellationToken ct)
+        => (await MapManyAsync([promo], viewerOwnerId, ct))[0];
+
+    private async Task<List<PromotionResponse>> MapManyAsync(
+        IReadOnlyCollection<Promotion> promos, long? viewerOwnerId, CancellationToken ct)
+    {
+        if (promos.Count == 0)
+            return [];
+
+        Dictionary<long, string>? ownerNames = null;
+        if (_userRepo is not null)
+        {
+            var ownerIds = promos.Where(p => p.OwnerId.HasValue)
+                .Select(p => p.OwnerId!.Value)
+                .Distinct()
+                .ToList();
+            if (ownerIds.Count > 0)
+            {
+                var owners = await _userRepo.GetUsersByIdsAsync(ownerIds, ct);
+                ownerNames = owners.ToDictionary(o => o.Id, o => o.FullName);
+            }
+        }
+
+        Dictionary<long, PromotionParticipationCounts> counts = [];
+        if (_participationRepo is not null)
+            counts = await _participationRepo.GetCountsAsync(promos.Select(p => p.Id), ct);
+
+        Dictionary<long, string> participationByPromotion = [];
+        if (viewerOwnerId.HasValue && _participationRepo is not null)
+        {
+            var rows = await _participationRepo.GetByPromotionsAsync(
+                promos.Select(p => p.Id), viewerOwnerId.Value, ct);
+            participationByPromotion = rows.ToDictionary(r => r.PromotionId, r => r.Status);
+        }
+
+        var hasGlobalCampaign = promos.Any(PromotionEligibility.RequiresOwnerOptIn);
+        var totalOwners = 0;
+        if (hasGlobalCampaign && _userRepo is not null)
+        {
+            var owners = await _userRepo.GetUsersByRoleAsync(["Owner"], ct);
+            totalOwners = owners.Count;
+        }
+
+        var result = new List<PromotionResponse>(promos.Count);
+        foreach (var p in promos)
+        {
+            var response = MapToResponse(p);
+            response.Scope = ResolveScope(p);
+            if (p.OwnerId.HasValue && ownerNames is not null
+                && ownerNames.TryGetValue(p.OwnerId.Value, out var ownerName))
+            {
+                response.OwnerName = ownerName;
+            }
+
+            if (counts.TryGetValue(p.Id, out var c))
+            {
+                response.AcceptedOwnerCount = c.Accepted;
+                response.RejectedOwnerCount = c.Rejected;
+                response.WithdrawnOwnerCount = c.Withdrawn;
+            }
+
+            if (PromotionEligibility.RequiresOwnerOptIn(p))
+            {
+                response.PendingOwnerCount = Math.Max(0,
+                    totalOwners
+                    - response.AcceptedOwnerCount
+                    - response.RejectedOwnerCount
+                    - response.WithdrawnOwnerCount);
+
+                if (viewerOwnerId.HasValue)
+                {
+                    response.ParticipationStatus = participationByPromotion.TryGetValue(p.Id, out var status)
+                        ? status
+                        : OwnerPromotionParticipationStatuses.Pending;
+                }
+            }
+
+            result.Add(response);
+        }
+
+        return result;
+    }
+
+    private static string ResolveScope(Promotion p)
+    {
+        if (p.OwnerId.HasValue)
+            return "OwnerSpecific";
+        return p.WhoBears switch
+        {
+            "Shared" => "GlobalSharedCampaign",
+            "Owner" => "GlobalOwnerCampaign",
+            _ => "System",
+        };
+    }
+
+    // -------------------------------------------------------------- validation
 
     private static void ValidateDiscountType(string discountType)
     {
@@ -427,13 +856,16 @@ public class PromotionService : IPromotionService
         ValidateTextLengths(null, req.Name, req.Description);
 
         var effectiveDiscountType = req.DiscountType ?? entity.DiscountType;
-        if (req.DiscountValue.HasValue)
+        if (req.DiscountValue.HasValue && req.DiscountValue.Value <= 0)
+            throw new ValidationException(["Giá trị giảm giá phải lớn hơn 0."]);
+        if (req.DiscountType is not null || req.DiscountValue.HasValue)
         {
-            if (req.DiscountValue.Value <= 0)
-                throw new ValidationException(["Giá trị giảm giá phải lớn hơn 0."]);
-            if (effectiveDiscountType == "Percentage" && req.DiscountValue.Value > 100)
+            // Validate the value that will actually be stored. Switching a Fixed
+            // promotion to Percentage must not keep a raw VND amount as "percent".
+            var effectiveValue = req.DiscountValue ?? entity.DiscountValue;
+            if (effectiveDiscountType == "Percentage" && effectiveValue > 100)
                 throw new ValidationException(["Phần trăm giảm giá không được vượt quá 100%."]);
-            if (effectiveDiscountType == "Fixed" && req.DiscountValue.Value > MaxPromotionAmount)
+            if (effectiveDiscountType == "Fixed" && effectiveValue > MaxPromotionAmount)
                 throw new ValidationException([$"Giá trị giảm không được vượt quá {MaxPromotionAmountText} VNĐ."]);
         }
         if (req.MaxDiscountAmount is { } maxDiscount && entity.MaxDiscountAmount != maxDiscount)
@@ -459,6 +891,11 @@ public class PromotionService : IPromotionService
             ValidateWhoBears(req.WhoBears);
             if (req.WhoBears == "Shared" && (req.OwnerBearsPercent is null or <= 0 or >= 100))
                 throw new ValidationException(["Phần trăm chủ xe chịu phải lớn hơn 0 và nhỏ hơn 100."]);
+        }
+        else if (entity.WhoBears == "Shared" && req.OwnerBearsPercent is { } split
+                 && (split <= 0 || split >= 100))
+        {
+            throw new ValidationException(["Phần trăm chủ xe chịu phải lớn hơn 0 và nhỏ hơn 100."]);
         }
 
         var effectiveStart = req.StartAt.HasValue ? ToUtc(req.StartAt.Value) : entity.StartAt;
@@ -489,7 +926,9 @@ public class PromotionService : IPromotionService
             return true;
         if (req.WhoBears is not null && !string.Equals(entity.WhoBears, req.WhoBears, StringComparison.Ordinal))
             return true;
-        if (req.WhoBears == "Shared" && req.OwnerBearsPercent.HasValue && entity.OwnerBearsPercent != req.OwnerBearsPercent.Value)
+        if ((req.WhoBears ?? entity.WhoBears) == "Shared"
+            && req.OwnerBearsPercent.HasValue
+            && entity.OwnerBearsPercent != req.OwnerBearsPercent.Value)
             return true;
         if (req.StartAt.HasValue && entity.StartAt != ToUtc(req.StartAt.Value))
             return true;
@@ -527,67 +966,6 @@ public class PromotionService : IPromotionService
     };
 
     private static ApplyPromotionResponse Fail(string msg) => new() { Success = false, Message = msg };
-
-    public async Task<PromotionResponse> ApproveAsync(long id, long ownerId, CancellationToken ct)
-    {
-        var entity = await _repo.GetByIdAsync(id, ct)
-            ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
-        if (entity.CreatedByRole != "Admin")
-            throw new ValidationException(["Chỉ duyệt được mã do admin tạo."]);
-        if (entity.OwnerId != null && entity.OwnerId != ownerId)
-            throw new ValidationException(["Bạn không có quyền duyệt mã này."]);
-        if (entity.ApprovalStatus != "Pending")
-            throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
-        entity.ApprovalStatus = "Approved";
-        entity.UpdatedAt = DateTime.UtcNow;
-        _repo.Update(entity);
-        await _repo.SaveChangesAsync(ct);
-        return MapToResponse(entity);
-    }
-
-    public async Task<PromotionResponse> RejectAsync(long id, long ownerId, CancellationToken ct)
-    {
-        var entity = await _repo.GetByIdAsync(id, ct)
-            ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
-        if (entity.CreatedByRole != "Admin")
-            throw new ValidationException(["Chỉ từ chối được mã do admin tạo."]);
-        if (entity.OwnerId != null && entity.OwnerId != ownerId)
-            throw new ValidationException(["Bạn không có quyền từ chối mã này."]);
-        if (entity.ApprovalStatus != "Pending")
-            throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
-        entity.ApprovalStatus = "Rejected";
-        entity.UpdatedAt = DateTime.UtcNow;
-        _repo.Update(entity);
-        await _repo.SaveChangesAsync(ct);
-        return MapToResponse(entity);
-    }
-
-    public async Task<List<PromotionResponse>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct)
-    {
-        var items = await _repo.GetPendingForOwnerAsync(ownerId, ct);
-        return items.Select(MapToResponse).ToList();
-    }
-
-    public async Task<List<PromotionResponse>> GetMyPromotionsAsync(long ownerId, CancellationToken ct)
-    {
-        var items = await _repo.GetMyPromotionsAsync(ownerId, ct);
-        return items.Select(MapToResponse).ToList();
-    }
-
-    public async Task<PromotionResponse> AdminUpdateApprovalAsync(long id, string status, CancellationToken ct)
-    {
-        var entity = await _repo.GetByIdAsync(id, ct)
-            ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
-        if (entity.CreatedByRole != "Owner")
-            throw new ValidationException(["Admin chỉ duyệt/từ chối mã do chủ xe tạo."]);
-        if (entity.ApprovalStatus != "Pending")
-            throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
-        entity.ApprovalStatus = status;
-        entity.UpdatedAt = DateTime.UtcNow;
-        _repo.Update(entity);
-        await _repo.SaveChangesAsync(ct);
-        return MapToResponse(entity);
-    }
 
     private static DateTime ToUtc(DateTime dt)
     {

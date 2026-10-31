@@ -4,6 +4,7 @@ using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Promotions.DTOs;
 using MoveVN.Application.Modules.Promotions.Interfaces;
+using MoveVN.Application.Modules.Promotions.Services;
 
 namespace MoveVN.Api.Controllers;
 
@@ -31,20 +32,27 @@ public class PromotionsController : ControllerBase
 
     private long GetUserId() => _currentUser.UserId ?? 0;
 
+    private PromotionActor GetActor()
+        // Admin wins when an account has both roles: an admin action must never be
+        // attributed to (and restricted by) that person's own owner account.
+        => User.IsInRole("Admin")
+            ? PromotionActor.Admin(GetUserId())
+            : PromotionActor.Owner(GetUserId());
+
     [HttpPost]
     [Authorize(Roles = "Admin,Owner")]
     public async Task<ActionResult<ApiResponse<PromotionResponse>>> Create([FromBody] CreatePromotionRequest req, CancellationToken ct)
     {
-        var ownerId = User.IsInRole("Owner") ? GetUserId() : req.OwnerId;
-        var result = await _svc.CreateAsync(req, ownerId, ct);
+        // Owner identity comes from the token, never from req.OwnerId.
+        var result = await _svc.CreateAsync(req, GetActor(), ct);
         return Ok(ApiResponse<PromotionResponse>.Succeeded(result));
     }
 
     [HttpPut("{id:long}")]
-    [Authorize(Roles = "Admin")]
+    [Authorize(Roles = "Admin,Owner")]
     public async Task<ActionResult<ApiResponse<PromotionResponse>>> Update(long id, [FromBody] UpdatePromotionRequest req, CancellationToken ct)
     {
-        var result = await _svc.UpdateAsync(id, req, ct);
+        var result = await _svc.UpdateAsync(id, req, GetActor(), ct);
         return Ok(ApiResponse<PromotionResponse>.Succeeded(result));
     }
 
@@ -161,6 +169,42 @@ public class PromotionsController : ControllerBase
         var ownerId = GetUserId();
         var result = await _svc.GetMyPromotionsAsync(ownerId, ct);
         return Ok(ApiResponse<List<PromotionResponse>>.Succeeded(result));
+    }
+
+    // Owner picker for the Admin promotion form (replaces raw numeric owner IDs).
+    [HttpGet("owners")]
+    [Authorize(Roles = "Admin")]
+    public async Task<ActionResult<ApiResponse<List<PromotionOwnerOptionResponse>>>> GetOwnerOptions(CancellationToken ct)
+    {
+        var result = await _svc.GetOwnerOptionsAsync(ct);
+        return Ok(ApiResponse<List<PromotionOwnerOptionResponse>>.Succeeded(result));
+    }
+
+    // Admin-published global campaigns this owner is invited to join.
+    [HttpGet("invitations")]
+    [Authorize(Roles = "Owner")]
+    public async Task<ActionResult<ApiResponse<List<PromotionResponse>>>> GetInvitations(CancellationToken ct)
+    {
+        var result = await _svc.GetInvitationsForOwnerAsync(GetUserId(), ct);
+        return Ok(ApiResponse<List<PromotionResponse>>.Succeeded(result));
+    }
+
+    // Owner opt-in/opt-out. The owner is always the authenticated user.
+    [HttpPost("{id:long}/participation")]
+    [Authorize(Roles = "Owner")]
+    public async Task<ActionResult<ApiResponse<PromotionResponse>>> SetParticipation(
+        long id, [FromBody] SetPromotionParticipationRequest req, CancellationToken ct)
+    {
+        var result = await _svc.SetParticipationAsync(id, GetUserId(), req.Accept, ct);
+        return Ok(ApiResponse<PromotionResponse>.Succeeded(result));
+    }
+
+    [HttpGet("{id:long}/participation")]
+    [Authorize(Roles = "Owner")]
+    public async Task<ActionResult<ApiResponse<PromotionParticipationResponse?>>> GetParticipation(long id, CancellationToken ct)
+    {
+        var result = await _svc.GetParticipationAsync(id, GetUserId(), ct);
+        return Ok(ApiResponse<PromotionParticipationResponse?>.Succeeded(result));
     }
 
     // Read-only sponsor reconciliation for one booking (Admin only).

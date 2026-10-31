@@ -70,6 +70,16 @@ public class PromotionResponse
     public string ApprovalStatus { get; set; } = "Approved";
     public string CreatedByRole { get; set; } = "Admin";
     public DateTime CreatedAt { get; set; }
+
+    // ---- scope + owner opt-in (read-only projection) ----
+    /// <summary>System | OwnerSpecific | GlobalOwnerCampaign | GlobalSharedCampaign</summary>
+    public string Scope { get; set; } = "System";
+    /// <summary>Current owner's participation status (owner endpoints only).</summary>
+    public string? ParticipationStatus { get; set; }
+    public int AcceptedOwnerCount { get; set; }
+    public int RejectedOwnerCount { get; set; }
+    public int WithdrawnOwnerCount { get; set; }
+    public int PendingOwnerCount { get; set; }
 }
 
 public class ApplyPromotionRequest
@@ -118,6 +128,10 @@ public class PromotionUsageResponse
     public decimal DiscountAmount { get; set; }
     public decimal SystemPaidAmount { get; set; }
     public decimal OwnerPaidAmount { get; set; }
+    /// <summary>Snapshot of Promotion.WhoBears when the voucher was applied.</summary>
+    public string? WhoBears { get; set; }
+    /// <summary>Owner the OwnerShare was attributed to (null for System-only).</summary>
+    public long? PromotionOwnerId { get; set; }
     public DateTime CreatedAt { get; set; }
     public bool IsReleased { get; set; }
     public DateTime? ReleasedAt { get; set; }
@@ -264,4 +278,31 @@ public class SponsorObligationLine
     public decimal PaidAmount { get; set; }
     public decimal CancelledAmount { get; set; }
     public string Status { get; set; } = string.Empty;
+}
+
+/// <summary>Owner accepts or rejects an Admin-published global campaign.</summary>
+public class SetPromotionParticipationRequest
+{
+    /// <summary>True = join, false = reject/withdraw (depending on current status).</summary>
+    public bool Accept { get; set; }
+}
+
+public class PromotionParticipationResponse
+{
+    public long PromotionId { get; set; }
+    public long OwnerId { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public DateTime? AcceptedAt { get; set; }
+    public DateTime? RejectedAt { get; set; }
+    public DateTime? WithdrawnAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>Minimal owner identity for the Admin promotion owner picker.</summary>
+public class PromotionOwnerOptionResponse
+{
+    public long Id { get; set; }
+    public string FullName { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string? Phone { get; set; }
 }

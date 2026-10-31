@@ -1,11 +1,18 @@
 using MoveVN.Application.Modules.Promotions.DTOs;
+using MoveVN.Application.Modules.Promotions.Services;
 
 namespace MoveVN.Application.Modules.Promotions.Interfaces;
 
 public interface IPromotionService
 {
     Task<PromotionResponse> CreateAsync(CreatePromotionRequest request, long? ownerIdOverride, CancellationToken ct = default);
+
+    /// <summary>Create with the authenticated actor; owner identity comes from the token.</summary>
+    Task<PromotionResponse> CreateAsync(CreatePromotionRequest request, PromotionActor actor, CancellationToken ct = default);
+
     Task<PromotionResponse> UpdateAsync(long id, UpdatePromotionRequest request, CancellationToken ct = default);
+    Task<PromotionResponse> UpdateAsync(long id, UpdatePromotionRequest request, PromotionActor actor, CancellationToken ct = default);
+
     Task<bool> DeleteAsync(long id, CancellationToken ct = default);
     Task<bool> ToggleActiveAsync(long id, CancellationToken ct = default);
     Task<PromotionResponse?> GetByIdAsync(long id, CancellationToken ct = default);
@@ -19,4 +26,12 @@ public interface IPromotionService
     Task<List<PromotionResponse>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default);
     Task<List<PromotionResponse>> GetMyPromotionsAsync(long ownerId, CancellationToken ct = default);
     Task<PromotionResponse> AdminUpdateApprovalAsync(long id, string status, CancellationToken ct = default);
+
+    // ---- owner opt-in for global campaigns ----
+    Task<List<PromotionResponse>> GetInvitationsForOwnerAsync(long ownerId, CancellationToken ct = default);
+    Task<PromotionResponse> SetParticipationAsync(long promotionId, long ownerId, bool accept, CancellationToken ct = default);
+    Task<PromotionParticipationResponse?> GetParticipationAsync(long promotionId, long ownerId, CancellationToken ct = default);
+
+    // ---- admin owner picker ----
+    Task<List<PromotionOwnerOptionResponse>> GetOwnerOptionsAsync(CancellationToken ct = default);
 }
