@@ -29,7 +29,7 @@ namespace MoveVN.Tests;
 // Drives the REAL BookingService on Sqlite (real transactions): flag OFF writes
 // no obligation row; flag ON records a Pending obligation in the SAME booking
 // transaction; SYSTEM promos stay blocked by the guard; a retried duplicate
-// request fails on overlap without leaking obligation rows.
+// request is stopped by the one-active-trip rule without leaking obligation rows.
 // The SYSTEM/SHARED guard is NOT opened and no money moves in any test.
 public class SponsorObligationBookingIntegrationTests
 {
@@ -343,15 +343,19 @@ public class SponsorObligationBookingIntegrationTests
     }
 
     [Fact]
-    public async Task Retry_SameRequest_FailsOverlap_WithoutLeakingObligation()
+    public async Task Retry_SameRequest_BlockedByActiveTripRule_WithoutLeakingObligation()
     {
         await using var fx = await Fixture.CreateAsync(sponsorRecording: true);
         var svc = fx.NewService();
-        var request = fx.NewRequest("OWNER200");
 
-        await svc.CreateAsync(request, 3, CancellationToken.None);
-        await Assert.ThrowsAsync<AppException>(() =>
+        await svc.CreateAsync(fx.NewRequest("OWNER200"), 3, CancellationToken.None);
+
+        // Khách vừa tạo xong chuyến Pending → luật 1 chuyến active mỗi tài khoản
+        // chặn lần gửi lại trước cả kiểm tra trùng lịch; không tạo thêm booking
+        // hay obligation nào.
+        var ex = await Assert.ThrowsAsync<ValidationException>(() =>
             svc.CreateAsync(fx.NewRequest("OWNER200"), 3, CancellationToken.None));
+        Assert.Contains(ex.Errors, e => e.Contains("chưa hoàn tất"));
 
         Assert.Equal(1, await fx.Db.Bookings.CountAsync());
         Assert.Equal(1, await fx.Db.Set<SponsorObligation>().CountAsync());
@@ -378,10 +382,21 @@ public class SponsorObligationBookingIntegrationTests
     public async Task TwoOwnerBookings_EachGetsItsOwnObligation()
     {
         await using var fx = await Fixture.CreateAsync(sponsorRecording: true);
+        // Luật 1 chuyến active mỗi tài khoản: booking thứ 2 phải đến từ khách khác.
+        fx.Db.Users.Add(new User
+        {
+            Id = 5, Email = "customer2@example.com", FullName = "Khach 2",
+            Phone = "0905555666", Status = "Active", CreatedAt = DateTime.UtcNow,
+        });
+        fx.Db.Set<CustomerProfile>().Add(new CustomerProfile
+        {
+            UserId = 5, NationalIdVerified = true, DriverLicenseVerified = true,
+        });
+        await fx.Db.SaveChangesAsync();
         var svc = fx.NewService();
 
         var first = await svc.CreateAsync(fx.NewRequest("OWNER200", vehicleId: 10), 3, CancellationToken.None);
-        var second = await svc.CreateAsync(fx.NewRequest("OWNER200", vehicleId: 11), 3, CancellationToken.None);
+        var second = await svc.CreateAsync(fx.NewRequest("OWNER200", vehicleId: 11), 5, CancellationToken.None);
 
         Assert.NotEqual(first.Id, second.Id);
         var obligations = await fx.Db.Set<SponsorObligation>().OrderBy(o => o.Id).ToListAsync();
