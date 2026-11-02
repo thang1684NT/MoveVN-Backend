@@ -114,8 +114,11 @@ public class PromotionRepository : IPromotionRepository
         => await _ctx.Vehicles.FindAsync(new object[] { id }, ct);
 
     public async Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default)
+        // Only owner-specific campaigns waiting for THIS owner's approval. Global
+        // campaigns (OwnerId = null) are handled through explicit opt-in, never as
+        // a single "approve for everyone" action.
         => await _ctx.Promotions
-            .Where(p => p.ApprovalStatus == "Pending" && p.CreatedByRole == "Admin" && (p.OwnerId == ownerId || p.OwnerId == null))
+            .Where(p => p.ApprovalStatus == "Pending" && p.CreatedByRole == "Admin" && p.OwnerId == ownerId)
             .OrderByDescending(p => p.CreatedAt)
             .ToListAsync(ct);
 

@@ -15,6 +15,21 @@ public class PromotionUsage
     public decimal DiscountAmount { get; set; }
     public decimal SystemPaidAmount { get; set; }
     public decimal OwnerPaidAmount { get; set; }
+
+    /// <summary>
+    /// Immutable snapshot of who bore the discount on this booking. Set once at
+    /// booking creation from the promotion + vehicle at that moment; later
+    /// promotion edits or owner opt-out must never rewrite it.
+    /// </summary>
+    public string? WhoBears { get; set; }
+
+    /// <summary>
+    /// Owner charged with <see cref="OwnerPaidAmount"/>. Null for System-borne
+    /// vouchers. Kept separate from Booking.OwnerId so reconciliation can prove the
+    /// share was attributed to the owner that was actually allowed to use the code.
+    /// </summary>
+    public long? PromotionOwnerId { get; set; }
+
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 
     /// <summary>True once the booking ended without completing and the quota was returned.</summary>

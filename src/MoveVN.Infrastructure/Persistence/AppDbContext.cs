@@ -70,6 +70,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<PricingRule> PricingRules => Set<PricingRule>();
     public DbSet<Promotion> Promotions => Set<Promotion>();
     public DbSet<PromotionUsage> PromotionUsages => Set<PromotionUsage>();
+    public DbSet<OwnerPromotionParticipation> OwnerPromotionParticipations => Set<OwnerPromotionParticipation>();
     public DbSet<SponsorObligation> SponsorObligations => Set<SponsorObligation>();
     public DbSet<BookingFeeReceivable> BookingFeeReceivables => Set<BookingFeeReceivable>();
     public DbSet<BookingFeeReceivablePayment> BookingFeeReceivablePayments => Set<BookingFeeReceivablePayment>();
@@ -324,8 +325,33 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         // Promotion usage rows are kept forever for reconciliation. Release only
         // flips IsReleased and returns quota; rows are never deleted.
         builder.Entity<PromotionUsage>().Property(u => u.ReleaseReason).HasMaxLength(200);
+        builder.Entity<PromotionUsage>().Property(u => u.WhoBears).HasMaxLength(16);
         builder.Entity<PromotionUsage>().HasIndex(u => new { u.BookingId, u.IsReleased });
         builder.Entity<PromotionUsage>().HasIndex(u => new { u.PromotionId, u.UserId });
+        // Owner opt-in for Admin-published global campaigns. Absence of a row means
+        // "Pending"; the unique pair is the concurrency/duplicate guard.
+        builder.Entity<OwnerPromotionParticipation>().ToTable("OwnerPromotionParticipations");
+        builder.Entity<OwnerPromotionParticipation>()
+            .HasOne<Promotion>()
+            .WithMany()
+            .HasForeignKey(p => p.PromotionId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<OwnerPromotionParticipation>()
+            .HasOne<User>()
+            .WithMany()
+            .HasForeignKey(p => p.OwnerId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<OwnerPromotionParticipation>()
+            .HasIndex(p => new { p.PromotionId, p.OwnerId })
+            .IsUnique();
+        builder.Entity<OwnerPromotionParticipation>()
+            .HasIndex(p => new { p.OwnerId, p.Status });
+        builder.Entity<OwnerPromotionParticipation>()
+            .Property(p => p.Status)
+            .HasMaxLength(16);
+        builder.Entity<OwnerPromotionParticipation>()
+            .Property(p => p.Version)
+            .IsConcurrencyToken();
         // Sponsor obligations: loose references (no FK) on purpose — BookingId/PromotionId
         // are audit links, and cascade semantics await the approved D5 wiring decision.
         // Per-booking uniqueness is NOT enforced: multi-promo policy is undecided.

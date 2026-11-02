@@ -53,6 +53,7 @@ public class BookingService : IBookingService
     private readonly ISponsorBudgetRepository? _sponsorBudgetRepo;
     private readonly ISponsorReversalService? _sponsorReversalService;
     private readonly IVoucherClaimRepository? _voucherClaimRepo;
+    private readonly IOwnerPromotionParticipationRepository? _participationRepo;
 
 
     public BookingService(
@@ -78,7 +79,8 @@ public class BookingService : IBookingService
         ISponsorObligationRepository? sponsorObligationRepo = null,
         ISponsorBudgetRepository? sponsorBudgetRepo = null,
         ISponsorReversalService? sponsorReversalService = null,
-        IVoucherClaimRepository? voucherClaimRepo = null)
+        IVoucherClaimRepository? voucherClaimRepo = null,
+        IOwnerPromotionParticipationRepository? participationRepo = null)
     {
         _repo = repo;
         _emailSender = emailSender;
@@ -103,6 +105,7 @@ public class BookingService : IBookingService
         _sponsorBudgetRepo = sponsorBudgetRepo;
         _sponsorReversalService = sponsorReversalService;
         _voucherClaimRepo = voucherClaimRepo;
+        _participationRepo = participationRepo;
     }
 
     /// <summary>
@@ -256,25 +259,31 @@ public class BookingService : IBookingService
             var promo = await _promoRepo.GetByCodeAsync(promoCodeTrimmed, cancellationToken);
             if (promo is null)
                 throw new ValidationException(["Mã khuyến mãi không tồn tại."]);
-            // Same shared rule as the preview endpoint. Owner/Shared vouchers are
-            // created as "Pending"; without the approval check here a customer could
-            // spend an owner-funded discount before the owner ever approved it.
+            // Same shared rule as the preview endpoint. Owner scope is independent of
+            // WhoBears, and Admin-published global campaigns require this vehicle's
+            // owner to have opted in. Without this check a customer could spend an
+            // owner-funded discount on a vehicle outside the campaign scope.
             // The authoritative quota consumption below stays inside the transaction.
-            if (PromotionEligibility.Check(promo, DateTime.UtcNow) is { } ineligible)
-                throw new ValidationException([ineligible]);
-            if (promo.MinOrderAmount.HasValue && totalAmount < promo.MinOrderAmount.Value)
-                throw new ValidationException([$"Đơn hàng tối thiểu {promo.MinOrderAmount.Value:N0}đ để sử dụng mã này."]);
-
-            if (promo.VehicleType != "All")
+            var enforceParticipation = _participationRepo is not null;
+            var participationStatus = (string?)null;
+            if (enforceParticipation && PromotionEligibility.RequiresOwnerOptIn(promo))
             {
-                if (promo.VehicleType == "Motorbike" && vehicle.VehicleType != "Motorbike")
-                    throw new ValidationException(["Mã này chỉ áp dụng cho xe máy."]);
-                if (promo.VehicleType == "Car" && vehicle.VehicleType != "Car")
-                    throw new ValidationException(["Mã này chỉ áp dụng cho ô tô."]);
+                var participation = await _participationRepo!.GetAsync(
+                    promo.Id, vehicle.OwnerId, cancellationToken);
+                participationStatus = participation?.Status
+                    ?? OwnerPromotionParticipationStatuses.Pending;
             }
 
-            if (promo.WhoBears == "Owner" && promo.OwnerId.HasValue && vehicle.OwnerId != promo.OwnerId.Value)
-                throw new ValidationException(["Mã này không áp dụng cho xe này."]);
+            if (PromotionEligibility.Check(
+                    promo,
+                    DateTime.UtcNow,
+                    vehicle,
+                    totalAmount,
+                    participationStatus,
+                    enforceParticipation) is { } ineligible)
+            {
+                throw new ValidationException([ineligible]);
+            }
 
             promoDiscount = PromotionDiscountCalculator.Calculate(
                 totalAmount, promo.DiscountType, promo.DiscountValue, promo.MaxDiscountAmount);
@@ -399,6 +408,22 @@ public class BookingService : IBookingService
             {
                 var promo2 = await _promoRepo.GetByIdAsync(promoId.Value, ct);
 
+                // Re-check opt-in inside the booking transaction: the owner could have
+                // rejected/withdrawn between preview and checkout. No booking may be
+                // created against a campaign the owner is no longer participating in.
+                if (promo2 is not null
+                    && _participationRepo is not null
+                    && PromotionEligibility.RequiresOwnerOptIn(promo2))
+                {
+                    var participation = await _participationRepo.GetAsync(
+                        promo2.Id, vehicle.OwnerId, ct);
+                    if (participation?.Status != OwnerPromotionParticipationStatuses.Accepted)
+                    {
+                        throw new ValidationException([
+                            "Chủ xe chưa đăng ký tham gia chiến dịch khuyến mãi này."]);
+                    }
+                }
+
                 // Re-check the sponsor gate inside the booking transaction. The config
                 // (flag, approval, strictly positive limits, remaining budget) may have
                 // changed after the pre-check; no quota, reservation or obligation may
@@ -477,6 +502,15 @@ public class BookingService : IBookingService
                     DiscountAmount = promoDiscount,
                     SystemPaidAmount = systemPaid,
                     OwnerPaidAmount = ownerPaid,
+                    // Immutable snapshot: who bore the discount and which owner the
+                    // OwnerShare belongs to. For global campaigns this is the owner of
+                    // the booked vehicle (the only owner allowed to participate); for
+                    // System-only vouchers it stays null even when the code is scoped
+                    // to one owner, because that owner pays nothing.
+                    WhoBears = promo2?.WhoBears,
+                    PromotionOwnerId = promo2 is null || promo2.WhoBears == "System"
+                        ? null
+                        : promo2.OwnerId ?? vehicle.OwnerId,
                 }, ct);
                 await _promoRepo.SaveChangesAsync(ct);
 
