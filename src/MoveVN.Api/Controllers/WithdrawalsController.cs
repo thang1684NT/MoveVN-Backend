@@ -12,17 +12,24 @@ public class WithdrawalsController : BaseApiController
 {
     private readonly IWithdrawalService _service;
     private readonly ICurrentUserContext _currentUser;
+    private readonly ILogger<WithdrawalsController> _logger;
 
-    public WithdrawalsController(IWithdrawalService service, ICurrentUserContext currentUser)
+    public WithdrawalsController(
+        IWithdrawalService service,
+        ICurrentUserContext currentUser,
+        ILogger<WithdrawalsController> logger)
     {
         _service = service;
         _currentUser = currentUser;
+        _logger = logger;
     }
 
     // ──── PayOS Payout Balance (debug) ────
 
+    // Đây là số dư tài khoản PayOS của nền tảng, không phải ví của Owner.
+    // Debug-only: chỉ Admin, và không trả chi tiết lỗi ra ngoài.
     [HttpGet("payos-balance")]
-    [Authorize(Roles = "Owner,Staff,Admin")]
+    [Authorize(Roles = "Admin")]
     public async Task<ActionResult<ApiResponse<object>>> GetPayOsBalance()
     {
         try
@@ -30,9 +37,10 @@ public class WithdrawalsController : BaseApiController
             var balance = await _service.GetPayOsBalanceAsync();
             return Success<object>(new { balance, status = "ok" });
         }
-        catch (Exception ex)
+        catch (Exception exception)
         {
-            return Success<object>(new { balance = 0, status = "error", message = ex.Message, type = ex.GetType().Name });
+            _logger.LogError(exception, "Failed to read PayOS payout balance.");
+            return Success<object>(new { balance = 0, status = "error" });
         }
     }
 

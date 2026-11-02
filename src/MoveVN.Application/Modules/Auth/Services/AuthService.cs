@@ -154,8 +154,14 @@ public class AuthService : IAuthService
 
     public async Task ResendOtpAsync(ResendOtpRequest request, CancellationToken cancellationToken = default)
     {
-        var user = await _userRepository.GetByEmailAsync(request.Email, cancellationToken)
-            ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
+        var user = await _userRepository.GetByEmailAsync(request.Email, cancellationToken);
+
+        // Không phân biệt email tồn tại hay không: cùng một phản hồi thành công,
+        // tránh dùng endpoint này để dò tài khoản.
+        if (user is null)
+        {
+            return;
+        }
 
         await _otpService.CreateOtpAsync(user.Email, ParseOtpPurpose(request.Purpose), user.Id, null, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -415,8 +421,13 @@ public class AuthService : IAuthService
 
     public async Task ForgotPasswordAsync(ForgotPasswordRequest request, CancellationToken cancellationToken = default)
     {
-        var user = await _userRepository.GetByEmailAsync(request.Email, cancellationToken)
-            ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
+        var user = await _userRepository.GetByEmailAsync(request.Email, cancellationToken);
+
+        // Luôn trả thành công như nhau để không tiết lộ email nào đã đăng ký.
+        if (user is null)
+        {
+            return;
+        }
 
         await _otpService.CreateOtpAsync(user.Email, OtpPurpose.ForgotPassword, user.Id, null, cancellationToken);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -430,8 +441,9 @@ public class AuthService : IAuthService
             throw new AppException(ErrorCode.PASSWORD_CONFIRM_MISMATCH);
         }
 
+        // Email không tồn tại trả cùng lỗi với OTP sai, để reset không thành kênh dò tài khoản.
         var user = await _userRepository.GetByEmailAsync(request.Email, cancellationToken)
-            ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
+            ?? throw new AppException(ErrorCode.OTP_FAIL);
 
         await _otpService.VerifyOtpAsync(user.Email, request.Otp, OtpPurpose.ForgotPassword, cancellationToken);
         user.PasswordHash = _passwordHasherService.Hash(request.NewPassword);
