@@ -284,6 +284,7 @@ builder.Services.AddRateLimiter(options =>
 {
     options.AddAuthPolicies();
     options.AddMiscPolicies();
+    options.AddContractPolicies();
     options.AddPolicy("AssistantWrite", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
             ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",

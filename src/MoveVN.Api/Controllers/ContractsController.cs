@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.RateLimiting;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
@@ -32,6 +33,7 @@ public class ContractsController : BaseApiController
     }
 
     [Authorize(Roles = "Owner,Staff,Admin")]
+    [EnableRateLimiting("ContractWrite")]
     [HttpPost]
     public async Task<ActionResult<ApiResponse<ContractSummaryDto>>> Create(
         CreateContractRequest request,
@@ -51,6 +53,7 @@ public class ContractsController : BaseApiController
     }
 
     [Authorize(Roles = "Owner,Staff,Admin")]
+    [EnableRateLimiting("ContractWrite")]
     [HttpPost("{id:long}/send-for-signing")]
     public async Task<ActionResult<ApiResponse<object>>> SendForSigning(
         long id,
@@ -74,6 +77,7 @@ public class ContractsController : BaseApiController
     }
 
     [Authorize(Roles = "Owner,Staff,Admin")]
+    [EnableRateLimiting("ContractWrite")]
     [HttpPost("{id:long}/extend")]
     public async Task<ActionResult<ApiResponse<ContractSummaryDto>>> Extend(
         long id,
@@ -94,6 +98,7 @@ public class ContractsController : BaseApiController
     }
 
     [Authorize(Roles = "Owner,Staff,Admin")]
+    [EnableRateLimiting("ContractWrite")]
     [HttpPost("{id:long}/cancel")]
     public async Task<ActionResult<ApiResponse<object>>> CancelContract(
         long id,
@@ -117,6 +122,7 @@ public class ContractsController : BaseApiController
         return Success<object>(null, "Hợp đồng đã được hủy.");
     }
 
+    [EnableRateLimiting("ContractOtpSend")]
     [HttpPost("{id:long}/request-view-otp")]
     public async Task<ActionResult<ApiResponse<object>>> RequestViewOtp(
         long id,
@@ -128,6 +134,7 @@ public class ContractsController : BaseApiController
         return Success<object>(null, "OTP xem hợp đồng đã được gửi đến email của bạn.");
     }
 
+    [EnableRateLimiting("ContractOtpVerify")]
     [HttpPost("{id:long}/verify-view-otp")]
     public async Task<ActionResult<ApiResponse<ContractContentDto>>> VerifyViewOtp(
         long id,
@@ -140,6 +147,7 @@ public class ContractsController : BaseApiController
     }
 
     // Xem hợp đồng bằng mã PIN (không gửi OTP qua email). PIN đúng thì cấp phiếu xem.
+    [EnableRateLimiting("ContractPin")]
     [HttpPost("{id:long}/verify-view-pin")]
     public async Task<ActionResult<ApiResponse<ContractContentDto>>> VerifyViewPin(
         long id,
@@ -162,6 +170,7 @@ public class ContractsController : BaseApiController
         return Success(content);
     }
 
+    [EnableRateLimiting("ContractOtpSend")]
     [HttpPost("{id:long}/request-sign-otp")]
     public async Task<ActionResult<ApiResponse<object>>> RequestSignOtp(
         long id,
@@ -173,6 +182,7 @@ public class ContractsController : BaseApiController
         return Success<object>(null, "OTP ký hợp đồng đã được gửi đến email của bạn.");
     }
 
+    [EnableRateLimiting("ContractOtpVerify")]
     [HttpPost("{id:long}/verify-sign-otp")]
     public async Task<ActionResult<ApiResponse<object>>> VerifySignOtp(
         long id,
@@ -214,6 +224,7 @@ public class ContractsController : BaseApiController
     }
 
     [Authorize(Roles = "Staff,Admin")]
+    [EnableRateLimiting("ContractPdf")]
     [HttpGet("{id:long}/pdf")]
     public async Task<ActionResult> DownloadPdf(
         long id,
@@ -227,6 +238,7 @@ public class ContractsController : BaseApiController
         return File(pdf, "application/pdf", $"hop-dong-{contract.ContractNumber}-v{contract.Version}.pdf");
     }
 
+    [EnableRateLimiting("ContractPdf")]
     [HttpPost("{id:long}/pdf")]
     public async Task<ActionResult> DownloadPdfWithOtp(
         long id,
@@ -242,6 +254,7 @@ public class ContractsController : BaseApiController
     }
 
     // Tải PDF hợp đồng nhờ phiếu xem (đã verify OTP trong phiên trước đó).
+    [EnableRateLimiting("ContractPdf")]
     [HttpPost("{id:long}/pdf/grant")]
     public async Task<ActionResult> DownloadPdfByGrant(
         long id,
@@ -274,6 +287,7 @@ public class ContractsController : BaseApiController
     }
 
     // Tải PDF hợp đồng bằng mã PIN (không gửi OTP qua email). PIN đúng thì cấp phiếu xem.
+    [EnableRateLimiting("ContractPin")]
     [HttpPost("{id:long}/pdf/pin")]
     public async Task<ActionResult> DownloadPdfByPin(
         long id,
