@@ -203,8 +203,25 @@ public class BookingService : IBookingService
         if (@lock is null)
             throw new AppException(ErrorCode.REDIS_LOCK_FAILED);
 
+        // Mỗi tài khoản chỉ được giữ 1 chuyến chưa hoàn tất (chưa Completed/Cancelled/Rejected).
+        // Khóa riêng theo khách để chặn race khi đặt 2 xe khác nhau song song; chỉ tạo booking
+        // ở CreateAsync nên giữ khóa tới hết transaction là đủ serialized.
+        var customerLock = await _redisLockService.AcquireLockAsync(
+            $"booking:customer:{customerId}",
+            TimeSpan.FromSeconds(30),
+            cancellationToken);
+
+        if (customerLock is null)
+        {
+            await _redisLockService.ReleaseLockAsync(@lock, cancellationToken);
+            throw new AppException(ErrorCode.REDIS_LOCK_FAILED);
+        }
+
         try
         {
+            if (await _repo.CountActiveBookingsByCustomerAsync(customerId, cancellationToken: cancellationToken) > 0)
+                throw new ValidationException(new[] { "Bạn đang có chuyến thuê xe chưa hoàn tất. Hãy hoàn thành hoặc hủy chuyến hiện tại trước khi đặt xe mới." });
+
             var hasOverlap = await _repo.HasOverlapAsync(request.VehicleId, request.StartDate, request.EndDate, null, cancellationToken);
             if (hasOverlap)
             {
@@ -578,6 +595,7 @@ public class BookingService : IBookingService
         }
         finally
         {
+            await _redisLockService.ReleaseLockAsync(customerLock, cancellationToken);
             await _redisLockService.ReleaseLockAsync(@lock, cancellationToken);
         }
     }
