@@ -41,6 +41,8 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IAdminDashboardRepository, MoveVN.Infrastructure.Persistence.Repositories.AdminDashboardRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.INotificationLogRepository, MoveVN.Infrastructure.Persistence.Repositories.NotificationLogRepository>();
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("DefaultConnection is not configured.");
         connectionString = PostgresConnectionSettings.Normalize(connectionString);
