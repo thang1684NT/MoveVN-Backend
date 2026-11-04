@@ -137,7 +137,8 @@ public class VehicleToggleStatusTests
                 regionalPriceSync: Sync,
                 receiptStore: null!,
                 unitOfWork: null!,
-                aiVehicleSearchClient: null!);
+                aiVehicleSearchClient: null!,
+                translatorClient: null!);
         }
 
         public ValueTask DisposeAsync() => Context.DisposeAsync();

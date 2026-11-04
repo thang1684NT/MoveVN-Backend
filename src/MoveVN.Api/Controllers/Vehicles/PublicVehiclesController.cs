@@ -253,13 +253,7 @@ public class PublicVehiclesController : BaseApiController
         [FromQuery] string? lang,
         CancellationToken cancellationToken = default)
     {
-        var effectiveLang = lang;
-        if (string.IsNullOrWhiteSpace(effectiveLang))
-        {
-            var header = Request.Headers.AcceptLanguage.ToString();
-            if (!string.IsNullOrWhiteSpace(header))
-                effectiveLang = header;
-        }
+        var effectiveLang = MoveVN.Api.Extensions.LangResolver.Resolve(Request, lang);
 
         var result = await _publicVehicleService.GetVehicleDetailAsync(id, effectiveLang, cancellationToken);
         return Success(result);

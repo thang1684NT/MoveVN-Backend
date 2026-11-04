@@ -1828,6 +1828,66 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("CmsPages");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.CmsPageTranslation", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Content")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("content");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<string>("Description")
+                        .HasColumnType("text")
+                        .HasColumnName("description");
+
+                    b.Property<string>("Locale")
+                        .IsRequired()
+                        .HasMaxLength(8)
+                        .HasColumnType("character varying(8)")
+                        .HasColumnName("locale");
+
+                    b.Property<int>("PageId")
+                        .HasColumnType("integer")
+                        .HasColumnName("page_id");
+
+                    b.Property<string>("Title")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("title");
+
+                    b.Property<DateTime>("UpdatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("updated_at");
+
+                    b.Property<long>("UpdatedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("updated_by");
+
+                    b.Property<int>("Version")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(1)
+                        .HasColumnName("version");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("PageId", "Locale")
+                        .IsUnique();
+
+                    b.ToTable("CmsPageTranslations");
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.Contract", b =>
                 {
                     b.Property<long>("Id")
@@ -6668,6 +6728,17 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .IsRequired();
 
                     b.Navigation("CmsPage");
+                });
+
+            modelBuilder.Entity("MoveVN.Domain.Entities.CmsPageTranslation", b =>
+                {
+                    b.HasOne("MoveVN.Domain.Entities.CmsPage", "Page")
+                        .WithMany()
+                        .HasForeignKey("PageId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Page");
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Contract", b =>

@@ -37,6 +37,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<AuditLog> AuditLogs => Set<AuditLog>();
     public DbSet<AuditOutboxEvent> AuditOutboxEvents => Set<AuditOutboxEvent>();
     public DbSet<CmsPage> CmsPages => Set<CmsPage>();
+    public DbSet<CmsPageTranslation> CmsPageTranslations => Set<CmsPageTranslation>();
     public DbSet<CmsAsset> CmsAssets => Set<CmsAsset>();
     public DbSet<BlockedDate> BlockedDates => Set<BlockedDate>();
     public DbSet<Booking> Bookings => Set<Booking>();
@@ -421,6 +422,15 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<CmsAsset>().HasIndex(asset => asset.Status);
         builder.Entity<CmsAsset>().Property(asset => asset.Kind).HasMaxLength(16);
         builder.Entity<CmsAsset>().Property(asset => asset.Status).HasMaxLength(16).HasDefaultValue(CmsAssetStatus.Active);
+        builder.Entity<CmsPageTranslation>()
+            .HasOne(translation => translation.Page)
+            .WithMany()
+            .HasForeignKey(translation => translation.PageId)
+            .OnDelete(DeleteBehavior.Cascade);
+        builder.Entity<CmsPageTranslation>().HasIndex(translation => new { translation.PageId, translation.Locale }).IsUnique();
+        builder.Entity<CmsPageTranslation>().Property(translation => translation.Locale).HasMaxLength(8);
+        builder.Entity<CmsPageTranslation>().Property(translation => translation.Title).HasMaxLength(500);
+        builder.Entity<CmsPageTranslation>().Property(translation => translation.Version).HasDefaultValue(1);
         builder.Entity<DriverLicenseClass>().HasIndex(entity => entity.Code).IsUnique();
         builder.Entity<VehicleBrand>().HasIndex(entity => new { entity.Name, entity.VehicleType }).IsUnique();
         builder.Entity<DriverLicenseClassCompatibility>().HasKey(entity => new { entity.LicenseClassId, entity.AllowedRequiredLicenseClassId });

@@ -129,7 +129,7 @@ public class PublicVehicleService : IPublicVehicleService
         var feeRule = await _repository.GetActivePlatformFeeRuleAsync(vehicle.OwnerId, DateTime.UtcNow, cancellationToken);
 
         var descriptionEn = string.IsNullOrWhiteSpace(vehicle.DescriptionEn) ? null : vehicle.DescriptionEn.Trim();
-        var useEnglish = NormalizeLocale(lang) == "en" && descriptionEn is not null;
+        var useEnglish = MoveVN.Application.Common.Languages.LanguageResolver.Normalize(lang) == "en" && descriptionEn is not null;
 
         return new PublicVehicleDetailResponse
         {
@@ -517,26 +517,6 @@ PlatformFeeType = feeRule?.FeeType,
         if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number))
             return number;
         return decimal.TryParse(GetString(parsed, key), out var parsedNumber) ? parsedNumber : null;
-    }
-
-    private static string? NormalizeLocale(string? raw)
-    {
-        if (string.IsNullOrWhiteSpace(raw))
-            return null;
-
-        // Accepts values like "en", "en-US", "en-US,en;q=0.9", "vi", "vi-VN".
-        var first = raw.Split(',', StringSplitOptions.RemoveEmptyEntries)
-            .Select(part => part.Split(';')[0].Trim())
-            .FirstOrDefault(part => !string.IsNullOrWhiteSpace(part));
-        if (first is null)
-            return null;
-
-        var lower = first.ToLowerInvariant();
-        if (lower.StartsWith("en", StringComparison.Ordinal))
-            return "en";
-        if (lower.StartsWith("vi", StringComparison.Ordinal))
-            return "vi";
-        return null;
     }
 
     private static string? NormalizeVehicleType(string? value)

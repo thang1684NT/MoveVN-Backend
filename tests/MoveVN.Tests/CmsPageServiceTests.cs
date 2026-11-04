@@ -159,7 +159,7 @@ public class CmsPageServiceTests
         response.Status.Should().Be("DRAFT");
         response.IsActive.Should().BeFalse();
         response.PublishedAt.Should().BeNull();
-        (await service.GetBySlugAsync("draft-page")).Should().BeNull();
+        (await service.GetBySlugAsync("draft-page", lang: null)).Should().BeNull();
         (await service.GetNavigationAsync()).Should().BeEmpty();
     }
 
@@ -229,7 +229,7 @@ public class CmsPageServiceTests
 
         updated.Status.Should().Be("DRAFT");
         updated.IsActive.Should().BeFalse();
-        (await service.GetBySlugAsync(created.Slug)).Should().BeNull();
+        (await service.GetBySlugAsync(created.Slug, lang: null)).Should().BeNull();
     }
 
     [Fact]
@@ -346,7 +346,7 @@ public class CmsPageServiceTests
         await context.SaveChangesAsync();
         var service = CreateService(context);
 
-        var bySlug = await service.GetBySlugAsync("matrix-page");
+        var bySlug = await service.GetBySlugAsync("matrix-page", lang: null);
         var nav = await service.GetNavigationAsync();
 
         if (expectedVisible)
@@ -492,7 +492,7 @@ public class CmsPageServiceTests
 
         updated.Status.Should().Be("PUBLISHED");
         updated.IsActive.Should().BeTrue();
-        (await service.GetBySlugAsync("draft-legacy")).Should().NotBeNull();
+        (await service.GetBySlugAsync("draft-legacy", lang: null)).Should().NotBeNull();
     }
 
     [Fact]

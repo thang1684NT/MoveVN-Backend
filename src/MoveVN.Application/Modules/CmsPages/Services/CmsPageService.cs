@@ -1,7 +1,9 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Languages;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
@@ -27,7 +29,7 @@ public class CmsPageService : ICmsPageService
         _logger = logger;
     }
 
-    public async Task<List<CmsPageNavigationItem>> GetNavigationAsync(string? contentType = null, string? category = null, CancellationToken cancellationToken = default)
+    public async Task<List<CmsPageNavigationItem>> GetNavigationAsync(string? contentType = null, string? category = null, string? lang = null, CancellationToken cancellationToken = default)
     {
         var query = _repository.CmsPages
             .Where(x => x.IsActive && x.Status == CmsPageStatus.Published);
@@ -51,11 +53,42 @@ public class CmsPageService : ICmsPageService
             }
         }
 
-        return await query
+        var useEnglish = LanguageResolver.Normalize(lang) == "en";
+
+        var rows = await query
             .OrderBy(x => x.DisplayOrder)
             .ThenBy(x => x.Id)
-            .Select(x => new CmsPageNavigationItem { Slug = x.Slug, Title = x.Title, ContentType = x.ContentType, Category = x.Category, Description = x.Description })
+            .Select(x => new
+            {
+                x.Id,
+                x.Slug,
+                x.Title,
+                x.ContentType,
+                x.Category,
+                x.Description
+            })
             .ToListAsync(cancellationToken);
+
+        if (!useEnglish || rows.Count == 0)
+        {
+            return rows
+                .Select(x => new CmsPageNavigationItem { Slug = x.Slug, Title = x.Title, ContentType = x.ContentType, Category = x.Category, Description = x.Description })
+                .ToList();
+        }
+
+        var enMap = await LoadEnTranslationsAsync(rows.Select(x => x.Id).ToHashSet(), cancellationToken);
+        return rows
+            .Select(x => enMap.TryGetValue(x.Id, out var t)
+                ? new CmsPageNavigationItem
+                {
+                    Slug = x.Slug,
+                    Title = t.Title,
+                    ContentType = x.ContentType,
+                    Category = x.Category,
+                    Description = string.IsNullOrWhiteSpace(t.Description) ? x.Description : t.Description,
+                }
+                : new CmsPageNavigationItem { Slug = x.Slug, Title = x.Title, ContentType = x.ContentType, Category = x.Category, Description = x.Description })
+            .ToList();
     }
 
     public async Task<PagedResult<CmsPageResponse>> GetAllAsync(string? keyword, int page, int pageSize, string? status = null, string? contentType = null, string? category = null, CancellationToken cancellationToken = default)
@@ -83,6 +116,7 @@ public class CmsPageService : ICmsPageService
         query = query.OrderByDescending(x => x.UpdatedAt).ThenByDescending(x => x.Id);
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await Project(query).Skip((page - 1) * pageSize).Take(pageSize).ToListAsync(cancellationToken);
+        await AttachEnStateAsync(items, cancellationToken);
 
         return new PagedResult<CmsPageResponse> { Items = items, TotalCount = totalCount, Page = page, PageSize = pageSize };
     }
@@ -93,10 +127,29 @@ public class CmsPageService : ICmsPageService
         return response ?? throw new AppException(ErrorCode.CMS_PAGE_NOT_FOUND);
     }
 
-    public async Task<CmsPageResponse?> GetBySlugAsync(string slug, CancellationToken cancellationToken = default)
+    public async Task<CmsPageResponse?> GetBySlugAsync(string slug, string? lang, CancellationToken cancellationToken = default)
     {
         var normalizedSlug = slug.Trim().ToLower();
-        return await Project(_repository.CmsPages.Where(x => x.Slug == normalizedSlug && x.IsActive && x.Status == CmsPageStatus.Published)).FirstOrDefaultAsync(cancellationToken);
+        var useEnglish = LanguageResolver.Normalize(lang) == "en";
+        var response = await Project(_repository.CmsPages.Where(x => x.Slug == normalizedSlug && x.IsActive && x.Status == CmsPageStatus.Published)).FirstOrDefaultAsync(cancellationToken);
+        if (response is null)
+            return null;
+
+        if (useEnglish)
+        {
+            var translation = await LoadEnTranslationAsync(response.Id, cancellationToken);
+            if (translation is not null)
+            {
+                response.Title = translation.Title;
+                response.Description = string.IsNullOrWhiteSpace(translation.Description) ? null : translation.Description;
+                response.Content = translation.Content;
+                response.ResolvedLocale = "en";
+                return response;
+            }
+        }
+
+        response.ResolvedLocale = "vi";
+        return response;
     }
 
     public async Task<CmsPageResponse> CreateAsync(CreateCmsPageRequest request, long userId, CancellationToken cancellationToken = default)
@@ -643,6 +696,219 @@ public class CmsPageService : ICmsPageService
             _logger.LogWarning(
                 ex, "CMS page {PageId} failed to delete Cloudinary asset {PublicId}. Operation {OperationId}.",
                 pageId, publicId, operationId);
+            return false;
+        }
+    }
+
+    public async Task<List<CmsPageTranslationResponse>> GetTranslationsAsync(int pageId, CancellationToken cancellationToken = default)
+    {
+        var pageUpdatedAt = await GetSourceUpdatedAtAsync(pageId, cancellationToken);
+        var rows = await _repository.CmsPageTranslations
+            .Where(t => t.PageId == pageId)
+            .OrderBy(t => t.Locale)
+            .ToListAsync(cancellationToken);
+        return rows.Select(t => ToTranslationResponse(t, pageUpdatedAt)).ToList();
+    }
+
+    public async Task<CmsPageTranslationResponse?> GetTranslationAsync(int pageId, string locale, CancellationToken cancellationToken = default)
+    {
+        var normalized = NormalizeTranslationLocale(locale);
+        var pageUpdatedAt = await GetSourceUpdatedAtAsync(pageId, cancellationToken);
+        var row = await _repository.CmsPageTranslations.FirstOrDefaultAsync(t => t.PageId == pageId && t.Locale == normalized, cancellationToken);
+        return row is null ? null : ToTranslationResponse(row, pageUpdatedAt);
+    }
+
+    public async Task<CmsPageTranslationResponse> SaveTranslationAsync(int pageId, string locale, SaveCmsPageTranslationRequest request, long userId, CancellationToken cancellationToken = default)
+    {
+        var normalized = NormalizeTranslationLocale(locale);
+        var pageUpdatedAt = await GetSourceUpdatedAtAsync(pageId, cancellationToken);
+
+        var title = request.Title?.Trim();
+        var content = request.Content?.Trim();
+        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(content))
+            throw new AppException(ErrorCode.CMS_TRANSLATION_CONTENT_INVALID, ["Title và Content bản dịch không được để trống."]);
+
+        ValidateTranslationContent(content);
+
+        var row = await _repository.CmsPageTranslations.FirstOrDefaultAsync(t => t.PageId == pageId && t.Locale == normalized, cancellationToken);
+        if (row is not null && request.ExpectedVersion.HasValue && request.ExpectedVersion.Value != row.Version)
+            throw new AppException(ErrorCode.CMS_PAGE_VERSION_CONFLICT);
+
+        var isNew = row is null;
+        if (isNew)
+        {
+            row = new CmsPageTranslation { PageId = pageId, Locale = normalized, CreatedAt = DateTime.UtcNow, Version = 0 };
+            _repository.Add(row);
+        }
+
+        row!.Title = title!;
+        row.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+        row.Content = content!;
+        row.Version += 1;
+        row.UpdatedBy = userId;
+        row.UpdatedAt = DateTime.UtcNow;
+
+        try
+        {
+            await _repository.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException) when (isNew)
+        {
+            // Hai admin tạo bản dịch cùng lúc: unique (PageId, Locale) chặn insert thứ hai.
+            throw new AppException(ErrorCode.CMS_PAGE_VERSION_CONFLICT);
+        }
+        return ToTranslationResponse(row, pageUpdatedAt);
+    }
+
+    public async Task DeleteTranslationAsync(int pageId, string locale, CancellationToken cancellationToken = default)
+    {
+        var normalized = NormalizeTranslationLocale(locale);
+        _ = await GetSourceUpdatedAtAsync(pageId, cancellationToken);
+        var row = await _repository.CmsPageTranslations.FirstOrDefaultAsync(t => t.PageId == pageId && t.Locale == normalized, cancellationToken);
+        if (row is not null)
+        {
+            _repository.Remove(row);
+            await _repository.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    private static string NormalizeTranslationLocale(string locale)
+        => LanguageResolver.Normalize(locale) is "en"
+            ? "en"
+            : throw new AppException(ErrorCode.CMS_TRANSLATION_LOCALE_INVALID);
+
+    private async Task<DateTime> GetSourceUpdatedAtAsync(int pageId, CancellationToken cancellationToken)
+    {
+        var updatedAt = await _repository.CmsPages
+            .Where(x => x.Id == pageId)
+            .Select(x => (DateTime?)x.UpdatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+        return updatedAt ?? throw new AppException(ErrorCode.CMS_PAGE_NOT_FOUND);
+    }
+
+    private async Task<Dictionary<int, CmsPageTranslation>> LoadEnTranslationsAsync(IReadOnlyCollection<int> pageIds, CancellationToken cancellationToken)
+    {
+        if (pageIds.Count == 0)
+            return [];
+
+        return await _repository.CmsPageTranslations
+            .Where(t => t.Locale == "en" && pageIds.Contains(t.PageId))
+            .ToDictionaryAsync(t => t.PageId, cancellationToken);
+    }
+
+    private async Task<CmsPageTranslation?> LoadEnTranslationAsync(int pageId, CancellationToken cancellationToken)
+        => await _repository.CmsPageTranslations.FirstOrDefaultAsync(t => t.PageId == pageId && t.Locale == "en", cancellationToken);
+
+    private static string EnState(CmsPageTranslation? translation, DateTime sourceUpdatedAt)
+        => translation is null ? "missing" : translation.UpdatedAt >= sourceUpdatedAt ? "ok" : "stale";
+
+    private async Task AttachEnStateAsync(IReadOnlyList<CmsPageResponse> items, CancellationToken cancellationToken)
+    {
+        if (items.Count == 0)
+            return;
+
+        var enMap = await LoadEnTranslationsAsync(items.Select(i => i.Id).ToHashSet(), cancellationToken);
+        foreach (var item in items)
+        {
+            enMap.TryGetValue(item.Id, out var translation);
+            item.EnState = EnState(translation, item.UpdatedAt);
+        }
+    }
+
+    private static CmsPageTranslationResponse ToTranslationResponse(CmsPageTranslation translation, DateTime sourceUpdatedAt)
+        => new()
+        {
+            Locale = translation.Locale,
+            Title = translation.Title,
+            Description = translation.Description,
+            Content = translation.Content,
+            Version = translation.Version,
+            UpdatedBy = translation.UpdatedBy,
+            UpdatedAt = translation.UpdatedAt,
+            State = EnState(translation, sourceUpdatedAt),
+        };
+
+    private static void ValidateTranslationContent(string content)
+    {
+        var trimmed = content.Trim();
+        if (!trimmed.StartsWith('{'))
+            // Legacy HTML — parser luôn có fallback an toàn, không ép schema JSON.
+            return;
+
+        if (!TryValidateV2Envelope(trimmed, out var error))
+            throw new AppException(ErrorCode.CMS_TRANSLATION_CONTENT_INVALID, [error]);
+    }
+
+    private static bool TryValidateV2Envelope(string json, out string error)
+    {
+        error = string.Empty;
+        try
+        {
+            using var document = JsonDocument.Parse(json);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                error = "Content JSON phải là object.";
+                return false;
+            }
+
+            if (!document.RootElement.TryGetProperty("sections", out var sectionsProp) || sectionsProp.ValueKind != JsonValueKind.Array)
+            {
+                error = "Content JSON v2 phải có mảng \"sections\".";
+                return false;
+            }
+
+            var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var index = 0;
+            foreach (var section in sectionsProp.EnumerateArray())
+            {
+                index++;
+                if (section.ValueKind != JsonValueKind.Object) { error = $"Section #{index} không phải object."; return false; }
+
+                var sectionId = section.TryGetProperty("id", out var idProp) && idProp.ValueKind == JsonValueKind.String ? idProp.GetString() : null;
+                if (sectionId is not null)
+                {
+                    if (string.IsNullOrWhiteSpace(sectionId)) { error = $"Section #{index}: id rỗng."; return false; }
+                    if (!ids.Add(sectionId)) { error = $"Section #{index}: id \"{sectionId}\" bị trùng lặp."; return false; }
+                }
+
+                var sectionType = section.TryGetProperty("type", out var typeProp) && typeProp.ValueKind == JsonValueKind.String
+                    ? typeProp.GetString()
+                    : "richtext";
+                if (sectionType is not ("richtext" or "accordion")) { error = $"Section #{index}: type \"{sectionType}\" không được hỗ trợ (chỉ richtext|accordion)."; return false; }
+
+                if (sectionType == "richtext"
+                    && section.TryGetProperty("content", out var contentProp)
+                    && contentProp.ValueKind != JsonValueKind.String)
+                { error = $"Section #{index}: \"content\" phải là chuỗi."; return false; }
+
+                if (sectionType == "accordion" && section.TryGetProperty("items", out var itemsProp))
+                {
+                    if (itemsProp.ValueKind != JsonValueKind.Array) { error = $"Section #{index}: \"items\" phải là mảng."; return false; }
+                    var itemIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var itemIndex = 0;
+                    foreach (var item in itemsProp.EnumerateArray())
+                    {
+                        itemIndex++;
+                        if (item.ValueKind != JsonValueKind.Object) { error = $"Section #{index} item #{itemIndex}: không phải object."; return false; }
+                        if (item.TryGetProperty("id", out var itemIdProp) && itemIdProp.ValueKind == JsonValueKind.String)
+                        {
+                            var itemId = itemIdProp.GetString();
+                            if (!string.IsNullOrWhiteSpace(itemId) && !itemIds.Add(itemId)) { error = $"Section #{index} item #{itemIndex}: id trùng lặp."; return false; }
+                        }
+                        foreach (var textField in new[] { "title", "content" })
+                        {
+                            if (item.TryGetProperty(textField, out var fieldProp) && fieldProp.ValueKind != JsonValueKind.String)
+                            { error = $"Section #{index} item #{itemIndex}: \"{textField}\" phải là chuỗi."; return false; }
+                        }
+                    }
+                }
+            }
+
+            return true;
+        }
+        catch (JsonException)
+        {
+            error = "Content JSON không hợp lệ.";
             return false;
         }
     }

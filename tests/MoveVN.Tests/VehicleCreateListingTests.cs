@@ -288,7 +288,8 @@ public class VehicleCreateListingTests
                 regionalPriceSync: null!,
                 receiptStore: null!,
                 unitOfWork: null!,
-                aiVehicleSearchClient: null!);
+                aiVehicleSearchClient: null!,
+                translatorClient: null!);
         }
 
         public static CreateVehicleRequest ValidRequest() => new()

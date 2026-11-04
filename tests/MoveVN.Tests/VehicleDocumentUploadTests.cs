@@ -478,7 +478,7 @@ public class VehicleDocumentUploadTests
             Ai = new FakeAi(recommendation, Cloud);
             UnitOfWork = new FakeUnitOfWork(Context);
             Service = new VehicleService(new VehicleCatalogRepository(Context), new FakePricing(), Cloud, Ai,
-                Logs, Limiter, null!, Receipts, UnitOfWork, DescriptionAi);
+                Logs, Limiter, null!, Receipts, UnitOfWork, DescriptionAi, null!);
         }
 
         public static CreateVehicleRequest CreateRequest() => new()
@@ -511,10 +511,10 @@ public class VehicleDocumentUploadTests
         public Task<VehicleDocumentPreviewResponse> PreviewAsync()
             => Service.PreviewDocumentAsync(20, new MemoryStream([1, 2, 3]), "cavet.png", "Motorbike", 1, 2, "59X1-12345");
 
-        public Task<VehicleResponse> CompleteAsync(string verificationId, byte[]? file = null, CreateVehicleRequest? request = null, long ownerId = 20)
+        public Task<VehicleDetailResponse> CompleteAsync(string verificationId, byte[]? file = null, CreateVehicleRequest? request = null, long ownerId = 20)
             => Service.CreateVerifiedAsync(ownerId, request ?? CreateRequest(), new MemoryStream(file ?? [1, 2, 3]), "cavet.png", verificationId);
 
-        public Task<VehicleResponse> UploadAsync()
+        public Task<VehicleDetailResponse> UploadAsync()
             => Service.UploadDocumentAsync(10, 20, new MemoryStream([1, 2, 3]), "cavet.png");
 
         public ValueTask DisposeAsync() => Context.DisposeAsync();

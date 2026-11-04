@@ -112,6 +112,7 @@ public class DriverLicenseCooldownSubmitTests
         public IQueryable<Booking> Bookings => Empty<Booking>();
         public IQueryable<CmsPage> CmsPages => Empty<CmsPage>();
     public IQueryable<CmsAsset> CmsAssets => Empty<CmsAsset>();
+        public IQueryable<CmsPageTranslation> CmsPageTranslations => Empty<CmsPageTranslation>();
         public IQueryable<OwnerProfile> OwnerProfiles => Empty<OwnerProfile>();
         public IQueryable<User> Users => Empty<User>();
 

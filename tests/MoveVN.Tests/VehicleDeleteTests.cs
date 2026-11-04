@@ -163,7 +163,8 @@ public class VehicleDeleteTests
                 regionalPriceSync: null!,
                 receiptStore: null!,
                 unitOfWork: null!,
-                aiVehicleSearchClient: null!);
+                aiVehicleSearchClient: null!,
+                translatorClient: null!);
         }
 
         public async Task AddBookingAsync(string status, DateTime endDate)

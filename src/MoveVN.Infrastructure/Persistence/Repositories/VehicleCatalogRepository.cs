@@ -40,6 +40,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
     public IQueryable<Booking> Bookings => _context.Bookings.AsQueryable();
     public IQueryable<CmsPage> CmsPages => _context.CmsPages.AsQueryable();
     public IQueryable<CmsAsset> CmsAssets => _context.CmsAssets.AsQueryable();
+    public IQueryable<CmsPageTranslation> CmsPageTranslations => _context.CmsPageTranslations.AsQueryable();
 
     public IQueryable<OwnerProfile> OwnerProfiles => _context.OwnerProfiles.AsQueryable();
 
