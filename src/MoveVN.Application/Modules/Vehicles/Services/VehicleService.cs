@@ -28,6 +28,7 @@ public class VehicleService : IVehicleService
     private readonly IUnitOfWork _unitOfWork;
     private readonly IRegionalPriceSyncService _regionalPriceSync;
     private readonly IAiVehicleSearchClient _aiVehicleSearchClient;
+    private readonly IAzureTranslatorClient _translatorClient;
 
     public VehicleService(
         IVehicleCatalogRepository repository,
@@ -39,10 +40,12 @@ public class VehicleService : IVehicleService
         IRegionalPriceSyncService regionalPriceSync,
         IVehicleDocumentVerificationReceiptStore receiptStore,
         IUnitOfWork unitOfWork,
-        IAiVehicleSearchClient aiVehicleSearchClient)
+        IAiVehicleSearchClient aiVehicleSearchClient,
+        IAzureTranslatorClient translatorClient)
     {
         _repository = repository;
         _pricingCalculator = pricingCalculator;
+        _translatorClient = translatorClient;
         _cloudinaryService = cloudinaryService;
         _vehicleRegistrationVerificationService = vehicleRegistrationVerificationService;
         _vehicleVerificationLogService = vehicleVerificationLogService;
@@ -60,7 +63,7 @@ public class VehicleService : IVehicleService
         CancellationToken cancellationToken = default)
         => await _repository.GetOwnerVehiclesAsync(ownerId, type, keyword, sortBy, page, pageSize, brandId, modelId, status, fuelType, seatCount, transmission, bodyType, bikeType, engineCapacity, cancellationToken);
 
-    public async Task<VehicleResponse> GetByIdAsync(long id, long ownerId, CancellationToken cancellationToken = default)
+    public async Task<VehicleDetailResponse> GetByIdAsync(long id, long ownerId, CancellationToken cancellationToken = default)
     {
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
@@ -89,7 +92,7 @@ public class VehicleService : IVehicleService
         var documentEntities = await _repository.GetVehicleDocumentsAsync(vehicle.Id, includeDeleted: false, cancellationToken);
         var documents = documentEntities.Select(ToVehicleDocumentResponse).ToList();
 
-        return new VehicleResponse
+        return new VehicleDetailResponse
         {
             Id = vehicle.Id,
             OwnerId = vehicle.OwnerId,
@@ -104,6 +107,7 @@ public class VehicleService : IVehicleService
             LicensePlate = vehicle.LicensePlate,
             OdometerKm = vehicle.OdometerKm,
             Description = vehicle.Description,
+            DescriptionEn = vehicle.DescriptionEn,
             Address = vehicle.Address,
             AreaId = vehicle.AreaId,
             Latitude = vehicle.Latitude,
@@ -138,7 +142,7 @@ public class VehicleService : IVehicleService
         };
     }
 
-    public async Task<VehicleResponse> CreateAsync(long ownerId, CreateVehicleRequest request, CancellationToken cancellationToken = default)
+    public async Task<VehicleDetailResponse> CreateAsync(long ownerId, CreateVehicleRequest request, CancellationToken cancellationToken = default)
     {
         if (!string.IsNullOrWhiteSpace(request.DocumentFileUrl))
             throw new AppException(ErrorCode.VEHICLE_DOCUMENT_FILE_REQUIRED);
@@ -193,6 +197,7 @@ public class VehicleService : IVehicleService
             LicensePlate = request.LicensePlate,
             OdometerKm = request.OdometerKm,
             Description = request.Description,
+            DescriptionEn = string.IsNullOrWhiteSpace(request.DescriptionEn) ? null : request.DescriptionEn.Trim(),
             Address = request.Address,
             AreaId = request.AreaId,
             Latitude = request.Latitude,
@@ -336,7 +341,42 @@ public class VehicleService : IVehicleService
         }
     }
 
-    public async Task<VehicleResponse> CreateVerifiedAsync(
+    public async Task<VehicleDescriptionTranslationResponse> TranslateVehicleDescriptionAsync(
+        VehicleDescriptionTranslationRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var text = request.Text?.Trim();
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Nội dung cần dịch không được để trống."]);
+        }
+
+        if (text.Length > 1500)
+        {
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Nội dung mô tả tối đa 1500 ký tự."]);
+        }
+
+        if (!_translatorClient.IsConfigured)
+        {
+            throw new AppException(ErrorCode.TRANSLATOR_NOT_CONFIGURED);
+        }
+
+        try
+        {
+            var translated = await _translatorClient.TranslateAsync(text, "en", "vi", cancellationToken);
+            return new VehicleDescriptionTranslationResponse { Text = translated };
+        }
+        catch (TaskCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new AppException(ErrorCode.VEHICLE_DESCRIPTION_TRANSLATION_FAILED);
+        }
+        catch (Exception exception) when (exception is HttpRequestException or InvalidOperationException or System.Text.Json.JsonException)
+        {
+            throw new AppException(ErrorCode.VEHICLE_DESCRIPTION_TRANSLATION_FAILED);
+        }
+    }
+
+    public async Task<VehicleDetailResponse> CreateVerifiedAsync(
         long ownerId, CreateVehicleRequest request, Stream documentStream, string documentFileName, string verificationId,
         CancellationToken cancellationToken = default)
     {
@@ -507,7 +547,7 @@ public class VehicleService : IVehicleService
         };
     }
 
-    public async Task<VehicleResponse> UploadDocumentAsync(long id, long ownerId, Stream fileStream, string fileName, CancellationToken cancellationToken = default)
+    public async Task<VehicleDetailResponse> UploadDocumentAsync(long id, long ownerId, Stream fileStream, string fileName, CancellationToken cancellationToken = default)
     {
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
@@ -634,7 +674,7 @@ public class VehicleService : IVehicleService
         return await GetByIdAsync(vehicle.Id, ownerId, cancellationToken);
     }
 
-    public async Task<VehicleResponse> UpdateAsync(long id, long ownerId, UpdateVehicleRequest request, CancellationToken cancellationToken = default)
+    public async Task<VehicleDetailResponse> UpdateAsync(long id, long ownerId, UpdateVehicleRequest request, CancellationToken cancellationToken = default)
     {
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
@@ -667,6 +707,7 @@ public class VehicleService : IVehicleService
                 || existingPrimaryImageIndex != requestedPrimaryImageIndex);
         var requiresReview = vehicle.Year != request.Year
             || !SameText(vehicle.Description, request.Description)
+            || (request.DescriptionEn is not null && !SameText(vehicle.DescriptionEn, request.DescriptionEn))
             || !SameText(vehicle.Address, request.Address)
             || vehicle.AreaId != request.AreaId
             || vehicle.Latitude != request.Latitude
@@ -677,6 +718,9 @@ public class VehicleService : IVehicleService
         vehicle.Year = request.Year;
         vehicle.OdometerKm = request.OdometerKm;
         vehicle.Description = request.Description;
+        // Omitted = keep existing EN (older mobile builds don't send it); empty string = clear.
+        if (request.DescriptionEn is not null)
+            vehicle.DescriptionEn = string.IsNullOrWhiteSpace(request.DescriptionEn) ? null : request.DescriptionEn.Trim();
         vehicle.Address = request.Address;
         vehicle.AreaId = request.AreaId;
         vehicle.Latitude = request.Latitude;

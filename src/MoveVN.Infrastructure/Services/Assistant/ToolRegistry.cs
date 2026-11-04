@@ -223,7 +223,7 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
         var cards = new List<AssistantVehicleCard>();
         foreach (var v in result.Result.Items)
         {
-            var detail = await vehicles.GetVehicleDetailAsync(v.Id, ct);
+            var detail = await vehicles.GetVehicleDetailAsync(v.Id, null, ct);
             var variant = detail.VariantId.HasValue ? await db.VehicleModelVariant.AsNoTracking().SingleOrDefaultAsync(x => x.Id == detail.VariantId, ct) : null;
             // Defense in depth: a parser/repository regression must not violate the minimum seats.
             if (requested["seatsMin"] != null && (variant?.SeatCount ?? 0) < requested["seatsMin"]!.GetValue<int>()) continue;
