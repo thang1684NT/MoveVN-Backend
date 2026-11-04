@@ -19,10 +19,20 @@ public class CmsPagesController : BaseApiController
     public async Task<ActionResult<ApiResponse<List<CmsPageNavigationItem>>>> GetNavigation(
         [FromQuery] string? contentType,
         [FromQuery] string? category,
+        [FromQuery] string? lang,
         CancellationToken cancellationToken = default)
-        => Success(await _service.GetNavigationAsync(contentType, category, cancellationToken));
+    {
+        var effectiveLang = MoveVN.Api.Extensions.LangResolver.Resolve(Request, lang);
+        return Success(await _service.GetNavigationAsync(contentType, category, effectiveLang, cancellationToken));
+    }
 
     [HttpGet("{slug}")]
-    public async Task<ActionResult<ApiResponse<CmsPageResponse?>>> GetBySlug(string slug, CancellationToken cancellationToken = default)
-        => Success(await _service.GetBySlugAsync(slug, cancellationToken));
+    public async Task<ActionResult<ApiResponse<CmsPageResponse?>>> GetBySlug(
+        string slug,
+        [FromQuery] string? lang,
+        CancellationToken cancellationToken = default)
+    {
+        var effectiveLang = MoveVN.Api.Extensions.LangResolver.Resolve(Request, lang);
+        return Success(await _service.GetBySlugAsync(slug, effectiveLang, cancellationToken));
+    }
 }

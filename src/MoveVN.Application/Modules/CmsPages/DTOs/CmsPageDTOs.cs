@@ -28,6 +28,10 @@ public class CmsPageResponse
     public long UpdatedBy { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime UpdatedAt { get; set; }
+    /// <summary>Locale thực tế đã resolve cho Title/Description/Content ("en"|"vi"). Null khi không áp dụng.</summary>
+    public string? ResolvedLocale { get; set; }
+    /// <summary>Chỉ set ở admin list: trạng thái bản EN ("missing"|"stale"|"ok"). Null khi không áp dụng.</summary>
+    public string? EnState { get; set; }
 }
 
 public class CreateCmsPageRequest
@@ -112,4 +116,26 @@ public class SaveCmsPageResult
     public List<CmsFailedFileInfo> FailedFiles { get; set; } = [];
     public List<string> RemovedPublicIds { get; set; } = [];
     public List<string> Warnings { get; set; } = [];
+}
+
+public class CmsPageTranslationResponse
+{
+    public string Locale { get; set; } = "en";
+    public string Title { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string Content { get; set; } = string.Empty;
+    public int Version { get; set; }
+    public long UpdatedBy { get; set; }
+    public DateTime UpdatedAt { get; set; }
+    /// <summary>"ok" | "stale" (vi s?a sau l?n luu en). "missing" ch? xu?t hi?n qua EnState ? list admin.</summary>
+    public string State { get; set; } = "ok";
+}
+
+public class SaveCmsPageTranslationRequest
+{
+    public string Title { get; set; } = string.Empty;
+    public string? Description { get; set; }
+    public string Content { get; set; } = string.Empty;
+    /// <summary>Optimistic concurrency: version d� n?p ? form. Thi?u = b? qua ki?m tra (r?i ro ghi d�).</summary>
+    public int? ExpectedVersion { get; set; }
 }

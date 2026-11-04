@@ -156,6 +156,8 @@ public sealed class ErrorCode
     public static readonly ErrorCode CMS_IMAGE_INVALID = new("CMS_11004", "Ảnh CMS không hợp lệ. Chỉ chấp nhận JPG/PNG/WebP dưới 5MB.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode CMS_TOO_MANY_IMAGES = new("CMS_11005", "Trang CMS vượt quá số lượng ảnh cho phép trong một lần lưu.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode CMS_INVALID_COMBINATION = new("CMS_11006", "Category không hợp lệ với ContentType.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode CMS_TRANSLATION_LOCALE_INVALID = new("CMS_11007", "Locale bản dịch không hỗ trợ. Chỉ chấp nhận \"en\"; tiếng Việt chỉ được sửa qua luồng lưu chính.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode CMS_TRANSLATION_CONTENT_INVALID = new("CMS_11008", "Nội dung bản dịch không hợp lệ (thiếu title/content hoặc JSON v2 sai cấu trúc).", HttpStatusCode.BadRequest);
 
     public static readonly ErrorCode BANNER_NOT_FOUND = new("BANNER_12001", "Không tìm thấy banner.", HttpStatusCode.NotFound);
     public static readonly ErrorCode BANNER_PROMOTION_NOT_FOUND = new("BANNER_12002", "Không tìm thấy khuyến mãi.", HttpStatusCode.NotFound);

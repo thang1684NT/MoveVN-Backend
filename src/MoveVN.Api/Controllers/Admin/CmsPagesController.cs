@@ -138,6 +138,29 @@ public class CmsPagesController : BaseApiController
         return value;
     }
 
+    [HttpGet("{id}/translations")]
+    public async Task<ActionResult<ApiResponse<List<CmsPageTranslationResponse>>>> GetTranslations(int id, CancellationToken cancellationToken = default)
+        => Success(await _service.GetTranslationsAsync(id, cancellationToken));
+
+    [HttpGet("{id}/translations/{locale}")]
+    public async Task<ActionResult<ApiResponse<CmsPageTranslationResponse?>>> GetTranslation(int id, string locale, CancellationToken cancellationToken = default)
+        => Success(await _service.GetTranslationAsync(id, locale, cancellationToken));
+
+    [HttpPut("{id}/translations/{locale}")]
+    public async Task<ActionResult<ApiResponse<CmsPageTranslationResponse>>> SaveTranslation(
+        int id,
+        string locale,
+        [FromBody] SaveCmsPageTranslationRequest request,
+        CancellationToken cancellationToken = default)
+        => Success(await _service.SaveTranslationAsync(id, locale, request, _currentUser.UserId ?? 0, cancellationToken));
+
+    [HttpDelete("{id}/translations/{locale}")]
+    public async Task<ActionResult<ApiResponse<object>>> DeleteTranslation(int id, string locale, CancellationToken cancellationToken = default)
+    {
+        await _service.DeleteTranslationAsync(id, locale, cancellationToken);
+        return Success(new object());
+    }
+
     private static bool? ParseOptionalBool(IFormCollection form, string key)
     {
         var raw = GetField(form, key);
