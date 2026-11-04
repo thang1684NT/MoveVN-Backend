@@ -29,10 +29,18 @@ public static class PromotionEligibility
     {
         if (!promo.IsActive)
             return "Mã khuyến mãi đã bị vô hiệu hóa.";
+        // Every non-Approved state is unusable. The repository filter and this rule
+        // must agree, otherwise preview could advertise a voucher that checkout
+        // rejects — notably PendingAdmin, which waits for a second, different admin
+        // before any platform money is committed.
         if (promo.ApprovalStatus == "Pending")
             return "Mã khuyến mãi đang chờ chủ xe duyệt.";
+        if (promo.ApprovalStatus == "PendingAdmin")
+            return "Mã khuyến mãi đang chờ admin thứ hai duyệt.";
         if (promo.ApprovalStatus == "Rejected")
             return "Mã khuyến mãi đã bị từ chối.";
+        if (promo.ApprovalStatus != "Approved")
+            return "Mã khuyến mãi chưa được duyệt.";
         if (promo.StartAt > now)
             return "Mã khuyến mãi chưa đến hạn sử dụng.";
         if (promo.EndAt.HasValue && promo.EndAt.Value < now)

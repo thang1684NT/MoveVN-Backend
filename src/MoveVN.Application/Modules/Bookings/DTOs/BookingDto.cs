@@ -46,6 +46,12 @@ public class BookingResponse
     public decimal? PlatformFeeValue { get; set; }
     public decimal DepositAmount { get; set; }
     public decimal TotalAmount { get; set; }
+    /// <summary>Tổng tiền đã thu thực tế đang giữ trong escrow (cọc + phần còn lại + cọc bổ sung).</summary>
+    public decimal PaidAmount { get; set; }
+    /// <summary>Số tiền thuê còn phải thu = TotalAmount - PaidAmount (không âm).</summary>
+    public decimal RemainingAmount { get; set; }
+    /// <summary>Khách còn có thể thanh toán nốt phần còn lại trực tuyến hay không.</summary>
+    public bool CanPayRemaining { get; set; }
     public decimal EscrowAmount { get; set; }
     public string EscrowStatus { get; set; } = "None";
     public DateTime? EscrowHeldAt { get; set; }

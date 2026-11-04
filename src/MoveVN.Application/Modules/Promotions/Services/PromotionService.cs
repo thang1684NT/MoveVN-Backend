@@ -14,6 +14,13 @@ namespace MoveVN.Application.Modules.Promotions.Services;
 public class PromotionService : IPromotionService
 {
     private const decimal MaxPromotionAmount = 1_000_000_000m;
+
+    // Voucher SHARED: chủ xe phải thực sự chịu một phần chi phí. Trước đây chỉ
+    // chặn <= 0 nên "Shared 1%" vẫn được tạo, thực chất là nền tảng chịu 99%.
+    // 10% là ngưỡng tối thiểu tạm thời; PO có thể nâng bằng cách đổi hằng số này
+    // sau khi chốt chính sách tài chính.
+    private const decimal MinOwnerBearsPercent = 10m;
+
     private const int MaxPromotionCodeLength = 50;
     private const int MaxPromotionNameLength = 200;
     private const int MaxPromotionDescriptionLength = 2000;
@@ -119,8 +126,13 @@ public class PromotionService : IPromotionService
         }
 
         // Admin-published global campaigns (OwnerId = null, Owner/Shared) take effect
-        // per owner only after that owner opts in, so they are Approved immediately.
+        // per owner only after that owner opts in, so they need no owner-level review.
         var isGlobalCampaign = !ownerId.HasValue && whoBears is "Owner" or "Shared";
+
+        // Platform-funded vouchers (SYSTEM = 100% platform, SHARED = split) are the
+        // only campaigns where one admin could commit the platform's own money.
+        // They must pass a second, different admin before they can be used.
+        var requiresSecondAdmin = actor.IsAdmin && whoBears is "System" or "Shared";
 
         var entity = new Promotion
         {
@@ -141,8 +153,11 @@ public class PromotionService : IPromotionService
             IsActive = true,
             ApprovalStatus = actor.IsOwner
                 ? "Pending"
-                : (whoBears == "System" || isGlobalCampaign) ? "Approved" : "Pending",
+                : requiresSecondAdmin
+                    ? "PendingAdmin"
+                    : (whoBears == "Owner" && !isGlobalCampaign) ? "Pending" : "Approved",
             CreatedByRole = actor.IsOwner ? "Owner" : "Admin",
+            CreatedByUserId = actor.IsAdmin ? actor.UserId : null,
             CreatedAt = DateTime.UtcNow,
             UpdatedAt = DateTime.UtcNow,
         };
@@ -281,25 +296,26 @@ public class PromotionService : IPromotionService
         if (PromotionEligibility.CheckBasics(promo, now) is { } basicFailure)
             return Fail(basicFailure);
 
-        // Authoritative order amount. When the client sends the rental window the
-        // server prices it exactly like booking creation (dynamic quote + long-rental
-        // tier discount) instead of trusting the posted TotalAmount.
-        var orderAmount = req.TotalAmount;
-        var pricedByServer = false;
-        if (_pricingService is not null && req.VehicleId > 0
-            && req.StartDate.HasValue && req.EndDate.HasValue)
-        {
-            var start = RentalAvailabilityRules.InputToUtc(req.StartDate.Value);
-            var end = RentalAvailabilityRules.InputToUtc(req.EndDate.Value);
-            if (end <= start)
-                return Fail("Thời gian thuê không hợp lệ.");
+        // Authoritative order amount: always priced by the server from the vehicle
+        // and rental window, exactly like booking creation (dynamic quote + long-rental
+        // tier discount). The client-supplied TotalAmount is deliberately NEVER read:
+        // otherwise a caller could inflate the order value to pass MinOrderAmount or
+        // to receive a larger fixed discount than the real booking is worth.
+        if (_pricingService is null)
+            return Fail("Không thể kiểm tra giá trị đơn thuê. Vui lòng thử lại sau.");
+        if (req.VehicleId <= 0 || !req.StartDate.HasValue || !req.EndDate.HasValue)
+            return Fail("Vui lòng chọn xe và thời gian thuê trước khi áp dụng mã khuyến mãi.");
 
-            var totalDays = Math.Max(1, (int)Math.Ceiling((end - start).TotalDays));
-            var quote = await _pricingService.CreateQuoteAsync(
-                req.VehicleId, start, end, persistQuote: false, ct);
-            orderAmount = PromotionDiscountCalculator.ApplyRentalTierDiscount(quote.TotalDynamicPrice, totalDays);
-            pricedByServer = true;
-        }
+        var start = RentalAvailabilityRules.InputToUtc(req.StartDate.Value);
+        var end = RentalAvailabilityRules.InputToUtc(req.EndDate.Value);
+        if (end <= start)
+            return Fail("Thời gian thuê không hợp lệ.");
+
+        var totalDays = Math.Max(1, (int)Math.Ceiling((end - start).TotalDays));
+        var quote = await _pricingService.CreateQuoteAsync(
+            req.VehicleId, start, end, persistQuote: false, ct);
+        var orderAmount = PromotionDiscountCalculator.ApplyRentalTierDiscount(quote.TotalDynamicPrice, totalDays);
+        var pricedByServer = true;
 
         if (orderAmount <= 0m)
             return Fail("Không xác định được giá trị đơn thuê.");
@@ -516,6 +532,9 @@ public class PromotionService : IPromotionService
             throw new ValidationException(["Chiến dịch chung được tham gia bằng đăng ký tham gia, không duyệt toàn hệ thống."]);
         if (entity.OwnerId != ownerId)
             throw new ValidationException(["Bạn không có quyền duyệt mã này."]);
+        if (entity.ApprovalStatus == "PendingAdmin")
+            throw new ValidationException([
+                "Voucher đang chờ admin thứ hai của nền tảng duyệt. Vui lòng duyệt lại sau khi bước đó hoàn tất."]);
         if (entity.ApprovalStatus != "Pending")
             throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
         entity.ApprovalStatus = "Approved";
@@ -535,7 +554,7 @@ public class PromotionService : IPromotionService
             throw new ValidationException(["Chiến dịch chung được từ chối bằng thao tác tham gia, không từ chối toàn hệ thống."]);
         if (entity.OwnerId != ownerId)
             throw new ValidationException(["Bạn không có quyền từ chối mã này."]);
-        if (entity.ApprovalStatus != "Pending")
+        if (entity.ApprovalStatus is not ("Pending" or "PendingAdmin"))
             throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
         entity.ApprovalStatus = "Rejected";
         entity.UpdatedAt = DateTime.UtcNow;
@@ -556,15 +575,53 @@ public class PromotionService : IPromotionService
         return await MapManyAsync(items, ownerId, ct);
     }
 
-    public async Task<PromotionResponse> AdminUpdateApprovalAsync(long id, string status, CancellationToken ct)
+    public async Task<PromotionResponse> AdminUpdateApprovalAsync(
+        long id, string status, long actorUserId, CancellationToken ct = default)
     {
         var entity = await _repo.GetByIdAsync(id, ct)
             ?? throw new NotFoundException("Không tìm thấy mã khuyến mãi.");
-        if (entity.CreatedByRole != "Owner")
-            throw new ValidationException(["Admin chỉ duyệt/từ chối mã do chủ xe tạo."]);
-        if (entity.ApprovalStatus != "Pending")
-            throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
-        entity.ApprovalStatus = status;
+
+        if (status is not ("Approved" or "Rejected"))
+            throw new ValidationException(["Trạng thái duyệt không hợp lệ."]);
+
+        if (entity.CreatedByRole == "Owner")
+        {
+            // Owner-created promotions (never System-funded) are reviewed once by an admin.
+            if (entity.ApprovalStatus != "Pending")
+                throw new ValidationException(["Mã này không ở trạng thái chờ duyệt."]);
+
+            entity.ApprovalStatus = status;
+        }
+        else
+        {
+            // Platform-funded vouchers created by an admin need a second, different admin.
+            if (entity.ApprovalStatus != "PendingAdmin")
+            {
+                throw new ValidationException([
+                    "Mã do admin tạo chỉ duyệt ở trạng thái chờ admin thứ hai (PendingAdmin)."]);
+            }
+            if (entity.CreatedByUserId.HasValue && entity.CreatedByUserId.Value == actorUserId)
+            {
+                throw new ValidationException([
+                    "Bạn là người tạo voucher này. Cần một admin khác duyệt để tránh một người tự cam kết tiền của nền tảng."]);
+            }
+
+            if (status == "Rejected")
+            {
+                entity.ApprovalStatus = "Rejected";
+            }
+            else
+            {
+                // SHARED scoped to one owner also needs that owner's consent because
+                // they bear a real share. SYSTEM is fully platform-funded, so the
+                // second admin approval is enough.
+                entity.ApprovalStatus =
+                    entity.OwnerId.HasValue && entity.WhoBears == "Shared"
+                        ? "Pending"
+                        : "Approved";
+            }
+        }
+
         entity.UpdatedAt = DateTime.UtcNow;
         _repo.Update(entity);
         await _repo.SaveChangesAsync(ct);
@@ -844,8 +901,15 @@ public class PromotionService : IPromotionService
             throw new ValidationException(["Vui lòng chọn ngày bắt đầu."]);
         if (req.EndAt.HasValue && ToUtc(req.EndAt.Value) < ToUtc(req.StartAt))
             throw new ValidationException(["Ngày kết thúc phải sau ngày bắt đầu."]);
-        if (whoBears == "Shared" && (req.OwnerBearsPercent is null or <= 0 or >= 100))
-            throw new ValidationException(["Phần trăm chủ xe chịu phải lớn hơn 0 và nhỏ hơn 100."]);
+        if (whoBears == "Shared")
+        {
+            if (req.OwnerBearsPercent is null or <= 0 or >= 100)
+                throw new ValidationException(["Phần trăm chủ xe chịu phải lớn hơn 0 và nhỏ hơn 100."]);
+            if (req.OwnerBearsPercent.Value < MinOwnerBearsPercent)
+                throw new ValidationException([
+                    $"Voucher Shared phải để chủ xe chịu tối thiểu {MinOwnerBearsPercent:0}% giá trị giảm; " +
+                    "thấp hơn mức này nghĩa là nền tảng chịu gần như toàn bộ chi phí, hãy dùng voucher System."]);
+        }
     }
 
     private static void ValidateUpdateFinancials(Promotion entity, UpdatePromotionRequest req)
@@ -889,13 +953,24 @@ public class PromotionService : IPromotionService
         if (req.WhoBears is not null)
         {
             ValidateWhoBears(req.WhoBears);
-            if (req.WhoBears == "Shared" && (req.OwnerBearsPercent is null or <= 0 or >= 100))
-                throw new ValidationException(["Phần trăm chủ xe chịu phải lớn hơn 0 và nhỏ hơn 100."]);
+            if (req.WhoBears == "Shared")
+            {
+                if (req.OwnerBearsPercent is null or <= 0 or >= 100)
+                    throw new ValidationException(["Phần trăm chủ xe chịu phải lớn hơn 0 và nhỏ hơn 100."]);
+                if (req.OwnerBearsPercent.Value < MinOwnerBearsPercent)
+                    throw new ValidationException([
+                        $"Voucher Shared phải để chủ xe chịu tối thiểu {MinOwnerBearsPercent:0}% giá trị giảm; " +
+                        "thấp hơn mức này nghĩa là nền tảng chịu gần như toàn bộ chi phí, hãy dùng voucher System."]);
+            }
         }
-        else if (entity.WhoBears == "Shared" && req.OwnerBearsPercent is { } split
-                 && (split <= 0 || split >= 100))
+        else if (entity.WhoBears == "Shared" && req.OwnerBearsPercent is { } split)
         {
-            throw new ValidationException(["Phần trăm chủ xe chịu phải lớn hơn 0 và nhỏ hơn 100."]);
+            if (split <= 0 || split >= 100)
+                throw new ValidationException(["Phần trăm chủ xe chịu phải lớn hơn 0 và nhỏ hơn 100."]);
+            if (split < MinOwnerBearsPercent)
+                throw new ValidationException([
+                    $"Voucher Shared phải để chủ xe chịu tối thiểu {MinOwnerBearsPercent:0}% giá trị giảm; " +
+                    "thấp hơn mức này nghĩa là nền tảng chịu gần như toàn bộ chi phí, hãy dùng voucher System."]);
         }
 
         var effectiveStart = req.StartAt.HasValue ? ToUtc(req.StartAt.Value) : entity.StartAt;
@@ -962,6 +1037,7 @@ public class PromotionService : IPromotionService
         IsActive = p.IsActive,
         ApprovalStatus = p.ApprovalStatus,
         CreatedByRole = p.CreatedByRole,
+        CreatedByUserId = p.CreatedByUserId,
         CreatedAt = p.CreatedAt,
     };
 

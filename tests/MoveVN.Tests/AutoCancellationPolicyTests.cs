@@ -13,7 +13,7 @@ public partial class BookingWalletServiceTests
     {
         var (service, _) = CreateService("wallet-auto-quote-customer-fault");
         var now = DateTime.UtcNow;
-        var booking = new Booking { Id = 71, Status = "DepositPaid", StartDate = now.AddMinutes(-30) };
+        var booking = new Booking { Id = 71, Status = "DepositPaid", StartDate = now.AddMinutes(-30), DepositAmount = 500_000m };
 
         // No-show (lỗi khách): quá hạn => theo chính sách ngày => 0% (không hoàn).
         var quote = service.BuildAutoCancellationQuote(booking, 500_000m, now,

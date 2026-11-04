@@ -25,7 +25,7 @@ public interface IPromotionService
     Task<PromotionResponse> RejectAsync(long id, long ownerId, CancellationToken ct = default);
     Task<List<PromotionResponse>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default);
     Task<List<PromotionResponse>> GetMyPromotionsAsync(long ownerId, CancellationToken ct = default);
-    Task<PromotionResponse> AdminUpdateApprovalAsync(long id, string status, CancellationToken ct = default);
+    Task<PromotionResponse> AdminUpdateApprovalAsync(long id, string status, long actorUserId, CancellationToken ct = default);
 
     // ---- owner opt-in for global campaigns ----
     Task<List<PromotionResponse>> GetInvitationsForOwnerAsync(long ownerId, CancellationToken ct = default);

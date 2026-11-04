@@ -11,6 +11,7 @@ internal sealed class FakeDisputeBookingWalletService : IBookingWalletService
     public Dictionary<string, decimal> TransfersByKey { get; } = new();
 
     public Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default) => throw new NotImplementedException();
+    public Task<decimal> GetOutstandingBalanceAsync(Booking booking, CancellationToken ct = default) => Task.FromResult(0m);
     public Task<decimal> GetUserWalletBalanceAsync(long userId, CancellationToken ct = default) => Task.FromResult(PayerWalletBalance);
     public BookingCancellationQuote BuildCancellationQuote(Booking booking, decimal paidDeposit, DateTime now) => throw new NotImplementedException();
     public BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now, string? policyMessage = null) => throw new NotImplementedException();

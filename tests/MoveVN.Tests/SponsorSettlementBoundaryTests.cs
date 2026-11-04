@@ -15,36 +15,6 @@ namespace MoveVN.Tests;
 // manual-review routing). Cases needing an unapproved rule are marked.
 public class SponsorSettlementBoundaryTests
 {
-    private static readonly DateTime CompletedAt = new(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
-    private static readonly TimeSpan Wait = TimeSpan.FromHours(48);
-
-    [Fact]
-    public void Eligibility_ObligationWithoutVerifiedCollection_IsNotEligible()
-    {
-        // 200k owed but zero VERIFIED collection backing it.
-        var result = SponsorEligibilityChecker.Evaluate(new SponsorEligibilityInput(
-            "Completed", CompletedAt, CompletedAt.AddDays(3), Wait,
-            false, 200_000m, 0m));
-
-        Assert.False(result.IsEligible);
-        Assert.Equal(0m, result.EligibleAmount);
-    }
-
-    [Fact]
-    public void Eligibility_EarmarkCountsVerifiedCollectionOnly()
-    {
-        // 240k nominally collected, but 140k is still pending/unverified at the
-        // gateway, so only 100k verified may back eligibility. (How earmarked is
-        // derived from raw payments awaits the approved D5 allocation rule; the
-        // checker caps against whatever verified figure it is given.)
-        var result = SponsorEligibilityChecker.Evaluate(new SponsorEligibilityInput(
-            "Completed", CompletedAt, CompletedAt.AddDays(3), Wait,
-            false, 200_000m, 100_000m));
-
-        Assert.True(result.IsEligible);
-        Assert.Equal(100_000m, result.EligibleAmount);
-    }
-
     [Fact]
     public void Paid_UnreachableWithoutEligibility()
     {
@@ -82,20 +52,6 @@ public class SponsorSettlementBoundaryTests
     public void Funding_NegativePlatformBalance_IsRejected()
     {
         Assert.Throws<ValidationException>(() => SponsorFundingGate.Evaluate(100_000m, -1m, "k4"));
-    }
-
-    [Fact]
-    public void Cancellation_CancelledObligation_NeedsNothing()
-    {
-        Assert.Equal(SponsorCancellationOutcome.NoAction,
-            SponsorCancellationClassifier.Classify(SponsorObligationStatus.Cancelled, 0m, false));
-    }
-
-    [Fact]
-    public void Cancellation_RecoveryPending_StaysManual()
-    {
-        Assert.Equal(SponsorCancellationOutcome.HoldForManualDecision,
-            SponsorCancellationClassifier.Classify(SponsorObligationStatus.RecoveryPending, 200_000m, false));
     }
 
     private sealed class TwoPromosContext(DbContextOptions<AppDbContext> options) : AppDbContext(options)

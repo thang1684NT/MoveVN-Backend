@@ -221,7 +221,7 @@ public class SponsorObligationBookingIntegrationTests
 
         public PromotionService NewPromotionService() => new(
             new PromotionRepository(Db),
-            pricingService: null,
+            pricingService: new FixedPricingService(),
             systemConfigService: Config,
             sponsorBudgetRepo: new SponsorBudgetRepository(Db),
             sponsorObligationRepo: new SponsorObligationRepository(Db),
@@ -322,16 +322,39 @@ public class SponsorObligationBookingIntegrationTests
 
         var response = await svc.CreateAsync(fx.NewRequest("OWNER200"), 3, CancellationToken.None);
 
-        // Request spans 2 calendar days but InputToUtc expands to day boundaries
-        // (3 rental days -> 5% long-rental tier): 1M - 50k - 200k voucher = 750k.
-        // Fee stays on the pre-voucher price: 10% x 950k = 95k.
+        // Fee is charged on the POST-voucher rental amount, so the 200k voucher
+        // lowers the base: 10% x 750k = 75k (previously wrongly charged on 950k).
         Assert.Equal(750_000m, response.TotalAmount);
         Assert.Equal(750_000m, response.DepositAmount);
-        Assert.Equal(95_000m, response.PlatformFee);
+        Assert.Equal(75_000m, response.PlatformFee);
         Assert.Equal(0, await fx.Db.Set<SponsorObligation>().CountAsync());
         var usage = await fx.Db.PromotionUsages.SingleAsync();
         Assert.Equal(200_000m, usage.OwnerPaidAmount);
         Assert.Equal(0m, usage.SystemPaidAmount);
+    }
+
+    [Fact]
+    public async Task PlatformFee_ExcludesDeliveryFee_AndUsesPostVoucherRental()
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        var vehicle = await fx.Db.Vehicles.SingleAsync(v => v.Id == 10);
+        vehicle.Latitude = 21.0000m;
+        vehicle.Longitude = 105.8000m;
+        vehicle.DeliveryFreeRadiusKm = 1m;
+        vehicle.DeliveryFeePerKm = 10_000m;
+        vehicle.DeliveryMaxRadiusKm = 50m;
+        await fx.Db.SaveChangesAsync();
+
+        var request = fx.NewRequest("OWNER200");
+        request.PickupLatitude = 21.1000m;
+        request.PickupLongitude = 105.9000m;
+        var response = await fx.NewService().CreateAsync(request, 3, CancellationToken.None);
+
+        Assert.True(response.DeliveryFee > 0m);
+        // Delivery fee is passed through to the owner and must never be taxed.
+        // Fee = 10% x (total - delivery) = 10% x post-voucher rental (750k).
+        Assert.Equal(75_000m, response.PlatformFee);
+        Assert.Equal(750_000m, response.TotalAmount - response.DeliveryFee);
     }
 
     [Fact]
@@ -553,7 +576,8 @@ public class SponsorObligationBookingIntegrationTests
         {
             Code = "SYS200",
             VehicleId = 10,
-            TotalAmount = 950_000m,
+            StartDate = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc),
         }, customerId: 3, CancellationToken.None);
 
         Assert.False(preview.Success);
@@ -712,7 +736,8 @@ public class SponsorObligationBookingIntegrationTests
         {
             Code = "GLOBAL200",
             VehicleId = 12, // vehicle of owner 5, not opted in
-            TotalAmount = 950_000m,
+            StartDate = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc),
         };
 
         var pendingPreview = await promotionService.ValidateAndCalculateAsync(
@@ -835,9 +860,14 @@ public class SponsorObligationBookingIntegrationTests
             Code = "ADMINSYS", Name = "Admin system", DiscountType = "Fixed", DiscountValue = 50_000m,
             VehicleType = "All", WhoBears = "System", StartAt = DateTime.UtcNow, MaxUsageCount = 10,
         }, PromotionActor.Admin(1), CancellationToken.None);
-        Assert.Equal("Approved", system.ApprovalStatus);
+        Assert.Equal("PendingAdmin", system.ApprovalStatus);
         Assert.Null(system.OwnerId);
         Assert.Equal("System", system.Scope);
+
+        // Two-step approval: the creating admin cannot self-approve; another admin must.
+        var approvedSystem = await service.AdminUpdateApprovalAsync(
+            system.Id, "Approved", actorUserId: 2, CancellationToken.None);
+        Assert.Equal("Approved", approvedSystem.ApprovalStatus);
 
         var global = await service.CreateAsync(new CreatePromotionRequest
         {

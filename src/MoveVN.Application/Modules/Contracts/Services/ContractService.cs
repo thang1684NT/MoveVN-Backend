@@ -1291,11 +1291,15 @@ public class ContractService : IContractService
             : 0m;
         var discountPercent = BookingService.GetDiscountPercent(previous.Schedule.TotalDays + additionalDays);
         var afterDiscount = newBasePrice - Math.Round(newBasePrice * discountPercent / 100m, 0);
+        var newTotalAmount = afterDiscount - previous.Money.PromotionDiscount + previous.Money.DeliveryFee;
+        // Booking creation charges the platform fee on the post-voucher rental amount
+        // (delivery excluded, voucher discount applied). An extension must keep the
+        // same base or a large voucher leaves the deposit unable to cover the fee.
+        var feeBase = Math.Max(newTotalAmount - previous.Money.DeliveryFee, 0m);
         var newPlatformFee = previous.Money.PlatformFeeType == "Fixed"
             ? previous.Money.PlatformFee
-            : Math.Round(afterDiscount * (previous.Money.PlatformFeeType == "Percent" && previous.Money.PlatformFeeValue.HasValue
+            : Math.Round(feeBase * (previous.Money.PlatformFeeType == "Percent" && previous.Money.PlatformFeeValue.HasValue
                 ? previous.Money.PlatformFeeValue.Value / 100m : platformFeeRate), 0);
-        var newTotalAmount = afterDiscount - previous.Money.PromotionDiscount + previous.Money.DeliveryFee;
         if (newTotalAmount <= 0m)
             throw new ValidationException(["Tổng tiền gia hạn phải lớn hơn 0."]);
 

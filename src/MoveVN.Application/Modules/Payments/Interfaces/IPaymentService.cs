@@ -20,4 +20,16 @@ public interface IPaymentService
     /// Thanh toán tiền cọc bằng số dư ví MoveVN (không qua PayOS).
     /// </summary>
     Task<WalletDepositPaymentResponse> PayDepositWithWalletAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Tạo link PayOS để thu nốt phần tiền thuê còn lại sau cọc (không thu vượt
+    /// số đã xác nhận). Chỉ áp dụng cho booking đang giữ escrow.
+    /// </summary>
+    Task<CreatePaymentLinkResponse> CreateRemainingPaymentLinkAsync(long bookingId, long customerId, string? returnUrl = null, CancellationToken cancellationToken = default);
+
+    /// <summary>Thu nốt phần còn lại bằng số dư ví MoveVN.</summary>
+    Task<WalletDepositPaymentResponse> PayRemainingWithWalletAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
+
+    /// <summary>Số đã thu (đã đối soát) và số còn phải thu của một booking.</summary>
+    Task<BookingPaymentSummaryResponse> GetBookingPaymentSummaryAsync(long bookingId, long userId, CancellationToken cancellationToken = default);
 }
