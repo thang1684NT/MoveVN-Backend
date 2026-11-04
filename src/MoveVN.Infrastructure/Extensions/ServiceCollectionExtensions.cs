@@ -133,6 +133,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IDriverLicenseVerificationClient, DriverLicenseVerificationClient>();
         services.AddScoped<INationalIdVerificationClient, NationalIdVerificationClient>();
         services.AddScoped<IAiVehicleSearchClient, AiVehicleSearchClient>();
+        services.AddScoped<IAzureTranslatorClient, AzureTranslatorClient>();
         services.AddScoped<IDynamicPricingSuggestionClient, DynamicPricingSuggestionClient>();
         services.AddScoped<IVehicleVerificationLogQueryService, VehicleVerificationLogQueryService>();
         services.AddScoped<IVehicleVerificationLogService, VehicleVerificationLogService>();

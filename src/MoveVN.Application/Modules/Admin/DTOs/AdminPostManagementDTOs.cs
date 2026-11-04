@@ -16,6 +16,7 @@ public sealed class CreateAdminVehicleRequest
     public string? EngineNumber { get; set; }
     public string? ChassisNumber { get; set; }
     public string? Description { get; set; }
+    public string? DescriptionEn { get; set; }
     public string Address { get; set; } = string.Empty;
     public int? AreaId { get; set; }
     public decimal? Latitude { get; set; }
@@ -52,6 +53,7 @@ public sealed class UpdateAdminVehicleRequest
     public string? EngineNumber { get; set; }
     public string? ChassisNumber { get; set; }
     public string? Description { get; set; }
+    public string? DescriptionEn { get; set; }
     public string Address { get; set; } = string.Empty;
     public int? AreaId { get; set; }
     public decimal? Latitude { get; set; }

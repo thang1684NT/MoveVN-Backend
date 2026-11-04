@@ -20,7 +20,7 @@ public class VehicleModerationListItem
     public DateTime CreatedAt { get; set; }
 }
 
-public class VehicleModerationDetailResponse : VehicleResponse
+public class VehicleModerationDetailResponse : VehicleDetailResponse
 {
     public string OwnerName { get; set; } = string.Empty;
     public List<VehicleVerificationLogResponse> VerificationLogs { get; set; } = [];

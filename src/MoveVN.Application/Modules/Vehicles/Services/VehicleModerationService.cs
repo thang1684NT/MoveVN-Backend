@@ -228,6 +228,7 @@ public class VehicleModerationService : IVehicleModerationService
             LicensePlate = vehicle.LicensePlate,
             OdometerKm = vehicle.OdometerKm,
             Description = vehicle.Description,
+            DescriptionEn = vehicle.DescriptionEn,
             Address = vehicle.Address,
             AreaId = vehicle.AreaId,
             AreaName = area is not null ? $"{area.Province} - {area.District}" : null,

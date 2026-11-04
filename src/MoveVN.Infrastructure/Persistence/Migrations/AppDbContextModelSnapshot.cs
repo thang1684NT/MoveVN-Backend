@@ -5177,6 +5177,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("description");
 
+                    b.Property<string>("DescriptionEn")
+                        .HasColumnType("text")
+                        .HasColumnName("description_en");
+
                     b.Property<decimal?>("Latitude")
                         .HasColumnType("numeric")
                         .HasColumnName("latitude");

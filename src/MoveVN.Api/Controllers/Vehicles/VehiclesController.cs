@@ -51,7 +51,7 @@ public class VehiclesController : BaseApiController
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<ApiResponse<VehicleResponse>>> GetById(long id, CancellationToken cancellationToken = default)
+    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> GetById(long id, CancellationToken cancellationToken = default)
     {
         var result = await _vehicleService.GetByIdAsync(id, _currentUser.UserId!.Value, cancellationToken);
         return Success(result);
@@ -85,7 +85,7 @@ public class VehiclesController : BaseApiController
     }
 
     [HttpPost]
-    public async Task<ActionResult<ApiResponse<VehicleResponse>>> Create([FromBody] CreateVehicleRequest request, CancellationToken cancellationToken = default)
+    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> Create([FromBody] CreateVehicleRequest request, CancellationToken cancellationToken = default)
     {
         var result = await _vehicleService.CreateAsync(_currentUser.UserId!.Value, request, cancellationToken);
         return Success(result);
@@ -120,27 +120,27 @@ public class VehiclesController : BaseApiController
     }
 
     [HttpPost("{id}/documents")]
-    public async Task<ActionResult<ApiResponse<VehicleResponse>>> UploadDocument(
+    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> UploadDocument(
         long id,
         IFormFile file,
         CancellationToken cancellationToken = default)
     {
         if (file is null || file.Length == 0)
         {
-            return BadRequest(ApiResponse<VehicleResponse>.Failed("VEHICLE_9003", "Vehicle document file is required."));
+            return BadRequest(ApiResponse<VehicleDetailResponse>.Failed("VEHICLE_9003", "Vehicle document file is required."));
         }
 
         var allowedExtensions = new[] { ".jpg", ".jpeg", ".png", ".webp" };
         var extension = Path.GetExtension(file.FileName).ToLowerInvariant();
         if (!allowedExtensions.Contains(extension))
         {
-            return BadRequest(ApiResponse<VehicleResponse>.Failed("VEHICLE_9003", "Only JPG, PNG, or WebP vehicle document images are allowed."));
+            return BadRequest(ApiResponse<VehicleDetailResponse>.Failed("VEHICLE_9003", "Only JPG, PNG, or WebP vehicle document images are allowed."));
         }
 
         const int maxSize = 10 * 1024 * 1024;
         if (file.Length > maxSize)
         {
-            return BadRequest(ApiResponse<VehicleResponse>.Failed("VEHICLE_9003", "Vehicle document image must be under 10MB."));
+            return BadRequest(ApiResponse<VehicleDetailResponse>.Failed("VEHICLE_9003", "Vehicle document image must be under 10MB."));
         }
 
         await using var stream = file.OpenReadStream();
@@ -157,8 +157,17 @@ public class VehiclesController : BaseApiController
         return Success(result);
     }
 
+    [HttpPost("description-translate")]
+    public async Task<ActionResult<ApiResponse<VehicleDescriptionTranslationResponse>>> TranslateDescription(
+        [FromBody] VehicleDescriptionTranslationRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _vehicleService.TranslateVehicleDescriptionAsync(request, cancellationToken);
+        return Success(result);
+    }
+
     [HttpPost("complete")]
-    public async Task<ActionResult<ApiResponse<VehicleResponse>>> Complete(
+    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> Complete(
         [FromForm] string vehicle,
         [FromForm] string verificationId,
         IFormFile file,
@@ -166,7 +175,7 @@ public class VehiclesController : BaseApiController
     {
         if (file is null || file.Length == 0 || file.Length > 10 * 1024 * 1024
             || !new[] { ".jpg", ".jpeg", ".png", ".webp" }.Contains(Path.GetExtension(file.FileName).ToLowerInvariant()))
-            return BadRequest(ApiResponse<VehicleResponse>.Failed("VEHICLE_9003", "A JPG, PNG or WebP vehicle document image under 10MB is required."));
+            return BadRequest(ApiResponse<VehicleDetailResponse>.Failed("VEHICLE_9003", "A JPG, PNG or WebP vehicle document image under 10MB is required."));
 
         CreateVehicleRequest? request;
         try
@@ -175,11 +184,11 @@ public class VehiclesController : BaseApiController
         }
         catch (JsonException)
         {
-            return BadRequest(ApiResponse<VehicleResponse>.Failed("422", "Vehicle information is invalid."));
+            return BadRequest(ApiResponse<VehicleDetailResponse>.Failed("422", "Vehicle information is invalid."));
         }
 
         if (request is null || string.IsNullOrWhiteSpace(verificationId))
-            return BadRequest(ApiResponse<VehicleResponse>.Failed("422", "Vehicle information and verification ID are required."));
+            return BadRequest(ApiResponse<VehicleDetailResponse>.Failed("422", "Vehicle information and verification ID are required."));
 
         await using var stream = file.OpenReadStream();
         var result = await _vehicleService.CreateVerifiedAsync(
@@ -216,7 +225,7 @@ public class VehiclesController : BaseApiController
     }
 
     [HttpPut("{id}")]
-    public async Task<ActionResult<ApiResponse<VehicleResponse>>> Update(long id, [FromBody] UpdateVehicleRequest request, CancellationToken cancellationToken = default)
+    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> Update(long id, [FromBody] UpdateVehicleRequest request, CancellationToken cancellationToken = default)
     {
         var result = await _vehicleService.UpdateAsync(id, _currentUser.UserId!.Value, request, cancellationToken);
         return Success(result);

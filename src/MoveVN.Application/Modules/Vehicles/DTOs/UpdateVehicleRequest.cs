@@ -6,6 +6,7 @@ public class UpdateVehicleRequest
     public string LicensePlate { get; set; } = string.Empty;
     public int? OdometerKm { get; set; }
     public string? Description { get; set; }
+    public string? DescriptionEn { get; set; }
     public string Address { get; set; } = string.Empty;
     public int? AreaId { get; set; }
     public decimal? Latitude { get; set; }

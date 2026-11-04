@@ -20,6 +20,7 @@ public class CreateAdminVehicleRequestValidator : AbstractValidator<CreateAdminV
         RuleFor(x => x.SecurityDepositAmount).GreaterThan(0).When(x => x.SecurityRequiresDeposit)
             .WithMessage("Số tiền thế chấp phải lớn hơn 0.");
         RuleFor(x => x.Description).MaximumLength(2000);
+        RuleFor(x => x.DescriptionEn).MaximumLength(2000);
         RuleFor(x => x.OdometerKm).GreaterThanOrEqualTo(0).When(x => x.OdometerKm.HasValue);
         RuleFor(x => x.PricingMode).Must(m => m == null || m == "Fixed" || m == "Auto")
             .WithMessage("PricingMode must be 'Fixed' or 'Auto'.");

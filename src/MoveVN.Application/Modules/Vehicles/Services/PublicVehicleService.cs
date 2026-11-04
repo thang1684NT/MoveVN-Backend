@@ -114,7 +114,7 @@ public class PublicVehicleService : IPublicVehicleService
         };
     }
 
-    public async Task<VehicleResponse> GetVehicleDetailAsync(long id, CancellationToken cancellationToken = default)
+    public async Task<PublicVehicleDetailResponse> GetVehicleDetailAsync(long id, string? lang = null, CancellationToken cancellationToken = default)
     {
         var vehicle = await _repository.GetVehicleWithDetailsByIdAsync(id, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
@@ -128,7 +128,10 @@ public class PublicVehicleService : IPublicVehicleService
         var surchargePolicies = await _repository.GetVehicleSurchargePolicyResponsesAsync(vehicle.Id, includeInactive: false, cancellationToken: cancellationToken);
         var feeRule = await _repository.GetActivePlatformFeeRuleAsync(vehicle.OwnerId, DateTime.UtcNow, cancellationToken);
 
-        return new VehicleResponse
+        var descriptionEn = string.IsNullOrWhiteSpace(vehicle.DescriptionEn) ? null : vehicle.DescriptionEn.Trim();
+        var useEnglish = NormalizeLocale(lang) == "en" && descriptionEn is not null;
+
+        return new PublicVehicleDetailResponse
         {
             Id = vehicle.Id,
             OwnerId = vehicle.OwnerId,
@@ -143,7 +146,8 @@ public class PublicVehicleService : IPublicVehicleService
             Year = vehicle.Year,
             LicensePlate = vehicle.LicensePlate,
             OdometerKm = vehicle.OdometerKm,
-            Description = vehicle.Description,
+            Description = useEnglish ? descriptionEn : vehicle.Description,
+            ResolvedLocale = useEnglish ? "en" : "vi",
             Address = vehicle.Address,
             AreaId = vehicle.AreaId,
             Latitude = vehicle.Latitude,
@@ -513,6 +517,26 @@ PlatformFeeType = feeRule?.FeeType,
         if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number))
             return number;
         return decimal.TryParse(GetString(parsed, key), out var parsedNumber) ? parsedNumber : null;
+    }
+
+    private static string? NormalizeLocale(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+            return null;
+
+        // Accepts values like "en", "en-US", "en-US,en;q=0.9", "vi", "vi-VN".
+        var first = raw.Split(',', StringSplitOptions.RemoveEmptyEntries)
+            .Select(part => part.Split(';')[0].Trim())
+            .FirstOrDefault(part => !string.IsNullOrWhiteSpace(part));
+        if (first is null)
+            return null;
+
+        var lower = first.ToLowerInvariant();
+        if (lower.StartsWith("en", StringComparison.Ordinal))
+            return "en";
+        if (lower.StartsWith("vi", StringComparison.Ordinal))
+            return "vi";
+        return null;
     }
 
     private static string? NormalizeVehicleType(string? value)
