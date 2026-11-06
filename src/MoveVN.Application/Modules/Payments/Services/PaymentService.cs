@@ -51,7 +51,15 @@ public class PaymentService : IPaymentService
         _disputeRepository = disputeRepository;
     }
 
-    public async Task<CreatePaymentLinkResponse> CreatePaymentLinkAsync(long bookingId, long customerId, string? returnUrl = null, CancellationToken cancellationToken = default)
+    public Task<CreatePaymentLinkResponse> CreatePaymentLinkAsync(long bookingId, long customerId, string? returnUrl = null, CancellationToken cancellationToken = default) =>
+        CreatePaymentLinkCoreAsync(bookingId, customerId, returnUrl, null, cancellationToken);
+
+    public Task<CreatePaymentLinkResponse> CreatePaymentLinkForOperationAsync(long bookingId, long userId,
+        Guid operationId, string? returnUrl = null, CancellationToken cancellationToken = default) =>
+        CreatePaymentLinkCoreAsync(bookingId, userId, returnUrl, operationId, cancellationToken);
+
+    private async Task<CreatePaymentLinkResponse> CreatePaymentLinkCoreAsync(long bookingId, long customerId,
+        string? returnUrl, Guid? operationId, CancellationToken cancellationToken)
     {
         var booking = await _bookingRepo.GetByIdAsync(bookingId, cancellationToken)
             ?? throw new NotFoundException("Booking không tồn tại.");
@@ -67,6 +75,22 @@ public class PaymentService : IPaymentService
             throw new ValidationException(new[] { "Đã hết hạn thanh toán tiền cọc." });
         if (await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken))
             throw new ValidationException(["Lịch xe không còn khả dụng, cần cách booking khác ít nhất 60 phút để kiểm tra và vệ sinh."]);
+
+        var operationKey = operationId.HasValue ? "assistant:" + operationId.Value.ToString("N") : null;
+        if (operationKey != null)
+        {
+            var existingOperation = (await _paymentRepo.FindAsync(p => p.IdempotencyKey == operationKey, cancellationToken)).SingleOrDefault();
+            if (existingOperation != null)
+            {
+                if (existingOperation.BookingId != bookingId || existingOperation.PayerId != customerId
+                    || existingOperation.Amount != (booking.DepositAmount > 0 ? booking.DepositAmount : booking.TotalAmount))
+                    throw new ValidationException(["ASSISTANT_IDEMPOTENCY_CONFLICT"]);
+                // The provider call may have succeeded before its response was lost. Preserve the durable order code;
+                // never cancel it or generate another payment merely to repair an HTTP response.
+                return new CreatePaymentLinkResponse("", "", existingOperation.OrderCode ?? 0,
+                    existingOperation.GatewayTransactionId ?? "") { Status = "PendingReconciliation" };
+            }
+        }
             
         // Check if there is already a Pending payment
         var existingPayments = await _paymentRepo.FindAsync(p => p.BookingId == bookingId && p.Status == PaymentStatus.Pending, cancellationToken);
@@ -133,7 +157,7 @@ public class PaymentService : IPaymentService
             Gateway = "PayOS",
             Status = PaymentStatus.Pending,
             OrderCode = orderCode,
-            IdempotencyKey = Guid.NewGuid().ToString()
+            IdempotencyKey = operationKey ?? Guid.NewGuid().ToString()
         };
 
         await _paymentRepo.AddAsync(payment, cancellationToken);

@@ -115,7 +115,7 @@ internal class AssistantTestContext(DbContextOptions<AppDbContext> options) : Ap
     {
         base.OnModelCreating(builder);
         var keep = new[] { typeof(User), typeof(Role), typeof(UserRole), typeof(SupportTicket), typeof(TicketMessage),
-            typeof(CmsPage), typeof(AssistantNotification), typeof(AssistantSyncEvent), typeof(AssistantBusinessLink), typeof(AssistantConfirmation) };
+            typeof(CmsPage), typeof(AssistantNotification), typeof(AssistantSyncEvent), typeof(AssistantBusinessLink), typeof(AssistantConfirmation), typeof(AssistantOperationReceipt) };
         foreach (var type in builder.Model.GetEntityTypes().Select(x => x.ClrType).ToArray())
             if (!keep.Contains(type)) builder.Ignore(type);
     }

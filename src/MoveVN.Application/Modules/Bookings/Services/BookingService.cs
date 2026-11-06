@@ -26,7 +26,7 @@ using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 namespace MoveVN.Application.Modules.Bookings.Services;
 
-public class BookingService : IBookingService
+public partial class BookingService : IBookingService
 {
     private static readonly TimeSpan DepositPaymentWindow = TimeSpan.FromHours(2);
     private readonly IBookingRepository _repo;
@@ -170,11 +170,7 @@ public class BookingService : IBookingService
             throw new ValidationException(new[] { "Xe không có sẵn để đặt." });
 
         var profile = await _repo.GetCustomerProfileByUserIdAsync(customerId, cancellationToken);
-        if (profile?.NationalIdVerified != true)
-            throw new ValidationException(new[] { "Bạn cần xác thực CCCD trước khi đặt xe." });
-
-        if (profile.DriverLicenseVerified != true)
-            throw new ValidationException(new[] { "Bạn cần xác thực giấy phép lái xe trước khi đặt xe." });
+        BookingEligibilityRules.EnsureVerifiedProfile(profile);
 
         var customerLicense = await _customerLicenseRepo.GetByUserIdAndVehicleTypeAsync(customerId, vehicle.VehicleType, cancellationToken);
         if (customerLicense is null)
@@ -212,10 +208,19 @@ public class BookingService : IBookingService
             }
         }
 
-        var (deliveryDistanceKm, deliveryFee) = await ResolveDeliveryAsync(vehicle, request, cancellationToken);
+        if (request.PickupAtVehicle)
+        {
+            request.PickupAddress = vehicle.Address;
+            request.PickupLatitude = vehicle.Latitude;
+            request.PickupLongitude = vehicle.Longitude;
+        }
+        var (deliveryDistanceKm, deliveryFee) = request.PickupAtVehicle
+            ? ((decimal?)null, 0m) : await ResolveDeliveryAsync(vehicle, request, cancellationToken);
 
         // Điểm trả: chặn ngoài phạm vi như điểm nhận; bỏ trống thì trả tại điểm nhận.
-        var (returnLatitude, returnLongitude) = await ResolveReturnAsync(vehicle, request, cancellationToken);
+        (decimal? returnLatitude, decimal? returnLongitude) = request.PickupAtVehicle && string.IsNullOrWhiteSpace(request.ReturnAddress)
+            ? (request.PickupLatitude, request.PickupLongitude)
+            : await ResolveReturnAsync(vehicle, request, cancellationToken);
         request.ReturnLatitude = returnLatitude;
         request.ReturnLongitude = returnLongitude;
         if (string.IsNullOrWhiteSpace(request.ReturnAddress))
@@ -1630,31 +1635,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         CreateBookingRequest request,
         CancellationToken cancellationToken)
     {
-        if (!request.PickupLatitude.HasValue || !request.PickupLongitude.HasValue)
-            throw new ValidationException(new[] { "Vui lòng chọn địa chỉ nhận xe từ danh sách gợi ý để xác định khoảng cách giao xe." });
-
-        if (!vehicle.Latitude.HasValue || !vehicle.Longitude.HasValue)
-            return (null, 0m);
-
-        var (freeRadiusKm, feePerKm, maxRadiusKm) = DeliveryPricing.EffectivePolicy(
-            vehicle.DeliveryFreeRadiusKm,
-            vehicle.DeliveryFeePerKm,
-            vehicle.DeliveryMaxRadiusKm,
-            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFreeRadiusKm, 5m, cancellationToken),
-            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFeePerKm, 10000m, cancellationToken),
-            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken));
-
-        var rawKm = DeliveryPricing.HaversineKm(
-            (double)vehicle.Latitude.Value,
-            (double)vehicle.Longitude.Value,
-            (double)request.PickupLatitude.Value,
-            (double)request.PickupLongitude.Value);
-        var quote = DeliveryPricing.Calculate(rawKm, freeRadiusKm, feePerKm, maxRadiusKm);
-
-        if (quote.ExceedsMax)
-            throw new ValidationException(new[] { $"Điểm nhận xe cách vị trí xe {quote.DistanceKm:N1} km, vượt quá phạm vi giao xe ({maxRadiusKm:N0} km). Vui lòng chọn địa điểm nhận gần hơn." });
-
-        return (quote.DistanceKm, quote.Fee);
+        var quote = await DeliveryPricing.ResolveAsync(vehicle, request.PickupLatitude, request.PickupLongitude, _systemConfigService, cancellationToken);
+        return (quote?.DistanceKm, quote?.Fee ?? 0m);
     }
 
     /// <summary>
@@ -1670,27 +1652,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var latitude = request.ReturnLatitude ?? request.PickupLatitude!.Value;
         var longitude = request.ReturnLongitude ?? request.PickupLongitude!.Value;
 
-        if (!vehicle.Latitude.HasValue || !vehicle.Longitude.HasValue)
-            return (latitude, longitude);
-
-        var (freeRadiusKm, feePerKm, maxRadiusKm) = DeliveryPricing.EffectivePolicy(
-            vehicle.DeliveryFreeRadiusKm,
-            vehicle.DeliveryFeePerKm,
-            vehicle.DeliveryMaxRadiusKm,
-            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFreeRadiusKm, 5m, cancellationToken),
-            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryFeePerKm, 10000m, cancellationToken),
-            await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken));
-
-        var rawKm = DeliveryPricing.HaversineKm(
-            (double)vehicle.Latitude.Value,
-            (double)vehicle.Longitude.Value,
-            (double)latitude,
-            (double)longitude);
-        var quote = DeliveryPricing.Calculate(rawKm, freeRadiusKm, feePerKm, maxRadiusKm);
-
-        if (quote.ExceedsMax)
-            throw new ValidationException(new[] { $"Điểm trả xe cách vị trí xe {quote.DistanceKm:N1} km, vượt quá phạm vi nhận xe ({maxRadiusKm:N0} km). Vui lòng chọn địa điểm trả gần hơn." });
-
+        await DeliveryPricing.ResolveAsync(vehicle, latitude, longitude, _systemConfigService, cancellationToken, returnPoint: true);
         return (latitude, longitude);
     }
 
@@ -1785,7 +1747,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
     private async Task<BookingResponse> ApplyCheckInAsync(
         Booking booking,
         InspectionReport report,
-        long actorId,
+        long? actorId,
         bool hasActiveContract,
         string? overrideReason,
         CancellationToken cancellationToken)
@@ -1806,7 +1768,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
     }
 
     private async Task<BookingResponse> ApplyCheckInCoreAsync(
-        Booking booking, InspectionReport report, long actorId, bool hasActiveContract,
+        Booking booking, InspectionReport report, long? actorId, bool hasActiveContract,
         string? overrideReason, CancellationToken cancellationToken)
     {
         await EnsureCheckInAvailableAsync(booking, cancellationToken);
@@ -1841,15 +1803,15 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             FromStatus = oldStatus,
             ToStatus = "InProgress",
             ChangedBy = actorId,
-            Note = hasActiveContract
+            Note = actorId is null ? "Hệ thống tự duyệt biên bản check-in sau thời gian chờ do Admin cấu hình." : hasActiveContract
                 ? "Khách hàng xác nhận biên bản check-in và nhận xe."
                 : $"Nhân viên xác nhận check-in (không có hợp đồng hiệu lực). Lý do: {overrideReason}",
         }, cancellationToken);
         await _repo.SaveChangesAsync(cancellationToken);
 
-        var actorRole = actorId == booking.CustomerId ? "Customer" : "Staff";
+        var actorRole = actorId is null ? "System" : actorId == booking.CustomerId ? "Customer" : "Staff";
         await _auditLog.LogAsync(actorId, actorRole,
-            overrideReason is null ? "Booking.CheckInConfirm" : "Booking.StaffCheckIn",
+            actorId is null ? "Booking.AutoCheckInConfirm" : overrideReason is null ? "Booking.CheckInConfirm" : "Booking.StaffCheckIn",
             "Booking", booking.Id,
             oldStatus, JsonSerializer.Serialize(new
             {
@@ -1861,8 +1823,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         await NotifyUserAsync(
             booking.OwnerId,
             booking,
-            overrideReason is null ? "Khách đã xác nhận nhận xe" : "Check-in đã được xác nhận",
-            overrideReason is null
+            actorId is null ? "Hệ thống đã tự duyệt nhận xe" : overrideReason is null ? "Khách đã xác nhận nhận xe" : "Check-in đã được xác nhận",
+            actorId is null ? $"{booking.BookingCode}: Hệ thống tự duyệt biên bản check-in do hết thời gian chờ xác nhận."
+            : overrideReason is null
                 ? $"{booking.BookingCode}: Khách đã xác nhận biên bản check-in và nhận xe."
                 : $"{booking.BookingCode}: Nhân viên đã xác nhận check-in thay khách.",
             "owner",
@@ -1879,7 +1842,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
     public Task<BookingResponse> ConfirmCheckOutWithPaymentAsync(long id, long customerId, ConfirmCheckoutRequest request, CancellationToken ct = default)
         => ConfirmCheckOutCoreAsync(id, customerId, request.PaymentMethod, ct, request.ExpectedVersion);
 
-    private async Task<BookingResponse> ConfirmCheckOutCoreAsync(long bookingId, long customerId, string paymentMethod, CancellationToken cancellationToken, int expectedVersion)
+    private async Task<BookingResponse> ConfirmCheckOutCoreAsync(long bookingId, long customerId, string paymentMethod, CancellationToken cancellationToken, int expectedVersion, bool automatic = false)
     {
         if (paymentMethod is not ("Wallet" or "External"))
             throw new ValidationException(["Chọn thanh toán qua ví hoặc thanh toán trực tiếp."]);
@@ -1917,8 +1880,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await _repo.AddStatusHistoryAsync(new BookingStatusHistory
             {
                 BookingId = booking.Id, FromStatus = oldStatus, ToStatus = "Returned",
-                ChangedBy = customerId, CreatedAt = now,
-                Note = "Khách xác nhận biên bản, giờ bàn giao và đồng ý thanh toán toàn bộ phụ phí đã hiển thị (trả trễ, vượt km và các khoản phát sinh được chọn)."
+                ChangedBy = automatic ? null : customerId, CreatedAt = now,
+                Note = automatic ? "Hệ thống tự duyệt biên bản check-out sau thời gian chờ do Admin cấu hình; phụ phí chưa thanh toán, không tự trừ ví ở bước này."
+                    : "Khách xác nhận biên bản, giờ bàn giao và đồng ý thanh toán toàn bộ phụ phí đã hiển thị (trả trễ, vượt km và các khoản phát sinh được chọn)."
             }, ct);
             var pendingFees = (await _repo.GetSurchargesAsync(bookingId, ct))
                 .Where(f => CheckoutReportService.IsCheckoutFee(f.FeeType) && f.Status == "PendingConfirmation").ToList();
@@ -1928,19 +1892,20 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 fee.UpdatedAt = now;
             }
             await _repo.SaveChangesAsync(ct);
-            if (paymentMethod == "Wallet" && pendingFees.Count > 0)
+            if (!automatic && paymentMethod == "Wallet" && pendingFees.Count > 0)
                 await _walletService.TryCollectUnpaidSurchargesAsync(booking, now, ct);
             await _repo.SaveChangesAsync(ct);
         }, cancellationToken);
 
-        await _auditLog.LogAsync(customerId, "Customer", "Booking.CheckOutConfirm", "Booking", booking.Id,
+        await _auditLog.LogAsync(automatic ? null : customerId, automatic ? "System" : "Customer", automatic ? "Booking.AutoCheckOutConfirm" : "Booking.CheckOutConfirm", "Booking", booking.Id,
             oldStatus, JsonSerializer.Serialize(new { status = "Returned", paymentMethod }), ct: cancellationToken);
 
         await NotifyUserAsync(
             booking.OwnerId,
             booking,
-            "Khách đã xác nhận trả xe",
-            $"{booking.BookingCode}: Khách đã xác nhận biên bản check-out và trả xe. Vui lòng kiểm tra và xác nhận đã nhận xe.",
+            automatic ? "Hệ thống đã tự duyệt trả xe" : "Khách đã xác nhận trả xe",
+            automatic ? $"{booking.BookingCode}: Hệ thống tự duyệt biên bản check-out do hết thời gian chờ. Vui lòng kiểm tra và xác nhận đã nhận xe."
+                : $"{booking.BookingCode}: Khách đã xác nhận biên bản check-out và trả xe. Vui lòng kiểm tra và xác nhận đã nhận xe.",
             "owner",
             $"/owner/bookings/{booking.Id}",
             "BookingCheckedOut",

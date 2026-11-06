@@ -85,6 +85,12 @@ public class CmsPagesController : BaseApiController
             Status = GetField(form, "status"),
             IsActive = ParseOptionalBool(form, "isActive") ?? true,
             ExpectedVersion = ParseOptionalInt(form, "expectedVersion", "ExpectedVersion phải là số nguyên."),
+            PolicyKey = GetField(form, "policyKey"),
+            PolicyScope = GetField(form, "policyScope"),
+            EffectiveFromUtc = ParseOptionalUtc(form, "effectiveFromUtc"),
+            EffectiveToUtc = ParseOptionalUtc(form, "effectiveToUtc"),
+            SupersedesPageId = ParseOptionalInt(form, "supersedesPageId", "SupersedesPageId phải là số nguyên."),
+            UpdatePolicyMetadata = ParseOptionalBool(form, "updatePolicyMetadata") ?? false,
             BannerMode = GetField(form, "bannerMode") ?? CmsBannerSaveMode.Keep
         };
 
@@ -150,6 +156,17 @@ public class CmsPagesController : BaseApiController
         if (raw == "0")
             return false;
         throw new AppValidationException([$"{key} phải là true/false."]);
+    }
+
+    private static DateTime? ParseOptionalUtc(IFormCollection form, string key)
+    {
+        var raw = GetField(form, key);
+        if (raw == null) return null;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(raw, @"(?:Z|[+-]\d{2}:\d{2})$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            || !DateTimeOffset.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var instant))
+            throw new AppValidationException([$"{key} phải là thời điểm ISO8601 hợp lệ."]);
+        return instant.UtcDateTime;
     }
 
     private static CmsPendingImageFile ToPendingImage(string clientId, IFormFile file)

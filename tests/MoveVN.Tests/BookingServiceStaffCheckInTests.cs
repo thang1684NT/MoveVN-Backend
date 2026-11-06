@@ -110,7 +110,8 @@ public partial class BookingServiceStaffCheckInTests
         bool hasActiveContract,
         int startDateOffsetDays = -1,
         bool seedCheckOut = false,
-        FakeDisputeBookingWalletService? wallet = null, AppDbContext? database = null)
+        FakeDisputeBookingWalletService? wallet = null, AppDbContext? database = null,
+        MoveVN.Application.Modules.SystemConfigs.Interfaces.ISystemConfigService? systemConfig = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -190,7 +191,7 @@ public partial class BookingServiceStaffCheckInTests
             new CheckoutCloudinary(),
             null!,
             null!,
-            null!,
+            systemConfig!,
             NullLogger<BookingService>.Instance,
             null!,
             contractService,

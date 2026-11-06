@@ -1,6 +1,7 @@
 using System.Text.Json;
 using MoveVN.Infrastructure.Persistence.Mongo;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Models;
@@ -14,7 +15,8 @@ using MoveVN.Infrastructure.Persistence;
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 public sealed class AssistantService(AppDbContext db, AssistantDocumentSession documents, IAssistantScheduler scheduler,
-    ISupportTicketRepository tickets, AssistantCaseMiner? caseMiner = null, IAssistantEvents? events = null) : IAssistantService
+    ISupportTicketRepository tickets, AssistantCaseMiner? caseMiner = null, IAssistantEvents? events = null,
+    AssistantRolloutService? rollout = null, IServiceScopeFactory? scopes = null, AssistantCapacityCoordinator? capacity = null) : IAssistantService
 {
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
 
@@ -22,6 +24,7 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
     {
         if (!await db.Users.AnyAsync(x => x.Id == userId, ct)) throw new AppException(ErrorCode.NOT_FOUND);
         var conversation = new AssistantConversation { UserId = userId };
+        conversation.AssignedVariant = rollout != null && await rollout.IsV3Async(conversation.Id, ct) ? "v3" : "v2";
         documents.Add(conversation);
         await documents.SaveChangesAsync(ct);
         return Map(conversation);
@@ -49,12 +52,14 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         var userRows = userMessages.Select(x => new TimelineRow
         {
             Key = x.Id.ToString(), Role = "user", Content = x.Content, CreatedAt = x.CreatedAt,
-            Status = x.Status, RequestId = x.Id, ResultJson = null, AttachmentUrls = null
+            Status = x.Status, ErrorCode = x.ErrorCode, RequestId = x.Id, ResultJson = null, AttachmentUrls = null
+            ,TurnSequence = x.TurnSequence, StateVersion = x.StateVersion, DraftVersion = x.DraftVersion, DeadlineAt = x.DeadlineAt
         });
         var answers = answerMessages.Select(x => new TimelineRow
         {
             Key = x.Id.ToString(), Role = "assistant", Content = "", CreatedAt = x.CompletedAt!.Value,
             Status = x.Status, ResultJson = x.ResultJson, RequestId = x.Id, AttachmentUrls = null
+            ,TurnSequence = x.TurnSequence, StateVersion = x.StateVersion, DraftVersion = x.DraftVersion, DeadlineAt = x.DeadlineAt
         });
         var ticketQuery = db.TicketMessages.AsNoTracking().Where(x => x.TicketId == conversation.TicketId);
         var ticketRows = await ticketQuery.OrderBy(x => x.CreatedAt).ThenBy(x => x.Id.ToString()).Take(limit).Select(x => new TimelineRow
@@ -67,7 +72,8 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         var count = await documents.CountAsync<AssistantMessage>(x => x.ConversationId == id && x.TicketMessageId == null, ct)
             + await documents.CountAsync<AssistantMessage>(x => x.ConversationId == id && x.Status == "Completed" && x.ResultJson != null, ct)
             + await ticketQuery.CountAsync(ct);
-        var rows = query.OrderBy(x => x.CreatedAt).ThenBy(x => x.Key).ThenBy(x => x.Role)
+        var rows = query.OrderBy(x => x.CreatedAt).ThenBy(x => x.TurnSequence ?? long.MaxValue)
+            .ThenBy(x => x.Key).ThenBy(x => x.Role == "user" ? 0 : 1)
             .Skip((page - 1) * pageSize).Take(pageSize).ToList();
         var stale = new HashSet<string>();
         foreach (var row in rows.Where(x => x.ResultJson != null))
@@ -77,7 +83,9 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
             var outdated = x.Role == "assistant" && stale.Contains(x.Key);
             var answer = outdated ? null : ReadAnswer(x.ResultJson);
             return new AssistantTimelineItem($"{x.Role}:{x.Key}", x.Role, outdated ? "Source changed. Please ask again." : answer?.Content ?? x.Content,
-                x.CreatedAt, outdated ? "Stale" : x.Status, answer, x.RequestId, x.AttachmentUrls);
+                x.CreatedAt, outdated ? "Stale" : x.Status, answer, x.RequestId, x.AttachmentUrls) {
+                    TurnSequence = x.TurnSequence, StateVersion = x.StateVersion, DraftVersion = x.DraftVersion,
+                    DeadlineAt = x.DeadlineAt, Phase = x.Status == "Queued" ? "Accepted" : x.Status, ProjectionStatus = "Synced", ErrorCode = x.ErrorCode };
         }).ToList(), TotalCount = count, Page = page, PageSize = pageSize };
     }
 
@@ -87,11 +95,12 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         await using var tx = await documents.BeginAsync(ct);
         var conversation = await AssistantTransactions.ConversationAsync(db, documents, id, ct);
         AssistantTransactions.Owner(conversation, userId);
-        var content = request.Content.Trim();
+        var content = AssistantInputPolicy.Normalize(request.Content);
+        if (content.Length == 0) throw new ValidationException(["Nội dung không được để trống."]);
         var previous = await documents.FindAsync<AssistantMessage>(x => x.ConversationId == id && x.ClientMessageId == request.ClientMessageId, ct);
         if (previous != null)
         {
-            if (previous.Content != content) throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
+            if (AssistantInputPolicy.Normalize(previous.Content) != content) throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
             var replay = Map(previous);
             return await SourcesCurrentAsync(replay.Answer, ct) ? replay
                 : replay with { Status = "Stale", Answer = null, ErrorCode = "AI_SOURCE_STALE" };
@@ -111,22 +120,95 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
             message.Status = "Delivered";
             await QueueStaffNotificationAsync(ticket, "Customer replied", ct);
         }
-        else if (await documents.AnyAsync<AssistantMessage>(x => x.ConversationId == id && (x.Status == "Queued" || x.Status == "Processing"), ct))
-            throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
+        else
+        {
+            if (db.Database.IsNpgsql()) await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(79130562235)", ct);
+            var pending = await documents.ListAsync<AssistantMessage>(x => x.ConversationId == id && (x.Status == "Queued" || x.Status == "Processing"), ct);
+            if (pending.Count >= 3)
+            {
+                await RecordAdmissionAsync("AI_QUEUE_BUSY", ct);
+                throw new AppException(ErrorCode.ASSISTANT_QUEUE_BUSY, data: new { retryAfterSeconds = 3 });
+            }
+            var workClass = AssistantInputPolicy.SmallTalk(content) == null ? "business" : "small_talk";
+            var samples = await db.AssistantOperationReceipts.AsNoTracking().Where(x => x.Kind == "turn"
+                && (workClass == "small_talk" ? x.WorkClass == "small_talk" : x.WorkClass == "business" || x.WorkClass == "complex")
+                && x.StartedAt != null && x.CompletedAt != null && x.AcceptedAt > DateTime.UtcNow.AddHours(-24))
+                .OrderByDescending(x => x.AcceptedAt).Take(100).ToListAsync(ct);
+            var estimate = AssistantAdmissionPolicy.Estimate(workClass, samples.Select(x => x.CompletedAt!.Value - x.StartedAt!.Value));
+            var wait = TimeSpan.Zero;
+            foreach (var queued in pending)
+            {
+                // Unknown in-flight residual is bounded by its existing hard deadline.
+                if (queued.Status == "Processing")
+                    wait += TimeSpan.FromMilliseconds(Math.Max(0, ((queued.DeadlineAt ?? queued.CreatedAt.AddSeconds(60)) - DateTime.UtcNow).TotalMilliseconds));
+                else wait += AssistantAdmissionPolicy.Estimate(queued.WorkClass ?? "business", []);
+            }
+            // Other conversations share a bounded worker pool; estimate earliest available slot.
+            var now = DateTime.UtcNow;
+            var running = await db.AssistantOperationReceipts.AsNoTracking().Where(x => x.Kind == "turn"
+                && (x.Status == "Processing" || x.Status == "Accepted") && x.DeadlineAt > now
+                && (workClass == "small_talk" ? x.WorkClass == "small_talk" : x.WorkClass != "small_talk"))
+                .OrderBy(x => x.AcceptedAt).Take(256).ToListAsync(ct);
+            var slots = capacity?.MaxConcurrentConversations ?? 2;
+            var loads = new double[slots];
+            foreach (var queued in running.OrderBy(x => x.Status == "Processing" ? 0 : 1).ThenBy(x => x.AcceptedAt))
+            {
+                var index = Array.IndexOf(loads, loads.Min());
+                var cost = queued.Status == "Processing" ? Math.Max(0, (queued.DeadlineAt!.Value - now).TotalSeconds)
+                    : AssistantAdmissionPolicy.Estimate(queued.WorkClass ?? "business", []).TotalSeconds;
+                loads[index] += cost;
+            }
+            var globalWait = TimeSpan.FromSeconds(loads.Min());
+            if (globalWait > wait) wait = globalWait;
+            if (!AssistantAdmissionPolicy.CanAdmit(wait, estimate))
+            {
+                await RecordAdmissionAsync("AI_QUEUE_DEADLINE_EXCEEDED", ct);
+                throw new AppException(ErrorCode.ASSISTANT_QUEUE_DEADLINE, data: new { retryAfterSeconds = Math.Clamp((int)Math.Ceiling(wait.TotalSeconds), 1, 30) });
+            }
+            conversation.NextTurnSequence = Math.Max(conversation.NextTurnSequence, pending.Select(x => x.TurnSequence).DefaultIfEmpty(0).Max()) + 1;
+            message.TurnSequence = conversation.NextTurnSequence;
+            message.DeadlineAt = message.CreatedAt.AddSeconds(60);
+            message.WorkClass = workClass;
+            message.StateVersion = conversation.StateVersion;
+            db.AssistantOperationReceipts.Add(new AssistantOperationReceipt {
+                OperationId = message.Id, ActorId = userId, ConversationId = id, Kind = "turn", IdempotencyKey = request.ClientMessageId.ToString("N"),
+                PayloadHash = BookingDraftService.Hash(content), TurnSequence = message.TurnSequence, DeadlineAt = message.DeadlineAt,
+                AcceptedAt = message.CreatedAt, WorkClass = workClass, StateVersion = conversation.StateVersion,
+                RequiredProjectionSequence = conversation.AppliedThroughSequence, Variant = conversation.AssignedVariant ?? "v2" });
+        }
         documents.Add(message);
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         scheduler.WakeUp();
-        return Map(message);
+        var response = Map(message);
+        return documents.ProjectionPending ? response with { ProjectionStatus = "Pending", Phase = "Accepted" } : response;
     }
 
     public async Task<AssistantMessageResponse> GetMessageAsync(Guid id, Guid messageId, long userId, CancellationToken ct)
     {
-        AssistantTransactions.Owner(await FindAsync(id, ct), userId);
-        var result = Map(await documents.FindAsync<AssistantMessage>(x => x.Id == messageId && x.ConversationId == id, ct)
-            ?? throw new AppException(ErrorCode.NOT_FOUND));
-        return await SourcesCurrentAsync(result.Answer, ct) ? result
-            : result with { Status = "Stale", Answer = null, ErrorCode = "AI_SOURCE_STALE" };
+        var receipt = await db.AssistantOperationReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.OperationId == messageId && x.ConversationId == id && x.Kind == "turn", ct);
+        if (receipt != null && receipt.ActorId != userId) throw new AppException(ErrorCode.FORBIDDEN);
+        try
+        {
+            var conversation = await FindAsync(id, ct);
+            AssistantTransactions.Owner(conversation, userId);
+            var result = Map(await documents.FindAsync<AssistantMessage>(x => x.Id == messageId && x.ConversationId == id, ct)
+                ?? throw new AppException(ErrorCode.NOT_FOUND));
+            if (receipt != null)
+                result = result with { Phase = receipt.Status == "Committed" && conversation.AppliedThroughSequence < receipt.ProjectionSequence ? "Projecting" : result.Phase,
+                    StateVersion = conversation.StateVersion, DraftVersion = receipt.DraftVersion,
+                    ProjectionStatus = conversation.AppliedThroughSequence < receipt.ProjectionSequence ? "Pending" : "Synced" };
+            return await SourcesCurrentAsync(result.Answer, ct) ? result
+                : result with { Status = "Stale", Answer = null, ErrorCode = "AI_SOURCE_STALE" };
+        }
+        catch (AssistantProviderException ex) when (ex.Code == "AI_STATE_SYNC_PENDING" && receipt != null)
+        {
+            return new(messageId, id, "", receipt.Status == "Accepted" ? "Queued" : "Processing", null, null, null, receipt.AcceptedAt) {
+                TurnSequence = receipt.TurnSequence, StateVersion = receipt.StateVersion, DraftVersion = receipt.DraftVersion,
+                AcceptedAt = receipt.AcceptedAt, StartedAt = receipt.StartedAt, DeadlineAt = receipt.DeadlineAt,
+                Phase = receipt.Status == "Committed" ? "Projecting" : "Accepted", ProjectionStatus = "Pending",
+                Diagnostics = new("AI_STATE_SYNC_PENDING", true, 3, messageId.ToString("N")) };
+        }
     }
 
     public async Task<AssistantConversationResponse> HandoffAsync(Guid id, long userId, AssistantHandoffRequest request, CancellationToken ct)
@@ -138,7 +220,12 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         await using var tx = await documents.BeginAsync(ct);
         var conversation = await AssistantTransactions.ConversationAsync(db, documents, id, ct);
         AssistantTransactions.Owner(conversation, userId);
-        if (conversation.TicketId.HasValue) return Map(conversation);
+        if (conversation.TicketId.HasValue)
+        {
+            var prior = await db.AssistantBusinessLinks.AsNoTracking().SingleOrDefaultAsync(x => x.Key == "handoff:" + id.ToString("N"), ct);
+            if (prior?.ContentHash != null && prior.ContentHash != HandoffHash(request)) throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
+            return Map(conversation);
+        }
         if (conversation.Status != "BotActive") throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
         var ticket = new SupportTicket
         {
@@ -148,11 +235,18 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         db.SupportTickets.Add(ticket);
         await db.SaveChangesAsync(ct);
         db.TicketMessages.Add(new TicketMessage { TicketId = ticket.Id, SenderId = userId, Message = request.Message.Trim() });
-        db.AssistantBusinessLinks.Add(new() { Key = "handoff:" + id.ToString("N"), ConversationId = id, TicketId = ticket.Id });
+        db.AssistantBusinessLinks.Add(new() { Key = "handoff:" + id.ToString("N"), ConversationId = id, TicketId = ticket.Id,
+            ContentHash = HandoffHash(request) });
         conversation.TicketId = ticket.Id;
         conversation.Status = "WaitingForStaff";
         var pending = await documents.ListAsync<AssistantMessage>(x => x.ConversationId == id && (x.Status == "Queued" || x.Status == "Processing"), ct);
         foreach (var message in pending) { message.Status = "Cancelled"; message.AttemptId = null; message.LeaseUntil = null; }
+        var ids = pending.Select(x => x.Id).ToArray();
+        foreach (var receipt in await db.AssistantOperationReceipts.Where(x => ids.Contains(x.OperationId) && x.Kind == "turn").ToListAsync(ct))
+        {
+            receipt.Status = "Committed"; receipt.Outcome = "cancelled"; receipt.AttemptId = null; receipt.LeaseUntil = null;
+            receipt.CompletedAt = DateTime.UtcNow; receipt.UpdatedAt = DateTime.UtcNow; receipt.ProjectionSequence = -1;
+        }
         await QueueStaffNotificationAsync(ticket, "Assistant handoff", ct);
         if (caseMiner != null) await caseMiner.AddAsync(id, pending.FirstOrDefault()?.Id, "handoff", request.Message, ct);
         await db.SaveChangesAsync(ct);
@@ -230,21 +324,52 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         return answer.Sources.All(s => pages.Any(p => p.Id == s.Id && p.Version == s.Version
             && p.Slug == s.Slug && p.Content.Contains(s.Excerpt, StringComparison.Ordinal)));
     }
-    internal static AssistantAnswer? ReadAnswer(string? json) => json == null ? null : JsonSerializer.Deserialize<AssistantAnswer>(json, Json);
+    internal static AssistantAnswer? ReadAnswer(string? json)
+    {
+        if (json == null) return null;
+        try
+        {
+            var answer = JsonSerializer.Deserialize<AssistantAnswer>(json, Json);
+            return answer?.Sources == null || answer.Cards == null || answer.Actions == null || string.IsNullOrWhiteSpace(answer.Content) ? null : answer;
+        }
+        catch (JsonException) { return null; }
+    }
     private static AssistantConversationResponse Map(AssistantConversation x) => new(x.Id, x.Status, x.TicketId, x.CreatedAt);
-    private static AssistantMessageResponse Map(AssistantMessage x) => new(x.Id, x.ConversationId, x.Content, x.Status, ReadAnswer(x.ResultJson), x.ErrorCode, x.TicketMessageId, x.CreatedAt);
+    private static AssistantMessageResponse Map(AssistantMessage x) => new(x.Id, x.ConversationId, x.Content, x.Status, ReadAnswer(x.ResultJson), x.ErrorCode, x.TicketMessageId, x.CreatedAt) {
+        TurnSequence = x.TurnSequence, StateVersion = x.StateVersion, DraftVersion = x.DraftVersion,
+        AcceptedAt = x.CreatedAt, StartedAt = x.StartedAt, DeadlineAt = x.DeadlineAt,
+        CompletedAt = x.CompletedAt, Phase = x.Status == "Queued" ? "Accepted" : x.Status,
+        ProjectionStatus = "Synced", Outcome = ReadAnswer(x.ResultJson)?.Outcome,
+        Diagnostics = x.ErrorCode == null ? null : new(x.ErrorCode, x.ErrorCode is "AI_TIMEOUT" or "AI_STATE_SYNC_PENDING" or "AI_RATE_LIMITED", 3, x.Id.ToString("N")) };
     private static void Validate(FluentValidation.Results.ValidationResult result)
     {
         if (!result.IsValid) throw new ValidationException(result.Errors.Select(x => x.ErrorMessage));
     }
     private static void Paging(ref int page, ref int size) { page = Math.Clamp(page, 1, 100000); size = Math.Clamp(size, 1, 50); }
+    private static string HandoffHash(AssistantHandoffRequest request) => BookingDraftService.Hash(JsonSerializer.Serialize(
+        new { request.Confirmed, Subject = request.Subject.Trim(), Message = request.Message.Trim() }, Json));
+    private async Task RecordAdmissionAsync(string code, CancellationToken ct)
+    {
+        if (scopes == null) return;
+        await using var scope = scopes.CreateAsyncScope();
+        var metricsDb = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var id = Guid.NewGuid();
+        metricsDb.AssistantOperationReceipts.Add(new() { OperationId = id, ActorId = 0, ConversationId = Guid.Empty,
+            Kind = "admission_rejected", IdempotencyKey = id.ToString("N"), PayloadHash = "", Status = "Rejected", ErrorCode = code });
+        await metricsDb.SaveChangesAsync(ct);
+    }
     private sealed class TimelineRow
     {
+        public long? TurnSequence { get; set; }
+        public int? StateVersion { get; set; }
+        public int? DraftVersion { get; set; }
+        public DateTime? DeadlineAt { get; set; }
         public string Key { get; set; } = "";
         public string Role { get; set; } = "";
         public string Content { get; set; } = "";
         public DateTime CreatedAt { get; set; }
         public string Status { get; set; } = "";
+        public string? ErrorCode { get; set; }
         public string? ResultJson { get; set; }
         public Guid? RequestId { get; set; }
         public string? AttachmentUrls { get; set; }

@@ -23,6 +23,16 @@ public sealed class DynamicPricingService : IDynamicPricingService
     private readonly Dictionary<string, DemandCacheEntry> _requestDemandCache = new(StringComparer.Ordinal);
     private readonly Dictionary<int, VehicleModelPricing?> _requestModelPricingCache = [];
     private readonly Dictionary<(int RegionId, DateOnly FirstDate, DateOnly LastDate), List<PricingRule>> _requestRulesCache = [];
+    private bool _commitFreshness;
+
+    public async Task<PricingQuoteResponse> CreateCommitQuoteAsync(long vehicleId, DateTime startDateTime,
+        DateTime endDateTime, CancellationToken cancellationToken = default)
+    {
+        _requestDemandCache.Clear(); _requestModelPricingCache.Clear(); _requestRulesCache.Clear();
+        _commitFreshness = true;
+        try { return await CreateQuoteAsync(vehicleId, startDateTime, endDateTime, true, cancellationToken); }
+        finally { _commitFreshness = false; }
+    }
 
     public DynamicPricingService(
         IVehicleCatalogRepository repository,
@@ -353,7 +363,7 @@ public sealed class DynamicPricingService : IDynamicPricingService
             // Search-result quotes are short-lived previews. Avoid two remote cache
             // requests per vehicle/day; the formula is cheaper than that network I/O.
             // Persisted detail/booking quotes continue to use the shared cache.
-            var cached = persistQuote
+            var cached = persistQuote && !_commitFreshness
                 ? await _cache.GetAsync<DailyPriceResponse>(dailyKey, cancellationToken)
                 : null;
             if (cached is not null)
@@ -423,7 +433,7 @@ public sealed class DynamicPricingService : IDynamicPricingService
         var key = DemandKey(areaId, vehicleType, rentalDate);
         if (_requestDemandCache.TryGetValue(key, out var requestCached))
             return (requestCached.Booked, requestCached.Total, requestCached.Rate);
-        var cached = await _cache.GetAsync<DemandCacheEntry>(key, cancellationToken);
+        var cached = _commitFreshness ? null : await _cache.GetAsync<DemandCacheEntry>(key, cancellationToken);
         if (cached is not null)
         {
             _requestDemandCache[key] = cached;

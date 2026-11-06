@@ -32,10 +32,10 @@ public class ContractLifecycleBackgroundService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await RunSafelyAsync(stoppingToken);
-
         try
         {
+            await RunSafelyAsync(stoppingToken);
+
             while (!stoppingToken.IsCancellationRequested)
             {
                 await Task.Delay(await GetScanIntervalAsync(stoppingToken), stoppingToken);

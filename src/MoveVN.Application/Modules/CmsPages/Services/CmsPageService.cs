@@ -130,6 +130,7 @@ public class CmsPageService : ICmsPageService
             UpdatedAt = DateTime.UtcNow
         };
 
+        ApplyPolicyMetadata(entity, request, true);
         _repository.Add(entity);
         try
         {
@@ -158,6 +159,7 @@ public class CmsPageService : ICmsPageService
         }
 
         entity.Title = request.Title.Trim();
+        ApplyPolicyMetadata(entity, request, false);
         entity.Content = request.Content.Trim();
         if (request.ContentType is not null)
             entity.ContentType = NormalizeContentType(request.ContentType);
@@ -341,6 +343,7 @@ public class CmsPageService : ICmsPageService
             UpdatedAt = DateTime.UtcNow
         };
 
+        ApplyPolicyMetadata(entity, request, true);
         _repository.Add(entity);
         await _repository.SaveChangesAsync(cancellationToken);
 
@@ -385,6 +388,7 @@ public class CmsPageService : ICmsPageService
 
         entity.Title = request.Title.Trim();
         entity.Content = finalContent.Trim();
+        ApplyPolicyMetadata(entity, request, false);
         if (request.ContentType is not null)
             entity.ContentType = NormalizeContentType(request.ContentType);
         if (request.Category is not null)
@@ -654,6 +658,9 @@ public class CmsPageService : ICmsPageService
             Slug = x.Slug,
             Title = x.Title,
             Content = x.Content,
+            PolicyKey = x.PolicyKey, PolicyScope = x.PolicyScope,
+            EffectiveFromUtc = x.EffectiveFromUtc, EffectiveToUtc = x.EffectiveToUtc,
+            SupersedesPageId = x.SupersedesPageId, ContentHash = x.ContentHash,
             ContentType = x.ContentType,
             Category = x.Category,
             Description = x.Description,
@@ -668,6 +675,24 @@ public class CmsPageService : ICmsPageService
             CreatedAt = x.CreatedAt,
             UpdatedAt = x.UpdatedAt
         });
+
+    private static void ApplyPolicyMetadata(CmsPage entity, CmsPolicyMetadata request, bool create)
+    {
+        if (!create && !request.UpdatePolicyMetadata && request.PolicyKey == null && request.PolicyScope == null
+            && request.EffectiveFromUtc == null && request.EffectiveToUtc == null && request.SupersedesPageId == null) return;
+        var scope = request.PolicyScope?.Trim().ToLowerInvariant() ?? "public";
+        if (scope is not ("public" or "customer" or "owner") || request.PolicyKey?.Length > 128
+            || (request.EffectiveFromUtc.HasValue && request.EffectiveToUtc <= request.EffectiveFromUtc)
+            || request.EffectiveFromUtc?.Kind == DateTimeKind.Unspecified || request.EffectiveToUtc?.Kind == DateTimeKind.Unspecified
+            || request.SupersedesPageId is <= 0
+            || request.SupersedesPageId == entity.Id && entity.Id != 0)
+            throw new MoveVN.Application.Common.Exceptions.ValidationException(["Phạm vi hoặc thời gian hiệu lực chính sách không hợp lệ."]);
+        entity.PolicyKey = string.IsNullOrWhiteSpace(request.PolicyKey) ? null : request.PolicyKey.Trim();
+        entity.PolicyScope = scope;
+        entity.EffectiveFromUtc = request.EffectiveFromUtc?.ToUniversalTime();
+        entity.EffectiveToUtc = request.EffectiveToUtc?.ToUniversalTime();
+        entity.SupersedesPageId = request.SupersedesPageId;
+    }
 
     private static void ApplyStatusTransition(CmsPage entity, string? requestedStatus, bool legacyIsActive)
     {

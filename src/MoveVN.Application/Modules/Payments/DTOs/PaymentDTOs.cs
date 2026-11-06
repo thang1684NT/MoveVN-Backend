@@ -5,7 +5,10 @@ public record CreatePaymentLinkResponse(
     string QrCode,
     long OrderCode,
     string PaymentLinkId
-);
+)
+{
+    public string Status { get; init; } = "Ready";
+}
 
 public record WebhookPaymentData(
     long OrderCode,

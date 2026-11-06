@@ -4,6 +4,9 @@ namespace MoveVN.Application.Modules.Payments.Interfaces;
 
 public interface IPaymentService
 {
+    Task<CreatePaymentLinkResponse> CreatePaymentLinkForOperationAsync(long bookingId, long userId,
+        Guid operationId, string? returnUrl = null, CancellationToken cancellationToken = default) =>
+        CreatePaymentLinkAsync(bookingId, userId, returnUrl, cancellationToken);
     Task<CreatePaymentLinkResponse> CreatePaymentLinkAsync(long bookingId, long userId, string? returnUrl = null, CancellationToken cancellationToken = default);
     Task<CreatePaymentLinkResponse> CreateBookingTopUpLinkAsync(long bookingId, long userId, string? returnUrl = null, CancellationToken cancellationToken = default);
     Task<BookingTopUpPendingResponse?> GetPendingTopUpAsync(long bookingId, long userId, CancellationToken cancellationToken = default);

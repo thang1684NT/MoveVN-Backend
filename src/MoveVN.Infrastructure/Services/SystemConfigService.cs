@@ -333,6 +333,6 @@ public class SystemConfigService : ISystemConfigService
     }
 
     private static bool IsRedisFailure(Exception ex, CancellationToken ct) =>
-        ex is HttpRequestException or JsonException or InvalidOperationException
-        || ex is TaskCanceledException && !ct.IsCancellationRequested;
+        !ct.IsCancellationRequested
+        && ex is HttpRequestException or JsonException or InvalidOperationException or OperationCanceledException;
 }

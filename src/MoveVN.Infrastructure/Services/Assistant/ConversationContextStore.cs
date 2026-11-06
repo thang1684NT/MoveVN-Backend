@@ -16,20 +16,27 @@ public sealed class ConversationContextStore(AppDbContext db, AssistantDocumentS
         var row = await documents.FindAsync<AssistantConversation>(x => x.Id == id && x.UserId == userId, ct)
             ?? throw new AppException(ErrorCode.NOT_FOUND);
         versions[id] = row.StateVersion;
-        return JsonSerializer.Deserialize<ConversationState>(row.StateJson, AgentJson.Options) ?? new();
+        var state = JsonSerializer.Deserialize<ConversationState>(row.StateJson, AgentJson.Options) ?? new();
+        if (AssistantTurnExecution.Current is { } turn) turn.StateContext = state;
+        return state;
     }
     public async Task SaveAsync(Guid id, long userId, ConversationState state, CancellationToken ct)
     {
         await using var tx = await documents.BeginAsync(ct);
         var row = await AssistantTransactions.ConversationAsync(db, documents, id, ct);
         AssistantTransactions.Owner(row, userId);
+        await documents.AssertTurnAsync(id, userId, ct);
         if (row.Status != "BotActive") return;
         if (versions.TryGetValue(id, out var expected) && expected != row.StateVersion)
             throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
-        row.StateJson = JsonSerializer.Serialize(state, AgentJson.Options);
+        var json = JsonSerializer.Serialize(state, AgentJson.Options);
+        if (row.StateJson == json) return;
+        row.StateJson = json;
         row.StateVersion++;
         await db.SaveChangesAsync(ct);
         await tx.CommitAsync(ct);
         versions[id] = row.StateVersion;
+        AssistantTurnExecution.Current?.AdvanceStateVersion(row.StateVersion);
+        if (AssistantTurnExecution.Current is { } turn) turn.StateContext = state;
     }
 }

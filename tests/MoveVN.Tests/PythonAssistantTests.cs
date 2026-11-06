@@ -14,6 +14,21 @@ namespace MoveVN.Tests;
 public class PythonAssistantTests
 {
     [Theory]
+    [InlineData(60, 18000)]
+    [InlineData(25, 7000)]
+    public async Task Planner_can_use_a_fallback_window_without_spending_the_finalization_reserve(int turnSeconds, int capMs)
+    {
+        using var turn = new AssistantTurnExecution(Guid.NewGuid(), Guid.NewGuid(), 1, Guid.NewGuid(), 1,
+            DateTime.UtcNow, DateTime.UtcNow.AddSeconds(turnSeconds), 0, null, 0);
+        var client = Client(request =>
+        {
+            var budgetMs = int.Parse(request.Headers.GetValues("X-Assistant-Budget-Ms").Single());
+            budgetMs.Should().BeInRange(capMs - 1000, capMs);
+            return Task.FromResult(Ok(new { query = "xe", tools = Array.Empty<object>(), policyQuery = (string?)null }));
+        });
+        await client.PlanAsync([new("user", "2 triệu thì sao")], default);
+    }
+    [Theory]
     [InlineData(503, "AI_UNAVAILABLE")]
     [InlineData(502, "AI_INVALID_KEY")]
     [InlineData(429, "AI_RATE_LIMITED")]
@@ -91,7 +106,7 @@ public class PythonAssistantTests
                 greeting ? [] : [new(forgedSource ? 999 : 1, 1)], true));
         });
         var conversation = await f.Service().CreateAsync(1, default);
-        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "hello"), default);
+        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), greeting ? "hello" : "Which rental documents are required?"), default);
         var processor = new AssistantProcessor(f.Db, f.Session(), client, new PythonAssistantRetrievalClient(f.Db, client),
             f.Provider, f.Notifications, NullLogger<AssistantProcessor>.Instance);
         await processor.ProcessMessageAsync(message.Id, default);
@@ -100,13 +115,23 @@ public class PythonAssistantTests
         result.ErrorCode.Should().Be(error);
         if (error == null)
         {
-            result.Answer!.Content.Should().Be(greeting ? "Hello" : "Bring a valid driving license.");
-            result.Answer.Actions.Should().ContainSingle().Which.Type.Should().Be("RequestHandoff");
+            if (greeting)
+            {
+                result.Answer!.Outcome.Should().Be("small_talk");
+                result.Answer.Sources.Should().BeEmpty();
+                result.Answer.Actions.Should().BeEmpty();
+            }
+            else
+            {
+                result.Answer!.Content.Should().Be("Bring a valid driving license.");
+                result.Answer.Actions.Should().ContainSingle().Which.Type.Should().Be("RequestHandoff");
+            }
             (await f.Db.SupportTickets.CountAsync()).Should().Be(0);
         }
         else result.Answer.Should().BeNull();
         await processor.ProcessMessageAsync(message.Id, default);
-        paths.Should().Equal("/assistant/plan", "/assistant/retrieve", "/assistant/complete");
+        if (greeting) paths.Should().BeEmpty();
+        else paths.Should().Equal("/assistant/plan", "/assistant/retrieve", "/assistant/complete");
     }
 
     [Fact]
