@@ -262,7 +262,10 @@ public class AssistantAgentTests
         paidDelivery.Quote!.PromotionDiscount.Should().Be(100000m);
         paidDelivery.Quote.DeliveryFee.Should().Be(61000m);
         paidDelivery.Quote.Total.Should().Be(961000m);
-        f.PromotionBases.Should().OnlyContain(amount => amount == 1000000m);
+        // The server prices the rental itself (ApplyPromotionRequest.TotalAmount is
+        // deprecated and ignored); the assistant must never send a client-supplied
+        // amount as the promo base, so every recorded call carries zero.
+        f.PromotionBases.Should().OnlyContain(amount => amount == 0m);
     }
 
     [Theory]
