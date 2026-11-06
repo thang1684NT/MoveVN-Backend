@@ -7,6 +7,15 @@ public interface IBookingWalletService
 {
     Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default);
 
+    /// <summary>
+    /// Amount the customer still owes on the original booking (deposit + remainder,
+    /// excluding surcharges). Uses only gateway-verified payments, so a pending link
+    /// does not count as collected money. Completion and settlement must be blocked
+    /// while this is positive, otherwise the owner is paid out of the deposit before
+    /// the customer has actually paid the rent.
+    /// </summary>
+    Task<decimal> GetOutstandingBalanceAsync(Booking booking, CancellationToken ct = default);
+
     Task<decimal> GetUserWalletBalanceAsync(long userId, CancellationToken ct = default);
 
     BookingCancellationQuote BuildCancellationQuote(Booking booking, decimal paidDeposit, DateTime now);

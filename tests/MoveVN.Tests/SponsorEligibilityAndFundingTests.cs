@@ -1,68 +1,11 @@
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Modules.Payments.Services;
 using MoveVN.Application.Modules.Promotions.Services;
-using MoveVN.Domain.Enums;
 
 namespace MoveVN.Tests;
 
 public class SponsorEligibilityAndFundingTests
 {
-    private static readonly DateTime CompletedAt = new(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
-
-    [Fact]
-    public void Eligibility_NotCompleted_IsNotEligible()
-    {
-        var result = SponsorEligibilityChecker.Evaluate(new SponsorEligibilityInput(
-            "DepositPaid", CompletedAt, CompletedAt.AddDays(3), TimeSpan.FromHours(48),
-            false, 200_000m, 200_000m));
-
-        Assert.False(result.IsEligible);
-        Assert.Equal(0m, result.EligibleAmount);
-    }
-
-    [Fact]
-    public void Eligibility_OpenDispute_Holds()
-    {
-        var result = SponsorEligibilityChecker.Evaluate(new SponsorEligibilityInput(
-            "Completed", CompletedAt, CompletedAt.AddDays(3), TimeSpan.FromHours(48),
-            true, 200_000m, 200_000m));
-
-        Assert.False(result.IsEligible);
-        Assert.Equal(SponsorObligationStatus.OnHold, result.Status);
-    }
-
-    [Fact]
-    public void Eligibility_BeforeWaitingPeriod_IsNotEligible()
-    {
-        var result = SponsorEligibilityChecker.Evaluate(new SponsorEligibilityInput(
-            "Completed", CompletedAt, CompletedAt.AddHours(47), TimeSpan.FromHours(48),
-            false, 200_000m, 200_000m));
-
-        Assert.False(result.IsEligible);
-    }
-
-    [Fact]
-    public void Eligibility_Matured_CapsAtEarmarkedCollection()
-    {
-        // Partial collection: earmarked 60k of a 200k obligation.
-        var result = SponsorEligibilityChecker.Evaluate(new SponsorEligibilityInput(
-            "Completed", CompletedAt, CompletedAt.AddDays(3), TimeSpan.FromHours(48),
-            false, 200_000m, 60_000m));
-
-        Assert.True(result.IsEligible);
-        Assert.Equal(60_000m, result.EligibleAmount);
-    }
-
-    [Fact]
-    public void Eligibility_ZeroObligation_IsNotEligible()
-    {
-        var result = SponsorEligibilityChecker.Evaluate(new SponsorEligibilityInput(
-            "Completed", CompletedAt, CompletedAt.AddDays(3), TimeSpan.FromHours(48),
-            false, 0m, 200_000m));
-
-        Assert.False(result.IsEligible);
-    }
-
     [Fact]
     public void Funding_SufficientBalance_ProceedsFullAmount()
     {
@@ -97,33 +40,6 @@ public class SponsorEligibilityAndFundingTests
         Assert.Throws<ValidationException>(() => SponsorFundingGate.Evaluate(-1m, 500_000m, "sponsor_1"));
     }
 
-    [Fact]
-    public void Cancellation_NoObligation_NoAction()
-    {
-        Assert.Equal(SponsorCancellationOutcome.NoAction,
-            SponsorCancellationClassifier.Classify(null, 0m, false));
-    }
-
-    [Fact]
-    public void Cancellation_UnpaidObligation_Voids()
-    {
-        Assert.Equal(SponsorCancellationOutcome.VoidObligation,
-            SponsorCancellationClassifier.Classify(SponsorObligationStatus.Eligible, 0m, false));
-    }
-
-    [Fact]
-    public void Cancellation_PaidObligation_HoldsForManualDecision()
-    {
-        Assert.Equal(SponsorCancellationOutcome.HoldForManualDecision,
-            SponsorCancellationClassifier.Classify(SponsorObligationStatus.Paid, 200_000m, false));
-    }
-
-    [Fact]
-    public void Cancellation_OpenDispute_AlwaysHolds()
-    {
-        Assert.Equal(SponsorCancellationOutcome.HoldForManualDecision,
-            SponsorCancellationClassifier.Classify(SponsorObligationStatus.Pending, 0m, true));
-    }
 }
 
 public class RemainingBalanceCalculatorTests

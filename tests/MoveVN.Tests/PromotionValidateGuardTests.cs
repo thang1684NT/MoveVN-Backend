@@ -54,10 +54,12 @@ public class PromotionValidateGuardTests
             => throw new NotSupportedException();
     }
 
-    private static (PromotionService Service, FakePromotionRepository Repo) CreateService(Promotion promo)
+    private static (PromotionService Service, FakePromotionRepository Repo) CreateService(
+        Promotion promo,
+        decimal serverPrice = 500_000m)
     {
         var repo = new FakePromotionRepository { Stored = promo };
-        return (new PromotionService(repo), repo);
+        return (new PromotionService(repo, new PromotionPricingStub(serverPrice)), repo);
     }
 
     private static Promotion NewPromo(string code = "TEST") => new()
@@ -77,17 +79,20 @@ public class PromotionValidateGuardTests
         CreatedByRole = "Admin",
     };
 
-    private static ApplyPromotionRequest Req(string code, decimal total) => new()
+    private static ApplyPromotionRequest Req(string code, decimal serverPrice) => new()
     {
         Code = code,
         VehicleId = 10,
-        TotalAmount = total,
+        // Kept to prove it is ignored; the service prices from vehicle + window.
+        TotalAmount = serverPrice,
+        StartDate = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc),
+        EndDate = new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc),
     };
 
     [Fact]
     public async Task Validate_OrderBelowFixedVoucher_Fails()
     {
-        var (svc, _) = CreateService(NewPromo());
+        var (svc, _) = CreateService(NewPromo(), serverPrice: 108_570m);
 
         var res = await svc.ValidateAndCalculateAsync(Req("TEST", 108_570m), customerId: 3, CancellationToken.None);
 
@@ -98,7 +103,7 @@ public class PromotionValidateGuardTests
     [Fact]
     public async Task Validate_OrderEqualsFixedVoucher_Fails()
     {
-        var (svc, _) = CreateService(NewPromo());
+        var (svc, _) = CreateService(NewPromo(), serverPrice: 200_000m);
 
         var res = await svc.ValidateAndCalculateAsync(Req("TEST", 200_000m), customerId: 3, CancellationToken.None);
 
@@ -150,7 +155,7 @@ public class PromotionValidateGuardTests
     {
         var promo = NewPromo();
         promo.MinOrderAmount = 300_000m;
-        var (svc, _) = CreateService(promo);
+        var (svc, _) = CreateService(promo, serverPrice: 250_000m);
 
         var res = await svc.ValidateAndCalculateAsync(Req("TEST", 250_000m), customerId: 3, CancellationToken.None);
 
@@ -163,7 +168,7 @@ public class PromotionValidateGuardTests
     {
         var promo = NewPromo();
         promo.MinOrderAmount = 300_000m;
-        var (svc, _) = CreateService(promo);
+        var (svc, _) = CreateService(promo, serverPrice: 350_000m);
 
         var res = await svc.ValidateAndCalculateAsync(Req("TEST", 350_000m), customerId: 3, CancellationToken.None);
 

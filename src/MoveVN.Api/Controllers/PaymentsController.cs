@@ -42,6 +42,40 @@ public class PaymentsController : BaseApiController
         return Success(response, "Thanh toán cọc bằng ví thành công.");
     }
 
+    /// <summary>Thu nốt phần tiền thuê còn lại của booking qua PayOS.</summary>
+    [HttpPost("booking/{bookingId:long}/remaining")]
+    [Authorize(Roles = "Customer")]
+    public async Task<ActionResult<ApiResponse<CreatePaymentLinkResponse>>> CreateRemainingPaymentLink(
+        long bookingId,
+        [FromQuery] string? returnUrl,
+        CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var response = await _paymentService.CreateRemainingPaymentLinkAsync(bookingId, userId, returnUrl, cancellationToken);
+        return Success(response);
+    }
+
+    /// <summary>Thu nốt phần tiền thuê còn lại bằng số dư ví MoveVN.</summary>
+    [HttpPost("wallet/remaining/{bookingId:long}")]
+    [Authorize(Roles = "Customer")]
+    public async Task<ActionResult<ApiResponse<WalletDepositPaymentResponse>>> PayRemainingWithWallet(
+        long bookingId, CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var response = await _paymentService.PayRemainingWithWalletAsync(bookingId, userId, cancellationToken);
+        return Success(response, "Thanh toán phần còn lại bằng ví thành công.");
+    }
+
+    /// <summary>Số đã thu / còn phải thu, tính từ payment đã đối soát.</summary>
+    [HttpGet("booking/{bookingId:long}/summary")]
+    public async Task<ActionResult<ApiResponse<BookingPaymentSummaryResponse>>> GetBookingPaymentSummary(
+        long bookingId, CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var response = await _paymentService.GetBookingPaymentSummaryAsync(bookingId, userId, cancellationToken);
+        return Success(response);
+    }
+
     [HttpPost("booking/{bookingId:long}/topup-link")]
     [Authorize(Roles = "Customer")]
     public async Task<ActionResult<ApiResponse<CreatePaymentLinkResponse>>> CreateBookingTopUpLink(

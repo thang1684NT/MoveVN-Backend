@@ -69,6 +69,8 @@ public class PromotionResponse
     public bool IsActive { get; set; }
     public string ApprovalStatus { get; set; } = "Approved";
     public string CreatedByRole { get; set; } = "Admin";
+    /// <summary>Admin who created a platform-funded voucher (two-step approval).</summary>
+    public long? CreatedByUserId { get; set; }
     public DateTime CreatedAt { get; set; }
 
     // ---- scope + owner opt-in (read-only projection) ----
@@ -86,14 +88,19 @@ public class ApplyPromotionRequest
 {
     public string Code { get; set; } = string.Empty;
     public long VehicleId { get; set; }
+
+    /// <summary>
+    /// Deprecated and intentionally ignored. The preview always prices the rental
+    /// on the server from <see cref="VehicleId"/> + <see cref="StartDate"/> +
+    /// <see cref="EndDate"/>; keeping the property only preserves the wire shape
+    /// for older clients. Never use it for discount arithmetic.
+    /// </summary>
     public decimal TotalAmount { get; set; }
 
     /// <summary>
-    /// Optional rental window. When both are supplied the server prices the rental
-    /// itself (same quote + long-rental tiers as booking creation) and ignores
-    /// <see cref="TotalAmount"/>, so the preview can never be steered by a
-    /// client-supplied price. Without them the endpoint stays in legacy
-    /// code-only validation mode using <see cref="TotalAmount"/>.
+    /// Required rental window. The server prices the rental itself (same quote +
+    /// long-rental tiers as booking creation), so the preview can never be steered
+    /// by a client-supplied price.
     /// </summary>
     public DateTime? StartDate { get; set; }
     public DateTime? EndDate { get; set; }

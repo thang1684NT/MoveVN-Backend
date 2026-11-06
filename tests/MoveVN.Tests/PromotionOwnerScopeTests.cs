@@ -94,7 +94,7 @@ public class PromotionOwnerScopeTests
     };
 
     [Fact]
-    public async Task AdminCreate_OwnerScopedSystem_KeepsOwnerIdAndIsApproved()
+    public async Task AdminCreate_OwnerScopedSystem_KeepsOwnerIdAndWaitsForSecondAdmin()
     {
         using var db = await DbWithUserRolesAsync(OwnerId, "Owner", "Active");
         var promos = new FakePromotionRepository();
@@ -105,7 +105,9 @@ public class PromotionOwnerScopeTests
 
         Assert.Equal(OwnerId, result.OwnerId);
         Assert.Equal("System", result.WhoBears);
-        Assert.Equal("Approved", result.ApprovalStatus);
+        // Platform-funded: a different admin must approve before it is usable.
+        Assert.Equal("PendingAdmin", result.ApprovalStatus);
+        Assert.Equal(1, result.CreatedByUserId);
         Assert.Equal("OwnerSpecific", result.Scope);
         Assert.Equal(OwnerId, promos.Added!.OwnerId);
     }

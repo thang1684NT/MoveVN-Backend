@@ -140,7 +140,16 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
         decimal promotionDiscount = 0;
         if (!string.IsNullOrWhiteSpace(slots.PromoCode))
         {
-            var promo = await promotions.ValidateAndCalculateAsync(new ApplyPromotionRequest { Code = slots.PromoCode, VehicleId = vehicle.Id, TotalAmount = total }, userId, ct);
+            // The preview is server-priced: it needs the same rental window as the
+            // booking, otherwise the assistant quote would fail or price a different
+            // order than checkout.
+            var promo = await promotions.ValidateAndCalculateAsync(new ApplyPromotionRequest
+            {
+                Code = slots.PromoCode,
+                VehicleId = vehicle.Id,
+                StartDate = slots.StartAt.Value.UtcDateTime,
+                EndDate = slots.EndAt.Value.UtcDateTime,
+            }, userId, ct);
             if (!promo.Success) throw Invalid(promo.Message ?? "Mã giảm giá không áp dụng được.");
             promotionDiscount = promo.DiscountAmount;
             total -= promotionDiscount;

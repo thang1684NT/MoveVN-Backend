@@ -265,7 +265,7 @@ public partial class BookingWalletServiceTests
         // day-based policy always yields 0% refund — the overdue path must branch.
         var (service, _) = CreateService("wallet-policy-zero-guard");
         var now = DateTime.UtcNow;
-        var booking = new Booking { Id = 3, Status = "DepositPaid", StartDate = now.AddMinutes(-5) };
+        var booking = new Booking { Id = 3, Status = "DepositPaid", StartDate = now.AddMinutes(-5), DepositAmount = 500_000m };
 
         var quote = service.BuildCancellationQuote(booking, 500_000m, now);
 

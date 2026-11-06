@@ -132,7 +132,7 @@ public class PromotionsController : ControllerBase
     [Authorize(Roles = "Admin")]
     public async Task<ActionResult<ApiResponse<PromotionResponse>>> AdminApprove(long id, CancellationToken ct)
     {
-        var result = await _svc.AdminUpdateApprovalAsync(id, "Approved", ct);
+        var result = await _svc.AdminUpdateApprovalAsync(id, "Approved", GetUserId(), ct);
         return Ok(ApiResponse<PromotionResponse>.Succeeded(result));
     }
 
@@ -140,7 +140,7 @@ public class PromotionsController : ControllerBase
     [Authorize(Roles = "Admin")]
     public async Task<ActionResult<ApiResponse<PromotionResponse>>> AdminReject(long id, CancellationToken ct)
     {
-        var result = await _svc.AdminUpdateApprovalAsync(id, "Rejected", ct);
+        var result = await _svc.AdminUpdateApprovalAsync(id, "Rejected", GetUserId(), ct);
         return Ok(ApiResponse<PromotionResponse>.Succeeded(result));
     }
 
