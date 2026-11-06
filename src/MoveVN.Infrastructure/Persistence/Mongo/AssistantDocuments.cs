@@ -11,12 +11,20 @@ namespace MoveVN.Infrastructure.Persistence.Mongo;
 public record AssistantReadOptions(int? Limit = null, int Skip = 0, string? SortField = null, bool Descending = false);
 
 public record AssistantDocumentChange(string Collection, string Json);
+public record AssistantConversationSnapshot(AssistantConversation Conversation, IReadOnlyList<AssistantMessage> Messages, AssistantBookingDraft? Draft);
 
 public interface IAssistantDocuments
 {
     Task<List<T>> ReadAsync<T>(Expression<Func<T, bool>> filter, CancellationToken ct, AssistantReadOptions? options = null) where T : class;
     async Task<int> CountAsync<T>(Expression<Func<T, bool>> filter, CancellationToken ct) where T : class => (await ReadAsync(filter, ct)).Count;
     Task ApplyAsync(long sequence, IReadOnlyList<AssistantDocumentChange> changes, CancellationToken ct);
+    async Task<AssistantConversationSnapshot?> SnapshotAsync(Guid id, CancellationToken ct)
+    {
+        var conversation = (await ReadAsync<AssistantConversation>(x => x.Id == id, ct)).SingleOrDefault();
+        if (conversation == null) return null;
+        return new(conversation, await ReadAsync<AssistantMessage>(x => x.ConversationId == id, ct),
+            (await ReadAsync<AssistantBookingDraft>(x => x.ConversationId == id, ct)).SingleOrDefault());
+    }
 }
 
 public sealed class MongoAssistantDocuments(MongoDbContext context) : IAssistantDocuments
@@ -28,6 +36,7 @@ public sealed class MongoAssistantDocuments(MongoDbContext context) : IAssistant
         [typeof(AssistantBookingDraft)] = "assistant_booking_drafts",
         [typeof(AssistantTrace)] = "assistant_traces",
         [typeof(AssistantCaseBacklog)] = "assistant_case_backlog"
+        ,[typeof(AssistantMutationResult)] = "assistant_mutation_results"
     };
 
     static MongoAssistantDocuments()
@@ -43,7 +52,8 @@ public sealed class MongoAssistantDocuments(MongoDbContext context) : IAssistant
                     if (member.MemberType == typeof(Guid)) member.SetSerializer(new GuidSerializer(GuidRepresentation.Standard));
                     if (member.MemberType == typeof(Guid?)) member.SetSerializer(new NullableSerializer<Guid>(new GuidSerializer(GuidRepresentation.Standard)));
                     if (member.MemberType == typeof(decimal?)) member.SetSerializer(new NullableSerializer<decimal>(new DecimalSerializer(BsonType.Decimal128)));
-                    if (member.MemberType == typeof(string) && member.MemberName.EndsWith("Json", StringComparison.Ordinal))
+                    if (member.MemberType == typeof(string) && member.MemberName.EndsWith("Json", StringComparison.Ordinal)
+                        && member.MemberName != nameof(AssistantMutationResult.ProtectedResultJson))
                         member.SetSerializer(new JsonDocumentStringSerializer());
                 }
                 BsonClassMap.RegisterClassMap(map);
@@ -84,11 +94,85 @@ public sealed class MongoAssistantDocuments(MongoDbContext context) : IAssistant
                 var previous = await collection.Find(s, filter).FirstOrDefaultAsync(token);
                 if (sequence > 0 && previous != null && previous.GetValue("_syncSequence", 0).ToInt64() >= sequence) continue;
                 // sequence 0 is reserved for migration/test seeding, before live writes are enabled.
+                // A compatible V2 writer must retain V3 metadata it does not understand.
+                if (previous != null)
+                {
+                    using var raw = JsonDocument.Parse(change.Json);
+                    var present = raw.RootElement.EnumerateObject().Select(x => x.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+                    foreach (var name in document.Names.ToArray())
+                        if (name != "_id" && previous.Contains(name) && !present.Contains(name)) document.Remove(name);
+                    if (previous.TryGetValue("StateJson", out var oldState) && oldState.IsBsonDocument
+                        && document.TryGetValue("StateJson", out var newState) && newState.IsBsonDocument)
+                    {
+                        var state = oldState.DeepClone().AsBsonDocument;
+                        state.Merge(newState.AsBsonDocument, overwriteExistingElements: true);
+                        var legacyChanged = false;
+                        if (oldState.AsBsonDocument.TryGetValue("activeFilters", out var oldFilters) && oldFilters.IsBsonDocument
+                            && newState.AsBsonDocument.TryGetValue("activeFilters", out var newFilters) && newFilters.IsBsonDocument)
+                        {
+                            var oldEvidence = oldState.AsBsonDocument.GetValue("slotEvidence", new BsonDocument()).AsBsonDocument;
+                            var incomingEvidence = newState.AsBsonDocument.GetValue("slotEvidence", new BsonDocument()).AsBsonDocument;
+                            var evidence = state.GetValue("slotEvidence", new BsonDocument()).DeepClone().AsBsonDocument;
+                            foreach (var key in oldFilters.AsBsonDocument.Names.Union(newFilters.AsBsonDocument.Names))
+                            {
+                                if (oldFilters.AsBsonDocument.GetValue(key, BsonNull.Value).Equals(newFilters.AsBsonDocument.GetValue(key, BsonNull.Value))) continue;
+                                if (incomingEvidence.TryGetValue(key, out var proof) && !proof.Equals(oldEvidence.GetValue(key, BsonNull.Value))) continue;
+                                legacyChanged = true;
+                                if (!newFilters.AsBsonDocument.Contains(key)) evidence.Remove(key);
+                                else evidence[key] = new BsonDocument {
+                                    ["origin"] = "legacy_unknown", ["confirmation"] = "Unconfirmed", ["sourceMessageId"] = BsonNull.Value,
+                                    ["sourceTurnSequence"] = BsonNull.Value, ["evidenceText"] = BsonNull.Value,
+                                    ["updatedAt"] = DateTime.UtcNow.ToString("O") };
+                            }
+                            state["slotEvidence"] = evidence;
+                        }
+                        if (legacyChanged)
+                        {
+                            state["focusVehicleId"] = BsonNull.Value; state["shownVehicles"] = new BsonArray();
+                            var conversationId = document["_id"].AsBsonBinaryData.ToGuid(GuidRepresentation.Standard);
+                            await context.Database.GetCollection<AssistantBookingDraft>(Collection(typeof(AssistantBookingDraft)), CollectionSettings)
+                                .UpdateManyAsync(s, x => x.ConversationId == conversationId && x.BookingId == null && x.Status == "AwaitingConfirm",
+                                    Builders<AssistantBookingDraft>.Update.Set(x => x.QuoteJson, null).Set(x => x.PreviousTotal, null)
+                                        .Set(x => x.Status, "Collecting").Set("_syncSequence", sequence).Inc(x => x.Version, 1), cancellationToken: token);
+                        }
+                        document["StateJson"] = state;
+                    }
+                    var merged = previous.DeepClone().AsBsonDocument;
+                    merged.Merge(document, overwriteExistingElements: true);
+                    document = merged;
+                }
                 document["_syncSequence"] = sequence;
                 await collection.ReplaceOneAsync(s, filter, document, new ReplaceOptions { IsUpsert = true }, token);
             }
+            if (sequence > 0)
+            {
+                foreach (var change in changes)
+                {
+                    using var json = JsonDocument.Parse(change.Json);
+                    var isConversation = change.Collection == Collection(typeof(AssistantConversation));
+                    if (!json.RootElement.TryGetProperty(isConversation ? "Id" : "ConversationId", out var id)) continue;
+                    await context.Database.GetCollection<AssistantConversation>(Collection(typeof(AssistantConversation)), CollectionSettings)
+                        .UpdateOneAsync(s, x => x.Id == id.GetGuid(), Builders<AssistantConversation>.Update.Max(x => x.AppliedThroughSequence, sequence), cancellationToken: token);
+                }
+            }
             return true;
         }, new TransactionOptions(readConcern: ReadConcern.Snapshot, writeConcern: WriteConcern.WMajority), ct);
+    }
+
+    public async Task<AssistantConversationSnapshot?> SnapshotAsync(Guid id, CancellationToken ct)
+    {
+        using var session = await context.Database.Client.StartSessionAsync(cancellationToken: ct);
+        return await session.WithTransactionAsync(async (s, token) =>
+        {
+            var conversation = await context.Database.GetCollection<AssistantConversation>(Collection(typeof(AssistantConversation)), CollectionSettings)
+                .Find(s, x => x.Id == id).SingleOrDefaultAsync(token);
+            if (conversation == null) return null;
+            var messages = await context.Database.GetCollection<AssistantMessage>(Collection(typeof(AssistantMessage)), CollectionSettings)
+                .Find(s, x => x.ConversationId == id).SortByDescending(x => x.CreatedAt).ThenByDescending(x => x.TurnSequence).ThenByDescending(x => x.Id).Limit(50).ToListAsync(token);
+            var draft = await context.Database.GetCollection<AssistantBookingDraft>(Collection(typeof(AssistantBookingDraft)), CollectionSettings)
+                .Find(s, x => x.ConversationId == id).SingleOrDefaultAsync(token);
+            return new AssistantConversationSnapshot(conversation, messages, draft);
+        }, new TransactionOptions(readConcern: ReadConcern.Snapshot, readPreference: ReadPreference.Primary, writeConcern: WriteConcern.WMajority), ct);
     }
 
     public async Task EnsureReadyAsync(CancellationToken ct)

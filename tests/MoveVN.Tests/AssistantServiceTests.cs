@@ -139,7 +139,7 @@ public class AssistantServiceTests
         await using var f = await AssistantTestFixture.CreateAsync();
         f.Provider.Failure = new AssistantProviderException(code);
         var conversation = await f.Service().CreateAsync(1, default);
-        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "hello"), default);
+        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "Find a rental car"), default);
         await f.Processor().ProcessMessageAsync(message.Id, default);
         var result = await f.Service().GetMessageAsync(conversation.Id, message.Id, 1, default);
         result.Status.Should().Be("Failed");
@@ -153,7 +153,7 @@ public class AssistantServiceTests
         await using var f = await AssistantTestFixture.CreateAsync();
         f.Provider.Failure = new OperationCanceledException();
         var conversation = await f.Service().CreateAsync(1, default);
-        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "hello"), default);
+        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "Find a rental car"), default);
         var session = f.Session();
         var row = await session.SingleAsync<AssistantMessage>(x => true, default);
         row.Status = "Processing"; row.AttemptId = Guid.NewGuid(); row.LeaseUntil = DateTime.UtcNow.AddMinutes(-1);

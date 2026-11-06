@@ -11,7 +11,7 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
     public Task<AgentStep> StepAsync(AgentStepRequest request, CancellationToken ct) =>
         PostAsync<AgentStep>("assistant/step", request, ct);
     public Task<AssistantPlan> PlanAsync(IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct) =>
-        PostAsync<AssistantPlan>("assistant/plan", new { taskCode = "vehicle_chatbot", history }, ct);
+        PostAsync<AssistantPlan>("assistant/plan", new { taskCode = "vehicle_chatbot", history, state = AssistantTurnExecution.Current?.StateContext }, ct);
 
     public async Task<AssistantCompletion> CompleteAsync(AssistantGenerationRequest request, CancellationToken ct)
     {
@@ -20,7 +20,8 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
         // Only the trusted request context permits greetings/clarifications without evidence.
         // Never accept an EvidenceFree flag from the model or discard fabricated citations.
         return result with { EvidenceFree = request.Sources.Count == 0 && request.ToolResults.Count == 0
-            && result.Sources is { Count: 0 } };
+            && result.Sources is { Count: 0 } && request.History.Count > 0
+            && AssistantInputPolicy.SmallTalk(request.History.Last().Content) != null };
     }
 
     public async Task<IReadOnlyList<AssistantRetrievalHit>> RetrieveAsync(string query,
@@ -33,6 +34,9 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
     public Task<JsonElement> IndexPoliciesAsync(int afterId, CancellationToken ct) =>
         PostAsync<JsonElement>($"assistant/index/policies?after_id={afterId}", new { }, ct);
 
+    public Task<AssistantVerification> VerifyAsync(string content, IReadOnlyList<AssistantSource> sources, CancellationToken ct) =>
+        PostAsync<AssistantVerification>("assistant/verify", new { content, sources }, ct);
+
     private async Task<T> PostAsync<T>(string path, object body, CancellationToken ct)
     {
         var baseUrl = configuration["Assistant:BaseUrl"] ?? configuration["AI_SEARCH_BASE_URL"];
@@ -42,12 +46,32 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
             throw new AssistantProviderException("AI_UNAVAILABLE");
         using var client = factory.CreateClient("Assistant");
         client.BaseAddress = new Uri(baseUrl!.TrimEnd('/') + "/");
-        client.Timeout = TimeSpan.FromSeconds(40);
-        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(body) };
+        var totalRemaining = AssistantTurnExecution.Current?.RemainingMs ?? 40000;
+        var cap = path switch { "assistant/plan" => 18000, "assistant/retrieve" => 6000,
+            "assistant/step" => 10000, "assistant/complete" => 10000, "assistant/verify" => 3000, _ => 40000 };
+        var reserve = path switch { "assistant/plan" or "assistant/retrieve" => 18000,
+            "assistant/step" when body is AgentStepRequest { ForceFinal: false } => 18000,
+            "assistant/step" or "assistant/complete" => 8000, "assistant/verify" => 5000, _ => 0 };
+        var remaining = AssistantTurnExecution.Current == null ? cap : Math.Min(cap, totalRemaining - reserve);
+        if (reserve >= 18000 && AssistantTurnExecution.Current is { } reasoning) remaining = Math.Min(remaining, reasoning.ReasoningRemainingMs);
+        if (remaining <= 0) throw new AssistantProviderException("AI_TIMEOUT");
+        client.Timeout = TimeSpan.FromMilliseconds(Math.Max(1, Math.Min(40000, remaining)));
+        var sanitized = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(body, AssistantService.Json));
+        RedactContext(sanitized);
+        using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(sanitized) };
         request.Headers.Add("X-API-Key", key);
+        request.Headers.Add("X-Assistant-Budget-Ms", Math.Max(1, Math.Min(60000, remaining)).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (AssistantTurnExecution.Current is { } turn)
+        {
+            request.Headers.Add("X-Assistant-Request-Id", turn.MessageId.ToString("N"));
+            request.Headers.Add("X-Assistant-Accepted-At", DateTime.SpecifyKind(turn.AcceptedAt, DateTimeKind.Utc).ToString("O", System.Globalization.CultureInfo.InvariantCulture));
+        }
+        var received = false;
         try
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+            received = true;
+            AssistantTurnExecution.Current?.RecordUsage(response);
             // Bound the body before deserialization; do not log provider bodies or credentials.
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
             using var buffer = new MemoryStream();
@@ -76,7 +100,8 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
                         && error.RootElement.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String
                         && detail.GetString() is string detailCode
                         && new[] { "AI_UNAVAILABLE", "AI_INVALID_KEY", "AI_RATE_LIMITED", "AI_TIMEOUT", "AI_PROVIDER_ERROR",
-                            "AI_INPUT_TOO_LARGE", "AI_INVALID_RESPONSE", "AI_INVALID_TOOL", "AI_INVALID_SOURCE", "AI_MISSING_SOURCES" }.Contains(detailCode))
+                            "AI_INPUT_TOO_LARGE", "AI_INVALID_RESPONSE", "AI_INVALID_TOOL", "AI_INVALID_SOURCE", "AI_MISSING_SOURCES", "AI_NO_EVIDENCE",
+                            "AI_POLICY_CONFLICT", "AI_RETRIEVAL_UNAVAILABLE", "AI_EMBEDDING_UNAVAILABLE", "AI_REQUEST_REJECTED" }.Contains(detailCode))
                         code = detailCode;
                 }
                 catch (JsonException) { }
@@ -87,5 +112,25 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
         }
         catch (JsonException) { throw new AssistantProviderException("AI_INVALID_RESPONSE"); }
         catch (HttpRequestException) { throw new AssistantProviderException("AI_PROVIDER_ERROR"); }
+        finally { if (!received) AssistantTurnExecution.Current?.RecordUsage(0, false); }
+    }
+
+    private static void RedactContext(System.Text.Json.Nodes.JsonNode? node)
+    {
+        if (node is System.Text.Json.Nodes.JsonObject obj)
+        {
+            foreach (var key in obj.Select(x => x.Key).ToArray())
+            {
+                var normalized = new string(key.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
+                if (new[] { "apikey", "password", "secret", "confirmtoken", "checkouturl", "qrcode", "phone", "phonenumber", "email", "nationalid", "licenseplate" }.Contains(normalized))
+                { obj.Remove(key); continue; }
+                if (obj[key] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = AssistantInputPolicy.Redact(text);
+                else RedactContext(obj[key]);
+            }
+        }
+        else if (node is System.Text.Json.Nodes.JsonArray array)
+            for (var i = 0; i < array.Count; i++)
+                if (array[i] is System.Text.Json.Nodes.JsonValue value && value.TryGetValue<string>(out var text)) array[i] = AssistantInputPolicy.Redact(text);
+                else RedactContext(array[i]);
     }
 }

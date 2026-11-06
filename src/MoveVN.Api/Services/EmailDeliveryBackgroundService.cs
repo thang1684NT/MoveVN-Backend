@@ -22,11 +22,11 @@ public class EmailDeliveryBackgroundService : BackgroundService
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        await ProcessBatchSafelyAsync(stoppingToken);
-        using var timer = new PeriodicTimer(PollInterval);
-
         try
         {
+            await ProcessBatchSafelyAsync(stoppingToken);
+            using var timer = new PeriodicTimer(PollInterval);
+
             while (await timer.WaitForNextTickAsync(stoppingToken))
             {
                 await ProcessBatchSafelyAsync(stoppingToken);

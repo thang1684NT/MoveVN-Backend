@@ -4,6 +4,11 @@ namespace MoveVN.Application.Modules.DynamicPricing.Interfaces;
 
 public interface IDynamicPricingService
 {
+    // Backwards-compatible implementations may calculate an uncached preview; production overrides this.
+    Task<PricingQuoteResponse> CreateCommitQuoteAsync(long vehicleId, DateTime startDateTime,
+        DateTime endDateTime, CancellationToken cancellationToken = default) =>
+        CreateQuoteAsync(vehicleId, startDateTime, endDateTime, false, cancellationToken);
+
     Task<PricingQuoteResponse> CreateQuoteAsync(
         long vehicleId,
         DateTime startDateTime,

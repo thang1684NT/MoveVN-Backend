@@ -1,5 +1,15 @@
 namespace MoveVN.Application.Modules.CmsPages.DTOs;
 
+public class CmsPolicyMetadata
+{
+    public string? PolicyKey { get; set; }
+    public string? PolicyScope { get; set; }
+    public DateTime? EffectiveFromUtc { get; set; }
+    public DateTime? EffectiveToUtc { get; set; }
+    public int? SupersedesPageId { get; set; }
+    public bool UpdatePolicyMetadata { get; set; }
+}
+
 public class CmsPageNavigationItem
 {
     public string Slug { get; set; } = string.Empty;
@@ -24,6 +34,12 @@ public class CmsPageResponse
     public string Status { get; set; } = string.Empty;
     public DateTime? PublishedAt { get; set; }
     public int Version { get; set; }
+    public string? PolicyKey { get; set; }
+    public string PolicyScope { get; set; } = "public";
+    public DateTime? EffectiveFromUtc { get; set; }
+    public DateTime? EffectiveToUtc { get; set; }
+    public int? SupersedesPageId { get; set; }
+    public string ContentHash { get; set; } = "";
     public bool IsActive { get; set; }
     public long UpdatedBy { get; set; }
     public DateTime CreatedAt { get; set; }
@@ -34,7 +50,7 @@ public class CmsPageResponse
     public string? EnState { get; set; }
 }
 
-public class CreateCmsPageRequest
+public class CreateCmsPageRequest : CmsPolicyMetadata
 {
     public string Slug { get; set; } = string.Empty;
     public string Title { get; set; } = string.Empty;
@@ -48,7 +64,7 @@ public class CreateCmsPageRequest
     public string? Status { get; set; }
 }
 
-public class UpdateCmsPageRequest
+public class UpdateCmsPageRequest : CmsPolicyMetadata
 {
     public string Title { get; set; } = string.Empty;
     public string Content { get; set; } = string.Empty;
@@ -87,7 +103,7 @@ public class CmsPendingImageFile
 /// Single multipart CMS save (create when Id is null, update otherwise).
 /// Content carries local-only markers (cms-pending-image://clientId) for pending files.
 /// </summary>
-public class SaveCmsPageRequest
+public class SaveCmsPageRequest : CmsPolicyMetadata
 {
     public int? Id { get; set; }
     public string? Slug { get; set; }

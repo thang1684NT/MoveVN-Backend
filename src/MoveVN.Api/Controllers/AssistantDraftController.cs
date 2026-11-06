@@ -21,24 +21,33 @@ public sealed class AssistantDraftController(BookingDraftService drafts, Convers
     [HttpPatch("conversations/{id:guid}/draft")]
     [EnableRateLimiting("AssistantWrite")]
     public async Task<ActionResult<ApiResponse<DraftResponse>>> Patch(Guid id, PatchDraftRequest request, CancellationToken ct) =>
-        Success(await drafts.PatchAsync(id, user.UserId!.Value, request.Version, request.Patch, ct));
+        Success(await drafts.PatchAsync(id, user.UserId!.Value, request.Version, request.Patch, ct, OperationId()));
 
     [HttpPost("conversations/{id:guid}/draft/prepare")]
     [EnableRateLimiting("AssistantWrite")]
     public async Task<ActionResult<ApiResponse<DraftResponse>>> Prepare(Guid id, [FromBody] PrepareDraftRequest request, CancellationToken ct) =>
-        Success(await drafts.PrepareAsync(id, user.UserId!.Value, request.Version, ct));
+        Success(await drafts.PrepareAsync(id, user.UserId!.Value, request.Version, ct, OperationId()));
 
     [HttpPost("actions/{token}/confirm")]
     [EnableRateLimiting("AssistantWrite")]
     public async Task<ActionResult<ApiResponse<ConfirmActionResponse>>> Confirm(string token, ConfirmActionRequest request, CancellationToken ct) =>
-        Success(await drafts.ConfirmAsync(token, user.UserId!.Value, request, ct));
+        Success(await drafts.ConfirmAsync(token, user.UserId!.Value, request, ct, OperationId()));
 
     [HttpPost("conversations/{id:guid}/draft/payment-link")]
     [EnableRateLimiting("AssistantWrite")]
-    public async Task<ActionResult<ApiResponse<object>>> Payment(Guid id, CancellationToken ct) => Success(await drafts.PaymentLinkAsync(id, user.UserId!.Value, ct));
+    public async Task<ActionResult<ApiResponse<object>>> Payment(Guid id, CancellationToken ct) => Success(await drafts.PaymentLinkAsync(id, user.UserId!.Value, ct, OperationId()));
 
     [HttpGet("payments/{bookingId:long}/status")]
     public async Task<ActionResult<ApiResponse<object>>> PaymentStatus(long bookingId, CancellationToken ct) =>
         Success(await drafts.PaymentStatusAsync(bookingId, user.UserId!.Value, ct));
+
+    private Guid? OperationId()
+    {
+        var value = Request.Headers["Idempotency-Key"].ToString();
+        if (string.IsNullOrEmpty(value)) return null;
+        if (!Guid.TryParse(value, out var id) || id == Guid.Empty)
+            throw new MoveVN.Application.Common.Exceptions.ValidationException(["Idempotency-Key phải là UUID hợp lệ."]);
+        return id;
+    }
 }
 public record PrepareDraftRequest(int Version);

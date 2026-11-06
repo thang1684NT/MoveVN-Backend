@@ -33,6 +33,17 @@ internal sealed class MemoryAssistantDocuments : IAssistantDocuments
                 if (sequence > 0 && rows.TryGetValue(key, out var previous) && previous.Sequence >= sequence) continue;
                 rows[key] = (sequence, change.Json);
             }
+            foreach (var change in changes)
+            {
+                using var json = JsonDocument.Parse(change.Json);
+                var isConversation = change.Collection == MongoAssistantDocuments.Collection(typeof(MoveVN.Domain.Entities.AssistantConversation));
+                if (!json.RootElement.TryGetProperty(isConversation ? "Id" : "ConversationId", out var id)) continue;
+                var key = (MongoAssistantDocuments.Collection(typeof(MoveVN.Domain.Entities.AssistantConversation)), id.GetGuid());
+                if (!rows.TryGetValue(key, out var existing)) continue;
+                var conversation = JsonSerializer.Deserialize<MoveVN.Domain.Entities.AssistantConversation>(existing.Json)!;
+                conversation.AppliedThroughSequence = Math.Max(conversation.AppliedThroughSequence, sequence);
+                rows[key] = (existing.Sequence, JsonSerializer.Serialize(conversation));
+            }
         }
         return Task.CompletedTask;
     }

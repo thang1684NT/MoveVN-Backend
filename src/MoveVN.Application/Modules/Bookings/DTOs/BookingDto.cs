@@ -7,6 +7,10 @@ public class CreateBookingRequest
     public decimal? ExpectedTotal { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public decimal? ExpectedDeposit { get; set; }
+    // Trusted assistant workflow: customer explicitly chose pickup at the
+    // vehicle. A public JSON request cannot turn arbitrary delivery into free pickup.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool PickupAtVehicle { get; set; }
     public string? QuoteId { get; set; }
     public long VehicleId { get; set; }
     public DateTime StartDate { get; set; }

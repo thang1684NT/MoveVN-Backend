@@ -170,6 +170,14 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Services.Assistant.ToolRegistry>();
         services.AddScoped<Services.Assistant.AssistantCaseMiner>();
         services.AddScoped<Services.Assistant.AssistantDocumentSession>();
+        services.AddScoped<Services.Assistant.IAssistantSchemaReadiness, Services.Assistant.AssistantSchemaReadiness>();
+        services.AddSingleton<Services.Assistant.AssistantOutboxPayloadProtector>();
+        services.AddSingleton<Services.Assistant.AssistantCapacityCoordinator>();
+        services.AddScoped<Services.Assistant.AssistantRolloutService>();
+        services.AddScoped<Services.Assistant.AssistantCanaryGuard>();
+        services.AddScoped<Services.Assistant.AssistantNluClient>();
+        services.AddScoped<Services.Assistant.AssistantBusinessMutationStore>();
+        services.AddScoped<Services.Assistant.BookingPreflightService>();
         services.AddSingleton<MongoAssistantDocuments>();
         services.AddSingleton<IAssistantDocuments>(sp => sp.GetRequiredService<MongoAssistantDocuments>());
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantAiClient>(sp =>

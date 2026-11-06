@@ -10,7 +10,14 @@ public sealed class ConversationState
     public List<ShownVehicle> ShownVehicles { get; set; } = [];
     public long? FocusVehicleId { get; set; }
     public string? LastIntent { get; set; }
+    public Dictionary<string, SlotEvidence> SlotEvidence { get; set; } = [];
+    public JsonObject InferredCandidates { get; set; } = new();
+    public int StateSchemaVersion { get; set; } = 3;
+    [JsonExtensionData]
+    public Dictionary<string, JsonElement>? ExtensionData { get; set; }
 }
+public sealed record SlotEvidence(string Origin, string Confirmation, Guid? SourceMessageId,
+    long? SourceTurnSequence, string? EvidenceText, DateTime UpdatedAt, string? Precision = null);
 public record ShownVehicle(int Idx, long Id, decimal PricePerDay);
 public record ToolEnvelope(bool Ok, string Status, JsonElement Data, JsonObject AppliedFilters,
     IReadOnlyList<object> Relaxations, IReadOnlyList<string> Unmet, string? Hint = null)
@@ -45,13 +52,22 @@ public sealed class DraftSlots
     public long? VehicleId { get; set; }
     public string? PickupMode { get; set; }
     public string? PickupAddress { get; set; }
+    public decimal? PickupLatitude { get; set; }
+    public decimal? PickupLongitude { get; set; }
     public string? ReturnAddress { get; set; }
+    public decimal? ReturnLatitude { get; set; }
+    public decimal? ReturnLongitude { get; set; }
     public string? PromoCode { get; set; }
     public string? CustomerNote { get; set; }
 }
 public record AssistantQuote(string QuoteId, long VehicleId, DateTimeOffset StartAt, DateTimeOffset EndAt,
     decimal Rental, decimal RentalDiscount, decimal PromotionDiscount, decimal Total, decimal Deposit,
-    decimal SecurityDeposit, decimal? DeliveryFee, DateTime ExpiresAt);
+    decimal SecurityDeposit, decimal? DeliveryFee, DateTime ExpiresAt)
+{
+    public string? TermsFingerprint { get; init; }
+    public DateTime? ObservedAt { get; init; }
+    public decimal? DeliveryDistanceKm { get; init; }
+}
 public record DraftResponse(Guid DraftId, int Version, string Status, DraftSlots Slots, IReadOnlyList<string> Missing,
     AssistantQuote? Quote, decimal? PreviousTotal, string? ConfirmToken, long? BookingId, DateTime ExpiresAt);
 public record PatchDraftRequest(int Version, JsonElement Patch);

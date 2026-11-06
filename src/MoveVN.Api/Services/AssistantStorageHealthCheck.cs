@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Diagnostics.HealthChecks;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Mongo;
+using MoveVN.Infrastructure.Services.Assistant;
 
 namespace MoveVN.Api.Services;
 
@@ -13,6 +14,9 @@ public sealed class AssistantStorageHealthCheck(IServiceScopeFactory scopes, ICo
         try
         {
             using var scope = scopes.CreateScope();
+            var schema = await scope.ServiceProvider.GetRequiredService<IAssistantSchemaReadiness>().CheckAsync(cancellationToken);
+            if (schema == AssistantSchemaState.MigrationRequired) return HealthCheckResult.Unhealthy("Assistant database migration is required.");
+            if (schema != AssistantSchemaState.Ready) return HealthCheckResult.Unhealthy("Assistant SQL storage is unavailable.");
             await scope.ServiceProvider.GetRequiredService<MongoAssistantDocuments>().EnsureReadyAsync(cancellationToken);
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
             var oldest = await db.AssistantSyncEvents.AsNoTracking().OrderBy(x => x.CreatedAt)

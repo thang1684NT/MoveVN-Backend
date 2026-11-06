@@ -14,6 +14,22 @@ namespace MoveVN.Tests;
 public class DynamicPricingServiceTests
 {
     [Fact]
+    public async Task Commit_quote_avoids_shared_daily_and_demand_cache_but_persists_quote()
+    {
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        SeedPricingData(context);
+        context.ChangeTracker.Entries<VehiclePricing>().Single().Entity.PricingMode = PricingModes.Auto;
+        await context.SaveChangesAsync();
+        var cache = new TrackingCache();
+        var service = new DynamicPricingService(new VehicleCatalogRepository(context), cache,
+            new TrackingAuditSink(), NullLogger<DynamicPricingService>.Instance);
+        await service.CreateCommitQuoteAsync(1, DateTime.UtcNow.AddDays(3), DateTime.UtcNow.AddDays(4));
+        cache.GetKeys.Should().NotContain(k => k.StartsWith("pricing:v1:daily:") || k.StartsWith("pricing:v1:demand:"));
+        cache.SetKeys.Should().Contain(k => k.StartsWith("pricing:v1:quote:"));
+    }
+
+    [Fact]
     public async Task Browser_local_time_and_chat_offset_time_use_the_same_Vietnam_pricing_date()
     {
         await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()

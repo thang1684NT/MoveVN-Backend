@@ -4,7 +4,12 @@ namespace MoveVN.Application.Common.Errors;
 
 public sealed class ErrorCode
 {
+    public static readonly ErrorCode ASSISTANT_SCHEMA_NOT_READY = new("AI_SCHEMA_NOT_READY", "Chatbot đang chờ cập nhật cơ sở dữ liệu. Vui lòng thử lại sau hoặc liên hệ quản trị viên.", HttpStatusCode.ServiceUnavailable);
+    public static readonly ErrorCode ASSISTANT_STORAGE_UNAVAILABLE = new("AI_STORAGE_UNAVAILABLE", "Kho dữ liệu chatbot tạm thời không khả dụng. Vui lòng thử lại sau.", HttpStatusCode.ServiceUnavailable);
     public static readonly ErrorCode ASSISTANT_CONFLICT = new("ASSISTANT_CONFLICT", "Conversation or ticket state conflicts with this request.", HttpStatusCode.Conflict);
+    public static readonly ErrorCode ASSISTANT_QUEUE_BUSY = new("AI_QUEUE_BUSY", "Hội thoại đang có nhiều yêu cầu. Vui lòng thử lại sau.", HttpStatusCode.TooManyRequests);
+    public static readonly ErrorCode ASSISTANT_QUEUE_DEADLINE = new("AI_QUEUE_DEADLINE_EXCEEDED", "Chưa đủ thời gian xử lý yêu cầu mới. Vui lòng thử lại sau.", HttpStatusCode.TooManyRequests);
+    public static readonly ErrorCode ASSISTANT_STATE_SYNC = new("AI_STATE_SYNC_PENDING", "Hội thoại đang đồng bộ. Vui lòng thử lại sau.", HttpStatusCode.ServiceUnavailable);
     public string Code { get; }
     public string Message { get; }
     public HttpStatusCode HttpCode { get; }

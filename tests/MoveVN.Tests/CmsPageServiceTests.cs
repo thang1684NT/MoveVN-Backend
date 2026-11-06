@@ -299,10 +299,12 @@ public class CmsPageServiceTests
 
         before.Content = "tampered";
         await context.SaveChangesAsync();
+        // Both the direct edit and the restoration are independently auditable immutable revisions.
+        before.Version.Should().Be(versionBefore + 1);
         await initializer.SeedCmsPagesAsync();
 
         var after = await context.CmsPages.SingleAsync(x => x.Slug == "privacy-policy");
-        after.Version.Should().Be(versionBefore + 1);
+        after.Version.Should().Be(versionBefore + 2);
         after.Content.Should().NotBe("tampered");
     }
 

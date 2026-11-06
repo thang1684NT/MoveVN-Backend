@@ -3,6 +3,7 @@ using MoveVN.Application.Common.Models;
 using Microsoft.AspNetCore.Http;
 using System.Net;
 using System.Text.Json;
+using MoveVN.Application.Modules.Assistant;
 
 namespace MoveVN.Api.Middleware;
 
@@ -19,6 +20,8 @@ public class GlobalExceptionMiddleware
 
     public async Task InvokeAsync(HttpContext context)
     {
+        var safePath = System.Text.RegularExpressions.Regex.Replace(context.Request.Path.Value ?? "",
+            @"(?i)(/api/assistant/actions/)[^/]+", "$1[redacted]", System.Text.RegularExpressions.RegexOptions.None, TimeSpan.FromMilliseconds(50));
         try
         {
             await _next(context);
@@ -27,23 +30,23 @@ public class GlobalExceptionMiddleware
         {
             // A disconnected client can cancel an in-flight Redis/database call.
             // The request can no longer receive an error response, so do not report it as a server failure.
-            _logger.LogDebug("Request {Path} was cancelled by the client.", context.Request.Path);
+            _logger.LogDebug("Request {Path} was cancelled by the client.", safePath);
         }
         catch (Exception exception)
         {
             if (exception is PayoutOutcomeUnknownException)
             {
                 // A payout may already have reached the bank; keep this high severity despite its 409 response.
-                _logger.LogCritical(exception, "Payout outcome requires reconciliation for request {Path}.", context.Request.Path);
+                _logger.LogCritical(exception, "Payout outcome requires reconciliation for request {Path}.", safePath);
             }
             else if (IsClientError(exception))
             {
                 _logger.LogInformation("Request {Path} was rejected with {Code}: {Message}",
-                    context.Request.Path, GetErrorCode(exception), exception.Message);
+                    safePath, GetErrorCode(exception), exception.Message);
             }
             else
             {
-                _logger.LogError(exception, "Unhandled exception occurred while processing request {Path}.", context.Request.Path);
+                _logger.LogError(exception, "Unhandled exception occurred while processing request {Path}.", safePath);
             }
 
             await HandleExceptionAsync(context, exception);
@@ -52,6 +55,7 @@ public class GlobalExceptionMiddleware
 
     private static bool IsClientError(Exception exception) => exception switch
     {
+        AssistantProviderException => true,
         AppException appException => (int)appException.ErrorCode.HttpCode is >= 400 and < 500,
         ValidationException or NotFoundException => true,
         _ => false
@@ -59,6 +63,7 @@ public class GlobalExceptionMiddleware
 
     private static string GetErrorCode(Exception exception) => exception switch
     {
+        AssistantProviderException assistant => assistant.Code,
         AppException appException => appException.ErrorCode.Code,
         ValidationException => "400",
         NotFoundException => "404",
@@ -70,6 +75,11 @@ public class GlobalExceptionMiddleware
         var traceId = System.Diagnostics.Activity.Current?.Id ?? context.TraceIdentifier;
         var response = exception switch
         {
+            AssistantProviderException assistant => new ApiResponse<object> {
+                Status = false, Code = assistant.Code,
+                Message = assistant.Code is "AI_STATE_SYNC_PENDING" or "AI_STALE_CONTEXT" or "AI_STALE_ATTEMPT"
+                    ? "Hội thoại đang được cập nhật. Bạn vui lòng thử lại sau một chút."
+                    : "Chưa thể xử lý yêu cầu lúc này. Bạn thử lại hoặc liên hệ nhân viên nhé.", TraceId = traceId },
             AppException appException => new ApiResponse<object>
             {
                 Status = false,
@@ -113,12 +123,15 @@ public class GlobalExceptionMiddleware
         context.Response.ContentType = "application/json";
         context.Response.StatusCode = exception switch
         {
+            AssistantProviderException assistant => assistant.Code is "AI_STALE_CONTEXT" or "AI_STALE_ATTEMPT" ? 409 : 503,
             AppException appException => (int)appException.ErrorCode.HttpCode,
             ValidationException => (int)HttpStatusCode.BadRequest,
             NotFoundException => (int)HttpStatusCode.NotFound,
             PayoutOutcomeUnknownException => (int)HttpStatusCode.Conflict,
             _ => (int)HttpStatusCode.InternalServerError
         };
+        if (context.Response.StatusCode == 429 || exception is AssistantProviderException { Code: "AI_STATE_SYNC_PENDING" })
+            context.Response.Headers.RetryAfter = "3";
 
         var json = JsonSerializer.Serialize(response, new JsonSerializerOptions
         {

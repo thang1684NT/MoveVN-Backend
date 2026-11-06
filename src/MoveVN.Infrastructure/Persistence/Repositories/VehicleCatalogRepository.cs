@@ -580,6 +580,10 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         if (!string.IsNullOrWhiteSpace(keyword))
         {
             var kw = keyword.Trim().ToLower();
+            // Model identifiers are commonly typed without spaces: VF9, VF 9,
+            // VF-9. Normalize catalog names only; keep all publication, location,
+            // availability and price restrictions in the surrounding query.
+            var modelKey = string.Concat(kw.Where(char.IsLetterOrDigit));
             query = query.Where(v => v.LicensePlate.ToLower().Contains(kw)
                 || (v.Description != null && v.Description.ToLower().Contains(kw))
                 || v.Address.ToLower().Contains(kw)
@@ -588,7 +592,12 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 || _context.VehicleBrand.Any(b => b.Id == v.BrandId && _context.VehicleModel.Any(m =>
                     m.Id == v.ModelId && (b.Name + " " + m.Name).ToLower().Contains(kw)))
                 || (v.VariantId != null && _context.VehicleModelVariant.Any(var => var.Id == v.VariantId && var.Name.ToLower().Contains(kw)))
-                || (v.AreaId.HasValue && _context.Area.Any(a => a.Id == v.AreaId.Value && (a.Province.ToLower().Contains(kw) || a.District.ToLower().Contains(kw)))));
+                || (v.AreaId.HasValue && _context.Area.Any(a => a.Id == v.AreaId.Value && (a.Province.ToLower().Contains(kw) || a.District.ToLower().Contains(kw))))
+                || (modelKey.Length >= 2 && _context.VehicleModel.Any(m => m.Id == v.ModelId
+                    && m.Name.ToLower().Replace(" ", "").Replace("-", "").Contains(modelKey)))
+                || (modelKey.Length >= 2 && _context.VehicleBrand.Any(b => b.Id == v.BrandId
+                    && _context.VehicleModel.Any(m => m.Id == v.ModelId
+                        && (b.Name + m.Name).ToLower().Replace(" ", "").Replace("-", "").Contains(modelKey)))));
         }
 
         if (customerLatitude.HasValue && customerLongitude.HasValue)

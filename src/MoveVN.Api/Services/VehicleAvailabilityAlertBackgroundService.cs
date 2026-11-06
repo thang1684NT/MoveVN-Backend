@@ -8,15 +8,19 @@ public class VehicleAvailabilityAlertBackgroundService(IServiceScopeFactory scop
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromMinutes(1));
-        do
+        try
         {
-            try
+            do
             {
-                using var scope = scopes.CreateScope();
-                await scope.ServiceProvider.GetRequiredService<IVehicleAvailabilityAlertService>().ScanAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
-            catch (Exception ex) { logger.LogWarning(ex, "Vehicle availability scan failed; retrying next minute"); }
-        } while (await timer.WaitForNextTickAsync(stoppingToken));
+                try
+                {
+                    using var scope = scopes.CreateScope();
+                    await scope.ServiceProvider.GetRequiredService<IVehicleAvailabilityAlertService>().ScanAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { return; }
+                catch (Exception ex) { logger.LogWarning(ex, "Vehicle availability scan failed; retrying next minute"); }
+            } while (await timer.WaitForNextTickAsync(stoppingToken));
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested) { }
     }
 }

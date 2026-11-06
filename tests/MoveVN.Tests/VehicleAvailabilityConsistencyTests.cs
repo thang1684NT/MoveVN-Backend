@@ -44,14 +44,31 @@ public partial class VehicleAvailabilityConsistencyTests
     }
 
     private static async Task<bool> SearchFindsCar(AppDbContext db, DateTime? start, DateTime? end,
-        string province = "Da Nang", string? district = null)
+        string province = "Da Nang", string? district = null, string? keyword = null)
     {
         var found = await new VehicleCatalogRepository(db).GetAvailableVehiclesAsync(
-            type: "Car", keyword: null, sortBy: null, page: 1, pageSize: 5,
+            type: "Car", keyword: keyword, sortBy: null, page: 1, pageSize: 5,
             brandId: null, modelId: null, fuelType: null, seatCount: null, transmission: null,
             bodyType: null, bikeType: null, engineCapacity: null, priceFrom: null, priceTo: null,
             featureIds: null, searchStartDate: start, searchEndDate: end, province: province, district: district);
         return found.Items.Any(x => x.Id == 1);
+    }
+
+    [Theory]
+    [InlineData("vf9", true)]
+    [InlineData("VF 9", true)]
+    [InlineData("VF-9", true)]
+    [InlineData("VinFast vf9", true)]
+    [InlineData("vf8", false)]
+    public async Task Compact_catalog_model_names_find_the_same_published_car(string keyword, bool expected)
+    {
+        await using var db = Db();
+        await Seed(db);
+        db.VehicleBrand.Add(new() { Id = 2, Name = "VinFast", VehicleType = "Car" });
+        db.VehicleModel.Add(new() { Id = 4, BrandId = 2, Name = "VF 9" });
+        var car = await db.Vehicles.SingleAsync(); car.BrandId = 2; car.ModelId = 4;
+        await db.SaveChangesAsync();
+        (await SearchFindsCar(db, null, null, keyword: keyword)).Should().Be(expected);
     }
 
     [Theory]

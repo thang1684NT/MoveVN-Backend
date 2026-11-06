@@ -74,8 +74,10 @@ public class AssistantPostgresTests
         }
         (await Task.WhenAll(Send(), Send())).Select(x => x.Id).Distinct().Should().ContainSingle();
         (await f.Documents.ReadAsync<AssistantMessage>(x => true, default)).Count.Should().Be(1);
-        var overlap = () => f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "second"), default);
-        (await overlap.Should().ThrowAsync<AppException>()).Which.ErrorCode.Should().Be(ErrorCode.ASSISTANT_CONFLICT);
+        var next = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "thanks"), default);
+        next.TurnSequence.Should().Be(2);
+        await f.Processor().ProcessMessageAsync(next.Id, default);
+        (await f.Service().GetMessageAsync(conversation.Id, next.Id, 1, default)).Status.Should().Be("Queued");
     }
 
     [AssistantPostgresFact]
@@ -83,7 +85,7 @@ public class AssistantPostgresTests
     {
         await using var f = await AssistantTestFixture.CreateAsync(true);
         var conversation = await f.Service().CreateAsync(1, default);
-        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "hello"), default);
+        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "policy?"), default);
         f.Provider.BeforeComplete = async () =>
         {
             await using var other = f.NewDb();

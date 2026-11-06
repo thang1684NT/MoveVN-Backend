@@ -27,6 +27,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<AssistantBusinessLink> AssistantBusinessLinks => Set<AssistantBusinessLink>();
     public DbSet<AssistantNotification> AssistantNotifications => Set<AssistantNotification>();
     public DbSet<AssistantConfirmation> AssistantConfirmations => Set<AssistantConfirmation>();
+    public DbSet<AssistantOperationReceipt> AssistantOperationReceipts => Set<AssistantOperationReceipt>();
     public DbSet<AiProvider> AiProviders => Set<AiProvider>();
     public DbSet<AiProviderKey> AiProviderKeys => Set<AiProviderKey>();
     public DbSet<AiModel> AiModels => Set<AiModel>();
@@ -38,6 +39,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<AuditOutboxEvent> AuditOutboxEvents => Set<AuditOutboxEvent>();
     public DbSet<CmsPage> CmsPages => Set<CmsPage>();
     public DbSet<CmsPageTranslation> CmsPageTranslations => Set<CmsPageTranslation>();
+    public DbSet<CmsPolicyRevision> CmsPolicyRevisions => Set<CmsPolicyRevision>();
     public DbSet<CmsAsset> CmsAssets => Set<CmsAsset>();
     public DbSet<BlockedDate> BlockedDates => Set<BlockedDate>();
     public DbSet<Booking> Bookings => Set<Booking>();
@@ -135,6 +137,13 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<AssistantConfirmation>().ToTable("assistant_confirmations");
         builder.Entity<AssistantConfirmation>().HasKey(x => x.TokenHash);
         builder.Entity<AssistantConfirmation>().HasIndex(x => new { x.UserId, x.CreatedAt });
+        builder.Entity<CmsPolicyRevision>().ToTable("cms_policy_revisions");
+        builder.Entity<CmsPolicyRevision>().HasKey(x => new { x.PageId, x.Version });
+        builder.Entity<AssistantOperationReceipt>().ToTable("assistant_operation_receipts");
+        builder.Entity<AssistantOperationReceipt>().HasKey(x => x.OperationId);
+        builder.Entity<AssistantOperationReceipt>().HasIndex(x => new { x.ActorId, x.ConversationId, x.Kind, x.IdempotencyKey }).IsUnique();
+        builder.Entity<AssistantOperationReceipt>().HasIndex(x => new { x.ConversationId, x.TurnSequence });
+        builder.Entity<AssistantOperationReceipt>().HasIndex(x => new { x.Kind, x.Status, x.DeadlineAt });
 
         builder.Entity<Wallet>();
         builder.Entity<ReviewReply>().ToTable("ReviewReplies");
@@ -198,6 +207,14 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<Booking>().Property(entity => entity.EscrowStatus).HasDefaultValue("None");
         builder.Entity<Booking>().HasIndex(entity => new { entity.Status, entity.PaymentDueAt });
         builder.Entity<Booking>().HasIndex(entity => new { entity.VehicleId, entity.StartDate, entity.EndDate, entity.Status });
+        if (Database.IsNpgsql())
+        {
+            builder.Entity<Booking>().Property<DateTime?>("GuardStartAt").HasColumnName("guard_start_at");
+            builder.Entity<Booking>().Property<DateTime?>("GuardUntilAt").HasColumnName("guard_until_at");
+            builder.Entity<Booking>().Property<NpgsqlTypes.NpgsqlRange<DateTime>>("GuardedPeriod")
+                .HasColumnName("guarded_period").HasColumnType("tstzrange")
+                .HasComputedColumnSql("tstzrange(guard_start_at, guard_until_at, '[)')", stored: true);
+        }
         builder.Entity<BookingPricingDetail>().ToTable("BookingPricingDetails");
         builder.Entity<BookingPricingDetail>().HasIndex(entity => new { entity.BookingId, entity.RentalDate }).IsUnique();
         builder.Entity<BookingPricingDetail>().Property(entity => entity.AppliedRuleNames).HasColumnType("jsonb");
@@ -315,6 +332,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         // OrderCode là khoá tra cứu duy nhất phía PayOS; unique index chặn 2 payment
         // trùng mã khi sinh song song (NULL vẫn cho phép nhiều dòng cho payment nội bộ).
         builder.Entity<Payment>().HasIndex(p => p.OrderCode).IsUnique();
+        builder.Entity<Payment>().HasIndex(p => p.IdempotencyKey).IsUnique()
+            .HasFilter("idempotency_key LIKE 'assistant:%'");
         builder.Entity<Contract>().Property(c => c.Revision).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>().Property(w => w.Version).IsConcurrencyToken();
         builder.Entity<WithdrawalRequest>()
@@ -408,6 +427,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<Banner>().Property(b => b.ClickAction).HasDefaultValue("Link");
         builder.Entity<Banner>().Property(b => b.PopupCtaLabel).HasDefaultValue("Nhận voucher");
         builder.Entity<CmsPage>().HasIndex(entity => entity.Slug).IsUnique();
+        builder.Entity<CmsPage>().Property(entity => entity.Version).IsConcurrencyToken();
         builder.Entity<CmsPage>().Property(entity => entity.ContentType).HasMaxLength(20);
         builder.Entity<CmsPage>().Property(entity => entity.Category).HasMaxLength(50);
         builder.Entity<CmsPage>().Property(entity => entity.Status).HasMaxLength(20).HasDefaultValue(CmsPageStatus.Published);
@@ -636,6 +656,59 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         => SaveChangesAsync(true, cancellationToken);
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
+    {
+        // All availability writers join the same SQL lock, including an enclosing assistant transaction.
+        await using var guardTransaction = Database.IsRelational() && Database.CurrentTransaction is null
+            ? await Database.BeginTransactionAsync(cancellationToken) : null;
+        if (Database.IsNpgsql()) await BookingWriteGuard.ApplyAsync(this, cancellationToken);
+        var policyPages = await PreparePolicyRevisionsAsync(cancellationToken);
+        int result;
+        try { result = await SaveAuditedAsync(acceptAllChangesOnSuccess, cancellationToken); }
+        catch (DbUpdateConcurrencyException) when (ChangeTracker.Entries<CmsPage>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
+        {
+            throw new MoveVN.Application.Common.Exceptions.AppException(MoveVN.Application.Common.Errors.ErrorCode.CMS_PAGE_VERSION_CONFLICT);
+        }
+        catch (DbUpdateException ex) when (ex.InnerException is Npgsql.PostgresException { SqlState: "23P01", ConstraintName: "bookings_committed_no_overlap" })
+        {
+            throw new MoveVN.Application.Common.Exceptions.AppException(MoveVN.Application.Common.Errors.ErrorCode.BOOKING_OVERLAP);
+        }
+        foreach (var page in policyPages)
+            if (!await CmsPolicyRevisions.AnyAsync(r => r.PageId == page.Id && r.Version == page.Version, cancellationToken))
+                CmsPolicyRevisions.Add(PolicyRevision(page));
+        if (ChangeTracker.Entries<CmsPolicyRevision>().Any(e => e.State == EntityState.Added))
+            await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        if (guardTransaction != null) await guardTransaction.CommitAsync(cancellationToken);
+        return result;
+    }
+
+    private async Task<List<CmsPage>> PreparePolicyRevisionsAsync(CancellationToken ct)
+    {
+        if (Model.FindEntityType(typeof(CmsPolicyRevision)) == null) return [];
+        if (ChangeTracker.Entries<CmsPolicyRevision>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
+            throw new InvalidOperationException("Published policy revisions are immutable.");
+        var entries = ChangeTracker.Entries<CmsPage>().Where(e => e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted).ToList();
+        foreach (var entry in entries)
+        {
+            if (entry.State is EntityState.Modified or EntityState.Deleted)
+            {
+                var previous = (CmsPage)entry.OriginalValues.ToObject();
+                if (!await CmsPolicyRevisions.AnyAsync(r => r.PageId == previous.Id && r.Version == previous.Version, ct))
+                    CmsPolicyRevisions.Add(PolicyRevision(previous));
+                if (entry.State == EntityState.Modified && entry.Entity.Version <= previous.Version)
+                    entry.Entity.Version = previous.Version + 1;
+            }
+            entry.Entity.ContentHash = MoveVN.Application.Modules.CmsPages.Services.CmsPolicyResolver.ContentHash(entry.Entity.Content);
+        }
+        return entries.Where(e => e.State != EntityState.Deleted).Select(e => e.Entity).ToList();
+    }
+
+    private static CmsPolicyRevision PolicyRevision(CmsPage page) => new() { PageId = page.Id, Version = page.Version,
+        ContentHash = MoveVN.Application.Modules.CmsPages.Services.CmsPolicyResolver.ContentHash(page.Content),
+        SnapshotJson = JsonSerializer.Serialize(new { page.Id, page.Version, page.Slug, page.Title, page.Content,
+            page.PolicyKey, page.PolicyScope, page.EffectiveFromUtc, page.EffectiveToUtc, page.SupersedesPageId,
+            page.IsActive, page.Status }) };
+
+    private async Task<int> SaveAuditedAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken)
     {
         ApplyAuditInformation();
         if (_auditContext is null) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
