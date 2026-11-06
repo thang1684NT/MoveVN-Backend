@@ -702,7 +702,7 @@ public class AdminPostManagementService : IAdminPostManagementService
         }
 
         var images = await _repository.GetVehicleImageResponsesAsync(vehicle.Id, cancellationToken);
-        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, cancellationToken);
+        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, null, cancellationToken);
         var surchargePolicies = await _repository.GetVehicleSurchargePolicyResponsesAsync(vehicle.Id, includeInactive: true, cancellationToken: cancellationToken);
         var documentEntities = await _repository.GetVehicleDocumentsAsync(vehicle.Id, includeDeleted: false, cancellationToken);
         var documents = documentEntities.Select(doc => new VehicleDocumentResponse

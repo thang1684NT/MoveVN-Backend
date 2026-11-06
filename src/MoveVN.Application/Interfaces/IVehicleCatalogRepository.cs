@@ -63,7 +63,7 @@ public interface IVehicleCatalogRepository
     Task<PricingRuleResponse?> GetPricingRuleResponseByIdAsync(long id, CancellationToken cancellationToken = default);
     Task<PagedResult<VehicleListItemResponse>> GetOwnerVehiclesAsync(long ownerId, string? type, string? keyword, string? sortBy, int page, int pageSize, int? brandId, int? modelId, string? status, string? fuelType, string? seatCount, string? transmission, string? bodyType, string? bikeType, string? engineCapacity, CancellationToken cancellationToken = default);
     Task<List<VehicleImageResponse>> GetVehicleImageResponsesAsync(long vehicleId, CancellationToken cancellationToken = default);
-    Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, CancellationToken cancellationToken = default);
+    Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, string? lang = null, CancellationToken cancellationToken = default);
     Task<List<VehicleSurchargePolicy>> GetVehicleSurchargePoliciesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default);
     Task<List<VehicleSurchargePolicyResponse>> GetVehicleSurchargePolicyResponsesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default);
     Task<List<VehicleDocument>> GetVehicleDocumentsAsync(long vehicleId, bool includeDeleted = false, CancellationToken cancellationToken = default);
@@ -79,7 +79,7 @@ public interface IVehicleCatalogRepository
     Task<List<CatalogBrandResponse>> GetCatalogBrandsAsync(string? vehicleType, CancellationToken cancellationToken = default);
     Task<List<CatalogModelResponse>> GetCatalogModelsAsync(int? brandId, CancellationToken cancellationToken = default);
     Task<List<CatalogVariantResponse>> GetCatalogVariantsAsync(int? modelId, string? vehicleType, CancellationToken cancellationToken = default);
-    Task<List<CatalogFeatureResponse>> GetCatalogFeaturesAsync(string? vehicleType, CancellationToken cancellationToken = default);
+    Task<List<CatalogFeatureResponse>> GetCatalogFeaturesAsync(string? vehicleType, string? lang = null, CancellationToken cancellationToken = default);
     Task<List<CatalogAreaResponse>> GetCatalogAreasAsync(string? province, int? pricingRegionId, CancellationToken cancellationToken = default);
     Task<List<CatalogPricingRegionResponse>> GetCatalogPricingRegionsAsync(CancellationToken cancellationToken = default);
 

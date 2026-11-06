@@ -63,7 +63,7 @@ public class VehicleService : IVehicleService
         CancellationToken cancellationToken = default)
         => await _repository.GetOwnerVehiclesAsync(ownerId, type, keyword, sortBy, page, pageSize, brandId, modelId, status, fuelType, seatCount, transmission, bodyType, bikeType, engineCapacity, cancellationToken);
 
-    public async Task<VehicleDetailResponse> GetByIdAsync(long id, long ownerId, CancellationToken cancellationToken = default)
+    public async Task<VehicleDetailResponse> GetByIdAsync(long id, long ownerId, string? lang = null, CancellationToken cancellationToken = default)
     {
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
@@ -87,7 +87,7 @@ public class VehicleService : IVehicleService
         }
 
         var images = await _repository.GetVehicleImageResponsesAsync(vehicle.Id, cancellationToken);
-        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, cancellationToken);
+        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, lang, cancellationToken);
         var surchargePolicies = await _repository.GetVehicleSurchargePolicyResponsesAsync(vehicle.Id, includeInactive: true, cancellationToken: cancellationToken);
         var documentEntities = await _repository.GetVehicleDocumentsAsync(vehicle.Id, includeDeleted: false, cancellationToken);
         var documents = documentEntities.Select(ToVehicleDocumentResponse).ToList();
@@ -255,7 +255,7 @@ public class VehicleService : IVehicleService
         });
         await _repository.SaveChangesAsync(cancellationToken);
 
-        return await GetByIdAsync(vehicle.Id, ownerId, cancellationToken);
+        return await GetByIdAsync(vehicle.Id, ownerId, null, cancellationToken);
     }
 
     public async Task<VehicleDescriptionSuggestionResponse> GenerateDescriptionSuggestionAsync(
@@ -467,7 +467,7 @@ public class VehicleService : IVehicleService
             FilePublicId = upload.PublicId
         }, cancellationToken);
 
-        return await GetByIdAsync(vehicleId, ownerId, cancellationToken);
+        return await GetByIdAsync(vehicleId, ownerId, null, cancellationToken);
     }
 
     public async Task<string> UploadImageAsync(long ownerId, Stream fileStream, string fileName, CancellationToken cancellationToken = default)
@@ -671,7 +671,7 @@ public class VehicleService : IVehicleService
             await _repository.SaveChangesAsync(cancellationToken);
         }
 
-        return await GetByIdAsync(vehicle.Id, ownerId, cancellationToken);
+        return await GetByIdAsync(vehicle.Id, ownerId, null, cancellationToken);
     }
 
     public async Task<VehicleDetailResponse> UpdateAsync(long id, long ownerId, UpdateVehicleRequest request, CancellationToken cancellationToken = default)
@@ -804,7 +804,7 @@ public class VehicleService : IVehicleService
             await _repository.SaveChangesAsync(cancellationToken);
         }
 
-        return await GetByIdAsync(vehicle.Id, ownerId, cancellationToken);
+        return await GetByIdAsync(vehicle.Id, ownerId, null, cancellationToken);
     }
 
     private static bool SameText(string? left, string? right)

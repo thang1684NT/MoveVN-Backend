@@ -122,7 +122,7 @@ public class PublicVehicleService : IPublicVehicleService
         if (vehicle.Status != VehicleStatus.Approved)
             throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
 
-        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, cancellationToken);
+        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, lang, cancellationToken);
 
         var images = await _repository.GetVehicleImageResponsesAsync(vehicle.Id, cancellationToken);
         var surchargePolicies = await _repository.GetVehicleSurchargePolicyResponsesAsync(vehicle.Id, includeInactive: false, cancellationToken: cancellationToken);

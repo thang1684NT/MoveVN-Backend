@@ -51,9 +51,10 @@ public class VehiclesController : BaseApiController
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> GetById(long id, CancellationToken cancellationToken = default)
+    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> GetById(long id, [FromQuery] string? lang, CancellationToken cancellationToken = default)
     {
-        var result = await _vehicleService.GetByIdAsync(id, _currentUser.UserId!.Value, cancellationToken);
+        var effectiveLang = MoveVN.Api.Extensions.LangResolver.Resolve(Request, lang);
+        var result = await _vehicleService.GetByIdAsync(id, _currentUser.UserId!.Value, effectiveLang, cancellationToken);
         return Success(result);
     }
 
