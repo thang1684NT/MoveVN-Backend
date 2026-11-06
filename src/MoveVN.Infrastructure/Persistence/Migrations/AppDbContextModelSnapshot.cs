@@ -5603,6 +5603,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("name");
 
+                    b.Property<string>("NameEn")
+                        .HasColumnType("text")
+                        .HasColumnName("name_en");
+
                     b.Property<string>("VehicleType")
                         .IsRequired()
                         .HasColumnType("text")

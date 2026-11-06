@@ -45,9 +45,10 @@ public class VehicleCatalogController : BaseApiController
     }
 
     [HttpGet("features")]
-    public async Task<ActionResult<ApiResponse<List<CatalogFeatureResponse>>>> GetFeatures([FromQuery] string? vehicleType, CancellationToken cancellationToken = default)
+    public async Task<ActionResult<ApiResponse<List<CatalogFeatureResponse>>>> GetFeatures([FromQuery] string? vehicleType, [FromQuery] string? lang, CancellationToken cancellationToken = default)
     {
-        var result = await _vehicleCatalogService.GetFeaturesAsync(vehicleType, cancellationToken);
+        var effectiveLang = MoveVN.Api.Extensions.LangResolver.Resolve(Request, lang);
+        var result = await _vehicleCatalogService.GetFeaturesAsync(vehicleType, effectiveLang, cancellationToken);
         return Success(result);
     }
 

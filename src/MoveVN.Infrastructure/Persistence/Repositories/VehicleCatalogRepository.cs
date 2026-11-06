@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common.Languages;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Interfaces;
@@ -324,11 +325,18 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .Select(img => new VehicleImageResponse { Id = img.Id, ImageUrl = img.ImageUrl, IsPrimary = img.IsPrimary, SortOrder = img.SortOrder })
             .ToListAsync(cancellationToken);
 
-    public Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, CancellationToken cancellationToken = default)
-        => _context.VehicleFeatureMapping.AsNoTracking()
+    public Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, string? lang = null, CancellationToken cancellationToken = default)
+    {
+        var isEnglish = LanguageResolver.Normalize(lang) == "en";
+        return _context.VehicleFeatureMapping.AsNoTracking()
             .Where(fm => fm.VehicleId == vehicleId)
-            .Select(fm => new VehicleFeatureResponse { Id = fm.Feature!.Id, Name = fm.Feature.Name })
+            .Select(fm => new VehicleFeatureResponse
+            {
+                Id = fm.Feature!.Id,
+                Name = isEnglish && fm.Feature.NameEn != null ? fm.Feature.NameEn : fm.Feature.Name
+            })
             .ToListAsync(cancellationToken);
+    }
 
     public Task<List<VehicleSurchargePolicy>> GetVehicleSurchargePoliciesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default)
     {
@@ -778,12 +786,13 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<List<CatalogFeatureResponse>> GetCatalogFeaturesAsync(string? vehicleType, CancellationToken cancellationToken = default)
+    public async Task<List<CatalogFeatureResponse>> GetCatalogFeaturesAsync(string? vehicleType, string? lang = null, CancellationToken cancellationToken = default)
     {
+        var isEnglish = LanguageResolver.Normalize(lang) == "en";
         var query = _context.VehicleFeature.Where(f => f.IsActive);
         if (!string.IsNullOrWhiteSpace(vehicleType)) query = query.Where(f => f.VehicleType == vehicleType);
         return await query.OrderBy(f => f.Name)
-            .Select(f => new CatalogFeatureResponse { Id = f.Id, Name = f.Name, VehicleType = f.VehicleType })
+            .Select(f => new CatalogFeatureResponse { Id = f.Id, Name = isEnglish && f.NameEn != null ? f.NameEn : f.Name, VehicleType = f.VehicleType })
             .ToListAsync(cancellationToken);
     }
 
