@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MoveVN.Application.Common.Languages;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
@@ -23,7 +24,10 @@ public class NotificationsController : BaseApiController
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
         CancellationToken cancellationToken = default)
-        => Success(await _notificationService.GetMineAsync(unreadOnly, page, pageSize, cancellationToken));
+    {
+        var lang = LanguageResolver.Normalize(Request.Headers.AcceptLanguage.ToString());
+        return Success(await _notificationService.GetMineAsync(unreadOnly, page, pageSize, cancellationToken, lang));
+    }
 
     [HttpGet("unread-count")]
     public async Task<ActionResult<ApiResponse<NotificationUnreadCountResponse>>> GetUnreadCount(CancellationToken cancellationToken = default)
@@ -31,7 +35,10 @@ public class NotificationsController : BaseApiController
 
     [HttpPut("{id}/read")]
     public async Task<ActionResult<ApiResponse<NotificationResponse>>> MarkAsRead(long id, CancellationToken cancellationToken = default)
-        => Success(await _notificationService.MarkAsReadAsync(id, cancellationToken));
+    {
+        var lang = LanguageResolver.Normalize(Request.Headers.AcceptLanguage.ToString());
+        return Success(await _notificationService.MarkAsReadAsync(id, cancellationToken, lang));
+    }
 
     [HttpPut("read-all")]
     public async Task<ActionResult<ApiResponse<MarkAllNotificationsReadResponse>>> MarkAllAsRead(CancellationToken cancellationToken = default)

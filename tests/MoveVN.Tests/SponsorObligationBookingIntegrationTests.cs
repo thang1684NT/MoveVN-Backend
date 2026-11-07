@@ -68,11 +68,11 @@ public class SponsorObligationBookingIntegrationTests
 
     private sealed class FakeNotifications : INotificationService
     {
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
             => throw new NotSupportedException();
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
-        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default)
+        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null)
             => throw new NotSupportedException();
         public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
