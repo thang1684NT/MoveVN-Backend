@@ -105,25 +105,15 @@ public class ReviewService : IReviewService
     public async Task<List<ReviewResponse>> GetBookingReviewsAsync(long bookingId, CancellationToken cancellationToken = default)
     {
         var reviews = await _repo.GetReviewsByBookingIdAsync(bookingId, cancellationToken);
-        var results = new List<ReviewResponse>();
-        foreach (var review in reviews)
-        {
-            var booking = await _repo.GetByIdAsync(review.BookingId, cancellationToken);
-            var type = booking?.CustomerId == review.ReviewerId ? "Customer" : "Owner";
-            results.Add(await MapAsync(review, type, cancellationToken));
-        }
-        return results;
+        if (reviews.Count == 0) return [];
+        var booking = await _repo.GetByIdAsync(bookingId, cancellationToken);
+        return await MapManyAsync(reviews, review => booking?.CustomerId == review.ReviewerId ? "Customer" : "Owner", cancellationToken);
     }
 
     public async Task<List<ReviewResponse>> GetVehicleReviewsAsync(long vehicleId, CancellationToken cancellationToken = default)
     {
         var reviews = await _repo.GetReviewsByVehicleIdAsync(vehicleId, cancellationToken);
-        var results = new List<ReviewResponse>();
-        foreach (var review in reviews)
-        {
-            results.Add(await MapAsync(review, "Customer", cancellationToken));
-        }
-        return results;
+        return await MapManyAsync(reviews, _ => "Customer", cancellationToken);
     }
 
     public async Task<bool> HasReviewedAsync(long bookingId, long userId, CancellationToken cancellationToken = default)
@@ -210,9 +200,20 @@ public class ReviewService : IReviewService
     }
 
     private async Task<ReviewResponse> MapAsync(Review r, string reviewType, CancellationToken cancellationToken)
+        => (await MapManyAsync([r], _ => reviewType, cancellationToken))[0];
+
+    private async Task<List<ReviewResponse>> MapManyAsync(List<Review> reviews, Func<Review, string> reviewType, CancellationToken ct)
     {
-        var reviewer = await _userRepo.GetByIdAsync(r.ReviewerId, cancellationToken);
-        var replier = r.Reply is null ? null : await _userRepo.GetByIdAsync(r.Reply.ReplierId, cancellationToken);
+        if (reviews.Count == 0) return [];
+        var ids = reviews.SelectMany(r => r.Reply is null
+            ? new[] { r.ReviewerId } : new[] { r.ReviewerId, r.Reply.ReplierId }).Distinct().ToArray();
+        var users = (await _userRepo.GetUsersByIdsAsync(ids, ct)).ToDictionary(u => u.Id);
+        return reviews.Select(r => Map(r, reviewType(r), users.GetValueOrDefault(r.ReviewerId),
+            r.Reply is null ? null : users.GetValueOrDefault(r.Reply.ReplierId))).ToList();
+    }
+
+    private static ReviewResponse Map(Review r, string reviewType, User? reviewer, User? replier)
+    {
         return new ReviewResponse
         {
             Id = r.Id,

@@ -101,6 +101,8 @@ public static class DependencyInjection
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.INotificationLogService, MoveVN.Application.Modules.Notifications.Services.NotificationLogService>();
         services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IAdminDashboardService, MoveVN.Application.Modules.AdminDashboard.AdminDashboardService>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Interfaces.IOwnerDashboardService, MoveVN.Application.Modules.Owner.Services.OwnerDashboardService>();
+        services.AddScoped<MoveVN.Application.Modules.Vehicles.Interfaces.IFavoriteVehicleService, MoveVN.Application.Modules.Vehicles.Services.FavoriteVehicleService>();
         services.AddScoped<IVehicleBrandService, VehicleBrandService>();
         services.AddScoped<IVehicleModelService, VehicleModelService>();
         services.AddScoped<IVehicleModelVariantService, VehicleModelVariantService>();

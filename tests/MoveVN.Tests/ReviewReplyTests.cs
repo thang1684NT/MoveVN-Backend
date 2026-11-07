@@ -1,4 +1,5 @@
 using System.Net;
+using System.Reflection;
 using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Encodings.Web;
@@ -22,6 +23,7 @@ using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
+using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
@@ -233,6 +235,49 @@ public class ReviewReplyTests
         response.StatusCode.Should().Be(expected);
         if (expected == HttpStatusCode.OK) (await f.Db.ReviewReplies.SingleAsync()).ReplierId.Should().Be(userId);
         else (await f.Db.ReviewReplies.CountAsync()).Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(20)]
+    public async Task ReviewListLoadsReviewerAndReplyAuthorsInOneBatch(int count)
+    {
+        await using var f = await Fixture.Create();
+        f.Db.Reviews.RemoveRange(f.Db.Reviews);
+        await f.Db.SaveChangesAsync();
+        for (int i = 1; i <= count; i++)
+        {
+            f.Db.Reviews.Add(new Review { Id = i, BookingId = 77, ReviewerId = 20, RevieweeId = 10,
+                VehicleId = 1, Rating = 4, IsPublic = true,
+                Reply = new ReviewReply { ReplierId = 10, Comment = "Owner response" } });
+        }
+        await f.Db.SaveChangesAsync();
+        var users = DispatchProxy.Create<IUserRepository, UserQueryCounter>();
+        var counter = (UserQueryCounter)(object)users;
+        counter.Target = f.Users;
+        var service = new ReviewService(f.Repository, users, f.Notifications, NullLogger<ReviewService>.Instance);
+        var result = await service.GetVehicleReviewsAsync(1);
+        Assert.Equal(count, result.Count);
+        Assert.All(result, item => { Assert.False(string.IsNullOrWhiteSpace(item.ReviewerName)); Assert.NotNull(item.Reply); });
+        Assert.Equal(1, counter.BatchCalls);
+        Assert.Equal(0, counter.SingleCalls);
+        counter.BatchCalls = 0;
+        Assert.Equal(count, (await service.GetBookingReviewsAsync(77)).Count);
+        Assert.Equal(1, counter.BatchCalls);
+        Assert.Equal(0, counter.SingleCalls);
+    }
+
+    public class UserQueryCounter : DispatchProxy
+    {
+        public IUserRepository Target { get; set; } = null!;
+        public int BatchCalls { get; set; }
+        public int SingleCalls { get; set; }
+        protected override object? Invoke(MethodInfo? method, object?[]? args)
+        {
+            if (method!.Name == nameof(IUserRepository.GetUsersByIdsAsync)) BatchCalls++;
+            if (method.Name == nameof(IUserRepository.GetByIdAsync)) SingleCalls++;
+            return method.Invoke(Target, args);
+        }
     }
 
     private sealed class Fixture : IAsyncDisposable
