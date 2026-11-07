@@ -41,9 +41,9 @@ public partial class PaymentServiceWalletDepositTests
     private sealed class FakeNotificationService : INotificationService
     {
         public List<CreateNotificationRequest> Created { get; } = [];
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null) => throw new NotImplementedException();
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default) => Task.FromResult(new NotificationResponse { Id = id });
+        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null) => Task.FromResult(new NotificationResponse { Id = id });
         public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<NotificationResponse> CreateAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default)
         {

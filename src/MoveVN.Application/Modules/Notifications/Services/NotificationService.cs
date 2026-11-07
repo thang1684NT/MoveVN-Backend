@@ -44,7 +44,7 @@ public class NotificationService : INotificationService
         _broadcastLogService = broadcastLogService;
     }
 
-    public async Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
     {
         var userId = GetCurrentUserId();
         pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
@@ -53,7 +53,7 @@ public class NotificationService : INotificationService
 
         return new PagedResult<NotificationResponse>
         {
-            Items = result.Items.Select(Map).ToList(),
+            Items = result.Items.Select(x => Map(x, lang)).ToList(),
             TotalCount = result.TotalCount,
             Page = page,
             PageSize = pageSize
@@ -69,7 +69,7 @@ public class NotificationService : INotificationService
         };
     }
 
-    public async Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default)
+    public async Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null)
     {
         var userId = GetCurrentUserId();
         var notification = await _notificationRepository.GetByUserAsync(id, userId, cancellationToken)
@@ -83,7 +83,7 @@ public class NotificationService : INotificationService
             await _realtimeDispatcher.SendUnreadCountAsync(userId, await GetUnreadCountAsync(userId, cancellationToken), cancellationToken);
         }
 
-        return Map(notification);
+        return Map(notification, lang);
     }
 
     public async Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default)
@@ -327,9 +327,9 @@ public class NotificationService : INotificationService
             cancellationToken);
     }
 
-    private static NotificationResponse Map(Notification notification)
+    private static NotificationResponse Map(Notification notification, string? lang = null)
     {
-        var text = NotificationVietnameseText.Present(notification.Type, notification.Title, notification.Body);
+        var text = NotificationVietnameseText.Present(notification.Type, notification.Title, notification.Body, lang);
         return new()
         {
             Id = notification.Id,
