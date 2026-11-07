@@ -43,6 +43,7 @@ public class SponsorObligationPersistenceTests
         public Task AddUsageAsync(PromotionUsage usage, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<bool> TryConsumeUsageAsync(long promotionId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default) => throw new NotSupportedException();
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<List<Promotion>> GetMyPromotionsAsync(long ownerId, CancellationToken ct = default) => throw new NotSupportedException();

@@ -386,6 +386,9 @@ public class PromotionBookingIntegrityTests
         public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
             => Task.FromResult(usagesForCustomer);
 
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default)
+            => Task.FromResult(0);
+
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
             => throw new NotSupportedException();
 

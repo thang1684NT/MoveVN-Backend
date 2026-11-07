@@ -158,6 +158,7 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient<IInspectionPdfImageLoader, Services.InspectionPdfImageLoader>(client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<IContractRepository, ContractRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IExtensionRequestRepository, MoveVN.Infrastructure.Persistence.Repositories.Contracts.ExtensionRequestRepository>();
         services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractPdfGenerator, Services.ContractPdfGenerator>();
         services.AddScoped<ISupportTicketRepository, SupportTicketRepository>();
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantService, Services.Assistant.AssistantService>();

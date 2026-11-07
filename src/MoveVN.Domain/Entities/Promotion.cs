@@ -14,6 +14,7 @@ public class Promotion
     public string WhoBears { get; set; } = "System";
     public decimal? OwnerBearsPercent { get; set; }
     public long? OwnerId { get; set; }
+    public long? CustomerId { get; set; }
     public DateTime StartAt { get; set; }
     public DateTime? EndAt { get; set; }
     public int MaxUsageCount { get; set; }

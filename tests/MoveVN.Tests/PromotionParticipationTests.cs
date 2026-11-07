@@ -21,6 +21,8 @@ public class PromotionParticipationTests
             => throw new NotSupportedException();
         public Task<Promotion?> GetByCodeAsync(string code, CancellationToken ct = default)
             => throw new NotSupportedException();
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default)
+            => Task.FromResult(0);
         public Task<List<Promotion>> GetListAsync(string? keyword, bool? isActive, int page, int pageSize, CancellationToken ct = default)
             => Task.FromResult(Stored is null ? [] : new List<Promotion> { Stored });
         public Task<int> GetListCountAsync(string? keyword, bool? isActive, CancellationToken ct = default)

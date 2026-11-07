@@ -44,6 +44,13 @@ public static class SystemConfigKeys
     public const string PromotionMaxUsesPerCustomer = "promotion_max_uses_per_customer";
     public const string ReturningStuckHours = "returning_stuck_hours";
     public const string GpsRetentionDays = "gps_retention_days";
+    public const string LateReturnRiskNotifyHours = "late_return_risk_notify_hours";
+    public const string LateReturnVoucherCapPercent = "late_return_voucher_cap_percent";
+    public const string LateReturnVoucherValidityDays = "late_return_voucher_validity_days";
+    public const string LateReturnVoucherMonthlyLimitPerCustomer = "late_return_voucher_monthly_limit_per_customer";
+    public const string LateReturnCompensationGraceMinutes = "late_return_compensation_grace_minutes";
+    public const string LatePickupCompensatedCheckInWindowHours = "late_pickup_compensated_checkin_window_hours";
+    public const string LateReturnEscalationHours = "late_return_escalation_hours";
 
     /// <summary>Mặc định số ngày giữ điểm GPS thô trong Mongo (admin đổi được).</summary>
     public const int GpsRetentionDaysDefault = 60;
@@ -92,6 +99,13 @@ public static class SystemConfigKeys
         new(SponsorMaxPerVoucher, "Voucher", "Trần tài trợ cho mỗi lượt voucher (VND)", "decimal", "0", "Số tiền tối đa nền tảng chịu cho MỘT lượt áp voucher SYSTEM/SHARED. Bắt buộc lớn hơn 0 khi bật voucher tài trợ; phần nền tảng phải chịu vượt trần thì lượt áp voucher bị từ chối. Giá trị 0/âm/thiếu KHÔNG phải là không giới hạn.", 0, 1000000000),
         new(PromotionMaxUsesPerCustomer, "Voucher", "Số lượt dùng tối đa mỗi khách cho một voucher", "int", "0", "Giới hạn số booking còn hiệu lực mà MỘT khách được dùng cùng một mã khuyến mãi. Lượt đã hủy được trả lại nên không tính. Đặt 0 = không giới hạn (giữ nguyên hành vi cũ).", 0, 1000),
         new(GpsRetentionDays, "GPS", "Số ngày lưu điểm GPS (MongoDB)", "int", GpsRetentionDaysDefault.ToString(), "Điểm GPS thô tự động bị xoá sau số ngày này. Giảm xuống sẽ dọn dữ liệu cũ hơn ngưỡng mới ngay trong lần áp dụng kế tiếp (tối đa 10 phút).", 1, 365),
+        new(LateReturnRiskNotifyHours, "Background jobs", "Cảnh báo xe có thể trả muộn (giờ)", "int", "24", "Số giờ trước thời điểm nhận xe để cảnh báo khách và chủ xe khi chuyến trước của xe đang quá hạn trả. Khách có thể chấp nhận chờ (hệ thống tự bù giờ) hoặc hủy miễn phí với hoàn 100% cọc.", 1, 168),
+        new(LateReturnVoucherCapPercent, "Voucher", "Trần voucher bù trừ xe trả muộn (% giá trị đơn)", "decimal", "30", "Phần trăm tối đa trên tổng giá trị đơn thuê để cấp voucher bù trừ khi booking bị hủy do chuyến trước trả muộn. Voucher chia đôi chi phí giữa nền tảng và chủ xe (SHARED 50%).", 0, 100),
+        new(LateReturnVoucherValidityDays, "Voucher", "Hiệu lực voucher bù trừ (ngày)", "int", "30", "Số ngày voucher bù trừ xe trả muộn còn hiệu lực kể từ khi được cấp.", 1, 365),
+        new(LateReturnVoucherMonthlyLimitPerCustomer, "Voucher", "Hạn mức voucher bù trừ mỗi khách/tháng", "int", "2", "Số voucher bù trừ trả muộn tối đa một khách nhận được trong một tháng dương lịch. Đặt 0 = không giới hạn.", 0, 100),
+        new(LateReturnCompensationGraceMinutes, "Booking", "Ân hạn bù giờ trả muộn (phút)", "int", "10", "Số phút chậm giờ nhận được miễn bù: chỉ khi chậm quá mức này khách B mới được cộng giờ thuê (làm tròn lên theo giờ).", 0, 120),
+        new(LatePickupCompensatedCheckInWindowHours, "Background jobs", "Cửa sổ check-in sau khi bù giờ (giờ)", "int", "24", "Số giờ kể từ lúc booking được bù giờ trả muộn mà hệ thống giữ booking chờ khách đến check-in trước khi xét hủy theo no-show.", 1, 168),
+        new(LateReturnEscalationHours, "Background jobs", "Giờ quá hạn trả xe trước khi leo thang (giờ)", "int", "48", "Chuyến thuê quá hạn trả quá số giờ này mà chưa có biên bản trả xe và chưa có phiếu hỗ trợ đang mở sẽ tự động mở phiếu hỗ trợ mức High.", 1, 720),
     ];
 }
 

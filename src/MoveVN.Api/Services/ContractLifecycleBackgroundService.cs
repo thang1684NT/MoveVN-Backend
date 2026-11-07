@@ -8,6 +8,7 @@ using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
+using MoveVN.Application.Modules.Promotions.Interfaces;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Entities;
@@ -68,6 +69,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
             var auditLogRepository = scope.ServiceProvider.GetRequiredService<IAuditLogRepository>();
             var lockService = scope.ServiceProvider.GetRequiredService<IRedisLockService>();
             var sponsorReversal = scope.ServiceProvider.GetService<MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService>();
+            var promoRepository = scope.ServiceProvider.GetService<IPromotionRepository>();
             var now = DateTime.UtcNow;
 
             // Keep the contract signable through the same short pickup/payment grace period.
@@ -87,6 +89,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
                     notificationService,
                     lockService,
                     sponsorReversal,
+                    config,
+                    promoRepository,
                     overdueBookingIds,
                     now,
                     cancellationToken);
@@ -170,6 +174,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
         INotificationService notificationService,
         IRedisLockService lockService,
         MoveVN.Application.Modules.Promotions.Services.ISponsorReversalService? sponsorReversal,
+        ISystemConfigService systemConfig,
+        IPromotionRepository? promoRepository,
         IReadOnlyCollection<(long BookingId, string OwnerSignStatus, string CustomerSignStatus)> overdueContracts,
         DateTime now,
         CancellationToken cancellationToken)
@@ -201,12 +207,25 @@ public class ContractLifecycleBackgroundService : BackgroundService
                 if (await disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
                     continue;
 
+                // Gói B: khách đã chấp nhận chờ và xe vẫn bị chuyến trước giữ (chưa có biên bản CheckOut)
+                // → giữ booking; khi xe về, bù giờ được áp dụng lúc tạo CheckOut của chuyến trước.
+                if (booking.LatePickupAcceptedAt is not null
+                    && await BookingReturnRules.IsVehicleStillHeldByPreviousAsync(bookingRepository, booking, cancellationToken))
+                {
+                    _logger.LogInformation("Booking {BookingId} đang chờ xe chuyến trước (khách đã chấp nhận chờ); bỏ qua lần quét này.", booking.Id);
+                    continue;
+                }
+
                 // Lỗi thuộc về chủ xe: khách đã ký nhưng chủ xe chưa ký → HOÀN 100% tiền cọc + trừ điểm uy tín chủ xe.
                 // Lỗi thuộc về khách: khách chưa ký (kể cả khi chủ xe cũng chưa ký) → bỏ tiền cọc theo chính sách hủy.
                 var ownerFault = overdue.CustomerSignStatus == ContractSignStatus.Signed
                     && overdue.OwnerSignStatus != ContractSignStatus.Signed;
                 var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, booking, now, cancellationToken);
 
+                // Gia hạn đang chờ ký chưa hiệu lực: hủy trước để hoàn 100% cọc bổ sung,
+                // quote hủy tính trên số liệu hợp đồng gốc.
+                await contractService.CancelPendingExtensionForBookingAsync(booking.Id,
+                    "Booking bị hủy do quá hạn ký hợp đồng khi gia hạn chưa ký; hoàn cọc bổ sung và khôi phục hợp đồng gốc.", cancellationToken);
                 var paidDeposit = await walletService.GetPaidDepositAmountAsync(booking.Id, cancellationToken);
                 var reason = pickupDelayed ? "Xe chưa sẵn sàng do chuyến trước trả muộn: hoàn toàn bộ cọc, không phạt khách." : ownerFault ? ownerFaultReason : customerFaultReason;
                 // Chính sách hủy dùng CHUNG với job no-show (BuildAutoCancellationQuote) để hai job
@@ -274,6 +293,13 @@ public class ContractLifecycleBackgroundService : BackgroundService
 
                 // Phí nền tảng ghi sau commit, transaction riêng — lỗi ví nền tảng không thể làm mất việc hủy.
                 await walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
+
+                // Gói B: tự phát voucher giảm giá (50/50 sàn & chủ xe) cho khách đặt lại khi hủy do chuyến trước trả muộn.
+                if (pickupDelayed && promoRepository is not null)
+                {
+                    await LateReturnCompensation.TryIssueRebookVoucherAsync(
+                        promoRepository, systemConfig, notificationService, _logger, booking, now, cancellationToken);
+                }
 
                 cancelledBookings.Add(booking);
             }

@@ -31,6 +31,9 @@ public interface IPromotionRepository
     /// <summary>Live (not released) usages of one voucher by one customer.</summary>
     Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default);
 
+    /// <summary>Số voucher bù trừ trả muộn (mã LRTN-*) đã cấp cho một khách kể từ mốc thời gian.</summary>
+    Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default);
+
     Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default);
     Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default);
     Task<List<Promotion>> GetMyPromotionsAsync(long ownerId, CancellationToken ct = default);

@@ -23,6 +23,8 @@ public class PromotionOwnerScopeTests
             => Task.FromResult(Added?.Id == id ? Added : null);
         public Task<List<Promotion>> GetByIdsAsync(IEnumerable<long> ids, CancellationToken ct = default)
             => throw new NotSupportedException();
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default)
+            => Task.FromResult(0);
         public Task<Promotion?> GetByCodeAsync(string code, CancellationToken ct = default)
             => Task.FromResult<Promotion?>(null);
         public Task<List<Promotion>> GetListAsync(string? keyword, bool? isActive, int page, int pageSize, CancellationToken ct = default)

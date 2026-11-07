@@ -1227,6 +1227,22 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("guarded_period")
                         .HasComputedColumnSql("tstzrange(guard_start_at, guard_until_at, '[)')", true);
 
+                    b.Property<DateTime?>("LatePickupAcceptedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("late_pickup_accepted_at");
+
+                    b.Property<DateTime?>("LatePickupCompensatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("late_pickup_compensated_at");
+
+                    b.Property<decimal>("LatePickupCompensationAmount")
+                        .HasColumnType("numeric")
+                        .HasColumnName("late_pickup_compensation_amount");
+
+                    b.Property<decimal>("LatePickupCompensationHours")
+                        .HasColumnType("numeric")
+                        .HasColumnName("late_pickup_compensation_hours");
+
                     b.Property<long>("OwnerId")
                         .HasColumnType("bigint")
                         .HasColumnName("owner_id");
@@ -2746,6 +2762,65 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.ToTable("EmailLogs");
                 });
 
+            modelBuilder.Entity("MoveVN.Domain.Entities.ExtensionRequest", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("AdditionalDays")
+                        .HasColumnType("integer")
+                        .HasColumnName("additional_days");
+
+                    b.Property<long>("BookingId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("booking_id");
+
+                    b.Property<long>("ContractId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("contract_id");
+
+                    b.Property<DateTime>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<long>("CustomerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("customer_id");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("note");
+
+                    b.Property<string>("RejectReason")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)")
+                        .HasColumnName("reject_reason");
+
+                    b.Property<DateTime?>("RespondedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("responded_at");
+
+                    b.Property<long?>("RespondedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("responded_by");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("status");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("BookingId", "Status");
+
+                    b.ToTable("extension_requests", (string)null);
+                });
+
             modelBuilder.Entity("MoveVN.Domain.Entities.FavoriteVehicle", b =>
                 {
                     b.Property<long>("Id")
@@ -3631,6 +3706,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<long?>("CreatedByUserId")
                         .HasColumnType("bigint")
                         .HasColumnName("created_by_user_id");
+
+                    b.Property<long?>("CustomerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("customer_id");
 
                     b.Property<string>("Description")
                         .HasColumnType("text")

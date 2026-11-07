@@ -110,6 +110,10 @@ public class PromotionRepository : IPromotionRepository
         => _ctx.PromotionUsages
             .CountAsync(u => u.PromotionId == promotionId && u.UserId == userId && !u.IsReleased, ct);
 
+    public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default)
+        => _ctx.Promotions
+            .CountAsync(p => p.CustomerId == customerId && p.Code.StartsWith("LRTN-") && p.CreatedAt >= since, ct);
+
     public async Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
         => await _ctx.Vehicles.FindAsync(new object[] { id }, ct);
 

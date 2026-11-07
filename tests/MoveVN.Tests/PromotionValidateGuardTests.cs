@@ -46,6 +46,8 @@ public class PromotionValidateGuardTests
         }
         public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
             => Task.FromResult(0);
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default)
+            => Task.FromResult(0);
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
             => throw new NotSupportedException();
         public Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default)
