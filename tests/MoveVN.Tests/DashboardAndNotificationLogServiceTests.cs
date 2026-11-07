@@ -45,9 +45,9 @@ public class DashboardAndNotificationLogServiceTests
         await using var db = new AppDbContext(options);
         var start = new DateTime(2026, 10, 10, 0, 0, 0, DateTimeKind.Utc);
         db.Bookings.AddRange(
-            new Booking { Id = 1, Status = "Completed", CreatedAt = start, UpdatedAt = start, PlatformFee = 50, TotalAmount = 500, DepositAmount = 100 },
+            new Booking { Id = 1, Status = "Completed", CreatedAt = start, UpdatedAt = start, CompletedAt = start, PlatformFee = 50, TotalAmount = 500, DepositAmount = 100 },
             new Booking { Id = 2, Status = "Pending", CreatedAt = start, UpdatedAt = start },
-            new Booking { Id = 3, Status = "Completed", CreatedAt = start.AddDays(-1), UpdatedAt = start.AddDays(-1), PlatformFee = 80, TotalAmount = 800 });
+            new Booking { Id = 3, Status = "Completed", CreatedAt = start.AddDays(-1), UpdatedAt = start.AddDays(-1), CompletedAt = start.AddDays(-1), PlatformFee = 80, TotalAmount = 800 });
         await db.SaveChangesAsync();
         var repo = new AdminDashboardRepository(db);
         var result = JsonSerializer.SerializeToElement(await repo.GetStatsAsync(DateOnly.FromDateTime(start), DateOnly.FromDateTime(start), default));
@@ -77,15 +77,15 @@ public class DashboardAndNotificationLogServiceTests
     }
 
     [Fact]
-    public async Task NotificationRangeIsValidatedAndPassedAsUtcExclusiveEnd()
+    public async Task NotificationRangeUsesVietnamDaysAndUtcExclusiveEnd()
     {
         var repo = new NotificationRepositoryFake();
         var service = CreateService(repo, false);
         await Assert.ThrowsAsync<NotificationLogDateException>(() => service.GetEmailsAsync(null, null, null, new DateTime(2026, 11, 2), new DateTime(2026, 11, 1), 1, 10, default));
         Assert.False(repo.Queried);
         await service.GetEmailsAsync(null, null, null, new DateTime(2026, 11, 1, 12, 0, 0), new DateTime(2026, 11, 2), 1, 10, default);
-        Assert.Equal(new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc), repo.Start);
-        Assert.Equal(new DateTime(2026, 11, 3, 0, 0, 0, DateTimeKind.Utc), repo.End);
+        Assert.Equal(new DateTime(2026, 10, 31, 17, 0, 0, DateTimeKind.Utc), repo.Start);
+        Assert.Equal(new DateTime(2026, 11, 2, 17, 0, 0, DateTimeKind.Utc), repo.End);
     }
 
     [Fact]
@@ -129,7 +129,7 @@ public class DashboardAndNotificationLogServiceTests
     private sealed class DashboardRepositoryFake : IAdminDashboardRepository
     {
         public bool Called { get; private set; }
-        public Task<object> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, CancellationToken ct) { Called = true; return Task.FromResult<object>(new object()); }
+        public Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, CancellationToken ct) { Called = true; return Task.FromResult(new DashboardStatsResponse()); }
     }
 
     private sealed class NotificationRepositoryFake : INotificationLogRepository
