@@ -54,6 +54,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<DriverLicenseClass> DriverLicenseClasses => Set<DriverLicenseClass>();
     public DbSet<DriverLicenseClassCompatibility> DriverLicenseClassCompatibility => Set<DriverLicenseClassCompatibility>();
     public DbSet<EmailLog> EmailLogs => Set<EmailLog>();
+    public DbSet<ExtensionRequest> ExtensionRequests => Set<ExtensionRequest>();
     public DbSet<FeatureFlag> FeatureFlags => Set<FeatureFlag>();
     public DbSet<FavoriteVehicle> FavoriteVehicles => Set<FavoriteVehicle>();
     public DbSet<VehicleAvailabilityAlert> VehicleAvailabilityAlerts => Set<VehicleAvailabilityAlert>();
@@ -121,6 +122,10 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<ExtensionRequest>().ToTable("extension_requests");
+        builder.Entity<ExtensionRequest>().HasIndex(x => new { x.BookingId, x.Status });
+        builder.Entity<ExtensionRequest>().Property(x => x.Note).HasMaxLength(500);
+        builder.Entity<ExtensionRequest>().Property(x => x.RejectReason).HasMaxLength(500);
         builder.Entity<AssistantSyncEvent>().ToTable("assistant_sync_outbox");
         builder.Entity<AssistantSyncEvent>().HasIndex(x => new { x.ConversationId, x.Id });
         builder.Entity<AssistantBusinessLink>().ToTable("assistant_business_links");

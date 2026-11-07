@@ -243,7 +243,7 @@ public class PromotionService : IPromotionService
                 return Fail("Mã này chỉ áp dụng cho ô tô.");
         }
 
-        if (promo.WhoBears == "Owner" && promo.OwnerId.HasValue)
+        if (promo.OwnerId.HasValue && promo.WhoBears is "Owner" or "Shared")
         {
             var vehicle = await _repo.GetVehicleByIdAsync(req.VehicleId, ct);
             if (vehicle is null)

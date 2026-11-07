@@ -435,6 +435,10 @@ public class ContractService : IContractService
             if (booking is not null)
             {
                 booking.EndDate = previousSnapshot.Schedule.EndDate;
+                // Snapshot hợp đồng không chứa giờ bù trả muộn (chỉ đổi EndDate booking):
+                // giữ lại để hủy gia hạn không xóa giờ khách đã được bù.
+                if (booking.LatePickupCompensatedAt is not null && booking.LatePickupCompensationHours > 0m)
+                    booking.EndDate = booking.EndDate.AddHours((double)booking.LatePickupCompensationHours);
                 booking.TotalDays = previousSnapshot.Schedule.TotalDays;
                 booking.BasePrice = previousSnapshot.Money.BasePrice;
                 booking.PlatformFee = previousSnapshot.Money.PlatformFee;
@@ -551,6 +555,19 @@ public class ContractService : IContractService
         {
             await _redisLockService.ReleaseLockAsync(contractLock, cancellationToken);
         }
+    }
+
+    public async Task<bool> CancelPendingExtensionForBookingAsync(long bookingId, string? reason, CancellationToken cancellationToken = default)
+    {
+        var contracts = await _contractRepository.GetByBookingAsync(bookingId, cancellationToken);
+        var pendingExtension = contracts.FirstOrDefault(c => c.Status == ContractStatus.PendingSigning
+            && contracts.Any(x => x.Id != c.Id
+                && x.ContractNumber == c.ContractNumber
+                && x.Status == ContractStatus.Superseded));
+        if (pendingExtension is null)
+            return false;
+
+        return await CancelPendingExtensionAsync(pendingExtension.Id, reason, cancellationToken);
     }
 
     private async Task NotifyExtensionDepositOutcomeAsync(Contract contract, ExtensionDepositResult result, CancellationToken cancellationToken)

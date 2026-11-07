@@ -30,6 +30,7 @@ namespace MoveVN.Application.Modules.Bookings.Services;
 public class BookingService : IBookingService
 {
     private static readonly TimeSpan DepositPaymentWindow = TimeSpan.FromHours(2);
+    private const double LatePickupAcceptWindowHours = 24;
     private readonly IBookingRepository _repo;
     private readonly IEmailSender _emailSender;
     private readonly IUserRepository _userRepo;
@@ -290,7 +291,9 @@ public class BookingService : IBookingService
                     throw new ValidationException(["Mã này chỉ áp dụng cho ô tô."]);
             }
 
-            if (promo.WhoBears == "Owner" && promo.OwnerId.HasValue && vehicle.OwnerId != promo.OwnerId.Value)
+            // OWNER và SHARED có gắn chủ xe (voucher bù trừ trả muộn) chỉ dùng được
+            // cho xe của chính chủ xe đó — chủ xe là người chịu phần chia 50% của SHARED.
+            if (promo.OwnerId.HasValue && promo.WhoBears is "Owner" or "Shared" && vehicle.OwnerId != promo.OwnerId.Value)
                 throw new ValidationException(["Mã này không áp dụng cho xe này."]);
 
             promoDiscount = PromotionDiscountCalculator.Calculate(
@@ -789,8 +792,17 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (booking.CustomerId != customerId)
             throw new ValidationException(["Bạn không có quyền hủy booking này."]);
 
+        var now = DateTime.UtcNow;
         var paidDeposit = await _walletService.GetPaidDepositAmountAsync(booking.Id, cancellationToken);
-        return _walletService.BuildCancellationQuote(booking, paidDeposit, DateTime.UtcNow);
+        // Xe chuyến trước trả muộn: khách không có lỗi → hủy được kể cả sau giờ nhận xe,
+        // hoàn 100% cọc (thống nhất với 2 job auto-cancel).
+        if (booking.Status is "Pending" or "Approved" or "DepositPaid"
+            && await BookingReturnRules.WasPickupDelayedAsync(_repo, booking, now, cancellationToken))
+        {
+            return _walletService.BuildAutoCancellationQuote(
+                booking, paidDeposit, now, customerFault: false, ownerFault: false, pickupDelayed: true);
+        }
+        return _walletService.BuildCancellationQuote(booking, paidDeposit, now);
     }
 
     public async Task<BookingResponse> CancelByCustomerAsync(
@@ -815,9 +827,21 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             if (booking.CustomerId != customerId)
                 throw new ValidationException(["Bạn không có quyền hủy booking này."]);
 
+            // Gia hạn đang chờ ký chưa từng có hiệu lực: hủy trước để hoàn 100% cọc bổ sung và khôi phục
+            // số liệu booking về hợp đồng gốc, tránh quote hủy tính khấu trừ trên phần cọc của gia hạn.
+            await _contractService.CancelPendingExtensionForBookingAsync(booking.Id,
+                "Khách hủy booking khi gia hạn chưa ký; hoàn cọc bổ sung và khôi phục hợp đồng gốc.", cancellationToken);
+
             var now = DateTime.UtcNow;
             var paidDeposit = await _walletService.GetPaidDepositAmountAsync(booking.Id, cancellationToken);
-            var quote = _walletService.BuildCancellationQuote(booking, paidDeposit, now);
+            // Xe chuyến trước trả muộn: hủy được kể cả sau giờ nhận xe, hoàn 100% cọc.
+            var pickupDelayed = booking.Status is "Pending" or "Approved" or "DepositPaid"
+                && await BookingReturnRules.WasPickupDelayedAsync(_repo, booking, now, cancellationToken);
+            var quote = pickupDelayed
+                ? _walletService.BuildAutoCancellationQuote(
+                    booking, paidDeposit, now, customerFault: false, ownerFault: false, pickupDelayed: true)
+                : _walletService.BuildCancellationQuote(booking, paidDeposit, now);
+            var cancellationSource = pickupDelayed ? "PreviousBookingLateReturn" : "Customer";
             if (!quote.CanCancel)
                 throw new ValidationException([quote.PolicyMessage]);
             if (request.ExpectedRefundAmount.HasValue && (request.ExpectedRefundAmount != quote.RefundAmount || request.ExpectedForfeitedAmount != quote.ForfeitedAmount))
@@ -825,12 +849,14 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
             var previousStatus = booking.Status;
             var reason = string.IsNullOrWhiteSpace(request.Reason)
-                ? "Khách hàng chủ động hủy booking."
+                ? pickupDelayed
+                    ? "Xe chuyến trước trả muộn, khách chủ động hủy booking."
+                    : "Khách hàng chủ động hủy booking."
                 : request.Reason.Trim();
 
             await _disputeRepository.ExecuteInTransactionAsync(async ct =>
             {
-                await _walletService.ApplyCancellationWalletSettlementAsync(booking, quote, now, ct);
+                await _walletService.ApplyCancellationWalletSettlementAsync(booking, quote, now, ct, cancellationSource);
 
                 await _contractService.CancelLiveForBookingAsync(booking.Id, reason, customerId, ct);
 
@@ -839,7 +865,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 booking.CancelReason = reason;
                 booking.CancelledAt = now;
                 booking.UpdatedAt = now;
-                booking.CancellationSource = "Customer";
+                booking.CancellationSource = cancellationSource;
                 if (!quote.HasPaidDeposit)
                     booking.CancellationPolicyTier = "UnpaidFree";
                 _repo.Update(booking);
@@ -864,13 +890,18 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             }, cancellationToken);
             await _walletService.TrySettlePlatformFeeAsync(booking, now, cancellationToken);
             await InvalidatePricingForBookingAsync(booking, cancellationToken);
+            if (pickupDelayed)
+            {
+                await LateReturnCompensation.TryIssueRebookVoucherAsync(
+                    _promoRepo, _systemConfigService, _notificationService, _logger, booking, now, cancellationToken);
+            }
 
             await _auditLog.LogAsync(customerId, "Customer", "Booking.Cancel", "Booking", booking.Id,
                 previousStatus, JsonSerializer.Serialize(new
                 {
                     status = "Cancelled",
                     reason,
-                    cancellationSource = "Customer",
+                    cancellationSource,
                     refundAmount = quote.RefundAmount,
                     forfeitedAmount = quote.ForfeitedAmount,
                 }), ct: cancellationToken);
@@ -929,6 +960,10 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             var now = DateTime.UtcNow;
             if (booking.StartDate <= now)
                 throw new ValidationException(["Đã đến giờ nhận xe, không thể hủy booking; vui lòng xử lý theo biên bản check-in/check-out hoặc liên hệ bộ phận hỗ trợ."]);
+
+            // Gia hạn đang chờ ký chưa hiệu lực: hủy trước để hoàn 100% cọc bổ sung và khôi phục hợp đồng gốc.
+            await _contractService.CancelPendingExtensionForBookingAsync(booking.Id,
+                "Chủ xe hủy booking khi gia hạn chưa ký; hoàn cọc bổ sung và khôi phục hợp đồng gốc.", cancellationToken);
 
             var previousStatus = booking.Status;
             var reason = string.IsNullOrWhiteSpace(request.Reason)
@@ -1035,6 +1070,115 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         finally
         {
             await _redisLockService.ReleaseLockAsync(lockHandle, cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Gói B: khách chấp nhận chờ khi xe chuyến trước trả muộn. Booking được giữ khỏi
+    /// các job auto-cancel và khi chuyến trước trả xe, hệ thống tự kéo dài EndDate
+    /// đúng bằng số giờ trễ (xem LateReturnCompensation.ApplyLatePickupHoursAsync).
+    /// </summary>
+    public async Task<BookingResponse> AcceptLatePickupAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
+    {
+        var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
+            ?? throw new NotFoundException("Booking không tồn tại.");
+
+        if (booking.CustomerId != customerId)
+            throw new ValidationException(["Bạn không có quyền thao tác booking này."]);
+
+        if (booking.Status is not ("Approved" or "DepositPaid"))
+            throw new ValidationException(["Booking không ở trạng thái chờ nhận xe."]);
+
+        var now = DateTime.UtcNow;
+        if (now < booking.StartDate.AddHours(-LatePickupAcceptWindowHours))
+            throw new ValidationException(["Chưa đến thời gian cho phép đăng ký chờ (24 giờ trước giờ nhận xe)."]);
+
+        // Chuyến trước hoặc đang giữ xe (chưa CheckOut), hoặc đã xác nhận trả muộn tới mức
+        // lấn vào giờ nhận của khách. Nếu đã xác nhận trả muộn thì bù giờ áp dụng ngay.
+        var delaying = await BookingReturnRules.FindDelayingPreviousAsync(_repo, booking, cancellationToken);
+        if (delaying is null)
+            throw new ValidationException(["Xe hiện không bị giữ quá hạn bởi chuyến trước; bạn có thể nhận xe bình thường."]);
+
+        if (booking.LatePickupAcceptedAt is not null)
+            return await MapAsync(booking, cancellationToken);
+
+        var previousStatus = booking.Status;
+        LatePickupCompensationResult? compensation = null;
+        await _disputeRepository.ExecuteInTransactionAsync(async ct =>
+        {
+            booking.LatePickupAcceptedAt = now;
+            booking.UpdatedAt = now;
+            _repo.Update(booking);
+            await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+            {
+                BookingId = booking.Id,
+                FromStatus = previousStatus,
+                ToStatus = booking.Status,
+                ChangedBy = customerId,
+                Note = "Khách chấp nhận chờ nếu xe chuyến trước trả muộn; hệ thống sẽ tự bù giờ thuê khi xe được bàn giao.",
+                CreatedAt = now,
+            }, ct);
+            await _repo.SaveChangesAsync(ct);
+
+            if (delaying.Value.ActualReturnAt.HasValue)
+            {
+                // Chuyến trước đã trả xe (muộn) trước khi khách đăng ký chờ → bù giờ ngay,
+                // không cần chờ biên bản CheckOut (đã tồn tại).
+                compensation = await LateReturnCompensation.ApplyLatePickupHoursAsync(
+                    _repo, _systemConfigService, delaying.Value.Previous, delaying.Value.ActualReturnAt.Value, ct);
+                await _repo.SaveChangesAsync(ct);
+            }
+        }, cancellationToken);
+
+        await NotifyUserAsync(
+            booking.OwnerId,
+            booking,
+            "Khách chấp nhận chờ xe",
+            $"{booking.BookingCode}: Khách chấp nhận chờ nếu chuyến trước trả muộn. Hệ thống sẽ tự kéo dài giờ thuê của khách bằng số giờ trễ.",
+            "owner",
+            $"/owner/bookings/{booking.Id}",
+            "LatePickupAccepted",
+            cancellationToken);
+
+        await NotifyUserAsync(
+            booking.CustomerId,
+            booking,
+            "Đã đăng ký chờ xe",
+            $"{booking.BookingCode}: Bạn sẽ được tự động bù giờ thuê bằng đúng số giờ trễ nếu chuyến trước trả muộn. Nếu tới giờ nhận xe mà xe vẫn chưa sẵn sàng, bạn có thể hủy miễn phí với hoàn 100% tiền cọc.",
+            "customer",
+            $"/customer/bookings/{booking.Id}",
+            "LatePickupAccepted",
+            cancellationToken);
+
+        if (compensation is not null)
+            await NotifyLatePickupCompensationAsync(compensation, cancellationToken);
+
+        return await MapAsync(booking, cancellationToken);
+    }
+
+    private async Task NotifyLatePickupCompensationAsync(LatePickupCompensationResult compensation, CancellationToken cancellationToken)
+    {
+        var newEndText = compensation.Next.EndDate.AddHours(7).ToString("HH:mm dd/MM/yyyy");
+        await NotifyUserAsync(
+            compensation.Next.CustomerId,
+            compensation.Next,
+            "Đã tự động bù giờ thuê",
+            $"{compensation.Next.BookingCode}: Chuyến trước trả muộn nên hệ thống đã kéo dài giờ thuê của bạn thêm {compensation.Hours:0.#} giờ (giá trị {compensation.Amount:N0}đ lấy từ phí trả muộn của chuyến trước). Giờ trả mới: {newEndText}.",
+            "customer",
+            $"/customer/bookings/{compensation.Next.Id}",
+            "LatePickupCompensated",
+            cancellationToken);
+        if (compensation.Next.OwnerId != compensation.Next.CustomerId)
+        {
+            await NotifyUserAsync(
+                compensation.Next.OwnerId,
+                compensation.Next,
+                "Đã tự động bù giờ thuê cho khách",
+                $"{compensation.Next.BookingCode}: Khách chấp nhận chờ do chuyến trước trả muộn; hệ thống đã kéo dài giờ thuê thêm {compensation.Hours:0.#} giờ (bù từ phí trả muộn {compensation.LateFee:N0}đ của chuyến trước).",
+                "owner",
+                $"/owner/bookings/{compensation.Next.Id}",
+                "LatePickupCompensated",
+                cancellationToken);
         }
     }
 
@@ -1665,6 +1809,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             DamageNoted = request.DamageNoted, DamageDescription = request.DamageDescription,
             ActualReturnAt = actualReturnAt, CreatedAt = now
         };
+        LatePickupCompensationResult? compensation = null;
         await _disputeRepository.ExecuteInTransactionAsync(async ct =>
         {
             // Touch the booking even when already Returning: concurrent checkout/dispute
@@ -1690,6 +1835,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await new CheckoutReportService(_repo, _walletService).RecalculateMileageAsync(booking, report, ownerId, ct);
             var initialFee = await CreatePendingLateReturnSurchargeAsync(booking, actualReturnAt, ownerId, ct);
             await checkoutService.ReplaceAdditionalAsync(booking, additional, ct);
+            // Gói B: bù giờ tự động cho booking kế tiếp đã chấp nhận chờ (cùng transaction).
+            compensation = await LateReturnCompensation.ApplyLatePickupHoursAsync(_repo, _systemConfigService, booking, actualReturnAt, ct);
             await _repo.SaveChangesAsync(ct);
             var mileageFee = (await _repo.GetSurchargesAsync(bookingId, ct)).Where(f => f.FeeType == "ExcessMileage" && f.Status != "Cancelled").Sum(f => f.Amount);
             await _repo.AddInspectionRevisionAsync(CheckoutReportService.Snapshot(report, initialFee, ownerId, "Lập biên bản trả xe", mileageFee, await _repo.GetSurchargesAsync(bookingId, ct)), ct);
@@ -1699,6 +1846,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         await NotifyUserAsync(booking.CustomerId, booking, "Chủ xe đã lập biên bản trả xe",
             $"{booking.BookingCode}: Kiểm tra giờ bàn giao và phụ phí trước khi xác nhận. Có thể mở tranh chấp nếu không đồng ý.",
             "customer", $"/customer/bookings/{booking.Id}", "CheckOutReportCreated", cancellationToken);
+
+        if (compensation is not null)
+            await NotifyLatePickupCompensationAsync(compensation, cancellationToken);
         return (await GetInspectionReportsAsync(bookingId, ownerId, false, cancellationToken))
             .First(r => r.Type == "CheckOut");
     }
@@ -2211,6 +2361,11 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         const string reason = "Chủ xe không giao xe đúng lịch: hoàn 100% tiền cọc cho khách hàng và trừ điểm uy tín của chủ xe.";
         await _disputeRepository.ExecuteInTransactionAsync(async ct =>
         {
+            // Gia hạn đang chờ ký chưa hiệu lực: hủy trước để hoàn 100% cọc bổ sung,
+            // quote hủy tính trên số liệu hợp đồng gốc.
+            await _contractService.CancelPendingExtensionForBookingAsync(booking.Id,
+                "Hủy booking do chủ xe không giao xe; hủy gia hạn chưa ký và hoàn cọc bổ sung.", ct);
+
             var paidDeposit = await _walletService.GetPaidDepositAmountAsync(booking.Id, ct);
             var quote = _walletService.BuildContractOverdueQuote(booking, paidDeposit, now,
                 "Chủ xe không giao xe đúng hạn: hoàn 100% tiền cọc cho khách hàng. Chủ xe bị giảm điểm uy tín.");
@@ -2600,6 +2755,10 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             PromotionId = b.PromotionId,
             PromotionCode = b.PromotionCode,
             PromotionDiscount = b.PromotionDiscount,
+            LatePickupAcceptedAt = b.LatePickupAcceptedAt,
+            LatePickupCompensatedAt = b.LatePickupCompensatedAt,
+            LatePickupCompensationHours = b.LatePickupCompensationHours,
+            LatePickupCompensationAmount = b.LatePickupCompensationAmount,
             DeliveryDistanceKm = b.DeliveryDistanceKm,
             DeliveryFee = b.DeliveryFee,
             CreatedAt = b.CreatedAt,

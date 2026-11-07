@@ -52,6 +52,11 @@ public class Booking
     public long? PromotionId { get; set; }
     public string? PromotionCode { get; set; }
     public decimal PromotionDiscount { get; set; }
+    /// <summary>Khách chấp nhận chờ khi xe chuyến trước trả muộn; hệ thống sẽ tự bù giờ thuê.</summary>
+    public DateTime? LatePickupAcceptedAt { get; set; }
+    public DateTime? LatePickupCompensatedAt { get; set; }
+    public decimal LatePickupCompensationHours { get; set; }
+    public decimal LatePickupCompensationAmount { get; set; }
     public ICollection<BookingPricingDetail> PricingDetails { get; set; } = [];
 }
 

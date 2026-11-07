@@ -146,6 +146,7 @@ public static class DependencyInjection
         services.AddScoped<IAiSystemService, AiSystemService>();
         services.AddScoped<IPinService, PinService>();
         services.AddScoped<IContractService, ContractService>();
+        services.AddScoped<IExtensionRequestService, ExtensionRequestService>();
         services.AddScoped<IGpsTrackingService, GpsTrackingService>();
         services.AddScoped<IGpsIngestPolicy, GpsIngestPolicy>();
 

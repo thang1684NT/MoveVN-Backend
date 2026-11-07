@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Hangfire;
 using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
@@ -10,9 +11,12 @@ using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Payments.Interfaces;
+using MoveVN.Application.Modules.Promotions.Interfaces;
 using MoveVN.Application.Modules.Promotions.Services;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
+using MoveVN.Application.Modules.SupportTickets.DTOs;
+using MoveVN.Application.Modules.SupportTickets.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
 
@@ -64,6 +68,7 @@ public class BookingAutoCancelJob
             await AutoCancelExpiredPendingBookingsAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoCancelExpiredApprovedBookingsAsync(scope.ServiceProvider, cancellationToken);
             await AutoCancelExpiredExtensionTopUpsAsync(scope.ServiceProvider, cancellationToken);
+            await NotifyLateReturnRiskAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoCancelOverdueBookingsAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoReleaseCompletedEscrowAsync(scope.ServiceProvider, cancellationToken);
             await AutoConfirmCustomerCheckoutAsync(scope.ServiceProvider, systemConfig, cancellationToken);
@@ -310,6 +315,7 @@ public class BookingAutoCancelJob
         var disputeRepository = serviceProvider.GetRequiredService<IDisputeRepository>();
         var lockService = serviceProvider.GetRequiredService<IRedisLockService>();
         var sponsorReversal = serviceProvider.GetService<ISponsorReversalService>();
+        var promoRepository = serviceProvider.GetService<IPromotionRepository>();
 
         var now = DateTime.UtcNow;
         var overdueHours = await systemConfig.GetIntAsync(SystemConfigKeys.OverdueCancelHours, 24, cancellationToken);
@@ -346,6 +352,27 @@ public class BookingAutoCancelJob
                 if (await disputeRepository.HasOpenDisputeForBookingAsync(reloaded.Id, cancellationToken))
                     continue;
 
+                // Gói B: khách đã chấp nhận chờ và xe vẫn đang bị chuyến trước giữ → giữ booking.
+                // Khi chuyến trước trả xe, hệ thống tự bù giờ; nếu sau đó khách vẫn không check-in
+                // thì lần quét sau (xe đã về) sẽ hủy theo luật no-show như bình thường.
+                if (reloaded.LatePickupAcceptedAt is not null
+                    && await BookingReturnRules.IsVehicleStillHeldByPreviousAsync(bookingRepository, reloaded, cancellationToken))
+                {
+                    _logger.LogInformation("Booking {BookingId} đang chờ xe chuyến trước (khách đã chấp nhận chờ); bỏ qua lần quét này.", reloaded.Id);
+                    continue;
+                }
+
+                // Sau khi hệ thống bù giờ (xe chuyến trước đã về), cho khách một cửa sổ
+                // check-in mới tính từ lúc bù thay vì hủy ngay theo ngưỡng no-show gốc.
+                var compensatedWindowHours = await systemConfig.GetIntAsync(
+                    SystemConfigKeys.LatePickupCompensatedCheckInWindowHours, 24, cancellationToken);
+                if (reloaded.LatePickupCompensatedAt is not null
+                    && now < reloaded.LatePickupCompensatedAt.Value.AddHours(Math.Max(1, compensatedWindowHours)))
+                {
+                    _logger.LogInformation("Booking {BookingId} đã được bù giờ trả muộn; giữ chờ khách check-in trong cửa sổ bù giờ.", reloaded.Id);
+                    continue;
+                }
+
                 var pendingCheckIn = await bookingRepository.GetInspectionReportAsync(reloaded.Id, "CheckIn", cancellationToken);
                 var hasSupport = await bookingRepository.HasOpenSupportAsync(reloaded.Id, cancellationToken);
                 if (pendingCheckIn?.RequiresRevision == true || hasSupport)
@@ -354,15 +381,26 @@ public class BookingAutoCancelJob
                     continue;
                 }
 
+                // Gia hạn đang chờ ký chưa hiệu lực: hủy trước để hoàn 100% cọc bổ sung,
+                // quote hủy tự động tính trên số liệu hợp đồng gốc.
+                await contractService.CancelPendingExtensionForBookingAsync(reloaded.Id,
+                    "Booking bị hủy tự động khi gia hạn chưa ký; hoàn cọc bổ sung và khôi phục hợp đồng gốc.", cancellationToken);
                 var paidDeposit = await walletService.GetPaidDepositAmountAsync(reloaded.Id, cancellationToken);
-                var pickupDelayed = await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, reloaded, now, cancellationToken);
+                // Booking đã được bù giờ do chuyến trước trả muộn mà khách vẫn không check-in
+                // trong cửa sổ đã thông báo: lỗi thuộc về khách → hủy theo chính sách no-show
+                // thường (có phạt), không hoàn 100% và không cấp voucher bù trừ.
+                var wasCompensated = reloaded.LatePickupCompensatedAt is not null;
+                var pickupDelayed = !wasCompensated
+                    && await BookingReturnRules.WasPickupDelayedAsync(bookingRepository, reloaded, now, cancellationToken);
                 // Chính sách hủy dùng chung: no-show là lỗi khách → theo chính sách ngày;
                 // xe chuyến trước trả muộn là không phải lỗi khách → hoàn 100%.
                 var quote = walletService.BuildAutoCancellationQuote(
                     reloaded, paidDeposit, now, customerFault: true, ownerFault: false, pickupDelayed: pickupDelayed);
                 var reason = pickupDelayed
                     ? "Xe không sẵn sàng đúng giờ do chuyến trước trả muộn. Hủy và hoàn toàn bộ cọc, không phạt khách."
-                    : $"Khách không thực hiện nhận xe sau hơn {overdueHours:0} giờ. Hệ thống tự động hủy booking quá hạn.";
+                    : wasCompensated
+                        ? "Khách không đến nhận xe trong cửa sổ check-in sau khi hệ thống đã bù giờ do chuyến trước trả muộn. Hệ thống tự động hủy booking theo chính sách no-show."
+                        : $"Khách không thực hiện nhận xe sau hơn {overdueHours:0} giờ. Hệ thống tự động hủy booking quá hạn.";
 
                 await disputeRepository.ExecuteInTransactionAsync(async ct =>
                 {
@@ -414,6 +452,12 @@ public class BookingAutoCancelJob
                 }, cancellationToken);
                 // Phí nền tảng ghi sau commit, transaction riêng — lỗi ví nền tảng không thể làm mất việc hủy.
                 await walletService.TrySettlePlatformFeeAsync(reloaded, now, cancellationToken);
+                if (pickupDelayed && promoRepository is not null)
+                {
+                    // Gói B: voucher đặt lại cho khách, chi phí chia đôi sàn/chủ xe.
+                    await LateReturnCompensation.TryIssueRebookVoucherAsync(
+                        promoRepository, systemConfig, notificationService, _logger, reloaded, now, cancellationToken);
+                }
                 cancelledBookings.Add(reloaded);
             }
             // Một booking bị luồng khác ghi trước chỉ bỏ qua chính nó, KHÔNG làm sập cả batch 50 booking.
@@ -435,6 +479,178 @@ public class BookingAutoCancelJob
         }
 
         _logger.LogInformation("Auto-cancelled {Count} overdue deposit-paid booking(s) after pickup deadline.", cancelledBookings.Count);
+    }
+
+    /// <summary>
+    /// Gói A: cảnh báo sớm cho khách B và chủ xe khi chuyến trước của xe đang quá hạn trả
+    /// trong cửa sổ trước giờ nhận xe (LateReturnRiskNotifyHours, mặc định 24h). Khách có
+    /// thể chấp nhận chờ (tự bù giờ); tới giờ nhận mà xe chưa sẵn sàng thì hủy miễn phí hoàn 100% cọc.
+    /// Mỗi người chỉ nhận 1 lần.
+    /// </summary>
+    internal async Task NotifyLateReturnRiskAsync(
+        IServiceProvider serviceProvider,
+        ISystemConfigService systemConfig,
+        CancellationToken cancellationToken)
+    {
+        var bookingRepository = serviceProvider.GetRequiredService<IBookingRepository>();
+        var notificationService = serviceProvider.GetRequiredService<INotificationService>();
+        var now = DateTime.UtcNow;
+        var windowHours = await systemConfig.GetIntAsync(SystemConfigKeys.LateReturnRiskNotifyHours, 24, cancellationToken);
+        var windowEnd = now.AddHours(Math.Max(1, windowHours));
+
+        var upcoming = (await bookingRepository.FindAsync(
+            b => (b.Status == "Approved" || b.Status == "DepositPaid")
+                && b.StartDate >= now && b.StartDate <= windowEnd,
+            cancellationToken))
+            .Take(GetBatchSize())
+            .ToList();
+
+        var warned = 0;
+        foreach (var next in upcoming)
+        {
+            var previous = (await bookingRepository.FindAsync(
+                b => b.VehicleId == next.VehicleId && b.Id != next.Id && b.StartDate < next.StartDate
+                    && (b.Status == "InProgress" || b.Status == "Returning"),
+                cancellationToken))
+                .OrderByDescending(b => b.StartDate)
+                .FirstOrDefault();
+            if (previous is null) continue;
+
+            var report = await bookingRepository.GetInspectionReportAsync(previous.Id, "CheckOut", cancellationToken);
+            var atRisk = report is null
+                ? now > previous.EndDate
+                : RentalAvailabilityRules.ReadyAt(report.ActualReturnAt ?? report.CreatedAt) > next.StartDate;
+            if (!atRisk) continue;
+
+            if (report is null)
+            {
+                // Nhắc chính chuyến quá hạn trả để khách/chủ xe biết sắp bị phí trả muộn,
+                // và leo thang mở phiếu hỗ trợ khi quá hạn kéo dài.
+                await NotifyLateReturnReminderAsync(notificationService, previous, cancellationToken);
+                await EscalateOverdueReturnAsync(serviceProvider, systemConfig, bookingRepository, previous, now, cancellationToken);
+            }
+
+            await NotifyLateReturnRiskAsync(notificationService, next, next.CustomerId, "customer", previous.Id, cancellationToken);
+            if (next.OwnerId != next.CustomerId)
+                await NotifyLateReturnRiskAsync(notificationService, next, next.OwnerId, "owner", previous.Id, cancellationToken);
+            warned++;
+        }
+
+        if (warned > 0)
+            _logger.LogInformation("Sent late-return risk warnings for {Count} upcoming booking(s).", warned);
+    }
+
+    private async Task NotifyLateReturnRiskAsync(
+        INotificationService notificationService,
+        Booking next,
+        long userId,
+        string roleTarget,
+        long previousBookingId,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            await notificationService.CreateAsync(new CreateNotificationRequest
+            {
+                UserId = userId,
+                Type = "Booking",
+                Title = "Cảnh báo: xe có thể được trả muộn",
+                Body = $"{next.BookingCode}: Chuyến trước của xe đang quá hạn trả. Bạn có thể chấp nhận chờ (hệ thống tự bù giờ thuê) hoặc chờ tới giờ nhận xe; nếu tới giờ nhận mà xe vẫn chưa sẵn sàng, bạn có thể hủy miễn phí với hoàn 100% tiền cọc.",
+                DataJson = JsonSerializer.Serialize(new
+                {
+                    bookingId = next.Id,
+                    bookingCode = next.BookingCode,
+                    vehicleId = next.VehicleId,
+                    previousBookingId,
+                    roleTarget,
+                    targetPath = roleTarget == "owner"
+                        ? $"/owner/bookings/{next.Id}"
+                        : $"/customer/bookings/{next.Id}",
+                    action = "LateReturnRisk"
+                }),
+                Channel = "InApp",
+                DeduplicationKey = $"booking:{next.Id}:late-return-risk:{userId}"
+            }, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(exception, "Failed to send late-return risk notification for booking {BookingId} to user {UserId}.", next.Id, userId);
+        }
+    }
+
+    private async Task NotifyLateReturnReminderAsync(
+        INotificationService notificationService,
+        Booking previous,
+        CancellationToken cancellationToken)
+    {
+        foreach (var (userId, roleTarget) in new[]
+        {
+            (previous.CustomerId, "customer"),
+            (previous.OwnerId, "owner"),
+        })
+        {
+            try
+            {
+                await notificationService.CreateAsync(new CreateNotificationRequest
+                {
+                    UserId = userId,
+                    Type = "Booking",
+                    Title = "Xe đã quá giờ trả",
+                    Body = $"{previous.BookingCode}: Chuyến thuê đã quá giờ trả dự kiến; phí trả muộn có thể được áp dụng. Vui lòng hoàn tất bàn giao xe sớm nhất có thể.",
+                    DataJson = JsonSerializer.Serialize(new
+                    {
+                        bookingId = previous.Id,
+                        bookingCode = previous.BookingCode,
+                        roleTarget,
+                        targetPath = roleTarget == "owner"
+                            ? $"/owner/bookings/{previous.Id}"
+                            : $"/customer/bookings/{previous.Id}",
+                        action = "LateReturnReminder"
+                    }),
+                    Channel = "InApp",
+                    DeduplicationKey = $"booking:{previous.Id}:late-return-reminder:{userId}"
+                }, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                _logger.LogWarning(exception, "Failed to send late-return reminder for booking {BookingId} to user {UserId}.", previous.Id, userId);
+            }
+        }
+    }
+
+    private async Task EscalateOverdueReturnAsync(
+        IServiceProvider serviceProvider,
+        ISystemConfigService systemConfig,
+        IBookingRepository bookingRepository,
+        Booking previous,
+        DateTime now,
+        CancellationToken cancellationToken)
+    {
+        var escalationHours = await systemConfig.GetIntAsync(
+            SystemConfigKeys.LateReturnEscalationHours, 48, cancellationToken);
+        if ((now - previous.EndDate).TotalHours < Math.Max(1, escalationHours))
+            return;
+        var supportService = serviceProvider.GetService<ISupportTicketService>();
+        if (supportService is null)
+            return;
+        if (await bookingRepository.HasOpenSupportAsync(previous.Id, cancellationToken))
+            return;
+        try
+        {
+            await supportService.CreateAsync(new CreateSupportTicketRequest
+            {
+                BookingId = previous.Id,
+                Category = "LateReturn",
+                Subject = $"Xe quá hạn trả trên {(int)(now - previous.EndDate).TotalHours} giờ chưa có biên bản bàn giao",
+                Message = $"Booking {previous.BookingCode} đã quá giờ trả dự kiến ({previous.EndDate:dd/MM/yyyy HH:mm} UTC) " +
+                          "nhưng chưa có biên bản trả xe. Hệ thống tự động mở phiếu để hỗ trợ xử lý tình huống trả xe trễ kéo dài.",
+                Priority = "High"
+            }, previous.CustomerId, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(exception, "Failed to auto-open support ticket for overdue return of booking {BookingId}.", previous.Id);
+        }
     }
 
     private async Task AutoReleaseCompletedEscrowAsync(IServiceProvider serviceProvider, CancellationToken cancellationToken)

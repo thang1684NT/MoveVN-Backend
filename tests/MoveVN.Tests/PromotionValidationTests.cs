@@ -73,8 +73,12 @@ public class PromotionValidationTests
         public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
             => Task.FromResult(0);
 
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default)
+            => Task.FromResult(0);
+
+        public Vehicle? Vehicle { get; set; }
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
-            => throw new NotSupportedException();
+            => Task.FromResult(Vehicle);
 
         public Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default)
             => throw new NotSupportedException();
@@ -826,5 +830,39 @@ public class PromotionValidationTests
         var req = new UpdatePromotionRequest { EndAt = null, ClearEndAt = true };
 
         await Assert.ThrowsAsync<AppException>(() => svc.UpdateAsync(1, req, CancellationToken.None));
+    }
+
+    // ---- Bug #11b: voucher gắn chủ xe (Owner/Shared + OwnerId) chỉ dùng được cho xe của chính chủ đó ----
+
+    [Fact]
+    public async Task Validate_OwnerBoundPromo_OnOtherOwnersVehicle_Fails()
+    {
+        var promo = NewPromo();
+        promo.OwnerId = 101;
+        promo.WhoBears = "Shared";
+        var (svc, repo) = CreateService(promo);
+        repo.Vehicle = new Vehicle { Id = 10, OwnerId = 202, VehicleType = "Motorbike" };
+        var req = new ApplyPromotionRequest { Code = "TEST", VehicleId = 10, TotalAmount = 300_000m };
+
+        var res = await svc.ValidateAndCalculateAsync(req, customerId: 3, CancellationToken.None);
+
+        Assert.False(res.Success);
+        Assert.Contains("không áp dụng", res.Message);
+    }
+
+    [Fact]
+    public async Task Validate_OwnerBoundPromo_OnOwnersVehicle_Succeeds()
+    {
+        var promo = NewPromo();
+        promo.OwnerId = 101;
+        promo.WhoBears = "Owner";
+        var (svc, repo) = CreateService(promo);
+        repo.Vehicle = new Vehicle { Id = 10, OwnerId = 101, VehicleType = "Motorbike" };
+        var req = new ApplyPromotionRequest { Code = "TEST", VehicleId = 10, TotalAmount = 300_000m };
+
+        var res = await svc.ValidateAndCalculateAsync(req, customerId: 3, CancellationToken.None);
+
+        Assert.True(res.Success);
+        Assert.Equal(200_000m, res.DiscountAmount);
     }
 }

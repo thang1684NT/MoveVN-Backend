@@ -14,6 +14,9 @@ public interface IBookingService
     Task<BookingCancellationQuote> GetCancellationQuoteAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     Task<BookingResponse> CancelByCustomerAsync(long bookingId, long customerId, CancelBookingRequest request, CancellationToken cancellationToken = default);
     Task<BookingResponse> CancelByOwnerAsync(long bookingId, long ownerId, CancelBookingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Khách chấp nhận chờ khi xe chuyến trước trả muộn; hệ thống tự bù giờ thuê khi xe được bàn giao.</summary>
+    Task<BookingResponse> AcceptLatePickupAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
     Task<BookingResponse> CustomerReportReturnAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     Task<BookingResponse> ReportOwnerNoShowAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     [System.Obsolete("Dùng RequestSettlementAsync (giải ngân escrow) để rõ nghĩa. Giữ lại để tương thích client cũ.")]
