@@ -26,7 +26,8 @@ public class VehicleFeatureService : IVehicleFeatureService
         if (!string.IsNullOrWhiteSpace(keyword))
         {
             var kw = keyword.Trim().ToLower();
-            query = query.Where(x => x.Name.ToLower().Contains(kw));
+            query = query.Where(x => x.Name.ToLower().Contains(kw)
+                || (x.NameEn != null && x.NameEn.ToLower().Contains(kw)));
         }
 
         if (!string.IsNullOrWhiteSpace(normalizedVehicleType))
@@ -51,6 +52,7 @@ public class VehicleFeatureService : IVehicleFeatureService
             {
                 Id = x.Id,
                 Name = x.Name,
+                NameEn = x.NameEn,
                 VehicleType = x.VehicleType,
                 IsActive = x.IsActive
             })
@@ -74,6 +76,7 @@ public class VehicleFeatureService : IVehicleFeatureService
         {
             Id = entity.Id,
             Name = entity.Name,
+            NameEn = entity.NameEn,
             VehicleType = entity.VehicleType,
             IsActive = entity.IsActive
         };
@@ -84,6 +87,7 @@ public class VehicleFeatureService : IVehicleFeatureService
         var entity = new VehicleFeature
         {
             Name = request.Name.Trim(),
+            NameEn = NormalizeNameEn(request.NameEn),
             VehicleType = NormalizeVehicleType(request.VehicleType),
             IsActive = true
         };
@@ -95,6 +99,7 @@ public class VehicleFeatureService : IVehicleFeatureService
         {
             Id = entity.Id,
             Name = entity.Name,
+            NameEn = entity.NameEn,
             VehicleType = entity.VehicleType,
             IsActive = entity.IsActive
         };
@@ -106,6 +111,7 @@ public class VehicleFeatureService : IVehicleFeatureService
             ?? throw new AppException(ErrorCode.VEHICLE_FEATURE_NOT_FOUND);
 
         entity.Name = request.Name.Trim();
+        entity.NameEn = NormalizeNameEn(request.NameEn);
         entity.VehicleType = NormalizeVehicleType(request.VehicleType);
         entity.IsActive = request.IsActive;
 
@@ -115,6 +121,7 @@ public class VehicleFeatureService : IVehicleFeatureService
         {
             Id = entity.Id,
             Name = entity.Name,
+            NameEn = entity.NameEn,
             VehicleType = entity.VehicleType,
             IsActive = entity.IsActive
         };
@@ -128,6 +135,9 @@ public class VehicleFeatureService : IVehicleFeatureService
         entity.IsActive = false;
         await _repository.SaveChangesAsync(cancellationToken);
     }
+
+    private static string? NormalizeNameEn(string? nameEn)
+        => string.IsNullOrWhiteSpace(nameEn) ? null : nameEn.Trim();
 
     private static string NormalizeVehicleType(string? vehicleType)
     {
