@@ -14,6 +14,7 @@ public class Promotion
     public string WhoBears { get; set; } = "System";
     public decimal? OwnerBearsPercent { get; set; }
     public long? OwnerId { get; set; }
+    public long? CustomerId { get; set; }
     public DateTime StartAt { get; set; }
     public DateTime? EndAt { get; set; }
     public int MaxUsageCount { get; set; }
@@ -21,6 +22,12 @@ public class Promotion
     public bool IsActive { get; set; } = true;
     public string ApprovalStatus { get; set; } = "Approved";
     public string CreatedByRole { get; set; } = "Admin";
+    /// <summary>
+    /// Admin account that created the promotion. Used to enforce a real two-step
+    /// approval for platform-funded vouchers: the approving admin must be a
+    /// different person. Null for legacy rows and owner-created promotions.
+    /// </summary>
+    public long? CreatedByUserId { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

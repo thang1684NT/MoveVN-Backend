@@ -14,6 +14,9 @@ public interface IBookingService
     Task<BookingCancellationQuote> GetCancellationQuoteAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     Task<BookingResponse> CancelByCustomerAsync(long bookingId, long customerId, CancelBookingRequest request, CancellationToken cancellationToken = default);
     Task<BookingResponse> CancelByOwnerAsync(long bookingId, long ownerId, CancelBookingRequest request, CancellationToken cancellationToken = default);
+    /// <summary>Khách chấp nhận chờ khi xe chuyến trước trả muộn; hệ thống tự bù giờ thuê khi xe được bàn giao.</summary>
+    Task<BookingResponse> AcceptLatePickupAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
     Task<BookingResponse> CustomerReportReturnAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     Task<BookingResponse> ReportOwnerNoShowAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     [System.Obsolete("Dùng RequestSettlementAsync (giải ngân escrow) để rõ nghĩa. Giữ lại để tương thích client cũ.")]
@@ -24,6 +27,7 @@ public interface IBookingService
     Task<int> AutoConfirmOwnerReceiptAsync(int batchSize, CancellationToken cancellationToken = default);
     /// <summary>Tự xác nhận biên bản trả thay khách cho booking Returning sau thời gian chờ (không tranh chấp/yêu cầu hỗ trợ đang mở).</summary>
     Task<int> AutoConfirmCustomerCheckoutAsync(int batchSize, CancellationToken cancellationToken = default);
+    Task<bool> AutoConfirmInspectionAsync(long bookingId, string type, int expectedVersion, CancellationToken ct = default) => Task.FromResult(false);
     Task<InspectionReportResponse> CreateCheckInReportAsync(long bookingId, long ownerId, CreateInspectionReportRequest request, CancellationToken cancellationToken = default);
     Task<InspectionReportResponse> CreateCheckOutReportAsync(long bookingId, long ownerId, CreateInspectionReportRequest request, CancellationToken cancellationToken = default);
     Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);

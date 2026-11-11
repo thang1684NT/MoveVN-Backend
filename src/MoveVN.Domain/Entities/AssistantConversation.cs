@@ -8,6 +8,9 @@ public class AssistantConversation
     public long? TicketId { get; set; }
     public string StateJson { get; set; } = "{}";
     public int StateVersion { get; set; }
+    public long NextTurnSequence { get; set; }
+    public long AppliedThroughSequence { get; set; }
+    public string? AssignedVariant { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 
@@ -26,6 +29,12 @@ public class AssistantMessage
     public bool? Helpful { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime? CompletedAt { get; set; }
+    public long TurnSequence { get; set; }
+    public DateTime? DeadlineAt { get; set; }
+    public DateTime? StartedAt { get; set; }
+    public string? WorkClass { get; set; }
+    public int? StateVersion { get; set; }
+    public int? DraftVersion { get; set; }
 }
 
 // Persisted with the business change; delivery is retried independently after commit.

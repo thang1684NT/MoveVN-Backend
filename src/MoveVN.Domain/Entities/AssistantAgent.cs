@@ -33,6 +33,7 @@ public class AssistantConfirmation
     public DateTime ExpiresAt { get; set; } = DateTime.UtcNow.AddMinutes(10);
     public DateTime? ConsumedAt { get; set; }
     public string? ResultJson { get; set; }
+    public string? RequestHash { get; set; }
 }
 
 public class AssistantTrace

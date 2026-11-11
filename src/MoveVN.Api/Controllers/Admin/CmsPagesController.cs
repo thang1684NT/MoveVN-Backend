@@ -85,6 +85,12 @@ public class CmsPagesController : BaseApiController
             Status = GetField(form, "status"),
             IsActive = ParseOptionalBool(form, "isActive") ?? true,
             ExpectedVersion = ParseOptionalInt(form, "expectedVersion", "ExpectedVersion phải là số nguyên."),
+            PolicyKey = GetField(form, "policyKey"),
+            PolicyScope = GetField(form, "policyScope"),
+            EffectiveFromUtc = ParseOptionalUtc(form, "effectiveFromUtc"),
+            EffectiveToUtc = ParseOptionalUtc(form, "effectiveToUtc"),
+            SupersedesPageId = ParseOptionalInt(form, "supersedesPageId", "SupersedesPageId phải là số nguyên."),
+            UpdatePolicyMetadata = ParseOptionalBool(form, "updatePolicyMetadata") ?? false,
             BannerMode = GetField(form, "bannerMode") ?? CmsBannerSaveMode.Keep
         };
 
@@ -138,6 +144,29 @@ public class CmsPagesController : BaseApiController
         return value;
     }
 
+    [HttpGet("{id}/translations")]
+    public async Task<ActionResult<ApiResponse<List<CmsPageTranslationResponse>>>> GetTranslations(int id, CancellationToken cancellationToken = default)
+        => Success(await _service.GetTranslationsAsync(id, cancellationToken));
+
+    [HttpGet("{id}/translations/{locale}")]
+    public async Task<ActionResult<ApiResponse<CmsPageTranslationResponse?>>> GetTranslation(int id, string locale, CancellationToken cancellationToken = default)
+        => Success(await _service.GetTranslationAsync(id, locale, cancellationToken));
+
+    [HttpPut("{id}/translations/{locale}")]
+    public async Task<ActionResult<ApiResponse<CmsPageTranslationResponse>>> SaveTranslation(
+        int id,
+        string locale,
+        [FromBody] SaveCmsPageTranslationRequest request,
+        CancellationToken cancellationToken = default)
+        => Success(await _service.SaveTranslationAsync(id, locale, request, _currentUser.UserId ?? 0, cancellationToken));
+
+    [HttpDelete("{id}/translations/{locale}")]
+    public async Task<ActionResult<ApiResponse<object>>> DeleteTranslation(int id, string locale, CancellationToken cancellationToken = default)
+    {
+        await _service.DeleteTranslationAsync(id, locale, cancellationToken);
+        return Success(new object());
+    }
+
     private static bool? ParseOptionalBool(IFormCollection form, string key)
     {
         var raw = GetField(form, key);
@@ -150,6 +179,17 @@ public class CmsPagesController : BaseApiController
         if (raw == "0")
             return false;
         throw new AppValidationException([$"{key} phải là true/false."]);
+    }
+
+    private static DateTime? ParseOptionalUtc(IFormCollection form, string key)
+    {
+        var raw = GetField(form, key);
+        if (raw == null) return null;
+        if (!System.Text.RegularExpressions.Regex.IsMatch(raw, @"(?:Z|[+-]\d{2}:\d{2})$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            || !DateTimeOffset.TryParse(raw, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.None, out var instant))
+            throw new AppValidationException([$"{key} phải là thời điểm ISO8601 hợp lệ."]);
+        return instant.UtcDateTime;
     }
 
     private static CmsPendingImageFile ToPendingImage(string clientId, IFormFile file)

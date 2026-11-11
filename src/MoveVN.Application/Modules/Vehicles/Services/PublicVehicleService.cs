@@ -114,7 +114,7 @@ public class PublicVehicleService : IPublicVehicleService
         };
     }
 
-    public async Task<VehicleResponse> GetVehicleDetailAsync(long id, CancellationToken cancellationToken = default)
+    public async Task<PublicVehicleDetailResponse> GetVehicleDetailAsync(long id, string? lang = null, CancellationToken cancellationToken = default)
     {
         var vehicle = await _repository.GetVehicleWithDetailsByIdAsync(id, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
@@ -122,13 +122,16 @@ public class PublicVehicleService : IPublicVehicleService
         if (vehicle.Status != VehicleStatus.Approved)
             throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
 
-        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, cancellationToken);
+        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, lang, cancellationToken);
 
         var images = await _repository.GetVehicleImageResponsesAsync(vehicle.Id, cancellationToken);
         var surchargePolicies = await _repository.GetVehicleSurchargePolicyResponsesAsync(vehicle.Id, includeInactive: false, cancellationToken: cancellationToken);
         var feeRule = await _repository.GetActivePlatformFeeRuleAsync(vehicle.OwnerId, DateTime.UtcNow, cancellationToken);
 
-        return new VehicleResponse
+        var descriptionEn = string.IsNullOrWhiteSpace(vehicle.DescriptionEn) ? null : vehicle.DescriptionEn.Trim();
+        var useEnglish = MoveVN.Application.Common.Languages.LanguageResolver.Normalize(lang) == "en" && descriptionEn is not null;
+
+        return new PublicVehicleDetailResponse
         {
             Id = vehicle.Id,
             OwnerId = vehicle.OwnerId,
@@ -143,7 +146,8 @@ public class PublicVehicleService : IPublicVehicleService
             Year = vehicle.Year,
             LicensePlate = vehicle.LicensePlate,
             OdometerKm = vehicle.OdometerKm,
-            Description = vehicle.Description,
+            Description = useEnglish ? descriptionEn : vehicle.Description,
+            ResolvedLocale = useEnglish ? "en" : "vi",
             Address = vehicle.Address,
             AreaId = vehicle.AreaId,
             Latitude = vehicle.Latitude,

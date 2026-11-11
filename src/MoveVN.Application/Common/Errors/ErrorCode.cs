@@ -4,7 +4,12 @@ namespace MoveVN.Application.Common.Errors;
 
 public sealed class ErrorCode
 {
+    public static readonly ErrorCode ASSISTANT_SCHEMA_NOT_READY = new("AI_SCHEMA_NOT_READY", "Chatbot đang chờ cập nhật cơ sở dữ liệu. Vui lòng thử lại sau hoặc liên hệ quản trị viên.", HttpStatusCode.ServiceUnavailable);
+    public static readonly ErrorCode ASSISTANT_STORAGE_UNAVAILABLE = new("AI_STORAGE_UNAVAILABLE", "Kho dữ liệu chatbot tạm thời không khả dụng. Vui lòng thử lại sau.", HttpStatusCode.ServiceUnavailable);
     public static readonly ErrorCode ASSISTANT_CONFLICT = new("ASSISTANT_CONFLICT", "Conversation or ticket state conflicts with this request.", HttpStatusCode.Conflict);
+    public static readonly ErrorCode ASSISTANT_QUEUE_BUSY = new("AI_QUEUE_BUSY", "Hội thoại đang có nhiều yêu cầu. Vui lòng thử lại sau.", HttpStatusCode.TooManyRequests);
+    public static readonly ErrorCode ASSISTANT_QUEUE_DEADLINE = new("AI_QUEUE_DEADLINE_EXCEEDED", "Chưa đủ thời gian xử lý yêu cầu mới. Vui lòng thử lại sau.", HttpStatusCode.TooManyRequests);
+    public static readonly ErrorCode ASSISTANT_STATE_SYNC = new("AI_STATE_SYNC_PENDING", "Hội thoại đang đồng bộ. Vui lòng thử lại sau.", HttpStatusCode.ServiceUnavailable);
     public string Code { get; }
     public string Message { get; }
     public HttpStatusCode HttpCode { get; }
@@ -17,6 +22,8 @@ public sealed class ErrorCode
     public static readonly ErrorCode VEHICLE_IDENTITY_IMMUTABLE = new("VEHICLE_9017", "Không thể thay đổi thông tin định danh của xe sau khi tạo.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode VEHICLE_DOCUMENT_IMMUTABLE = new("VEHICLE_9018", "Không thể thay đổi cà vẹt đã xác thực hoặc cà vẹt của xe đã được duyệt.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode VEHICLE_DESCRIPTION_GENERATION_FAILED = new("VEHICLE_9019", "Không thể tạo gợi ý mô tả xe lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
+    public static readonly ErrorCode VEHICLE_DESCRIPTION_TRANSLATION_FAILED = new("VEHICLE_9020", "Không thể dịch mô tả lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
+    public static readonly ErrorCode TRANSLATOR_NOT_CONFIGURED = new("TRANSLATOR_NOT_CONFIGURED", "Tính năng dịch chưa được cấu hình trên máy chủ. Vui lòng liên hệ quản trị viên.", HttpStatusCode.ServiceUnavailable);
 
     private ErrorCode(string code, string message, HttpStatusCode httpCode)
     {
@@ -154,6 +161,8 @@ public sealed class ErrorCode
     public static readonly ErrorCode CMS_IMAGE_INVALID = new("CMS_11004", "Ảnh CMS không hợp lệ. Chỉ chấp nhận JPG/PNG/WebP dưới 5MB.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode CMS_TOO_MANY_IMAGES = new("CMS_11005", "Trang CMS vượt quá số lượng ảnh cho phép trong một lần lưu.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode CMS_INVALID_COMBINATION = new("CMS_11006", "Category không hợp lệ với ContentType.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode CMS_TRANSLATION_LOCALE_INVALID = new("CMS_11007", "Locale bản dịch không hỗ trợ. Chỉ chấp nhận \"en\"; tiếng Việt chỉ được sửa qua luồng lưu chính.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode CMS_TRANSLATION_CONTENT_INVALID = new("CMS_11008", "Nội dung bản dịch không hợp lệ (thiếu title/content hoặc JSON v2 sai cấu trúc).", HttpStatusCode.BadRequest);
 
     public static readonly ErrorCode BANNER_NOT_FOUND = new("BANNER_12001", "Không tìm thấy banner.", HttpStatusCode.NotFound);
     public static readonly ErrorCode BANNER_PROMOTION_NOT_FOUND = new("BANNER_12002", "Không tìm thấy khuyến mãi.", HttpStatusCode.NotFound);

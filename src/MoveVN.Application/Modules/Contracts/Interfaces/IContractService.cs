@@ -8,6 +8,7 @@ public interface IContractService
     Task<Contract> CreateAsync(long bookingId, long createdBy, CancellationToken cancellationToken = default);
     Task<Contract> CreateExtensionAsync(long previousContractId, int additionalDays, long createdBy, CancellationToken cancellationToken = default);
     Task<bool> CancelPendingExtensionAsync(long contractId, string? reason, CancellationToken cancellationToken = default);
+    Task<bool> CancelPendingExtensionForBookingAsync(long bookingId, string? reason, CancellationToken cancellationToken = default);
     Task SendForSigningAsync(long contractId, long senderId, CancellationToken cancellationToken = default);
     Task SendViewOtpAsync(long contractId, long userId, string? ipAddress, CancellationToken cancellationToken = default);
     Task<ContractContentDto> VerifyViewOtpAsync(long contractId, long userId, string otp, CancellationToken cancellationToken = default);

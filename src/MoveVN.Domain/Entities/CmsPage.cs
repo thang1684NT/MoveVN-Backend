@@ -38,10 +38,26 @@ public class CmsPage
     public string Status { get; set; } = CmsPageStatus.Published;
     public DateTime? PublishedAt { get; set; }
     public int Version { get; set; } = 1;
+    public string? PolicyKey { get; set; }
+    public string PolicyScope { get; set; } = "public";
+    public DateTime? EffectiveFromUtc { get; set; }
+    public DateTime? EffectiveToUtc { get; set; }
+    public int? SupersedesPageId { get; set; }
+    public string ContentHash { get; set; } = "";
     public bool IsActive { get; set; } = true;
     public long UpdatedBy { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 
     public ICollection<CmsAsset> Assets { get; set; } = new List<CmsAsset>();
+}
+
+// Append-only citation snapshots; deliberately retained when the mutable CMS page is removed.
+public sealed class CmsPolicyRevision
+{
+    public int PageId { get; set; }
+    public int Version { get; set; }
+    public string SnapshotJson { get; set; } = "";
+    public string ContentHash { get; set; } = "";
+    public DateTime RecordedAt { get; set; } = DateTime.UtcNow;
 }

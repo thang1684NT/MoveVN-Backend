@@ -439,13 +439,13 @@ public class VehicleEmbeddingFlowTests
             });
         }
 
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
             => throw new NotImplementedException();
 
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default)
             => throw new NotImplementedException();
 
-        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default)
+        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null)
             => throw new NotImplementedException();
 
         public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default)

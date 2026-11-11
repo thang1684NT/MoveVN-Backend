@@ -7,6 +7,10 @@ public class CreateBookingRequest
     public decimal? ExpectedTotal { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
     public decimal? ExpectedDeposit { get; set; }
+    // Trusted assistant workflow: customer explicitly chose pickup at the
+    // vehicle. A public JSON request cannot turn arbitrary delivery into free pickup.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool PickupAtVehicle { get; set; }
     public string? QuoteId { get; set; }
     public long VehicleId { get; set; }
     public DateTime StartDate { get; set; }
@@ -48,6 +52,12 @@ public class BookingResponse
     public decimal? PlatformFeeValue { get; set; }
     public decimal DepositAmount { get; set; }
     public decimal TotalAmount { get; set; }
+    /// <summary>Tổng tiền đã thu thực tế đang giữ trong escrow (cọc + phần còn lại + cọc bổ sung).</summary>
+    public decimal PaidAmount { get; set; }
+    /// <summary>Số tiền thuê còn phải thu = TotalAmount - PaidAmount (không âm).</summary>
+    public decimal RemainingAmount { get; set; }
+    /// <summary>Khách còn có thể thanh toán nốt phần còn lại trực tuyến hay không.</summary>
+    public bool CanPayRemaining { get; set; }
     public decimal EscrowAmount { get; set; }
     public string EscrowStatus { get; set; } = "None";
     public DateTime? EscrowHeldAt { get; set; }
@@ -76,6 +86,11 @@ public class BookingResponse
     public long? PromotionId { get; set; }
     public string? PromotionCode { get; set; }
     public decimal PromotionDiscount { get; set; }
+    /// <summary>Khách đã chấp nhận chờ nếu chuyến trước trả muộn; hệ thống sẽ tự bù giờ thuê.</summary>
+    public DateTime? LatePickupAcceptedAt { get; set; }
+    public DateTime? LatePickupCompensatedAt { get; set; }
+    public decimal LatePickupCompensationHours { get; set; }
+    public decimal LatePickupCompensationAmount { get; set; }
     public decimal? DeliveryDistanceKm { get; set; }
     public decimal DeliveryFee { get; set; }
     public DateTime CreatedAt { get; set; }

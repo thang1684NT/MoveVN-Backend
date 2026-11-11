@@ -28,7 +28,7 @@ using Xunit;
 
 namespace MoveVN.Tests;
 
-public class ContractServiceTests
+public partial class ContractServiceTests
 {
     private const long OwnerId = 101;
     private const long CustomerId = 202;
@@ -60,12 +60,14 @@ public class ContractServiceTests
     private sealed class FakeEmailSender : IEmailSender
     {
         public int NotificationCount { get; private set; }
+        public List<(string Email, string Title)> Notifications { get; } = [];
 
         public Task SendOtpAsync(string email, string otp, string purpose, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SendDepositRequestAsync(string email, string customerName, string bookingCode, string vehicleName, decimal depositAmount, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SendNotificationAsync(string email, string recipientName, string title, string body, CancellationToken cancellationToken = default)
         {
             NotificationCount++;
+            Notifications.Add((email, title));
             return Task.CompletedTask;
         }
     }
@@ -79,11 +81,11 @@ public class ContractServiceTests
     {
         public List<CreateNotificationRequest> Created { get; } = [];
 
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
             => Task.FromResult(new PagedResult<NotificationResponse>());
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new NotificationUnreadCountResponse());
-        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default)
+        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null)
             => throw new NotSupportedException();
         public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new MarkAllNotificationsReadResponse());

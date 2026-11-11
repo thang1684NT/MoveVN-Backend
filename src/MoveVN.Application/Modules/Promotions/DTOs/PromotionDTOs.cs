@@ -69,21 +69,38 @@ public class PromotionResponse
     public bool IsActive { get; set; }
     public string ApprovalStatus { get; set; } = "Approved";
     public string CreatedByRole { get; set; } = "Admin";
+    /// <summary>Admin who created a platform-funded voucher (two-step approval).</summary>
+    public long? CreatedByUserId { get; set; }
     public DateTime CreatedAt { get; set; }
+
+    // ---- scope + owner opt-in (read-only projection) ----
+    /// <summary>System | OwnerSpecific | GlobalOwnerCampaign | GlobalSharedCampaign</summary>
+    public string Scope { get; set; } = "System";
+    /// <summary>Current owner's participation status (owner endpoints only).</summary>
+    public string? ParticipationStatus { get; set; }
+    public int AcceptedOwnerCount { get; set; }
+    public int RejectedOwnerCount { get; set; }
+    public int WithdrawnOwnerCount { get; set; }
+    public int PendingOwnerCount { get; set; }
 }
 
 public class ApplyPromotionRequest
 {
     public string Code { get; set; } = string.Empty;
     public long VehicleId { get; set; }
+
+    /// <summary>
+    /// Deprecated and intentionally ignored. The preview always prices the rental
+    /// on the server from <see cref="VehicleId"/> + <see cref="StartDate"/> +
+    /// <see cref="EndDate"/>; keeping the property only preserves the wire shape
+    /// for older clients. Never use it for discount arithmetic.
+    /// </summary>
     public decimal TotalAmount { get; set; }
 
     /// <summary>
-    /// Optional rental window. When both are supplied the server prices the rental
-    /// itself (same quote + long-rental tiers as booking creation) and ignores
-    /// <see cref="TotalAmount"/>, so the preview can never be steered by a
-    /// client-supplied price. Without them the endpoint stays in legacy
-    /// code-only validation mode using <see cref="TotalAmount"/>.
+    /// Required rental window. The server prices the rental itself (same quote +
+    /// long-rental tiers as booking creation), so the preview can never be steered
+    /// by a client-supplied price.
     /// </summary>
     public DateTime? StartDate { get; set; }
     public DateTime? EndDate { get; set; }
@@ -118,6 +135,10 @@ public class PromotionUsageResponse
     public decimal DiscountAmount { get; set; }
     public decimal SystemPaidAmount { get; set; }
     public decimal OwnerPaidAmount { get; set; }
+    /// <summary>Snapshot of Promotion.WhoBears when the voucher was applied.</summary>
+    public string? WhoBears { get; set; }
+    /// <summary>Owner the OwnerShare was attributed to (null for System-only).</summary>
+    public long? PromotionOwnerId { get; set; }
     public DateTime CreatedAt { get; set; }
     public bool IsReleased { get; set; }
     public DateTime? ReleasedAt { get; set; }
@@ -264,4 +285,31 @@ public class SponsorObligationLine
     public decimal PaidAmount { get; set; }
     public decimal CancelledAmount { get; set; }
     public string Status { get; set; } = string.Empty;
+}
+
+/// <summary>Owner accepts or rejects an Admin-published global campaign.</summary>
+public class SetPromotionParticipationRequest
+{
+    /// <summary>True = join, false = reject/withdraw (depending on current status).</summary>
+    public bool Accept { get; set; }
+}
+
+public class PromotionParticipationResponse
+{
+    public long PromotionId { get; set; }
+    public long OwnerId { get; set; }
+    public string Status { get; set; } = string.Empty;
+    public DateTime? AcceptedAt { get; set; }
+    public DateTime? RejectedAt { get; set; }
+    public DateTime? WithdrawnAt { get; set; }
+    public DateTime UpdatedAt { get; set; }
+}
+
+/// <summary>Minimal owner identity for the Admin promotion owner picker.</summary>
+public class PromotionOwnerOptionResponse
+{
+    public long Id { get; set; }
+    public string FullName { get; set; } = string.Empty;
+    public string Email { get; set; } = string.Empty;
+    public string? Phone { get; set; }
 }

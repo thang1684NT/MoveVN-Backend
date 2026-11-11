@@ -30,6 +30,7 @@ public class SponsorAttributionSummaryTests
         public Task<bool> TryConsumeUsageAsync(long promotionId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
             => Task.FromResult(Usages.Count(u => u.PromotionId == promotionId && u.UserId == userId && !u.IsReleased));
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default) => throw new NotSupportedException();
         public Task<List<Promotion>> GetMyPromotionsAsync(long ownerId, CancellationToken ct = default) => throw new NotSupportedException();

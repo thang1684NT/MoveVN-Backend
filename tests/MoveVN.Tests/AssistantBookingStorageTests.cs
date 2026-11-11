@@ -25,6 +25,27 @@ namespace MoveVN.Tests;
 public class AssistantBookingStorageTests
 {
     [AssistantPostgresFact]
+    public async Task Physical_return_update_marks_all_properties_without_readmitting_schedule()
+    {
+        await using var f = await Fixture.CreateAsync();
+        await using var db = f.NewDb();
+        var now = DateTime.UtcNow;
+        db.Bookings.Add(new Booking { Id = 201, CustomerId = 1, OwnerId = 1, VehicleId = 12, Status = "DepositPaid",
+            StartDate = now.AddDays(1), EndDate = now.AddDays(2) });
+        await db.SaveChangesAsync();
+        db.Bookings.Add(new Booking { Id = 202, CustomerId = 1, OwnerId = 1, VehicleId = 12, Status = "InProgress",
+            StartDate = now.AddDays(-2), EndDate = now.AddDays(-1) });
+        await db.SaveChangesAsync();
+        var previous = await db.Bookings.SingleAsync(b => b.Id == 202);
+        previous.Status = "Returning";
+        db.Bookings.Update(previous); // Repository.Update's actual behavior.
+        db.InspectionReports.Add(new InspectionReport { BookingId = previous.Id, Type = "CheckOut", ActualReturnAt = now });
+        await db.SaveChangesAsync();
+        (await db.Bookings.SingleAsync(b => b.Id == 201)).Status.Should().Be("DepositPaid");
+        (await db.InspectionReports.SingleAsync()).ActualReturnAt.Should().BeCloseTo(now, TimeSpan.FromMilliseconds(1));
+    }
+
+    [AssistantPostgresFact]
     public async Task Concurrent_confirmation_commits_one_booking_and_one_consumed_result()
     {
         await using var f = await Fixture.CreateAsync();
@@ -164,7 +185,8 @@ public class AssistantBookingStorageTests
         {
             base.OnModelCreating(builder);
             var keep = new[] { typeof(User), typeof(Role), typeof(UserRole), typeof(Vehicle), typeof(Area), typeof(Booking),
-                typeof(AssistantConfirmation), typeof(AssistantSyncEvent), typeof(AssistantBusinessLink), typeof(Payment) };
+                typeof(AssistantConfirmation), typeof(AssistantSyncEvent), typeof(AssistantBusinessLink), typeof(AssistantOperationReceipt), typeof(Payment),
+                typeof(BlockedDate), typeof(BookingStatusHistory), typeof(InspectionReport) };
             foreach (var type in builder.Model.GetEntityTypes().Select(x => x.ClrType).ToArray()) if (!keep.Contains(type)) builder.Ignore(type);
         }
     }

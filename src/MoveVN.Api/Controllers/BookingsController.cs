@@ -355,6 +355,17 @@ public class BookingsController : BaseApiController
         return Success(result, "Đã hủy booking và xử lý tiền cọc theo chính sách.");
     }
 
+    [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/accept-late-pickup")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> AcceptLatePickup(
+        long id,
+        CancellationToken cancellationToken)
+    {
+        var customerId = _currentUser.UserId!.Value;
+        var result = await _bookingService.AcceptLatePickupAsync(id, customerId, cancellationToken);
+        return Success(result, "Đã đăng ký chờ. Hệ thống sẽ tự bù giờ thuê nếu xe chuyến trước trả muộn.");
+    }
+
     [Authorize(Roles = "Owner")]
     [HttpPost("{id:long}/owner-cancel")]
     public async Task<ActionResult<ApiResponse<BookingResponse>>> CancelByOwner(

@@ -142,14 +142,15 @@ public class SponsorConfigurationGateTests
     {
         var svc = new PromotionService(
             new FakeRepo(Promo(whoBears)),
-            pricingService: null,
+            pricingService: new PromotionPricingStub(1_000_000m),
             systemConfigService: Config(enabled: true, 0m, 0m));
 
         var res = await svc.ValidateAndCalculateAsync(new ApplyPromotionRequest
         {
             Code = "SPONSOR",
             VehicleId = 10,
-            TotalAmount = 1_000_000m,
+            StartDate = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc),
         }, customerId: 3, CancellationToken.None);
 
         res.Success.Should().BeFalse();
@@ -161,14 +162,15 @@ public class SponsorConfigurationGateTests
     {
         var svc = new PromotionService(
             new FakeRepo(Promo("System")),
-            pricingService: null,
+            pricingService: new PromotionPricingStub(1_000_000m),
             systemConfigService: Config(enabled: true, 1_000_000m, 500_000m));
 
         var res = await svc.ValidateAndCalculateAsync(new ApplyPromotionRequest
         {
             Code = "SPONSOR",
             VehicleId = 10,
-            TotalAmount = 1_000_000m,
+            StartDate = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc),
         }, customerId: 3, CancellationToken.None);
 
         res.Success.Should().BeTrue();
@@ -457,6 +459,8 @@ public class SponsorConfigurationGateTests
             => throw new NotSupportedException();
         public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
             => Task.FromResult(0);
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default)
+            => Task.FromResult(0);
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
             => throw new NotSupportedException();
         public Task<List<Promotion>> GetPendingForOwnerAsync(long ownerId, CancellationToken ct = default)
@@ -500,6 +504,8 @@ public class SponsorConfigurationGateTests
         public Task<bool> TryConsumeUsageAsync(long promotionId, CancellationToken ct = default)
             => throw new NotSupportedException();
         public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
+            => throw new NotSupportedException();
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default)
             => throw new NotSupportedException();
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
             => throw new NotSupportedException();

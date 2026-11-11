@@ -177,7 +177,7 @@ public class AdminPostManagementService : IAdminPostManagementService
         };
     }
 
-    public async Task<VehicleResponse> CreateVehicleAsync(CreateAdminVehicleRequest request, long adminUserId, CancellationToken cancellationToken = default)
+    public async Task<VehicleDetailResponse> CreateVehicleAsync(CreateAdminVehicleRequest request, long adminUserId, CancellationToken cancellationToken = default)
     {
         var ownerExists = await _repository.Vehicles
             .AsNoTracking()
@@ -243,6 +243,7 @@ public class AdminPostManagementService : IAdminPostManagementService
             LicensePlate = request.LicensePlate,
             OdometerKm = request.OdometerKm,
             Description = request.Description,
+            DescriptionEn = string.IsNullOrWhiteSpace(request.DescriptionEn) ? null : request.DescriptionEn.Trim(),
             Address = request.Address,
             AreaId = request.AreaId,
             Latitude = request.Latitude,
@@ -474,14 +475,14 @@ public class AdminPostManagementService : IAdminPostManagementService
         };
     }
 
-    public async Task<VehicleResponse> GetVehicleByIdAsync(long vehicleId, CancellationToken cancellationToken = default)
+    public async Task<VehicleDetailResponse> GetVehicleByIdAsync(long vehicleId, CancellationToken cancellationToken = default)
     {
         var vehicle = await _repository.GetVehicleWithDetailsByIdAsync(vehicleId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
         return await GetVehicleResponseAsync(vehicle, cancellationToken);
     }
 
-    public async Task<VehicleResponse> UpdateVehicleAsync(long vehicleId, UpdateAdminVehicleRequest request, CancellationToken cancellationToken = default)
+    public async Task<VehicleDetailResponse> UpdateVehicleAsync(long vehicleId, UpdateAdminVehicleRequest request, CancellationToken cancellationToken = default)
     {
         var vehicle = await _repository.GetVehicleByIdAsync(vehicleId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
@@ -548,6 +549,8 @@ public class AdminPostManagementService : IAdminPostManagementService
         vehicle.LicensePlate = request.LicensePlate;
         vehicle.OdometerKm = request.OdometerKm;
         vehicle.Description = request.Description;
+        if (request.DescriptionEn is not null)
+            vehicle.DescriptionEn = string.IsNullOrWhiteSpace(request.DescriptionEn) ? null : request.DescriptionEn.Trim();
         vehicle.Address = request.Address;
         vehicle.AreaId = request.AreaId;
         vehicle.Latitude = request.Latitude;
@@ -670,7 +673,7 @@ public class AdminPostManagementService : IAdminPostManagementService
         return await GetVehicleResponseAsync(vehicle, cancellationToken);
     }
 
-    private async Task<VehicleResponse> GetVehicleResponseAsync(Vehicle vehicle, CancellationToken cancellationToken)
+    private async Task<VehicleDetailResponse> GetVehicleResponseAsync(Vehicle vehicle, CancellationToken cancellationToken)
     {
         var brand = vehicle.Brand is not null && vehicle.Brand.Id == vehicle.BrandId
             ? vehicle.Brand
@@ -699,7 +702,7 @@ public class AdminPostManagementService : IAdminPostManagementService
         }
 
         var images = await _repository.GetVehicleImageResponsesAsync(vehicle.Id, cancellationToken);
-        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, cancellationToken);
+        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, null, cancellationToken);
         var surchargePolicies = await _repository.GetVehicleSurchargePolicyResponsesAsync(vehicle.Id, includeInactive: true, cancellationToken: cancellationToken);
         var documentEntities = await _repository.GetVehicleDocumentsAsync(vehicle.Id, includeDeleted: false, cancellationToken);
         var documents = documentEntities.Select(doc => new VehicleDocumentResponse
@@ -723,7 +726,7 @@ public class AdminPostManagementService : IAdminPostManagementService
             CreatedAt = doc.CreatedAt
         }).ToList();
 
-        return new VehicleResponse
+        return new VehicleDetailResponse
         {
             Id = vehicle.Id,
             OwnerId = vehicle.OwnerId,
@@ -738,6 +741,7 @@ public class AdminPostManagementService : IAdminPostManagementService
             LicensePlate = vehicle.LicensePlate,
             OdometerKm = vehicle.OdometerKm,
             Description = vehicle.Description,
+            DescriptionEn = vehicle.DescriptionEn,
             Address = vehicle.Address,
             AreaId = vehicle.AreaId,
             Latitude = vehicle.Latitude,

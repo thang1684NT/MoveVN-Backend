@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common.Languages;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Interfaces;
@@ -40,6 +41,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
     public IQueryable<Booking> Bookings => _context.Bookings.AsQueryable();
     public IQueryable<CmsPage> CmsPages => _context.CmsPages.AsQueryable();
     public IQueryable<CmsAsset> CmsAssets => _context.CmsAssets.AsQueryable();
+    public IQueryable<CmsPageTranslation> CmsPageTranslations => _context.CmsPageTranslations.AsQueryable();
 
     public IQueryable<OwnerProfile> OwnerProfiles => _context.OwnerProfiles.AsQueryable();
 
@@ -323,11 +325,18 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .Select(img => new VehicleImageResponse { Id = img.Id, ImageUrl = img.ImageUrl, IsPrimary = img.IsPrimary, SortOrder = img.SortOrder })
             .ToListAsync(cancellationToken);
 
-    public Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, CancellationToken cancellationToken = default)
-        => _context.VehicleFeatureMapping.AsNoTracking()
+    public Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, string? lang = null, CancellationToken cancellationToken = default)
+    {
+        var isEnglish = LanguageResolver.Normalize(lang) == "en";
+        return _context.VehicleFeatureMapping.AsNoTracking()
             .Where(fm => fm.VehicleId == vehicleId)
-            .Select(fm => new VehicleFeatureResponse { Id = fm.Feature!.Id, Name = fm.Feature.Name })
+            .Select(fm => new VehicleFeatureResponse
+            {
+                Id = fm.Feature!.Id,
+                Name = isEnglish && fm.Feature.NameEn != null ? fm.Feature.NameEn : fm.Feature.Name
+            })
             .ToListAsync(cancellationToken);
+    }
 
     public Task<List<VehicleSurchargePolicy>> GetVehicleSurchargePoliciesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default)
     {
@@ -571,6 +580,10 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         if (!string.IsNullOrWhiteSpace(keyword))
         {
             var kw = keyword.Trim().ToLower();
+            // Model identifiers are commonly typed without spaces: VF9, VF 9,
+            // VF-9. Normalize catalog names only; keep all publication, location,
+            // availability and price restrictions in the surrounding query.
+            var modelKey = string.Concat(kw.Where(char.IsLetterOrDigit));
             query = query.Where(v => v.LicensePlate.ToLower().Contains(kw)
                 || (v.Description != null && v.Description.ToLower().Contains(kw))
                 || v.Address.ToLower().Contains(kw)
@@ -579,7 +592,12 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
                 || _context.VehicleBrand.Any(b => b.Id == v.BrandId && _context.VehicleModel.Any(m =>
                     m.Id == v.ModelId && (b.Name + " " + m.Name).ToLower().Contains(kw)))
                 || (v.VariantId != null && _context.VehicleModelVariant.Any(var => var.Id == v.VariantId && var.Name.ToLower().Contains(kw)))
-                || (v.AreaId.HasValue && _context.Area.Any(a => a.Id == v.AreaId.Value && (a.Province.ToLower().Contains(kw) || a.District.ToLower().Contains(kw)))));
+                || (v.AreaId.HasValue && _context.Area.Any(a => a.Id == v.AreaId.Value && (a.Province.ToLower().Contains(kw) || a.District.ToLower().Contains(kw))))
+                || (modelKey.Length >= 2 && _context.VehicleModel.Any(m => m.Id == v.ModelId
+                    && m.Name.ToLower().Replace(" ", "").Replace("-", "").Contains(modelKey)))
+                || (modelKey.Length >= 2 && _context.VehicleBrand.Any(b => b.Id == v.BrandId
+                    && _context.VehicleModel.Any(m => m.Id == v.ModelId
+                        && (b.Name + m.Name).ToLower().Replace(" ", "").Replace("-", "").Contains(modelKey)))));
         }
 
         if (customerLatitude.HasValue && customerLongitude.HasValue)
@@ -777,12 +795,13 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
             .ToListAsync(cancellationToken);
     }
 
-    public async Task<List<CatalogFeatureResponse>> GetCatalogFeaturesAsync(string? vehicleType, CancellationToken cancellationToken = default)
+    public async Task<List<CatalogFeatureResponse>> GetCatalogFeaturesAsync(string? vehicleType, string? lang = null, CancellationToken cancellationToken = default)
     {
+        var isEnglish = LanguageResolver.Normalize(lang) == "en";
         var query = _context.VehicleFeature.Where(f => f.IsActive);
         if (!string.IsNullOrWhiteSpace(vehicleType)) query = query.Where(f => f.VehicleType == vehicleType);
         return await query.OrderBy(f => f.Name)
-            .Select(f => new CatalogFeatureResponse { Id = f.Id, Name = f.Name, VehicleType = f.VehicleType })
+            .Select(f => new CatalogFeatureResponse { Id = f.Id, Name = isEnglish && f.NameEn != null ? f.NameEn : f.Name, VehicleType = f.VehicleType })
             .ToListAsync(cancellationToken);
     }
 

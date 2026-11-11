@@ -115,7 +115,7 @@ internal class AssistantTestContext(DbContextOptions<AppDbContext> options) : Ap
     {
         base.OnModelCreating(builder);
         var keep = new[] { typeof(User), typeof(Role), typeof(UserRole), typeof(SupportTicket), typeof(TicketMessage),
-            typeof(CmsPage), typeof(AssistantNotification), typeof(AssistantSyncEvent), typeof(AssistantBusinessLink), typeof(AssistantConfirmation) };
+            typeof(CmsPage), typeof(AssistantNotification), typeof(AssistantSyncEvent), typeof(AssistantBusinessLink), typeof(AssistantConfirmation), typeof(AssistantOperationReceipt) };
         foreach (var type in builder.Model.GetEntityTypes().Select(x => x.ClrType).ToArray())
             if (!keep.Contains(type)) builder.Ignore(type);
     }
@@ -167,9 +167,9 @@ internal sealed class FakeAssistantNotifications : INotificationService
         Sent.Add(request);
         return Task.FromResult(new NotificationResponse { Id = Sent.Count });
     }
-    public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null) => throw new NotSupportedException();
     public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-    public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+    public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null) => throw new NotSupportedException();
     public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default) => throw new NotSupportedException();
     public Task<BroadcastNotificationResponse> BroadcastAsync(BroadcastNotificationRequest request, CancellationToken cancellationToken = default) => throw new NotSupportedException();
 }

@@ -15,6 +15,10 @@ using MoveVN.Application.Modules.DynamicPricing.DTOs;
 using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.Payments.Interfaces;
 using MoveVN.Application.Modules.Promotions.Interfaces;
+using MoveVN.Application.Modules.Promotions.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Services.Assistant;
@@ -157,7 +161,28 @@ public class AssistantAgentTests
     }
 
     [Fact]
-    public async Task Delivery_without_verified_tariff_cannot_prepare_or_create_a_booking()
+    public async Task Delivery_quotes_use_the_existing_booking_tariff_and_include_the_fee_in_total_and_deposit()
+    {
+        await using var f = await Fixture.Create();
+        var vehicle = await f.Db.Vehicles.SingleAsync();
+        vehicle.Latitude = 16m; vehicle.Longitude = 108m;
+        vehicle.DeliveryFreeRadiusKm = 5m; vehicle.DeliveryFeePerKm = 10000m; vehicle.DeliveryMaxRadiusKm = 50m;
+        await f.Db.SaveChangesAsync();
+        var start = DateTimeOffset.UtcNow.AddDays(2);
+        var draft = await f.Service.PatchAsync(f.ConversationId, 1, 0, JsonSerializer.SerializeToElement(new {
+            vehicleId = 12, startAt = start, endAt = start.AddDays(2), pickupMode = "delivery",
+            pickupAddress = "Điểm nhận đã chọn", pickupLatitude = 16.1m, pickupLongitude = 108m
+        }), default);
+        var prepared = await f.Service.PrepareAsync(f.ConversationId, 1, draft.Version, default);
+        prepared.Quote!.DeliveryFee.Should().Be(61000m);
+        prepared.Quote.Total.Should().Be(1061000m);
+        prepared.Quote.Deposit.Should().Be(212200m);
+        prepared.ConfirmToken.Should().NotBeNullOrEmpty();
+        f.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Delivery_without_selected_coordinates_cannot_prepare_or_create_a_booking()
     {
         await using var f = await Fixture.Create();
         var start = DateTimeOffset.UtcNow.AddDays(2);
@@ -169,6 +194,180 @@ public class AssistantAgentTests
         f.Db.AssistantConfirmations.Should().BeEmpty();
     }
 
+    [Fact]
+    public async Task Delivery_confirmation_keeps_selected_coordinates_fee_and_idempotency()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.PrepareDelivery();
+        await f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default);
+        await f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default);
+        f.Created.Should().Be(1);
+        f.CreatedRequest!.PickupAddress.Should().Be("Điểm giao đã chọn");
+        f.CreatedRequest.PickupLatitude.Should().Be(16.1m);
+        f.CreatedRequest.PickupLongitude.Should().Be(108m);
+        f.CreatedRequest.PickupAtVehicle.Should().BeFalse();
+        f.CreatedRequest.ExpectedTotal.Should().Be(1061000m);
+    }
+
+    [Fact]
+    public async Task Chat_requote_uses_the_customer_selected_delivery_point_without_model_coordinates()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.PrepareDelivery();
+        var registry = new ToolRegistry(f.Db, null!, null!, null!, f.Service, null!, null!);
+        var result = await registry.ExecuteAsync(new("requote", "pricing.quote", JsonSerializer.SerializeToElement(new {
+            vehicleId = 12, startAt = prepared.Slots.StartAt, endAt = prepared.Slots.EndAt
+        })), f.ConversationId, 1, "Customer", new(), default);
+        result.Ok.Should().BeTrue();
+        result.Data.GetProperty("deliveryFee").GetDecimal().Should().Be(61000m);
+        result.Data.GetProperty("total").GetDecimal().Should().Be(1061000m);
+        f.Created.Should().Be(0);
+        var changed = await registry.ExecuteAsync(new("different-place", "pricing.quote", JsonSerializer.SerializeToElement(new {
+            vehicleId = 12, startAt = prepared.Slots.StartAt, endAt = prepared.Slots.EndAt, pickupAddress = "Địa chỉ khác do chat đề xuất"
+        })), f.ConversationId, 1, "Customer", new(), default);
+        changed.Ok.Should().BeFalse(); changed.Hint.Should().Contain("danh sách gợi ý");
+        (await f.Service.GetAsync(f.ConversationId, 1, default))!.Slots.PickupAddress.Should().Be("Điểm giao đã chọn");
+    }
+
+    [Theory]
+    [InlineData(false, 182000)]
+    [InlineData(true, 61000)]
+    public async Task Delivery_uses_admin_defaults_and_honors_vehicle_overrides(bool ownerPolicy, int fee)
+    {
+        await using var f = await Fixture.Create();
+        f.DeliveryDefaults[SystemConfigKeys.DeliveryFreeRadiusKm] = 2m;
+        f.DeliveryDefaults[SystemConfigKeys.DeliveryFeePerKm] = 20000m;
+        if (ownerPolicy)
+        {
+            var vehicle = await f.Db.Vehicles.SingleAsync();
+            vehicle.DeliveryFreeRadiusKm = 5; vehicle.DeliveryFeePerKm = 10000;
+            await f.Db.SaveChangesAsync();
+        }
+        (await f.PrepareDelivery()).Quote!.DeliveryFee.Should().Be(fee);
+    }
+
+    [Fact]
+    public async Task Free_delivery_keeps_a_verified_distance_and_does_not_discount_delivery_with_a_promo()
+    {
+        await using var f = await Fixture.Create();
+        f.PromotionDiscount = 100000m;
+        var prepared = await f.PrepareDelivery(latitude: 16.01m, promoCode: "TEST10");
+        prepared.Quote!.DeliveryDistanceKm.Should().Be(1.1m);
+        prepared.Quote.DeliveryFee.Should().Be(0);
+        prepared.Quote.Total.Should().Be(900000m);
+        prepared.Quote.Deposit.Should().Be(180000m);
+        var edited = await f.Service.PatchAsync(f.ConversationId, 1, prepared.Version,
+            JsonSerializer.SerializeToElement(new { pickupLatitude = 16.1m, pickupLongitude = 108m }), default);
+        var paidDelivery = await f.Service.PrepareAsync(f.ConversationId, 1, edited.Version, default);
+        paidDelivery.Quote!.PromotionDiscount.Should().Be(100000m);
+        paidDelivery.Quote.DeliveryFee.Should().Be(61000m);
+        paidDelivery.Quote.Total.Should().Be(961000m);
+        // The server prices the rental itself (ApplyPromotionRequest.TotalAmount is
+        // deprecated and ignored); the assistant must never send a client-supplied
+        // amount as the promo base, so every recorded call carries zero.
+        f.PromotionBases.Should().OnlyContain(amount => amount == 0m);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Delivery_and_return_points_outside_booking_radius_cannot_be_prepared(bool returnPoint)
+    {
+        await using var f = await Fixture.Create();
+        var start = DateTimeOffset.UtcNow.AddDays(2);
+        var patch = new { vehicleId = 12, startAt = start, endAt = start.AddDays(2), pickupMode = "delivery",
+            pickupAddress = "Điểm nhận", pickupLatitude = returnPoint ? 16.1m : 17m, pickupLongitude = 108m,
+            returnAddress = returnPoint ? "Điểm trả" : null, returnLatitude = returnPoint ? 17m : (decimal?)null,
+            returnLongitude = returnPoint ? 108m : (decimal?)null };
+        var draft = await f.Service.PatchAsync(f.ConversationId, 1, 0, JsonSerializer.SerializeToElement(patch), default);
+        var error = await FluentActions.Awaiting(() => f.Service.PrepareAsync(f.ConversationId, 1, draft.Version, default))
+            .Should().ThrowAsync<ValidationException>();
+        error.Which.Errors.Should().Contain(message => message.Contains("vượt quá phạm vi"));
+        f.Created.Should().Be(0); f.Db.AssistantConfirmations.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Editing_address_without_selecting_a_new_place_clears_old_coordinates_and_token()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.PrepareDelivery();
+        var edited = await f.Service.PatchAsync(f.ConversationId, 1, prepared.Version,
+            JsonSerializer.SerializeToElement(new { pickupAddress = "Địa chỉ nhập tay khác" }), default);
+        edited.Slots.PickupLatitude.Should().BeNull(); edited.Slots.PickupLongitude.Should().BeNull();
+        edited.Missing.Should().Contain("pickupCoordinates"); edited.ConfirmToken.Should().BeNull();
+        await FluentActions.Awaiting(() => f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default)).Should().ThrowAsync<Exception>();
+        f.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task A_delivery_tariff_change_requires_a_new_quote_and_confirmation()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.PrepareDelivery();
+        f.DeliveryDefaults[SystemConfigKeys.DeliveryFeePerKm] = 20000m;
+        var changed = await f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default);
+        changed.Status.Should().Be("PriceChanged"); changed.Draft!.Quote!.DeliveryFee.Should().Be(122000m);
+        f.Created.Should().Be(0);
+        await FluentActions.Awaiting(() => f.Service.ConfirmAsync(changed.Draft.ConfirmToken!, 1, new(), default)).Should().ThrowAsync<ValidationException>();
+        await f.Service.ConfirmAsync(changed.Draft.ConfirmToken!, 1, new(true), default);
+        f.Created.Should().Be(1); f.CreatedRequest!.ExpectedTotal.Should().Be(1122000m);
+    }
+
+    [Fact]
+    public async Task A_delivery_policy_change_is_checked_even_when_the_fee_remains_free()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.PrepareDelivery(latitude: 16.01m);
+        f.DeliveryDefaults[SystemConfigKeys.DeliveryMaxRadiusKm] = 60;
+        var changed = await f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default);
+        changed.Status.Should().Be("PriceChanged"); changed.Draft!.Quote!.Total.Should().Be(prepared.Quote!.Total);
+        f.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public void Public_booking_json_cannot_claim_the_trusted_self_pickup_flag() =>
+        JsonSerializer.Deserialize<CreateBookingRequest>("{\"pickupAtVehicle\":true}", AgentJson.Options)!.PickupAtVehicle.Should().BeFalse();
+
+    [Fact]
+    public async Task Self_pickup_passes_the_owner_location_to_normal_booking()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.Prepare();
+        await f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default);
+        f.CreatedRequest!.PickupAtVehicle.Should().BeTrue();
+        f.CreatedRequest.PickupAddress.Should().Be("Test pickup");
+        f.CreatedRequest.PickupLatitude.Should().Be(16m);
+        f.CreatedRequest.PickupLongitude.Should().Be(108m);
+    }
+
+    [Fact]
+    public async Task Missing_vehicle_location_does_not_become_a_free_delivery_quote()
+    {
+        await using var f = await Fixture.Create();
+        var vehicle = await f.Db.Vehicles.SingleAsync(); vehicle.Latitude = null; vehicle.Longitude = null;
+        await f.Db.SaveChangesAsync();
+        var error = await FluentActions.Awaiting(() => f.PrepareDelivery()).Should().ThrowAsync<ValidationException>();
+        error.Which.Errors.Should().Contain(message => message.Contains("chưa có tọa độ"));
+        f.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Stepwise_date_then_promotion_then_pickup_patches_preserve_required_slots()
+    {
+        await using var f = await Fixture.Create();
+        var start = DateTimeOffset.UtcNow.AddDays(2);
+        var draft = await f.Service.PatchAsync(f.ConversationId, 1, 0, JsonSerializer.SerializeToElement(new { vehicleId = 12, startAt = start, endAt = start.AddDays(2) }), default);
+        draft.Missing.Should().Contain("pickupMode");
+        draft = await f.Service.PatchAsync(f.ConversationId, 1, draft.Version, JsonSerializer.SerializeToElement(new { customerNote = "Gia đình" }), default);
+        draft = await f.Service.PatchAsync(f.ConversationId, 1, draft.Version, JsonSerializer.SerializeToElement(new { pickupMode = "self_pickup" }), default);
+        draft.Slots.StartAt.Should().Be(start);
+        draft.Slots.EndAt.Should().Be(start.AddDays(2));
+        draft.Missing.Should().BeEmpty();
+        var quote = await f.Service.PrepareAsync(f.ConversationId, 1, draft.Version, default);
+        quote.ConfirmToken.Should().NotBeNullOrEmpty();
+        f.Created.Should().Be(0);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         public AppDbContext Db { get; } = new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -177,6 +376,11 @@ public class AssistantAgentTests
         public Guid ConversationId { get; } = Guid.NewGuid();
         public decimal Price { get; set; } = 1000000;
         public int Created { get; private set; }
+        public CreateBookingRequest? CreatedRequest { get; private set; }
+        public Dictionary<string, decimal> DeliveryDefaults { get; } = new() {
+            [SystemConfigKeys.DeliveryFreeRadiusKm] = 5m, [SystemConfigKeys.DeliveryFeePerKm] = 10000m, [SystemConfigKeys.DeliveryMaxRadiusKm] = 50m };
+        public decimal PromotionDiscount { get; set; }
+        public List<decimal> PromotionBases { get; } = [];
         public BookingDraftService Service { get; private set; } = null!;
         public static async Task<Fixture> Create()
         {
@@ -184,27 +388,40 @@ public class AssistantAgentTests
             f.Db.Users.Add(new User { Id = 1, Email = "test@invalid", FullName = "Test", Status = "Active" });
             f.Db.Roles.Add(new Role { Id = 1, Name = "Customer" }); f.Db.UserRoles.Add(new UserRole { UserId = 1, RoleId = 1 });
             await f.Documents.ApplyAsync(0, [MongoAssistantDocuments.Change(new AssistantConversation { Id = f.ConversationId, UserId = 1 })], default);
-            f.Db.Vehicles.Add(new Vehicle { Id = 12, Status = "Approved", Address = "Test pickup", DepositPercent = 20 });
+            f.Db.Vehicles.Add(new Vehicle { Id = 12, Status = "Approved", Address = "Test pickup", DepositPercent = 20, Latitude = 16m, Longitude = 108m });
             await f.Db.SaveChangesAsync();
             var pricing = Proxy<IDynamicPricingService>((m, a) => Task.FromResult(new PricingQuoteResponse { QuoteId = Guid.NewGuid().ToString(), VehicleId = 12,
                 StartDateTime = (DateTime)a![1]!, EndDateTime = (DateTime)a[2]!, TotalDynamicPrice = f.Price, RentalDays = 2, ExpiresAt = DateTime.UtcNow.AddMinutes(10) }));
             async Task<BookingResponse> CreateBooking(object?[]? a) {
                 var request = (CreateBookingRequest)a![0]!;
-                request.ExpectedTotal.Should().Be(f.Price);
-                request.ExpectedDeposit.Should().Be(f.Price * 0.2m);
+                request.ExpectedTotal.Should().BeGreaterThan(0);
+                request.ExpectedDeposit.Should().Be(Math.Round(request.ExpectedTotal!.Value * .2m, 0));
+                f.CreatedRequest = request;
                 f.Created++;
                 f.Db.Bookings.Add(new Booking { Id = 71, CustomerId = 1, VehicleId = 12 }); await f.Db.SaveChangesAsync();
                 return new BookingResponse { Id = 71, BookingCode = "B71" };
             }
             var bookings = Proxy<IBookingService>((m, a) => m.Name == "CreateAsync" ? CreateBooking(a) : throw new InvalidOperationException());
-            f.Service = new(f.Db, new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance), pricing, Proxy<IPromotionService>(), Proxy<IBookingRepository>((m, a) => Task.FromResult(false)), bookings,
-                Proxy<IPaymentService>(), new ConfigurationBuilder().Build());
+            f.Service = new(f.Db, new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance), pricing,
+                Proxy<IPromotionService>((m, a) => { f.PromotionBases.Add(((ApplyPromotionRequest)a![0]!).TotalAmount);
+                    return Task.FromResult(new ApplyPromotionResponse { Success = true, DiscountAmount = f.PromotionDiscount }); }),
+                Proxy<IBookingRepository>((m, a) => Task.FromResult(false)), bookings,
+                Proxy<IPaymentService>(), new ConfigurationBuilder().Build(), systemConfigs:
+                Proxy<ISystemConfigService>((m, a) => Task.FromResult(f.DeliveryDefaults[(string)a![0]!])));
             return f;
         }
         public async Task<DraftResponse> Prepare()
         {
             var start = DateTimeOffset.UtcNow.AddDays(2);
             var draft = await Service.PatchAsync(ConversationId, 1, 0, JsonSerializer.SerializeToElement(new { vehicleId = 12, startAt = start, endAt = start.AddDays(2), pickupMode = "self_pickup" }), default);
+            return await Service.PrepareAsync(ConversationId, 1, draft.Version, default);
+        }
+        public async Task<DraftResponse> PrepareDelivery(decimal latitude = 16.1m, string? promoCode = null)
+        {
+            var start = DateTimeOffset.UtcNow.AddDays(2);
+            var draft = await Service.PatchAsync(ConversationId, 1, 0, JsonSerializer.SerializeToElement(new { vehicleId = 12,
+                startAt = start, endAt = start.AddDays(2), pickupMode = "delivery", pickupAddress = "Điểm giao đã chọn",
+                pickupLatitude = latitude, pickupLongitude = 108m, promoCode }), default);
             return await Service.PrepareAsync(ConversationId, 1, draft.Version, default);
         }
         public ValueTask DisposeAsync() => Db.DisposeAsync();

@@ -232,9 +232,11 @@ public class PromotionBookingIntegrityTests
     }
 
     [Fact]
-    public async Task Validate_WithoutDates_KeepsLegacyClientAmount()
+    public async Task Validate_WithoutDates_IsRejected()
     {
-        var svc = new PromotionService(new FakeRepo(Promo()));
+        // Regression: preview must never trust a client-supplied TotalAmount. Without
+        // a vehicle rental window it cannot be priced server-side, so it is rejected.
+        var svc = new PromotionService(new FakeRepo(Promo()), new StubPricing(300_000m, 1));
 
         var res = await svc.ValidateAndCalculateAsync(new ApplyPromotionRequest
         {
@@ -243,10 +245,8 @@ public class PromotionBookingIntegrityTests
             TotalAmount = 300_000m,
         }, customerId: 3, CancellationToken.None);
 
-        res.Success.Should().BeTrue();
-        res.PricedByServer.Should().BeFalse();
-        res.RentalAmount.Should().Be(300_000m);
-        res.FinalAmount.Should().Be(100_000m);
+        res.Success.Should().BeFalse();
+        res.Message.Should().Contain("thời gian thuê");
     }
 
     // ---- optional per-customer cap (0 = unlimited, so default behaviour is unchanged) ----
@@ -257,7 +257,7 @@ public class PromotionBookingIntegrityTests
         var repo = new FakeRepo(Promo(), usagesForCustomer: 1);
         var svc = new PromotionService(
             repo,
-            pricingService: null,
+            pricingService: new StubPricing(300_000m, 1),
             systemConfigService: new StubConfig(new Dictionary<string, string>
             {
                 [SystemConfigKeys.PromotionMaxUsesPerCustomer] = "1",
@@ -267,7 +267,8 @@ public class PromotionBookingIntegrityTests
         {
             Code = "TEST",
             VehicleId = 10,
-            TotalAmount = 300_000m,
+            StartDate = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc),
         }, customerId: 3, CancellationToken.None);
 
         res.Success.Should().BeFalse();
@@ -280,7 +281,7 @@ public class PromotionBookingIntegrityTests
         var repo = new FakeRepo(Promo(), usagesForCustomer: 5);
         var svc = new PromotionService(
             repo,
-            pricingService: null,
+            pricingService: new StubPricing(300_000m, 1),
             systemConfigService: new StubConfig(new Dictionary<string, string>
             {
                 [SystemConfigKeys.PromotionMaxUsesPerCustomer] = "0",
@@ -290,7 +291,8 @@ public class PromotionBookingIntegrityTests
         {
             Code = "TEST",
             VehicleId = 10,
-            TotalAmount = 300_000m,
+            StartDate = new DateTime(2026, 11, 1, 8, 0, 0, DateTimeKind.Utc),
+            EndDate = new DateTime(2026, 11, 2, 8, 0, 0, DateTimeKind.Utc),
         }, customerId: 3, CancellationToken.None);
 
         res.Success.Should().BeTrue();
@@ -383,6 +385,9 @@ public class PromotionBookingIntegrityTests
 
         public Task<int> CountActiveUsagesByUserAsync(long promotionId, long userId, CancellationToken ct = default)
             => Task.FromResult(usagesForCustomer);
+
+        public Task<int> CountLrtnForCustomerSinceAsync(long customerId, DateTime since, CancellationToken ct = default)
+            => Task.FromResult(0);
 
         public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
             => throw new NotSupportedException();

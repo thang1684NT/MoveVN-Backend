@@ -1,4 +1,3 @@
-using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
@@ -45,33 +44,17 @@ public class NotificationService : INotificationService
         _broadcastLogService = broadcastLogService;
     }
 
-    public async Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+    public async Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
     {
         var userId = GetCurrentUserId();
-        page = Math.Max(page, 1);
         pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
-
-        var query = _notificationRepository.Notifications
-            .AsNoTracking()
-            .Where(x => x.UserId == userId && (x.Channel == "InApp" || x.Channel == "Both"));
-
-        if (unreadOnly == true)
-        {
-            query = query.Where(x => !x.IsRead);
-        }
-
-        var totalCount = await query.CountAsync(cancellationToken);
-        var items = await query
-            .OrderByDescending(x => x.CreatedAt)
-            .Skip((page - 1) * pageSize)
-            .Take(pageSize)
-            .Select(x => Map(x))
-            .ToListAsync(cancellationToken);
+        page = Math.Clamp(page, 1, int.MaxValue / pageSize);
+        var result = await _notificationRepository.GetMineAsync(userId, unreadOnly == true, page, pageSize, cancellationToken);
 
         return new PagedResult<NotificationResponse>
         {
-            Items = items,
-            TotalCount = totalCount,
+            Items = result.Items.Select(x => Map(x, lang)).ToList(),
+            TotalCount = result.TotalCount,
             Page = page,
             PageSize = pageSize
         };
@@ -86,7 +69,7 @@ public class NotificationService : INotificationService
         };
     }
 
-    public async Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default)
+    public async Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null)
     {
         var userId = GetCurrentUserId();
         var notification = await _notificationRepository.GetByUserAsync(id, userId, cancellationToken)
@@ -100,32 +83,19 @@ public class NotificationService : INotificationService
             await _realtimeDispatcher.SendUnreadCountAsync(userId, await GetUnreadCountAsync(userId, cancellationToken), cancellationToken);
         }
 
-        return Map(notification);
+        return Map(notification, lang);
     }
 
     public async Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default)
     {
         var userId = GetCurrentUserId();
-        var now = DateTime.UtcNow;
-        var unread = await _notificationRepository.Notifications
-            .Where(x => x.UserId == userId
-                && !x.IsRead
-                && (x.Channel == "InApp" || x.Channel == "Both"))
-            .ToListAsync(cancellationToken);
-
-        foreach (var notification in unread)
+        var updatedCount = await _notificationRepository.MarkAllReadAsync(userId, DateTime.UtcNow, cancellationToken);
+        if (updatedCount > 0)
         {
-            notification.IsRead = true;
-            notification.ReadAt = now;
+            await _realtimeDispatcher.SendUnreadCountAsync(userId, await GetUnreadCountAsync(userId, cancellationToken), cancellationToken);
         }
 
-        if (unread.Count > 0)
-        {
-            await _notificationRepository.SaveChangesAsync(cancellationToken);
-            await _realtimeDispatcher.SendUnreadCountAsync(userId, 0, cancellationToken);
-        }
-
-        return new MarkAllNotificationsReadResponse { UpdatedCount = unread.Count };
+        return new MarkAllNotificationsReadResponse { UpdatedCount = updatedCount };
     }
 
     public async Task<NotificationResponse> CreateAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default)
@@ -165,22 +135,8 @@ public class NotificationService : INotificationService
             CreatedAt = now
         };
 
-        await _notificationRepository.AddAsync(notification, cancellationToken);
-        try
-        {
-            await _notificationRepository.SaveChangesAsync(cancellationToken);
-        }
-        catch (DbUpdateException) when (deduplicationKey is not null)
-        {
-            _notificationRepository.Detach(notification);
-            var existing = await _notificationRepository.GetByDeduplicationKeyAsync(user.Id, deduplicationKey, cancellationToken);
-            if (existing is not null)
-            {
-                return Map(existing);
-            }
-
-            throw;
-        }
+        var persisted = await _notificationRepository.AddOrGetAsync(notification, cancellationToken);
+        if (!ReferenceEquals(persisted, notification)) return Map(persisted);
 
         var response = Map(notification);
         if (sendsInApp)
@@ -270,8 +226,7 @@ public class NotificationService : INotificationService
                         SentAt = now,
                         CreatedAt = now
                     };
-                    await _notificationRepository.AddAsync(notification, cancellationToken);
-                    await _notificationRepository.SaveChangesAsync(cancellationToken);
+                    await _notificationRepository.AddOrGetAsync(notification, cancellationToken);
                     var unread = await GetUnreadCountAsync(user.Id, cancellationToken);
                     await _realtimeDispatcher.SendCreatedAsync(user.Id, Map(notification), unread, cancellationToken);
                 }
@@ -335,12 +290,8 @@ public class NotificationService : INotificationService
             ?? throw new AppException(ErrorCode.UNAUTHORIZED);
     }
 
-    private async Task<int> GetUnreadCountAsync(long userId, CancellationToken cancellationToken)
-        => await _notificationRepository.Notifications.CountAsync(
-            x => x.UserId == userId
-                && !x.IsRead
-                && (x.Channel == "InApp" || x.Channel == "Both"),
-            cancellationToken);
+    private Task<int> GetUnreadCountAsync(long userId, CancellationToken cancellationToken)
+        => _notificationRepository.GetUnreadCountAsync(userId, cancellationToken);
 
     private static string NormalizeChannel(string? channel)
         => channel?.Trim() switch
@@ -376,9 +327,9 @@ public class NotificationService : INotificationService
             cancellationToken);
     }
 
-    private static NotificationResponse Map(Notification notification)
+    private static NotificationResponse Map(Notification notification, string? lang = null)
     {
-        var text = NotificationVietnameseText.Present(notification.Type, notification.Title, notification.Body);
+        var text = NotificationVietnameseText.Present(notification.Type, notification.Title, notification.Body, lang);
         return new()
         {
             Id = notification.Id,

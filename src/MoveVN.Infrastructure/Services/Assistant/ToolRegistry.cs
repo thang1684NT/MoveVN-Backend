@@ -44,7 +44,7 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
             Schema("vehicles.compare", "Compare up to three known vehicle IDs.", new() { ["ids"] = new { type = "array", items = Id(), minItems = 2, maxItems = 3, uniqueItems = true } }, "ids"),
             Schema("vehicles.reviews", "Public reviews only; no reviewer IDs.", VehicleArgs()),
             Schema("promotions.list", "Active promotions; eligibility still requires quote.", new()),
-            Schema("pricing.quote", "Authoritative rental/discount/deposit breakdown. Delivery is unavailable without a verified delivery tariff.", SlotSchema(), "vehicleId", "startAt", "endAt"),
+            Schema("pricing.quote", "Authoritative rental/discount/deposit/delivery breakdown. Reuses customer-selected pickup/return locations in the draft; delivery requires selecting an address suggestion. Never invent coordinates.", SlotSchema(), "vehicleId", "startAt", "endAt"),
             Schema("promotions.validate", "Validate promo on the actual dated rental subtotal.", SlotSchema(), "vehicleId", "startAt", "endAt", "promoCode"),
             Schema("fees.list", "Live published surcharge terms for a vehicle.", VehicleArgs()),
             Schema("locations.resolve", "Resolve text against active catalog areas; ambiguous results require customer choice. Never invent coordinates.", new() { ["text"] = Str(), ["province"] = Str() }, "text"),
@@ -116,7 +116,7 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
                 }
                 case "pricing.quote":
                 case "promotions.validate":
-                    return ToolEnvelope.Success(await drafts.QuoteAsync(args.Deserialize<DraftSlots>(AgentJson.Options)!, userId, ct));
+                    return ToolEnvelope.Success(await drafts.QuoteFromDraftAsync(conversationId, userId, JsonSerializer.SerializeToElement(args), ct));
                 case "fees.list":
                 {
                     var id = VehicleId(args, state);
@@ -132,24 +132,44 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
                     var hits = await retrieval.RetrieveAsync(args["query"]!.GetValue<string>(), ct);
                     if (hits.Count > 6) throw new AssistantProviderException("AI_INVALID_SOURCE");
                     var ids = hits.Select(x => x.Id).ToList();
-                    var pages = await db.CmsPages.AsNoTracking().Where(x => ids.Contains(x.Id) && x.IsActive).ToListAsync(ct);
+                    var candidates = await db.CmsPages.AsNoTracking().Where(x => x.IsActive && x.Status == "PUBLISHED").ToListAsync(ct);
+                    var keys = candidates.Where(x => ids.Contains(x.Id) && !string.IsNullOrWhiteSpace(x.PolicyKey)).Select(x => x.PolicyKey).ToArray();
+                    var pages = MoveVN.Application.Modules.CmsPages.Services.CmsPolicyResolver.Resolve(candidates.Where(x => ids.Contains(x.Id) || keys.Contains(x.PolicyKey)), DateTime.UtcNow)
+                        .Where(x => ids.Contains(x.Id)).ToList();
                     var sources = new List<AssistantSource>();
                     foreach (var hit in hits)
                     {
                         var page = pages.SingleOrDefault(x => x.Id == hit.Id && x.Version == hit.Version);
                         if (page == null || string.IsNullOrWhiteSpace(hit.Excerpt) || !page.Content.Contains(hit.Excerpt, StringComparison.Ordinal))
                             throw new AssistantProviderException("AI_INVALID_SOURCE");
-                        sources.Add(new(page.Id, page.Version, page.Title, page.Slug, hit.Excerpt));
+                        sources.Add(new(page.Id, page.Version, page.Title, page.Slug, hit.Excerpt) {
+                            PolicyKey = page.PolicyKey, PolicyScope = page.PolicyScope, EffectiveFromUtc = page.EffectiveFromUtc,
+                            EffectiveToUtc = page.EffectiveToUtc, SupersedesPageId = page.SupersedesPageId,
+                            ContentHash = MoveVN.Application.Modules.CmsPages.Services.CmsPolicyResolver.ContentHash(page.Content),
+                            ChunkId = hit.ChunkId, RetrievedAt = DateTime.UtcNow });
                     }
                     return ToolEnvelope.Success(new { sources }, sources.Count == 0 ? "empty" : "ok");
                 }
                 case "booking.draft.update":
-                    return ToolEnvelope.Success(await drafts.PatchAsync(conversationId, userId, null, JsonSerializer.SerializeToElement(args["patch"]), ct));
-                case "booking.draft.prepare": return ToolEnvelope.Success(await drafts.PrepareAsync(conversationId, userId, null, ct));
-                case "booking.draft.discard": return ToolEnvelope.Success(new { draft = await drafts.DiscardAsync(conversationId, userId, ct), discarded = true });
-                case "booking.cancel.propose": return ToolEnvelope.Success(await drafts.ProposeCancellationAsync(conversationId, userId, args["bookingId"]!.GetValue<long>(), ct));
+                {
+                    var patch = args["patch"]!.AsObject();
+                    if (AssistantTurnExecution.Current != null && new[] { "startAt", "endAt" }.Any(key => patch[key] != null
+                        && (!state.SlotEvidence.TryGetValue(key, out var evidence) || evidence.Confirmation != "Confirmed" || evidence.Precision == "DateOnly"
+                            || evidence.Origin is "inferred" or "derived"
+                            || !DateTimeOffset.TryParse(state.ActiveFilters[key]?.ToString(), out var known)
+                            || !DateTimeOffset.TryParse(patch[key]?.ToString(), out var proposed) || known != proposed)))
+                        return ToolEnvelope.Error("Cần khách xác nhận giờ nhận/trả xe; giờ mặc định tìm kiếm không phải giờ đặt xe.");
+                    return ToolEnvelope.Success(await drafts.PatchAsync(conversationId, userId, await ExpectedDraftVersionAsync(call, ct),
+                        JsonSerializer.SerializeToElement(patch), ct, OperationId(call)));
+                }
+                case "booking.draft.prepare": return ToolEnvelope.Success(await drafts.PrepareAsync(conversationId, userId, await ExpectedDraftVersionAsync(call, ct), ct, OperationId(call)));
+                case "booking.draft.discard": return ToolEnvelope.Success(new { draft = await drafts.DiscardAsync(conversationId, userId, ct, OperationId(call)), discarded = true });
+                case "booking.cancel.propose": return ToolEnvelope.Success(await drafts.ProposeCancellationAsync(conversationId, userId, args["bookingId"]!.GetValue<long>(), ct, OperationId(call)));
                 case "payments.status": return ToolEnvelope.Success(await drafts.PaymentStatusAsync(args["bookingId"]!.GetValue<long>(), userId, ct));
                 case "support.handoff":
+                    if (AssistantTurnExecution.Current is { } turn && !new[] { "nhan vien", "gap nguoi", "staff", "human", "ho tro truc tiep" }
+                        .Any(term => AssistantInputPolicy.Fold(turn.LatestMessage).Contains(term, StringComparison.Ordinal)))
+                        return ToolEnvelope.Error("Cần khách đồng ý chuyển nhân viên. Hãy đề nghị chuyển và chờ khách xác nhận.");
                     return ToolEnvelope.Success(await assistant.HandoffAsync(conversationId, userId,
                         new(true, "Hỗ trợ từ trợ lý MoveVN", args["reason"]!.GetValue<string>()), ct));
                 default:
@@ -161,10 +181,24 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
-        catch (AssistantProviderException ex) when (ex.Code == "AI_INVALID_SOURCE") { throw; }
+        catch (AssistantProviderException ex) when (ex.Code is "AI_INVALID_SOURCE" or "AI_POLICY_CONFLICT" or "AI_STATE_SYNC_PENDING" or "AI_STALE_ATTEMPT" or "AI_STALE_CONTEXT") { throw; }
         catch (ValidationException ex) { return ToolEnvelope.Error(string.Join("; ", ex.Errors).Substring(0, Math.Min(500, string.Join("; ", ex.Errors).Length))); }
         catch (AppException ex) { return ToolEnvelope.Error(ex.ErrorCode.Code); }
         catch (Exception) { return ToolEnvelope.Error("Chưa tra được hoặc tham số sai. Kiểm tra lại tham số; không suy đoán dữ liệu."); }
+    }
+
+    private static Guid? OperationId(AgentCall call)
+    {
+        var turn = AssistantTurnExecution.Current;
+        return turn == null ? null : new Guid(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes($"{turn.MessageId:N}:{call.Name}:{AgentOrchestrator.Canonical(call.Args)}"))[..16]);
+    }
+
+    private async Task<int?> ExpectedDraftVersionAsync(AgentCall call, CancellationToken ct)
+    {
+        var operationId = OperationId(call);
+        if (operationId == null) return null;
+        var receipt = await db.AssistantOperationReceipts.AsNoTracking().SingleOrDefaultAsync(x => x.OperationId == operationId, ct);
+        return receipt == null ? AssistantTurnExecution.Current?.DraftVersion : receipt.DraftVersion;
     }
 
     public static JsonObject MergeFilters(JsonObject previous, JsonObject patch)
@@ -223,7 +257,7 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
         var cards = new List<AssistantVehicleCard>();
         foreach (var v in result.Result.Items)
         {
-            var detail = await vehicles.GetVehicleDetailAsync(v.Id, ct);
+            var detail = await vehicles.GetVehicleDetailAsync(v.Id, null, ct);
             var variant = detail.VariantId.HasValue ? await db.VehicleModelVariant.AsNoTracking().SingleOrDefaultAsync(x => x.Id == detail.VariantId, ct) : null;
             // Defense in depth: a parser/repository regression must not violate the minimum seats.
             if (requested["seatsMin"] != null && (variant?.SeatCount ?? 0) < requested["seatsMin"]!.GetValue<int>()) continue;

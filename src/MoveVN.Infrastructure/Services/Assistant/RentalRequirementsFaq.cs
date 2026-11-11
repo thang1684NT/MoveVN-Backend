@@ -28,6 +28,6 @@ public static class RentalRequirementsFaq
         var normalized = Regex.Replace(plain, "[^a-z0-9]+", " ").Trim();
         if (!Questions.Contains(normalized)) return null;
         // Do not invent collateral, required originals, fees or vehicle-specific license classes.
-        return new("Để đặt thuê xe trên MoveVN, bạn cần xác thực CCCD và giấy phép lái xe trong mục Hồ sơ. Bằng lái phải phù hợp với loại xe và hạng bằng mà xe yêu cầu. Sau khi hồ sơ được xác thực, bạn có thể chọn xe và ngày thuê để đặt xe.", [], [], []);
+        return new("Điều kiện CCCD, giấy phép lái xe và hạng bằng cần được đối chiếu với xe cùng chính sách hiện hành. Bạn muốn kiểm tra chiếc xe nào để mình hỗ trợ chính xác?", [], [], []) { Outcome = "clarification" };
     }
 }

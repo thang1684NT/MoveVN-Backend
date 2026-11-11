@@ -85,7 +85,7 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
                 break;
             case "vehicles.detail":
                 Allow(call.Arguments, "id");
-                var vehicle = await vehicles.GetVehicleDetailAsync(Id(call.Arguments), ct);
+                var vehicle = await vehicles.GetVehicleDetailAsync(Id(call.Arguments), null, ct);
                 var variant = vehicle.VariantId.HasValue ? await db.VehicleModelVariant.AsNoTracking().SingleOrDefaultAsync(x => x.Id == vehicle.VariantId, ct) : null;
                 result = new AssistantVehicleCard(vehicle.Id, vehicle.BrandName, vehicle.ModelName, vehicle.Year,
                     vehicle.VehicleType, vehicle.PricePerDay, vehicle.AreaName, vehicle.FeaturedImage)
@@ -126,7 +126,7 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
                 foreach (var x in search.Result.Items.Take(5))
                 {
                     // Recheck publication and hydrate only public specifications.
-                    var detail = await vehicles.GetVehicleDetailAsync(x.Id, ct);
+                    var detail = await vehicles.GetVehicleDetailAsync(x.Id, null, ct);
                     var spec = detail.VariantId.HasValue ? await db.VehicleModelVariant.AsNoTracking().SingleOrDefaultAsync(v => v.Id == detail.VariantId, ct) : null;
                     cards.Add(new(x.Id, x.BrandName, x.ModelName, x.Year, x.VehicleType, x.PricePerDay, x.AreaName, x.FeaturedImage) {
                         TotalDynamicPrice = search.AppliedFilters.StartDate.HasValue ? x.TotalDynamicPrice : null,

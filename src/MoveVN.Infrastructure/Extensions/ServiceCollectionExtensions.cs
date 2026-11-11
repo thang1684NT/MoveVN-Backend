@@ -41,6 +41,10 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IAdminDashboardRepository, MoveVN.Infrastructure.Persistence.Repositories.AdminDashboardRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Owner.Interfaces.IOwnerDashboardRepository, OwnerDashboardRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Vehicles.Interfaces.IFavoriteVehicleRepository, FavoriteVehicleRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.INotificationLogRepository, MoveVN.Infrastructure.Persistence.Repositories.NotificationLogRepository>();
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("DefaultConnection is not configured.");
         connectionString = PostgresConnectionSettings.Normalize(connectionString);
@@ -133,6 +137,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IDriverLicenseVerificationClient, DriverLicenseVerificationClient>();
         services.AddScoped<INationalIdVerificationClient, NationalIdVerificationClient>();
         services.AddScoped<IAiVehicleSearchClient, AiVehicleSearchClient>();
+        services.AddScoped<IAzureTranslatorClient, AzureTranslatorClient>();
         services.AddScoped<IDynamicPricingSuggestionClient, DynamicPricingSuggestionClient>();
         services.AddScoped<IVehicleVerificationLogQueryService, VehicleVerificationLogQueryService>();
         services.AddScoped<IVehicleVerificationLogService, VehicleVerificationLogService>();
@@ -153,6 +158,7 @@ public static class ServiceCollectionExtensions
         services.AddHttpClient<IInspectionPdfImageLoader, Services.InspectionPdfImageLoader>(client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
         services.AddScoped<IContractRepository, ContractRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IExtensionRequestRepository, MoveVN.Infrastructure.Persistence.Repositories.Contracts.ExtensionRequestRepository>();
         services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractPdfGenerator, Services.ContractPdfGenerator>();
         services.AddScoped<ISupportTicketRepository, SupportTicketRepository>();
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantService, Services.Assistant.AssistantService>();
@@ -167,6 +173,14 @@ public static class ServiceCollectionExtensions
         services.AddScoped<Services.Assistant.ToolRegistry>();
         services.AddScoped<Services.Assistant.AssistantCaseMiner>();
         services.AddScoped<Services.Assistant.AssistantDocumentSession>();
+        services.AddScoped<Services.Assistant.IAssistantSchemaReadiness, Services.Assistant.AssistantSchemaReadiness>();
+        services.AddSingleton<Services.Assistant.AssistantOutboxPayloadProtector>();
+        services.AddSingleton<Services.Assistant.AssistantCapacityCoordinator>();
+        services.AddScoped<Services.Assistant.AssistantRolloutService>();
+        services.AddScoped<Services.Assistant.AssistantCanaryGuard>();
+        services.AddScoped<Services.Assistant.AssistantNluClient>();
+        services.AddScoped<Services.Assistant.AssistantBusinessMutationStore>();
+        services.AddScoped<Services.Assistant.BookingPreflightService>();
         services.AddSingleton<MongoAssistantDocuments>();
         services.AddSingleton<IAssistantDocuments>(sp => sp.GetRequiredService<MongoAssistantDocuments>());
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantAiClient>(sp =>
@@ -179,6 +193,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<IAiSystemRepository, AiSystemRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionRepository, MoveVN.Infrastructure.Persistence.Repositories.PromotionRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IOwnerPromotionParticipationRepository, MoveVN.Infrastructure.Persistence.Repositories.OwnerPromotionParticipationRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.ISponsorObligationRepository, MoveVN.Infrastructure.Persistence.Repositories.SponsorObligationRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IFeeReceivableRepository, MoveVN.Infrastructure.Persistence.Repositories.FeeReceivableRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.ISponsorBudgetRepository, MoveVN.Infrastructure.Persistence.Repositories.SponsorBudgetRepository>();

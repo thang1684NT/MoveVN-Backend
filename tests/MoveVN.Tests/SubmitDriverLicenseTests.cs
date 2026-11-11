@@ -111,6 +111,7 @@ public class SubmitDriverLicenseTests
         public IQueryable<Booking> Bookings => Empty<Booking>();
         public IQueryable<CmsPage> CmsPages => Empty<CmsPage>();
     public IQueryable<CmsAsset> CmsAssets => Empty<CmsAsset>();
+        public IQueryable<CmsPageTranslation> CmsPageTranslations => Empty<CmsPageTranslation>();
         public IQueryable<OwnerProfile> OwnerProfiles => Empty<OwnerProfile>();
         public IQueryable<User> Users => Empty<User>();
         public Task<VehicleBrand?> GetVehicleBrandByIdAsync(int id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -140,7 +141,7 @@ public class SubmitDriverLicenseTests
         public Task<PricingRuleResponse?> GetPricingRuleResponseByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<PagedResult<VehicleListItemResponse>> GetOwnerVehiclesAsync(long ownerId, string? type, string? keyword, string? sortBy, int page, int pageSize, int? brandId, int? modelId, string? status, string? fuelType, string? seatCount, string? transmission, string? bodyType, string? bikeType, string? engineCapacity, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<VehicleImageResponse>> GetVehicleImageResponsesAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<VehicleFeatureResponse>> GetVehicleFeatureResponsesAsync(long vehicleId, string? lang = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<VehicleSurchargePolicy>> GetVehicleSurchargePoliciesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<VehicleSurchargePolicyResponse>> GetVehicleSurchargePolicyResponsesAsync(long vehicleId, bool includeInactive = true, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<VehicleDocument>> GetVehicleDocumentsAsync(long vehicleId, bool includeDeleted = false, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -156,7 +157,7 @@ public class SubmitDriverLicenseTests
         public Task<List<CatalogBrandResponse>> GetCatalogBrandsAsync(string? vehicleType, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<CatalogModelResponse>> GetCatalogModelsAsync(int? brandId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<CatalogVariantResponse>> GetCatalogVariantsAsync(int? modelId, string? vehicleType, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<List<CatalogFeatureResponse>> GetCatalogFeaturesAsync(string? vehicleType, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<List<CatalogFeatureResponse>> GetCatalogFeaturesAsync(string? vehicleType, string? lang = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<CatalogAreaResponse>> GetCatalogAreasAsync(string? province, int? pricingRegionId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<CatalogPricingRegionResponse>> GetCatalogPricingRegionsAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<bool> OwnerExistsAsync(long ownerId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -224,9 +225,9 @@ public class SubmitDriverLicenseTests
     {
         public Task<NotificationResponse> CreateAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default)
             => Task.FromResult(new NotificationResponse());
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null) => throw new NotImplementedException();
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null) => throw new NotImplementedException();
         public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<BroadcastNotificationResponse> BroadcastAsync(BroadcastNotificationRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     }

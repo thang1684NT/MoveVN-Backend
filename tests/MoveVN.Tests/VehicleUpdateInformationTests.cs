@@ -370,7 +370,8 @@ public class VehicleUpdateInformationTests
                 regionalPriceSync: RegionalSync,
                 receiptStore: null!,
                 unitOfWork: null!,
-                aiVehicleSearchClient: null!);
+                aiVehicleSearchClient: null!,
+                translatorClient: null!);
         }
 
         public static UpdateVehicleRequest ValidRequest() => new()

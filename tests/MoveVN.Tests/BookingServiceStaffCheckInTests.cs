@@ -36,11 +36,11 @@ public partial class BookingServiceStaffCheckInTests
 
     private sealed class FakeNotificationService : INotificationService
     {
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default)
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
             => throw new NotSupportedException();
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
-        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default)
+        public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null)
             => throw new NotSupportedException();
         public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
@@ -62,6 +62,8 @@ public partial class BookingServiceStaffCheckInTests
         public Task<Contract> CreateExtensionAsync(long previousContractId, int additionalDays, long createdBy, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task<bool> CancelPendingExtensionAsync(long contractId, string? reason, CancellationToken cancellationToken = default)
+            => throw new NotSupportedException();
+        public Task<bool> CancelPendingExtensionForBookingAsync(long bookingId, string? reason, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task SendForSigningAsync(long contractId, long senderId, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
@@ -110,7 +112,8 @@ public partial class BookingServiceStaffCheckInTests
         bool hasActiveContract,
         int startDateOffsetDays = -1,
         bool seedCheckOut = false,
-        FakeDisputeBookingWalletService? wallet = null, AppDbContext? database = null)
+        FakeDisputeBookingWalletService? wallet = null, AppDbContext? database = null,
+        MoveVN.Application.Modules.SystemConfigs.Interfaces.ISystemConfigService? systemConfig = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -190,7 +193,7 @@ public partial class BookingServiceStaffCheckInTests
             new CheckoutCloudinary(),
             null!,
             null!,
-            null!,
+            systemConfig!,
             NullLogger<BookingService>.Instance,
             null!,
             contractService,

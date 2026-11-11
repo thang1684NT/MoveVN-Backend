@@ -140,9 +140,9 @@ public class UploadNationalIdTests
 
     private sealed class FakeNotif : INotificationService
     {
-        public Task<PagedResult<MoveVN.Application.Modules.Notifications.DTOs.NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<PagedResult<MoveVN.Application.Modules.Notifications.DTOs.NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null) => throw new NotImplementedException();
         public Task<MoveVN.Application.Modules.Notifications.DTOs.NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<MoveVN.Application.Modules.Notifications.DTOs.NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<MoveVN.Application.Modules.Notifications.DTOs.NotificationResponse> MarkAsReadAsync(long id, CancellationToken cancellationToken = default, string? lang = null) => throw new NotImplementedException();
         public Task<MoveVN.Application.Modules.Notifications.DTOs.MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<MoveVN.Application.Modules.Notifications.DTOs.NotificationResponse> CreateAsync(MoveVN.Application.Modules.Notifications.DTOs.CreateNotificationRequest request, CancellationToken cancellationToken = default)
             => Task.FromResult(new MoveVN.Application.Modules.Notifications.DTOs.NotificationResponse());

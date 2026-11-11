@@ -77,11 +77,28 @@ public class BookingWalletService : IBookingWalletService
             ? Math.Max(booking.EscrowAmount, 0m) : 0m;
     }
 
+    public async Task<decimal> GetOutstandingBalanceAsync(Booking booking, CancellationToken ct = default)
+    {
+        // NetVerified already subtracts per-payment refunds and ignores Pending /
+        // Expired / Cancelled / Failed links, so a created-but-unpaid link is not
+        // mistaken for money in hand.
+        var payments = await _paymentRepo.FindAsync(p => p.BookingId == booking.Id, ct);
+        var collected = VerifiedBookingCollections.NetVerified(payments, booking.Id);
+        return RemainingBalanceCalculator.ComputeOutstanding(booking.TotalAmount, collected, 0m);
+    }
+
     public BookingCancellationQuote BuildCancellationQuote(Booking booking, decimal paidDeposit, DateTime now)
     {
         var cancellableStatuses = new[] { "Pending", "Approved", "DepositPaid" };
         var canCancel = cancellableStatuses.Contains(booking.Status) && now < booking.StartDate;
-        var calculation = BookingCancellationPolicy.Calculate(paidDeposit, booking.StartDate, now);
+
+        // The cancellation policy applies to the actual deposit only. If the customer
+        // prepaid rent (remaining balance / deposit top-up), that excess is not a
+        // deposit and must be returned in full — otherwise a 0% tier would keep money
+        // the customer never agreed to forfeit.
+        var policyBase = Math.Min(Math.Max(paidDeposit, 0m), Math.Max(booking.DepositAmount, 0m));
+        var prepaidExcess = Math.Max(paidDeposit - policyBase, 0m);
+        var calculation = BookingCancellationPolicy.Calculate(policyBase, booking.StartDate, now);
         var message = canCancel
             ? paidDeposit > 0 ? calculation.PolicyMessage : "Booking chưa thanh toán cọc nên được hủy miễn phí."
             : now >= booking.StartDate
@@ -95,7 +112,7 @@ public class BookingWalletService : IBookingWalletService
             HasPaidDeposit = paidDeposit > 0,
             PaidDepositAmount = paidDeposit,
             RefundPercent = paidDeposit > 0 ? calculation.RefundPercent : 100,
-            RefundAmount = calculation.RefundAmount,
+            RefundAmount = calculation.RefundAmount + prepaidExcess,
             ForfeitedAmount = calculation.ForfeitedAmount,
             HoursBeforePickup = Math.Max((booking.StartDate - now).TotalHours, 0),
             PolicyMessage = message,
@@ -173,6 +190,28 @@ public class BookingWalletService : IBookingWalletService
                 return;
             if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, ct))
                 throw new ValidationException(["Đang có tranh chấp, chưa thể giải ngân booking."]);
+
+            // Never pay the owner out of the deposit while the customer still owes the
+            // rent. Without this gate a 20% deposit is released as if it were the whole
+            // trip, shortchanging the owner and closing collection before the balance
+            // is actually paid. Manual paths throw a clear error before reaching here;
+            // background paths skip the booking instead of failing the whole batch.
+            var outstanding = await GetOutstandingBalanceAsync(booking, ct);
+            if (outstanding > 0m)
+            {
+                await _auditLog.LogAsync(null, "System", "Booking.EscrowReleaseHeld", "Booking", booking.Id,
+                    "Held", System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        reason = "CustomerOutstandingBalance",
+                        outstanding,
+                        booking.TotalAmount,
+                        settledAt,
+                    }), ct: ct);
+                _logger.LogWarning(
+                    "Escrow release skipped for booking {BookingId}: customer still owes {Outstanding:N0}đ.",
+                    booking.Id, outstanding);
+                return;
+            }
 
         // Cọc = tiền thuê trả trước: khi hoàn tất, toàn bộ escrow là của chủ xe sau khi trừ
         // phí nền tảng. Không trừ bồi thường tranh chấp, hoàn cọc hay phạt trễ từ escrow —
@@ -343,7 +382,15 @@ public class BookingWalletService : IBookingWalletService
         if (quote.PaidDepositAmount != booking.EscrowAmount)
             throw new ValidationException(["Số tiền cọc đã thay đổi; vui lòng tải lại trước khi hủy."]);
 
-        var settlement = EscrowSettlementCalculator.ForCancellation(quote.PaidDepositAmount, quote.RefundPercent);
+        // Policy applies to the deposit portion; any prepaid rent above the deposit
+        // (remaining-balance or extension top-up) is refunded in full.
+        var policyBase = Math.Min(Math.Max(quote.PaidDepositAmount, 0m), Math.Max(booking.DepositAmount, 0m));
+        var prepaidExcess = Math.Max(quote.PaidDepositAmount - policyBase, 0m);
+        var policySettlement = EscrowSettlementCalculator.ForCancellation(policyBase, quote.RefundPercent);
+        var settlement = policySettlement with
+        {
+            RefundAmount = policySettlement.RefundAmount + prepaidExcess,
+        };
         booking.CancellationRefundAmount = settlement.RefundAmount;
         booking.CancellationForfeitedAmount = settlement.ForfeitedAmount;
         booking.CancellationOwnerCompensation = settlement.OwnerAmount;
@@ -430,13 +477,20 @@ public class BookingWalletService : IBookingWalletService
 
         var paidPayments = await _paymentRepo.FindAsync(
             p => p.BookingId == booking.Id
-                && (p.Type == "BookingDeposit" || p.Type == "BookingDepositTopUp")
+                && (p.Type == "BookingDeposit"
+                    || p.Type == "BookingDepositTopUp"
+                    || p.Type == PaymentService.BookingBalanceType)
                 && p.Status == PaymentStatus.Paid,
             ct);
-        // Phân bổ khoản hoàn theo thứ tự payment. Không gán toàn bộ số tiền hoàn cho từng
-        // payment vì webhook/retry có thể để lại nhiều payment Paid cho cùng booking.
+        // Allocate the refund to prepaid rent first (it is always returned in full),
+        // then to the deposit that the policy actually governs. Multiple Paid rows can
+        // exist because of webhook retries, so never stamp the full refund on each.
         var refundRemaining = settlement.RefundAmount;
-        foreach (var payment in paidPayments.OrderBy(p => p.PaidAt ?? p.CreatedAt).ThenBy(p => p.Id))
+        foreach (var payment in paidPayments
+                     .OrderBy(p => p.Type == PaymentService.BookingBalanceType ? 0
+                         : p.Type == "BookingDepositTopUp" ? 1 : 2)
+                     .ThenBy(p => p.PaidAt ?? p.CreatedAt)
+                     .ThenBy(p => p.Id))
         {
             var alreadyRefunded = payment.RefundedAmount;
             var refundableForPayment = Math.Max(payment.Amount - alreadyRefunded, 0m);
@@ -448,7 +502,7 @@ public class BookingWalletService : IBookingWalletService
                 payment.Status = PaymentStatus.Refunded;
             else if (payment.RefundedAmount > 0m)
                 payment.Status = PaymentStatus.PartiallyRefunded;
-            payment.Note = $"Khách hủy booking: hoàn {quote.RefundPercent}% tiền cọc.";
+            payment.Note = $"Khách hủy booking: hoàn {quote.RefundPercent}% tiền cọc, hoàn đủ phần thuê trả trước.";
             _paymentRepo.Update(payment);
         }
 

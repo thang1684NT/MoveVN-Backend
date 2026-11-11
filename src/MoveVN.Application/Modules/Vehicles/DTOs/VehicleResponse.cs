@@ -54,6 +54,18 @@ public class VehicleResponse
     public DateTime CreatedAt { get; set; }
 }
 
+/// <summary>Owner/admin view: exposes the raw VI description plus the owner-provided EN copy.</summary>
+public class VehicleDetailResponse : VehicleResponse
+{
+    public string? DescriptionEn { get; set; }
+}
+
+/// <summary>Public view: only the resolved description, plus which locale it belongs to.</summary>
+public class PublicVehicleDetailResponse : VehicleResponse
+{
+    public string? ResolvedLocale { get; set; }
+}
+
 public class VehicleImageResponse
 {
     public long Id { get; set; }

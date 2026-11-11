@@ -8,11 +8,51 @@ public record AssistantHandoffRequest(bool Confirmed, string Subject, string Mes
 public record AssistantFeedbackRequest(Guid MessageId, bool Helpful);
 public record AssistantConversationResponse(Guid Id, string Status, long? TicketId, DateTime CreatedAt);
 public record AssistantMessageResponse(Guid Id, Guid ConversationId, string Content, string Status,
-    AssistantAnswer? Answer, string? ErrorCode, long? TicketMessageId, DateTime CreatedAt);
+    AssistantAnswer? Answer, string? ErrorCode, long? TicketMessageId, DateTime CreatedAt)
+{
+    public long? TurnSequence { get; init; }
+    public int? StateVersion { get; init; }
+    public int? DraftVersion { get; init; }
+    public DateTime? AcceptedAt { get; init; }
+    public DateTime? StartedAt { get; init; }
+    public DateTime? DeadlineAt { get; init; }
+    public DateTime? CompletedAt { get; init; }
+    public DateTime ServerNow { get; init; } = DateTime.UtcNow;
+    public string? Phase { get; init; }
+    public string? ProjectionStatus { get; init; }
+    public string? Outcome { get; init; }
+    public AssistantDiagnostics? Diagnostics { get; init; }
+}
+public record AssistantDiagnostics(string Code, bool Retryable, int? RetryAfterSeconds, string TraceId);
 public record AssistantTimelineItem(string Id, string Role, string Content, DateTime CreatedAt,
-    string Status, AssistantAnswer? Answer = null, Guid? RequestId = null, string? AttachmentUrls = null);
-public record AssistantHistoryItem(string Role, string Content);
-public record AssistantSource(int Id, int Version, string Title, string Slug, string Excerpt);
+    string Status, AssistantAnswer? Answer = null, Guid? RequestId = null, string? AttachmentUrls = null)
+{
+    public string? ErrorCode { get; init; }
+    public long? TurnSequence { get; init; }
+    public int? StateVersion { get; init; }
+    public int? DraftVersion { get; init; }
+    public DateTime? DeadlineAt { get; init; }
+    public string? Phase { get; init; }
+    public string? ProjectionStatus { get; init; }
+}
+public record AssistantHistoryItem(string Role, string Content)
+{
+    public Guid? MessageId { get; init; }
+    public DateTime? ReceivedAt { get; init; }
+    public JsonElement? References { get; init; }
+    public AssistantRentalPeriod? RentalPeriod { get; init; }
+}
+public record AssistantSource(int Id, int Version, string Title, string Slug, string Excerpt)
+{
+    public string? PolicyKey { get; init; }
+    public string? PolicyScope { get; init; }
+    public DateTime? EffectiveFromUtc { get; init; }
+    public DateTime? EffectiveToUtc { get; init; }
+    public int? SupersedesPageId { get; init; }
+    public string? ContentHash { get; init; }
+    public string? ChunkId { get; init; }
+    public DateTime? RetrievedAt { get; init; }
+}
 public record AssistantSourceReference(int Id, int Version);
 public record AssistantToolCall(string Name, JsonElement Arguments);
 public record AssistantToolResult(string Name, JsonElement Data);
@@ -20,15 +60,42 @@ public record AssistantAction(string Type, string? ResourceId = null);
 public record AssistantAnswer(string Content, IReadOnlyList<AssistantSource> Sources,
     IReadOnlyList<AssistantToolResult> Cards, IReadOnlyList<AssistantAction> Actions)
 {
+    public AssistantRentalPeriod? RentalPeriod { get; init; }
     public IReadOnlyList<AssistantBlock> Blocks { get; init; } = [];
     public IReadOnlyList<string> QuickReplies { get; init; } = [];
+    public string? Outcome { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public IReadOnlyList<AssistantToolResult> BusinessEvidence { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool PolicyVerified { get; init; }
 }
 public record AssistantPlan(string Query, IReadOnlyList<AssistantToolCall> Tools)
 {
+    public JsonElement? RentalPeriod { get; init; }
     public string? PolicyQuery { get; init; }
+    public string? Intent { get; init; }
 }
-public record AssistantRetrievalHit(int Id, int Version, string Excerpt);
-public record AssistantPolicyDocument(int Id, int Version, string Title, string Content);
+public record AssistantRentalPeriod(string? StartAt, string? EndAt);
+public record AssistantRetrievalHit(int Id, int Version, string Excerpt)
+{
+    public string? PolicyKey { get; init; }
+    public string? PolicyScope { get; init; }
+    public DateTime? EffectiveFromUtc { get; init; }
+    public DateTime? EffectiveToUtc { get; init; }
+    public int? SupersedesPageId { get; init; }
+    public string? ContentHash { get; init; }
+    public string? ChunkId { get; init; }
+}
+public record AssistantPolicyDocument(int Id, int Version, string Title, string Content)
+{
+    public string? PolicyKey { get; init; }
+    public string? PolicyScope { get; init; }
+    public DateTime? EffectiveFromUtc { get; init; }
+    public DateTime? EffectiveToUtc { get; init; }
+    public int? SupersedesPageId { get; init; }
+    public string? ContentHash { get; init; }
+    public string? ChunkId { get; init; }
+}
 public record AssistantCompletion(string Content, IReadOnlyList<AssistantSourceReference> Sources, bool SuggestHandoff)
 {
     // Set by the trusted adapter, never accepted as a provider-controlled flag.
@@ -37,6 +104,7 @@ public record AssistantCompletion(string Content, IReadOnlyList<AssistantSourceR
 }
 public record AssistantGenerationRequest(IReadOnlyList<AssistantHistoryItem> History,
     IReadOnlyList<AssistantSource> Sources, IReadOnlyList<AssistantToolResult> ToolResults);
+public record AssistantVerification(bool Supported, string ReasonCode);
 
 public interface IAssistantService
 {

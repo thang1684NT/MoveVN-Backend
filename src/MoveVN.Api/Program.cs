@@ -77,6 +77,7 @@ builder.Services.AddHangfireServer(options =>
     options.WorkerCount = 2;
 });
 builder.Services.AddScoped<BookingAutoCancelJob>();
+builder.Services.AddScoped<InspectionAutoConfirmJob>();
 builder.Services.AddScoped<VehicleEmbeddingJob>();
 builder.Services.AddScoped<AssistantIndexJob>();
 builder.Services.AddScoped<AssistantJob>();
@@ -284,6 +285,7 @@ builder.Services.AddRateLimiter(options =>
 {
     options.AddAuthPolicies();
     options.AddMiscPolicies();
+    options.AddContractPolicies();
     options.AddPolicy("AssistantWrite", context => RateLimitPartition.GetFixedWindowLimiter(
         context.User.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
             ?? context.Connection.RemoteIpAddress?.ToString() ?? "anonymous",
@@ -327,6 +329,12 @@ recurringJobManager.AddOrUpdate<BookingAutoCancelJob>(
     "*/5 * * * *",
     new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
+recurringJobManager.AddOrUpdate<InspectionAutoConfirmJob>(
+    "inspection-auto-confirm",
+    job => job.RunAsync(CancellationToken.None),
+    "* * * * *",
+    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
+
 app.UseGlobalExceptionMiddleware();
 app.Use(async (context, next) =>
 {
@@ -352,6 +360,7 @@ app.UseCors(frontendCorsPolicy);
 app.UseAuthentication();
 app.UseRateLimiter();
 app.UseAuthorization();
+app.UseMiddleware<MoveVN.Api.Middleware.AssistantSchemaReadinessMiddleware>();
 app.MapControllers();
 app.MapHealthChecks("/health/assistant", new Microsoft.AspNetCore.Diagnostics.HealthChecks.HealthCheckOptions
 {

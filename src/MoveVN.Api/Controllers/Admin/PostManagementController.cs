@@ -47,7 +47,7 @@ public class PostManagementController : BaseApiController
     }
 
     [HttpPost("vehicles")]
-    public async Task<ActionResult<ApiResponse<VehicleResponse>>> CreateVehicle(
+    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> CreateVehicle(
         [FromBody] CreateAdminVehicleRequest request,
         CancellationToken cancellationToken)
     {
@@ -80,7 +80,7 @@ public class PostManagementController : BaseApiController
     }
 
     [HttpGet("vehicles/{vehicleId}")]
-    public async Task<ActionResult<ApiResponse<VehicleResponse>>> GetVehicleById(
+    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> GetVehicleById(
         long vehicleId,
         CancellationToken cancellationToken = default)
     {
@@ -89,7 +89,7 @@ public class PostManagementController : BaseApiController
     }
 
     [HttpPut("vehicles/{vehicleId}")]
-    public async Task<ActionResult<ApiResponse<VehicleResponse>>> UpdateVehicle(
+    public async Task<ActionResult<ApiResponse<VehicleDetailResponse>>> UpdateVehicle(
         long vehicleId,
         [FromBody] UpdateAdminVehicleRequest request,
         CancellationToken cancellationToken)

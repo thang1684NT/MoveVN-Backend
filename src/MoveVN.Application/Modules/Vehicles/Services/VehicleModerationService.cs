@@ -206,7 +206,7 @@ public class VehicleModerationService : IVehicleModerationService
             : null;
 
         var images = await _repository.GetVehicleImageResponsesAsync(vehicle.Id, cancellationToken);
-        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, cancellationToken);
+        var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, null, cancellationToken);
         var documentEntities = await _repository.GetVehicleDocumentsAsync(vehicle.Id, includeDeleted: false, cancellationToken);
         var documents = documentEntities.Select(ToVehicleDocumentResponse).ToList();
 
@@ -228,6 +228,7 @@ public class VehicleModerationService : IVehicleModerationService
             LicensePlate = vehicle.LicensePlate,
             OdometerKm = vehicle.OdometerKm,
             Description = vehicle.Description,
+            DescriptionEn = vehicle.DescriptionEn,
             Address = vehicle.Address,
             AreaId = vehicle.AreaId,
             AreaName = area is not null ? $"{area.Province} - {area.District}" : null,

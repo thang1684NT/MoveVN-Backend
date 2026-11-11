@@ -1,0 +1,168 @@
+using System.Globalization;
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Microsoft.Extensions.Configuration;
+using MoveVN.Application.Modules.Assistant;
+
+namespace MoveVN.Infrastructure.Services.Assistant;
+
+/// <summary>Internal semantic proposals. The reducer, never model confidence, grants active state changes.</summary>
+public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguration configuration)
+{
+    public async Task<ConversationState> UnderstandAsync(ConversationState state, IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct)
+    {
+        if (history.Count == 0 || history[^1].Role != "user") throw new AssistantProviderException("AI_INVALID_RESPONSE");
+        AssistantStateReducer.Normalize(state);
+        var latest = history[^1].Content;
+        var turn = AssistantTurnExecution.Current;
+        var acceptedAt = turn?.AcceptedAt ?? DateTime.UtcNow;
+        var remainingMs = Math.Min(6000, turn?.ReasoningRemainingMs ?? 6000);
+        if (remainingMs <= 0) throw new AssistantProviderException("AI_TIMEOUT");
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        budget.CancelAfter(remainingMs);
+        var baseUrl = configuration["Assistant:BaseUrl"] ?? configuration["AI_SEARCH_BASE_URL"];
+        var key = configuration["Assistant:ApiKey"] ?? configuration["AI_SEARCH_API_KEY"];
+        if (!Uri.TryCreate(baseUrl, UriKind.Absolute, out var uri)
+            || uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback) || string.IsNullOrWhiteSpace(key))
+            throw new AssistantProviderException("AI_UNAVAILABLE");
+        var payload = new {
+            history = history.TakeLast(81).Select(item => new { role = item.Role, content = AssistantInputPolicy.Redact(item.Content),
+                messageId = item.MessageId, receivedAt = item.ReceivedAt, references = item.References, rentalPeriod = item.RentalPeriod }),
+            current_date = DateTime.SpecifyKind(acceptedAt, DateTimeKind.Utc).AddHours(7).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            state = RentalState(state), shown_cars = state.ShownVehicles.Take(20).Select(item => new {
+                car_id = item.Id, car_name = "Displayed vehicle " + item.Idx, daily_price = decimal.ToInt32(item.PricePerDay) }),
+            focus_car_id = state.FocusVehicleId
+        };
+        using var client = factory.CreateClient("Assistant");
+        using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(uri.ToString().TrimEnd('/') + "/assistant/understand")) {
+            Content = JsonContent.Create(payload, options: AgentJson.Options) };
+        request.Headers.Add("X-API-Key", key);
+        request.Headers.Add("X-Assistant-Budget-Ms", remainingMs.ToString(CultureInfo.InvariantCulture));
+        if (turn != null)
+        {
+            request.Headers.Add("X-Assistant-Request-Id", turn.MessageId.ToString("D"));
+            request.Headers.Add("X-Assistant-Accepted-At", DateTime.SpecifyKind(turn.AcceptedAt, DateTimeKind.Utc)
+                .ToString("O", CultureInfo.InvariantCulture));
+        }
+        var received = false;
+        try
+        {
+            using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
+            received = true;
+            turn?.RecordUsage(response);
+            await using var stream = await response.Content.ReadAsStreamAsync(budget.Token);
+            using var buffer = new MemoryStream();
+            var chunk = new byte[8192];
+            int read;
+            while ((read = await stream.ReadAsync(chunk, budget.Token)) > 0)
+            {
+                if (buffer.Length + read > 128 * 1024) throw new AssistantProviderException("AI_INVALID_RESPONSE");
+                buffer.Write(chunk, 0, read);
+            }
+            if (!response.IsSuccessStatusCode) throw new AssistantProviderException(response.StatusCode switch {
+                HttpStatusCode.TooManyRequests => "AI_RATE_LIMITED", HttpStatusCode.GatewayTimeout => "AI_TIMEOUT",
+                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "AI_INVALID_KEY", _ => "AI_PROVIDER_ERROR" });
+            buffer.Position = 0;
+            var result = (await JsonNode.ParseAsync(buffer, cancellationToken: budget.Token))?.AsObject()
+                ?? throw new AssistantProviderException("AI_INVALID_RESPONSE");
+            if (result["context_updates"] is not JsonObject updates) throw new AssistantProviderException("AI_INVALID_RESPONSE");
+            var evidence = result["slot_evidence"] as JsonObject;
+            var patch = new JsonObject();
+            var mappedEvidence = new JsonObject();
+            foreach (var (slot, value) in updates)
+            {
+                var mapped = Map(slot, latest, state);
+                if (mapped == null) continue; // Identity/contact and booking mutations are not filter state.
+                JsonNode? converted = value?.DeepClone();
+                if (value != null)
+                {
+                    if (slot == "seat_count")
+                    {
+                        if (!int.TryParse(Text(value), out var seats)) throw new AssistantProviderException("AI_INVALID_RESPONSE");
+                        converted = JsonValue.Create(seats);
+                    }
+                    else if (slot == "transmission") converted = JsonValue.Create(Text(value) switch { "automatic" => "Automatic", "manual" => "Manual", _ => Text(value) });
+                    else if (slot is "start_date" or "end_date" or "start_time" or "end_time")
+                    {
+                        converted = ComposeDate(slot, value, updates, state);
+                        if (converted == null) { state.InferredCandidates[slot] = value.DeepClone(); continue; }
+                    }
+                }
+                patch[mapped] = converted;
+                if (evidence?[slot] is JsonObject proof) mappedEvidence[mapped] = proof.DeepClone();
+            }
+            // Sparse absent fields retain their values and provenance. No summary or model ID grants authority.
+            AssistantStateReducer.Apply(state, patch, latest, turn?.MessageId, turn?.TurnSequence, mappedEvidence, acceptedAt);
+            var intent = Text(result["intent"]);
+            if (intent is { Length: > 0 and <= 80 } && intent.All(character => char.IsAsciiLetterUpper(character) || character is '_' || char.IsDigit(character)))
+                state.LastIntent = intent;
+            return state;
+        }
+        catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new AssistantProviderException("AI_TIMEOUT"); }
+        catch (HttpRequestException) { throw new AssistantProviderException("AI_PROVIDER_ERROR"); }
+        catch (Exception ex) when (ex is JsonException or InvalidOperationException or FormatException or OverflowException)
+        { throw new AssistantProviderException("AI_INVALID_RESPONSE"); }
+        finally
+        {
+            // A timed-out/lost HTTP response may have consumed tokens at the provider.
+            if (!received) turn?.RecordUsage(0, false);
+        }
+    }
+
+    private static JsonObject RentalState(ConversationState state)
+    {
+        var filters = state.ActiveFilters;
+        var result = new JsonObject();
+        foreach (var (filter, slot) in new Dictionary<string, string> {
+            ["province"] = "pickup_location", ["keyword"] = "car_name", ["fuelType"] = "fuel_type",
+            ["priceFrom"] = "min_price", ["dailyPriceTo"] = "max_price", ["priceTo"] = "budget" })
+            if (filters[filter] != null) result[slot] = filters[filter]!.DeepClone();
+        if (int.TryParse(Text(filters["seatsMin"]), out var seats)) result["seat_count"] = seats;
+        if (Text(filters["transmission"]) is string transmission) result["transmission"] = transmission.ToLowerInvariant() switch {
+            "automatic" or "at" => "automatic", "manual" or "mt" => "manual", _ => null };
+        if (state.FocusVehicleId.HasValue) result["car_id"] = state.FocusVehicleId.Value;
+        foreach (var (filter, dateSlot, timeSlot) in new[] { ("startAt", "start_date", "start_time"), ("endAt", "end_date", "end_time") })
+            if (DateTimeOffset.TryParse(Text(filters[filter]), out var date))
+            {
+                date = date.ToOffset(TimeSpan.FromHours(7));
+                result[dateSlot] = date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                // A browsing default must never become a confirmed booking time merely through persistence.
+                if (state.SlotEvidence.TryGetValue(filter, out var proof) && proof.Confirmation == "Confirmed" && proof.Precision != "DateOnly")
+                    result[timeSlot] = date.ToString("HH:mm", CultureInfo.InvariantCulture);
+            }
+        return result;
+    }
+
+    private static string? Map(string slot, string latest, ConversationState state) => slot switch {
+        "seat_count" => "seatsMin", "pickup_location" => "province", "transmission" => "transmission", "fuel_type" => "fuelType",
+        "brand" or "model" or "car_name" => "keyword", "min_price" => "priceFrom", "car_id" => "focusVehicleId",
+        "start_date" or "start_time" => "startAt", "end_date" or "end_time" => "endAt",
+        "max_price" or "budget" => Daily(latest) ? "dailyPriceTo" : state.ActiveFilters["dailyPriceTo"] != null && state.ActiveFilters["priceTo"] == null
+            && !AssistantInputPolicy.Fold(latest).Contains("tong") ? "dailyPriceTo" : "priceTo",
+        _ => null
+    };
+
+    private static bool Daily(string latest)
+    {
+        var text = AssistantInputPolicy.Fold(latest);
+        return text.Contains("/ngay") || text.Contains("moi ngay") || text.Contains("mot ngay") || text.Contains("per day");
+    }
+
+    private static JsonNode? ComposeDate(string slot, JsonNode value, JsonObject updates, ConversationState state)
+    {
+        var start = slot.StartsWith("start", StringComparison.Ordinal);
+        var filter = start ? "startAt" : "endAt";
+        DateTimeOffset.TryParse(Text(state.ActiveFilters[filter]), out var prior);
+        var dateText = Text(updates[start ? "start_date" : "end_date"]) ?? (prior == default ? null : prior.ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
+        if (dateText == null) return null;
+        var timeText = Text(updates[start ? "start_time" : "end_time"])
+            ?? (prior == default || !state.SlotEvidence.TryGetValue(filter, out var proof) || proof.Confirmation != "Confirmed" || proof.Precision == "DateOnly"
+                ? "08:00" : prior.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm", CultureInfo.InvariantCulture));
+        return DateTimeOffset.TryParseExact(dateText + "T" + timeText + ":00+07:00", "yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture,
+            DateTimeStyles.None, out var date) ? JsonValue.Create(date.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture)) : null;
+    }
+
+    private static string? Text(JsonNode? value) => value is JsonValue scalar && scalar.TryGetValue<string>(out var text) ? text : value?.ToJsonString();
+}

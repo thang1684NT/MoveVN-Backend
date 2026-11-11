@@ -248,11 +248,14 @@ public class PublicVehiclesController : BaseApiController
     }
 
     [HttpGet("{id}")]
-    public async Task<ActionResult<ApiResponse<VehicleResponse>>> GetVehicleDetail(
+    public async Task<ActionResult<ApiResponse<PublicVehicleDetailResponse>>> GetVehicleDetail(
         long id,
+        [FromQuery] string? lang,
         CancellationToken cancellationToken = default)
     {
-        var result = await _publicVehicleService.GetVehicleDetailAsync(id, cancellationToken);
+        var effectiveLang = MoveVN.Api.Extensions.LangResolver.Resolve(Request, lang);
+
+        var result = await _publicVehicleService.GetVehicleDetailAsync(id, effectiveLang, cancellationToken);
         return Success(result);
     }
 

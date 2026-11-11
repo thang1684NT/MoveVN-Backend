@@ -5,7 +5,10 @@ public record CreatePaymentLinkResponse(
     string QrCode,
     long OrderCode,
     string PaymentLinkId
-);
+)
+{
+    public string Status { get; init; } = "Ready";
+}
 
 public record WebhookPaymentData(
     long OrderCode,
@@ -44,4 +47,23 @@ public class BookingTopUpPaymentReceivedResponse
     public long BookingId { get; set; }
     public bool Paid { get; set; }
     public decimal Amount { get; set; }
+}
+
+/// <summary>
+/// Server-computed payment position of a booking. The outstanding amount is
+/// derived from verified paid payments only (never from a client value and never
+/// from a pending PayOS link), so the customer can never overpay or be shown a
+/// stale balance.
+/// </summary>
+public class BookingPaymentSummaryResponse
+{
+    public long BookingId { get; set; }
+    public decimal TotalAmount { get; set; }
+    public decimal DepositAmount { get; set; }
+    public decimal VerifiedCollected { get; set; }
+    public decimal OutstandingAmount { get; set; }
+    public decimal PendingPaymentAmount { get; set; }
+    public bool CanPayOutstanding { get; set; }
+    public string BookingStatus { get; set; } = string.Empty;
+    public string EscrowStatus { get; set; } = string.Empty;
 }
