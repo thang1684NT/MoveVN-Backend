@@ -35,7 +35,8 @@ public class OtpServiceTests
         }
 
         public Task SendDepositRequestAsync(string email, string customerName, string bookingCode, string vehicleName, decimal depositAmount, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task SendNotificationAsync(string email, string recipientName, string title, string body, CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task SendNotificationAsync(string email, string recipientName, string title, string body, CancellationToken cancellationToken = default, string? emailType = null) => Task.CompletedTask;
+        public Task SendBroadcastAsync(string email, string recipientName, string title, string body, long emailAccountId, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class NoOtpHttpClientFactory : IHttpClientFactory

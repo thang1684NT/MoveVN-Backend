@@ -12,6 +12,9 @@ public class EmailLogListItemResponse
     public int MaxAttempts { get; set; }
     public bool HasContent { get; set; }
     public string? LastError { get; set; }
+    public long? EmailAccountId { get; set; }
+    public string? EmailAccountCode { get; set; }
+    public string? FromEmail { get; set; }
     public DateTime CreatedAt { get; set; }
     public DateTime? SentAt { get; set; }
 }

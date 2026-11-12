@@ -64,12 +64,15 @@ public partial class ContractServiceTests
 
         public Task SendOtpAsync(string email, string otp, string purpose, CancellationToken cancellationToken = default) => Task.CompletedTask;
         public Task SendDepositRequestAsync(string email, string customerName, string bookingCode, string vehicleName, decimal depositAmount, CancellationToken cancellationToken = default) => Task.CompletedTask;
-        public Task SendNotificationAsync(string email, string recipientName, string title, string body, CancellationToken cancellationToken = default)
+        public Task SendNotificationAsync(string email, string recipientName, string title, string body, CancellationToken cancellationToken = default, string? emailType = null)
         {
             NotificationCount++;
             Notifications.Add((email, title));
             return Task.CompletedTask;
         }
+
+        public Task SendBroadcastAsync(string email, string recipientName, string title, string body, long emailAccountId, CancellationToken cancellationToken = default)
+            => SendNotificationAsync(email, recipientName, title, body, cancellationToken);
     }
 
     private sealed class FakePdfGenerator : IContractPdfGenerator

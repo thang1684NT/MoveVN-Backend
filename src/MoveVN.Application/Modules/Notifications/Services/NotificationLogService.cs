@@ -18,10 +18,10 @@ public sealed class NotificationLogService(INotificationLogRepository repository
             to.HasValue ? VietnamTime.StartOfDayUtc(DateOnly.FromDateTime(to.Value).AddDays(1)) : null);
     }
 
-    public Task<PagedResult<EmailLogListItemResponse>> GetEmailsAsync(string? keyword, string? status, string? emailType, DateTime? fromDate, DateTime? toDate, int page, int pageSize, CancellationToken ct)
+    public Task<PagedResult<EmailLogListItemResponse>> GetEmailsAsync(string? keyword, string? status, string? emailType, long? emailAccountId, DateTime? fromDate, DateTime? toDate, int page, int pageSize, CancellationToken ct)
     {
         var (start, end) = Range(fromDate, toDate);
-        return repository.GetEmailsAsync(keyword, status, emailType, start, end, page, pageSize, ct);
+        return repository.GetEmailsAsync(keyword, status, emailType, emailAccountId, start, end, page, pageSize, ct);
     }
 
     public Task<EmailLogDetailResponse?> GetEmailAsync(long id, CancellationToken ct) => repository.GetEmailAsync(id, false, ct);

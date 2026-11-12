@@ -1,6 +1,8 @@
 using System.Text.Json;
+using MoveVN.Application.Common;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
@@ -14,15 +16,18 @@ public class DbInitializer
     private readonly AppDbContext _context;
     private readonly IConfiguration _configuration;
     private readonly IPasswordHasherService _passwordHasherService;
+    private readonly IServiceProvider? _services;
 
     public DbInitializer(
         AppDbContext context,
         IConfiguration configuration,
-        IPasswordHasherService passwordHasherService)
+        IPasswordHasherService passwordHasherService,
+        IServiceProvider? services = null)
     {
         _context = context;
         _configuration = configuration;
         _passwordHasherService = passwordHasherService;
+        _services = services;
     }
 
     public async Task SeedAsync(CancellationToken cancellationToken = default)
@@ -31,6 +36,7 @@ public class DbInitializer
         await SeedDriverLicenseClassesAsync(cancellationToken);
         await SeedAdminAsync(cancellationToken);
         await SeedCmsPagesAsync(cancellationToken);
+        await SeedEmailAccountsAsync(cancellationToken);
     }
 
     private async Task SeedRolesAsync(CancellationToken cancellationToken)
@@ -247,6 +253,60 @@ public class DbInitializer
             RoleId = adminRole.Id,
             AssignedAt = DateTime.UtcNow
         }, cancellationToken);
+
+        await _context.SaveChangesAsync(cancellationToken);
+    }
+
+    private async Task SeedEmailAccountsAsync(CancellationToken cancellationToken)
+    {
+        if (await _context.EmailAccounts.AnyAsync(cancellationToken))
+        {
+            return;
+        }
+
+        var host = _configuration["SMTP_HOST"];
+        var fromEmail = _configuration["SMTP_FROM_EMAIL"];
+        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(fromEmail))
+        {
+            return;
+        }
+
+        var password = _configuration["SMTP_PASSWORD"];
+        var encryption = _services?.GetService(typeof(IEncryptionService)) as IEncryptionService;
+        var now = DateTime.UtcNow;
+        var account = new EmailAccount
+        {
+            Code = "DEFAULT",
+            DisplayName = "Tài khoản mặc định",
+            FromEmail = fromEmail.Trim(),
+            FromName = _configuration["SMTP_FROM_NAME"] ?? "MoveVN",
+            SmtpHost = host.Trim(),
+            SmtpPort = int.TryParse(_configuration["SMTP_PORT"], out var port) ? port : 587,
+            EnableSsl = !bool.TryParse(_configuration["SMTP_ENABLE_SSL"], out var ssl) || ssl,
+            SmtpUsername = _configuration["SMTP_USERNAME"],
+            SmtpPasswordEncrypted = string.IsNullOrWhiteSpace(password) || encryption is null
+                ? null
+                : encryption.Encrypt(password),
+            DailyQuota = 500,
+            SentToday = 0,
+            QuotaResetAt = EmailAccountQuota.NextResetAt(now),
+            IsActive = true,
+            CreatedAt = now,
+            UpdatedAt = now
+        };
+
+        _context.EmailAccounts.Add(account);
+        await _context.SaveChangesAsync(cancellationToken);
+
+        foreach (var emailType in new[] { "Otp", "DepositRequest", "Notification", "BookingReminder" })
+        {
+            _context.EmailRoutingRules.Add(new EmailRoutingRule
+            {
+                EmailType = emailType,
+                PrimaryEmailAccountId = account.Id,
+                UpdatedAt = now
+            });
+        }
 
         await _context.SaveChangesAsync(cancellationToken);
     }

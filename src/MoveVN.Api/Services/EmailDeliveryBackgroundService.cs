@@ -1,4 +1,6 @@
 using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common;
+using MoveVN.Application.Common.Interfaces;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Services;
 
@@ -108,6 +110,7 @@ public class EmailDeliveryBackgroundService : BackgroundService
         using var scope = _scopeFactory.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var smtpSender = scope.ServiceProvider.GetRequiredService<SmtpEmailSender>();
+        var accountResolver = scope.ServiceProvider.GetRequiredService<IEmailAccountResolver>();
         var emailLog = await dbContext.EmailLogs.SingleOrDefaultAsync(
             log => log.Id == emailLogId,
             cancellationToken);
@@ -116,14 +119,39 @@ public class EmailDeliveryBackgroundService : BackgroundService
             return;
         }
 
+        var now = DateTime.UtcNow;
+        var emailAccount = emailLog.EmailAccountId is long accountId
+            ? await accountResolver.GetByIdAsync(accountId, cancellationToken)
+            : await accountResolver.ResolveAsync(emailLog.EmailType, cancellationToken);
+
         try
         {
+            if (emailAccount is not null && !EmailAccountQuota.HasAvailable(emailAccount, now))
+            {
+                throw new EmailDeliverySkippedException(
+                    $"Email account '{emailAccount.Code}' is inactive or has reached its daily quota.");
+            }
+
             emailLog.AttemptCount++;
-            await smtpSender.DeliverQueuedAsync(emailLog, cancellationToken);
+            emailLog.EmailAccountId = emailAccount?.Id ?? emailLog.EmailAccountId;
+            await smtpSender.DeliverQueuedAsync(emailLog, emailAccount, cancellationToken);
             emailLog.Status = "Sent";
             emailLog.SentAt = DateTime.UtcNow;
             emailLog.LastError = null;
             emailLog.PayloadJson = null;
+
+            if (emailAccount is not null)
+            {
+                var nextResetAt = EmailAccountQuota.NextResetAt(now);
+                await dbContext.EmailAccounts
+                    .Where(account => account.Id == emailAccount.Id)
+                    .ExecuteUpdateAsync(setters => setters
+                        .SetProperty(account => account.SentToday, account =>
+                            account.QuotaResetAt <= now ? 1 : account.SentToday + 1)
+                        .SetProperty(account => account.QuotaResetAt, account =>
+                            account.QuotaResetAt <= now ? nextResetAt : account.QuotaResetAt)
+                        .SetProperty(account => account.UpdatedAt, now), CancellationToken.None);
+            }
         }
         catch (EmailDeliverySkippedException exception)
         {

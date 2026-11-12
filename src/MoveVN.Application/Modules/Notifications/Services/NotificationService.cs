@@ -1,3 +1,4 @@
+using MoveVN.Application.Common;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
@@ -25,6 +26,7 @@ public class NotificationService : INotificationService
     private readonly IEmailSender _emailSender;
     private readonly ISystemConfigService _systemConfigService;
     private readonly IBroadcastNotificationLogService _broadcastLogService;
+    private readonly IEmailAccountResolver _emailAccountResolver;
 
     public NotificationService(
         ICurrentUserContext currentUserContext,
@@ -33,7 +35,8 @@ public class NotificationService : INotificationService
         INotificationRealtimeDispatcher realtimeDispatcher,
         IEmailSender emailSender,
         ISystemConfigService systemConfigService,
-        IBroadcastNotificationLogService broadcastLogService)
+        IBroadcastNotificationLogService broadcastLogService,
+        IEmailAccountResolver emailAccountResolver)
     {
         _currentUserContext = currentUserContext;
         _userRepository = userRepository;
@@ -42,6 +45,7 @@ public class NotificationService : INotificationService
         _emailSender = emailSender;
         _systemConfigService = systemConfigService;
         _broadcastLogService = broadcastLogService;
+        _emailAccountResolver = emailAccountResolver;
     }
 
     public async Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
@@ -169,6 +173,27 @@ public class NotificationService : INotificationService
         var sendInApp = channel is "InApp" or "Both";
         var sendEmail = channel is "Email" or "Both";
 
+        EmailAccount? broadcastEmailAccount = null;
+        if (sendEmail)
+        {
+            if (request.EmailAccountId is not long emailAccountId)
+            {
+                throw new AppException(ErrorCode.VALIDATION_ERROR, ["Vui lòng chọn tài khoản email gửi."]);
+            }
+
+            broadcastEmailAccount = await _emailAccountResolver.GetByIdAsync(emailAccountId, cancellationToken)
+                ?? throw new AppException(ErrorCode.EMAIL_ACCOUNT_NOT_FOUND);
+            if (!broadcastEmailAccount.IsActive)
+            {
+                throw new AppException(ErrorCode.EMAIL_ACCOUNT_INACTIVE);
+            }
+
+            if (!EmailAccountQuota.HasAvailable(broadcastEmailAccount, DateTime.UtcNow))
+            {
+                throw new AppException(ErrorCode.EMAIL_ACCOUNT_QUOTA_EXCEEDED);
+            }
+        }
+
         var currentUserId = _currentUserContext.UserId ?? 0;
         var senderUser = await _userRepository.GetByIdAsync(currentUserId, cancellationToken);
         var senderRole = "Unknown";
@@ -187,6 +212,9 @@ public class NotificationService : INotificationService
             Title = request.Title,
             Body = request.Body,
             Channel = request.Channel,
+            EmailAccountId = broadcastEmailAccount?.Id,
+            EmailAccountCode = broadcastEmailAccount?.Code,
+            FromEmail = broadcastEmailAccount?.FromEmail,
             TargetType = request.TargetType,
             TargetRoles = targetRoles.ToList(),
             TargetUserIds = targetUserIds.ToList(),
@@ -255,12 +283,14 @@ public class NotificationService : INotificationService
             {
                 try
                 {
-                    await _emailSender.SendNotificationAsync(
+                    await _emailSender.SendBroadcastAsync(
                         target.Email,
                         target.FullName,
                         title,
                         body,
+                        broadcastEmailAccount!.Id,
                         cancellationToken);
+                    result.EmailQueuedCount++;
                 }
                 catch (Exception exception)
                 {
@@ -324,7 +354,8 @@ public class NotificationService : INotificationService
             user.FullName,
             notification.Title,
             notification.Body,
-            cancellationToken);
+            cancellationToken,
+            notification.Type == "BookingReminder" ? "BookingReminder" : null);
     }
 
     private static NotificationResponse Map(Notification notification, string? lang = null)

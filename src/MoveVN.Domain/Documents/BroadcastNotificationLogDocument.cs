@@ -16,6 +16,9 @@ public class BroadcastNotificationLogDocument
     public string Title { get; set; } = string.Empty;
     public string Body { get; set; } = string.Empty;
     public string Channel { get; set; } = string.Empty;
+    public long? EmailAccountId { get; set; }
+    public string? EmailAccountCode { get; set; }
+    public string? FromEmail { get; set; }
 
     public string TargetType { get; set; } = string.Empty;
     public List<string> TargetRoles { get; set; } = [];
