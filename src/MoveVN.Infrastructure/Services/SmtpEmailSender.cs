@@ -1,28 +1,38 @@
 using System.Net;
 using System.Net.Mail;
 using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Domain.Entities;
+using MoveVN.Infrastructure.Persistence;
 using System.Text.Json;
 
 namespace MoveVN.Infrastructure.Services;
 
 public class SmtpEmailSender : IEmailSender
 {
+    private readonly IEncryptionService _encryption;
     private readonly IConfiguration _configuration;
     private readonly ILogger<SmtpEmailSender> _logger;
+    private readonly AppDbContext _context;
 
-    public SmtpEmailSender(IConfiguration configuration, ILogger<SmtpEmailSender> logger)
+    public SmtpEmailSender(
+        IEncryptionService encryption,
+        IConfiguration configuration,
+        ILogger<SmtpEmailSender> logger,
+        AppDbContext context)
     {
+        _encryption = encryption;
         _configuration = configuration;
         _logger = logger;
+        _context = context;
     }
 
-    public async Task DeliverQueuedAsync(EmailLog emailLog, CancellationToken cancellationToken = default)
+    public async Task DeliverQueuedAsync(EmailLog emailLog, EmailAccount? account = null, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(emailLog.PayloadJson))
         {
@@ -34,7 +44,7 @@ public class SmtpEmailSender : IEmailSender
             case "Otp":
                 var otp = JsonSerializer.Deserialize<OtpEmailPayload>(emailLog.PayloadJson)
                     ?? throw new InvalidOperationException($"Email log {emailLog.Id} has an invalid OTP payload.");
-                await SendOtpAsync(emailLog.RecipientEmail, otp.Otp, otp.Purpose, cancellationToken);
+                await SendOtpAsync(emailLog.RecipientEmail, otp.Otp, otp.Purpose, account, cancellationToken);
                 break;
             case "DepositRequest":
                 var deposit = JsonSerializer.Deserialize<DepositEmailPayload>(emailLog.PayloadJson)
@@ -45,9 +55,12 @@ public class SmtpEmailSender : IEmailSender
                     deposit.BookingCode,
                     deposit.VehicleName,
                     deposit.DepositAmount,
+                    account,
                     cancellationToken);
                 break;
             case "Notification":
+            case "BookingReminder":
+            case "Broadcast":
                 var notification = JsonSerializer.Deserialize<NotificationEmailPayload>(emailLog.PayloadJson)
                     ?? throw new InvalidOperationException($"Email log {emailLog.Id} has an invalid notification payload.");
                 await SendNotificationAsync(
@@ -55,6 +68,7 @@ public class SmtpEmailSender : IEmailSender
                     notification.RecipientName,
                     notification.Title,
                     notification.Body,
+                    account,
                     cancellationToken);
                 break;
             default:
@@ -62,54 +76,21 @@ public class SmtpEmailSender : IEmailSender
         }
     }
 
-    public async Task SendDepositRequestAsync(string email, string customerName, string bookingCode, string vehicleName, decimal depositAmount, CancellationToken cancellationToken = default)
+    public Task SendDepositRequestAsync(string email, string customerName, string bookingCode, string vehicleName, decimal depositAmount, CancellationToken cancellationToken = default)
+        => SendDepositRequestAsync(email, customerName, bookingCode, vehicleName, depositAmount, null, cancellationToken);
+
+    private async Task SendDepositRequestAsync(string email, string customerName, string bookingCode, string vehicleName, decimal depositAmount, EmailAccount? account, CancellationToken cancellationToken)
     {
-        var host = _configuration["SMTP_HOST"];
-        var fromEmail = _configuration["SMTP_FROM_EMAIL"];
-
-        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(fromEmail))
-        {
-            _logger.LogWarning("SMTP is not configured. Skipped sending deposit email to {Email} for booking {BookingCode}", email, bookingCode);
-            throw new EmailDeliverySkippedException("SMTP is not configured.");
-        }
-
-        var port = int.TryParse(_configuration["SMTP_PORT"], out var parsedPort) ? parsedPort : 587;
-        var username = _configuration["SMTP_USERNAME"];
-        var password = _configuration["SMTP_PASSWORD"];
-        var fromName = _configuration["SMTP_FROM_NAME"] ?? "MoveVN";
-        var enableSsl = !bool.TryParse(_configuration["SMTP_ENABLE_SSL"], out var parsedSsl) || parsedSsl;
-
-        using var message = new MailMessage
-        {
-            From = new MailAddress(fromEmail, fromName),
-            Subject = "Yêu cầu đặt cọc cho đơn thuê xe - MoveVN",
-            Body = BuildDepositEmailBody(customerName, bookingCode, vehicleName, depositAmount),
-            IsBodyHtml = true
-        };
-        message.To.Add(email);
-
-        using var client = new SmtpClient(host, port)
-        {
-            EnableSsl = enableSsl
-        };
-
-        if (!string.IsNullOrWhiteSpace(username))
-        {
-            client.Credentials = new NetworkCredential(username, password);
-        }
-
-        try
-        {
-            await client.SendMailAsync(message, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            _logger.LogError(ex, "Failed to send deposit email to {Email}", email);
-            throw;
-        }
+        var settings = ResolveSettings(account);
+        var subject = "Yêu cầu đặt cọc cho đơn thuê xe - MoveVN";
+        var body = BuildDepositEmailBody(customerName, bookingCode, vehicleName, depositAmount);
+        await SendAsync(settings, email, subject, body, cancellationToken);
     }
 
-    public async Task SendNotificationAsync(string email, string recipientName, string title, string body, CancellationToken cancellationToken = default)
+    public Task SendNotificationAsync(string email, string recipientName, string title, string body, CancellationToken cancellationToken = default, string? emailType = null)
+        => SendNotificationAsync(email, recipientName, title, body, null, cancellationToken);
+
+    private async Task SendNotificationAsync(string email, string recipientName, string title, string body, EmailAccount? account, CancellationToken cancellationToken)
     {
         if (bool.TryParse(_configuration["NOTIFICATION_EMAIL_ENABLED"], out var enabled) && !enabled)
         {
@@ -117,103 +98,131 @@ public class SmtpEmailSender : IEmailSender
             throw new EmailDeliverySkippedException("Notification email is disabled.");
         }
 
+        var settings = ResolveSettings(account);
+        var subject = BuildNotificationSubject(title);
+        var htmlBody = BuildNotificationEmailBody(recipientName, title, body);
+        await SendAsync(settings, email, subject, htmlBody, cancellationToken);
+    }
+
+    public async Task SendBroadcastAsync(string email, string recipientName, string title, string body, long emailAccountId, CancellationToken cancellationToken = default)
+    {
+        var account = await _context.EmailAccounts
+            .AsNoTracking()
+            .FirstOrDefaultAsync(item => item.Id == emailAccountId, cancellationToken);
+        await SendNotificationAsync(email, recipientName, title, body, account, cancellationToken);
+    }
+
+    public Task SendOtpAsync(string email, string otp, string purpose, CancellationToken cancellationToken = default)
+        => SendOtpAsync(email, otp, purpose, null, cancellationToken);
+
+    private async Task SendOtpAsync(string email, string otp, string purpose, EmailAccount? account, CancellationToken cancellationToken)
+    {
+        var settings = ResolveSettings(account, otpFallback: true);
+        var subject = $"MoveVN OTP - {OtpPurposeLabels.GetLabel(purpose)}";
+        var body = BuildOtpEmailBody(otp, purpose);
+        await SendAsync(settings, email, subject, body, cancellationToken);
+    }
+
+    public async Task SendTestAsync(EmailAccount account, string toEmail, CancellationToken cancellationToken = default)
+    {
+        var settings = ResolveSettings(account);
+        var body = $$"""
+        <div style="font-family:Arial,sans-serif;line-height:1.6;color:#111827;max-width:600px;margin:0 auto">
+            <h2 style="color:#4c1d95">MoveVN - Email test</h2>
+            <p>Tài khoản <strong>{{WebUtility.HtmlEncode(account.DisplayName)}}</strong> đã gửi thử thành công.</p>
+            <p>Email gửi: <strong>{{WebUtility.HtmlEncode(account.FromEmail)}}</strong></p>
+            <p style="color:#6b7280;font-size:12px">Đây là email kiểm tra cấu hình SMTP.</p>
+        </div>
+        """;
+        await SendAsync(settings, toEmail, "MoveVN - Email test", body, cancellationToken);
+    }
+
+    private SmtpSettings ResolveSettings(EmailAccount? account, bool otpFallback = false)
+    {
+        if (account is not null)
+        {
+            if (string.IsNullOrWhiteSpace(account.SmtpHost) || string.IsNullOrWhiteSpace(account.FromEmail))
+            {
+                throw new EmailDeliverySkippedException("Email account is missing SMTP host or from email.");
+            }
+
+            var password = string.IsNullOrWhiteSpace(account.SmtpPasswordEncrypted)
+                ? null
+                : _encryption.Decrypt(account.SmtpPasswordEncrypted);
+
+            return new SmtpSettings(
+                account.SmtpHost,
+                account.SmtpPort,
+                account.FromEmail,
+                account.FromName,
+                account.ReplyToEmail,
+                account.EnableSsl,
+                account.SmtpUsername,
+                password);
+        }
+
         var host = _configuration["SMTP_HOST"];
         var fromEmail = _configuration["SMTP_FROM_EMAIL"];
-
         if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(fromEmail))
         {
-            _logger.LogWarning("SMTP is not configured. Skipped notification email to {Email}", email);
+            if (otpFallback)
+            {
+                _logger.LogWarning("==================================================");
+                _logger.LogWarning("SMTP HOST NOT CONFIG. OTP email skipped (code redacted for security).");
+                _logger.LogWarning("==================================================");
+                throw new EmailDeliverySkippedException("SMTP is not configured; OTP was not written to the application log.");
+            }
+
+            _logger.LogWarning("SMTP is not configured. Skipped email delivery.");
             throw new EmailDeliverySkippedException("SMTP is not configured.");
         }
 
         var port = int.TryParse(_configuration["SMTP_PORT"], out var parsedPort) ? parsedPort : 587;
-        var username = _configuration["SMTP_USERNAME"];
-        var password = _configuration["SMTP_PASSWORD"];
-        var fromName = _configuration["SMTP_FROM_NAME"] ?? "MoveVN";
         var enableSsl = !bool.TryParse(_configuration["SMTP_ENABLE_SSL"], out var parsedSsl) || parsedSsl;
 
-        try
-        {
-            using var message = new MailMessage
-            {
-                From = new MailAddress(fromEmail, fromName),
-                Subject = BuildNotificationSubject(title),
-                Body = BuildNotificationEmailBody(recipientName, title, body),
-                IsBodyHtml = true
-            };
-            message.To.Add(email);
-
-            using var client = new SmtpClient(host, port)
-            {
-                EnableSsl = enableSsl
-            };
-
-            if (!string.IsNullOrWhiteSpace(username))
-            {
-                client.Credentials = new NetworkCredential(username, password);
-            }
-
-            await client.SendMailAsync(message, cancellationToken);
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException)
-        {
-            _logger.LogError(ex, "Failed to send notification email to {Email}", email);
-            throw;
-        }
+        return new SmtpSettings(
+            host,
+            port,
+            fromEmail,
+            _configuration["SMTP_FROM_NAME"] ?? "MoveVN",
+            null,
+            enableSsl,
+            _configuration["SMTP_USERNAME"],
+            _configuration["SMTP_PASSWORD"]);
     }
 
-    public async Task SendOtpAsync(string email, string otp, string purpose, CancellationToken cancellationToken = default)
+    private async Task SendAsync(SmtpSettings settings, string email, string subject, string body, CancellationToken cancellationToken)
     {
-        var host = _configuration["SMTP_HOST"];
-        var fromEmail = _configuration["SMTP_FROM_EMAIL"];
-
-        if (string.IsNullOrWhiteSpace(host) || string.IsNullOrWhiteSpace(fromEmail))
-        {
-            _logger.LogWarning("==================================================");
-            _logger.LogWarning("SMTP HOST NOT CONFIG. OTP email skipped (code redacted for security).");
-            _logger.LogWarning("Email Target: {Email}", email);
-            _logger.LogWarning("OTP Purpose: {Purpose}", purpose);
-            _logger.LogWarning("==================================================");
-            throw new EmailDeliverySkippedException("SMTP is not configured; OTP was not written to the application log.");
-        }
-
-        var port = int.TryParse(_configuration["SMTP_PORT"], out var parsedPort) ? parsedPort : 587;
-        var username = _configuration["SMTP_USERNAME"];
-        var password = _configuration["SMTP_PASSWORD"];
-        var fromName = _configuration["SMTP_FROM_NAME"] ?? "MoveVN";
-        var enableSsl = !bool.TryParse(_configuration["SMTP_ENABLE_SSL"], out var parsedSsl) || parsedSsl;
-
         using var message = new MailMessage
         {
-            From = new MailAddress(fromEmail, fromName),
-            Subject = $"MoveVN OTP - {OtpPurposeLabels.GetLabel(purpose)}",
-            Body = BuildOtpEmailBody(otp, purpose),
+            From = new MailAddress(settings.FromEmail, settings.FromName),
+            Subject = subject,
+            Body = body,
             IsBodyHtml = true
         };
         message.To.Add(email);
-
-        using var client = new SmtpClient(host, port)
+        if (!string.IsNullOrWhiteSpace(settings.ReplyToEmail))
         {
-            EnableSsl = enableSsl
+            message.ReplyToList.Add(new MailAddress(settings.ReplyToEmail));
+        }
+
+        using var client = new SmtpClient(settings.Host, settings.Port)
+        {
+            EnableSsl = settings.EnableSsl
         };
 
-        if (!string.IsNullOrWhiteSpace(username))
+        if (!string.IsNullOrWhiteSpace(settings.Username))
         {
-            client.Credentials = new NetworkCredential(username, password);
+            client.Credentials = new NetworkCredential(settings.Username, settings.Password);
         }
 
         try
         {
             await client.SendMailAsync(message, cancellationToken);
         }
-        catch (Exception exception)
+        catch (Exception exception) when (exception is not OperationCanceledException)
         {
-            _logger.LogError(exception, "SMTP failed to send OTP to {Email}. OTP code redacted.", email);
-            _logger.LogWarning("==================================================");
-            _logger.LogWarning("SMTP FAILED — OTP delivery failed (code redacted for security).");
-            _logger.LogWarning("Email Target: {Email}", email);
-            _logger.LogWarning("OTP Purpose: {Purpose}", purpose);
-            _logger.LogWarning("==================================================");
+            _logger.LogError(exception, "Failed to send email to {Email} via {Host}:{Port}", email, settings.Host, settings.Port);
             throw;
         }
     }
@@ -288,4 +297,14 @@ public class SmtpEmailSender : IEmailSender
         </div>
         """;
     }
+
+    private sealed record SmtpSettings(
+        string Host,
+        int Port,
+        string FromEmail,
+        string FromName,
+        string? ReplyToEmail,
+        bool EnableSsl,
+        string? Username,
+        string? Password);
 }

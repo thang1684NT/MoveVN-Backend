@@ -48,14 +48,34 @@ public class QueuedEmailSender : IEmailSender
         string recipientName,
         string title,
         string body,
-        CancellationToken cancellationToken = default)
-        => EnqueueAsync(
-            "Notification",
+        CancellationToken cancellationToken = default,
+        string? emailType = null)
+    {
+        var resolvedType = string.IsNullOrWhiteSpace(emailType) ? "Notification" : emailType.Trim();
+        return EnqueueAsync(
+            resolvedType,
             email,
             recipientName,
             $"MoveVN - {NormalizeSubject(title)}",
             new NotificationEmailPayload(recipientName, title, body),
             cancellationToken);
+    }
+
+    public Task SendBroadcastAsync(
+        string email,
+        string recipientName,
+        string title,
+        string body,
+        long emailAccountId,
+        CancellationToken cancellationToken = default)
+        => EnqueueAsync(
+            "Broadcast",
+            email,
+            recipientName,
+            $"MoveVN - {NormalizeSubject(title)}",
+            new NotificationEmailPayload(recipientName, title, body),
+            cancellationToken,
+            emailAccountId);
 
     private async Task EnqueueAsync<TPayload>(
         string emailType,
@@ -63,7 +83,8 @@ public class QueuedEmailSender : IEmailSender
         string? recipientName,
         string subject,
         TPayload payload,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        long? emailAccountId = null)
     {
         using var scope = _scopeFactory.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -76,6 +97,7 @@ public class QueuedEmailSender : IEmailSender
             Subject = subject,
             PayloadJson = JsonSerializer.Serialize(payload),
             ContentPreview = BuildContentPreview(emailType, payload, scope.ServiceProvider.GetRequiredService<IEncryptionService>()),
+            EmailAccountId = emailAccountId,
             Status = "Pending",
             AttemptCount = 0,
             MaxAttempts = 3,
@@ -100,6 +122,10 @@ public class QueuedEmailSender : IEmailSender
                 encryption.Encrypt($"Mã OTP: {otp.Otp}\nMục đích: {OtpPurposeLabels.GetLabel(otp.Purpose)}"),
             "Notification" when payload is NotificationEmailPayload notification =>
                 $"{notification.Title}\n\n{notification.Body}",
+            "BookingReminder" when payload is NotificationEmailPayload reminder =>
+                $"{reminder.Title}\n\n{reminder.Body}",
+            "Broadcast" when payload is NotificationEmailPayload broadcast =>
+                $"{broadcast.Title}\n\n{broadcast.Body}",
             "DepositRequest" when payload is DepositEmailPayload deposit =>
                 $"Yêu cầu đặt cọc cho booking {deposit.BookingCode} - xe {deposit.VehicleName}: {deposit.DepositAmount:N0}đ.",
             _ => null

@@ -14,10 +14,11 @@ public class NotificationLogsController(INotificationLogService service) : BaseA
     [HttpGet("emails")]
     public async Task<ActionResult<ApiResponse<PagedResult<EmailLogListItemResponse>>>> GetEmails(
         [FromQuery] string? keyword, [FromQuery] string? status, [FromQuery] string? emailType,
+        [FromQuery] long? emailAccountId,
         [FromQuery] DateTime? fromDate, [FromQuery] DateTime? toDate, [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10, CancellationToken cancellationToken = default)
     {
-        try { return Success(await service.GetEmailsAsync(keyword, status, emailType, fromDate, toDate, page, pageSize, cancellationToken)); }
+        try { return Success(await service.GetEmailsAsync(keyword, status, emailType, emailAccountId, fromDate, toDate, page, pageSize, cancellationToken)); }
         catch (NotificationLogDateException ex) { return BadRequest(ApiResponse<object>.Failed("NOTIFICATION_LOG_DATE_RANGE_INVALID", ex.Message)); }
     }
 

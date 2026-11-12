@@ -85,7 +85,7 @@ public class NotificationVietnameseTextTests
             new Notification { Id = 4, UserId = 1, Type = "OwnerVerification", Title = title, Body = body, Channel = "Email" });
         await db.SaveChangesAsync();
         var realtime = new Realtime();
-        var service = new NotificationService(new CurrentUser(), null!, new NotificationRepository(db), realtime, null!, null!, null!);
+        var service = new NotificationService(new CurrentUser(), null!, new NotificationRepository(db), realtime, null!, null!, null!, null!);
 
         var page = await service.GetMineAsync(true, 1, 20);
         page.TotalCount.Should().Be(2);

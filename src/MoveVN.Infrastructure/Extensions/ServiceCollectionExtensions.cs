@@ -45,6 +45,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MoveVN.Application.Modules.Owner.Interfaces.IOwnerDashboardRepository, OwnerDashboardRepository>();
         services.AddScoped<MoveVN.Application.Modules.Vehicles.Interfaces.IFavoriteVehicleRepository, FavoriteVehicleRepository>();
         services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.INotificationLogRepository, MoveVN.Infrastructure.Persistence.Repositories.NotificationLogRepository>();
+        services.AddScoped<MoveVN.Application.Modules.EmailAccounts.Interfaces.IEmailAccountService, EmailAccountService>();
+        services.AddScoped<IEmailAccountResolver, EmailAccountResolver>();
         var connectionString = configuration.GetConnectionString("DefaultConnection")
             ?? throw new InvalidOperationException("DefaultConnection is not configured.");
         connectionString = PostgresConnectionSettings.Normalize(connectionString);

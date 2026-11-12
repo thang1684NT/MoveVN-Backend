@@ -71,7 +71,7 @@ public class BookingReminderEmailTests
             ((UserLookup)users).Db = Db;
             // CreateAsync does not use the current-user or broadcast dependencies.
             Notifications = new NotificationService(null!, users, new NotificationRepository(Db), new Realtime(),
-                new QueuedEmailSender(provider.GetRequiredService<IServiceScopeFactory>()), Config, null!);
+                new QueuedEmailSender(provider.GetRequiredService<IServiceScopeFactory>()), Config, null!, null!);
             Worker = new BookingReminderBackgroundService(provider.GetRequiredService<IServiceScopeFactory>(), NullLogger<BookingReminderBackgroundService>.Instance);
             Db.Users.AddRange(new User { Id = 10, FullName = "Khách hàng", Email = "customer@example.invalid" },
                 new User { Id = 20, FullName = "Chủ xe", Email = "owner@example.invalid" },
@@ -109,7 +109,7 @@ public class BookingReminderEmailTests
         app.Should().OnlyContain(n => n.Title == title && !n.IsRead);
         var email = await f.Db.EmailLogs.ToListAsync();
         email.Select(e => e.RecipientEmail).Should().BeEquivalentTo(new[] { "customer@example.invalid", "owner@example.invalid" });
-        email.Should().OnlyContain(e => e.EmailType == "Notification" && e.Status == "Pending" && e.AttemptCount == 0);
+        email.Should().OnlyContain(e => e.EmailType == "BookingReminder" && e.Status == "Pending" && e.AttemptCount == 0);
         foreach (var row in email)
         {
             using var payload = JsonDocument.Parse(row.PayloadJson!);
