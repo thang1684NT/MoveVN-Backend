@@ -16,6 +16,8 @@ public class EmailLog
     public DateTime? ProcessingStartedAt { get; set; }
     public DateTime? SentAt { get; set; }
     public string? LastError { get; set; }
+    public long? EmailAccountId { get; set; }
+    public EmailAccount? EmailAccount { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
     public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
 }

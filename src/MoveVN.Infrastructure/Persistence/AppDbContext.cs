@@ -57,6 +57,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<DriverLicenseClass> DriverLicenseClasses => Set<DriverLicenseClass>();
     public DbSet<DriverLicenseClassCompatibility> DriverLicenseClassCompatibility => Set<DriverLicenseClassCompatibility>();
     public DbSet<EmailLog> EmailLogs => Set<EmailLog>();
+    public DbSet<EmailAccount> EmailAccounts => Set<EmailAccount>();
+    public DbSet<EmailRoutingRule> EmailRoutingRules => Set<EmailRoutingRule>();
     public DbSet<ExtensionRequest> ExtensionRequests => Set<ExtensionRequest>();
     public DbSet<FeatureFlag> FeatureFlags => Set<FeatureFlag>();
     public DbSet<FavoriteVehicle> FavoriteVehicles => Set<FavoriteVehicle>();
@@ -287,7 +289,37 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .WithMany()
             .HasForeignKey(entity => entity.BookingSurchargeTermId)
             .OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<EmailAccount>().ToTable("EmailAccounts");
+        builder.Entity<EmailAccount>().HasIndex(entity => entity.Code).IsUnique();
+        builder.Entity<EmailAccount>().Property(entity => entity.Code).HasMaxLength(50);
+        builder.Entity<EmailAccount>().Property(entity => entity.DisplayName).HasMaxLength(150);
+        builder.Entity<EmailAccount>().Property(entity => entity.FromEmail).HasMaxLength(320);
+        builder.Entity<EmailAccount>().Property(entity => entity.FromName).HasMaxLength(200);
+        builder.Entity<EmailAccount>().Property(entity => entity.ReplyToEmail).HasMaxLength(320);
+        builder.Entity<EmailAccount>().Property(entity => entity.SmtpHost).HasMaxLength(255);
+        builder.Entity<EmailAccount>().Property(entity => entity.SmtpUsername).HasMaxLength(320);
+        builder.Entity<EmailAccount>().Property(entity => entity.SmtpPasswordEncrypted).HasColumnType("text");
+        builder.Entity<EmailAccount>().Property(entity => entity.LastTestResult).HasMaxLength(500);
+        builder.Entity<EmailRoutingRule>().ToTable("EmailRoutingRules");
+        builder.Entity<EmailRoutingRule>().HasIndex(entity => entity.EmailType).IsUnique();
+        builder.Entity<EmailRoutingRule>().Property(entity => entity.EmailType).HasMaxLength(50);
+        builder.Entity<EmailRoutingRule>()
+            .HasOne(entity => entity.PrimaryEmailAccount)
+            .WithMany()
+            .HasForeignKey(entity => entity.PrimaryEmailAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
+        builder.Entity<EmailRoutingRule>()
+            .HasOne(entity => entity.FallbackEmailAccount)
+            .WithMany()
+            .HasForeignKey(entity => entity.FallbackEmailAccountId)
+            .OnDelete(DeleteBehavior.Restrict);
         builder.Entity<EmailLog>().HasIndex(entity => new { entity.Status, entity.NextAttemptAt });
+        builder.Entity<EmailLog>().HasIndex(entity => entity.EmailAccountId);
+        builder.Entity<EmailLog>()
+            .HasOne(entity => entity.EmailAccount)
+            .WithMany()
+            .HasForeignKey(entity => entity.EmailAccountId)
+            .OnDelete(DeleteBehavior.SetNull);
         builder.Entity<EmailLog>().Property(entity => entity.EmailType).HasMaxLength(50);
         builder.Entity<EmailLog>().Property(entity => entity.RecipientEmail).HasMaxLength(320);
         builder.Entity<EmailLog>().Property(entity => entity.RecipientName).HasMaxLength(200);

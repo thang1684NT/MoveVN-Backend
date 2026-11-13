@@ -28,7 +28,7 @@ public class DashboardAndNotificationLogServiceTests
             new EmailLog { Id = 3, RecipientEmail = "three@example.com", Subject = "Other", EmailType = "Other", Status = "Failed", CreatedAt = date });
         await db.SaveChangesAsync();
         var repo = new NotificationLogRepository(db);
-        var result = await repo.GetEmailsAsync("booking", "Sent", "Otp", date, date.AddDays(2), 2, 1, default);
+        var result = await repo.GetEmailsAsync("booking", "Sent", "Otp", null, date, date.AddDays(2), 2, 1, default);
         Assert.Equal(2, result.TotalCount);
         Assert.Equal(1, result.PageSize);
         Assert.Single(result.Items);
@@ -81,9 +81,9 @@ public class DashboardAndNotificationLogServiceTests
     {
         var repo = new NotificationRepositoryFake();
         var service = CreateService(repo, false);
-        await Assert.ThrowsAsync<NotificationLogDateException>(() => service.GetEmailsAsync(null, null, null, new DateTime(2026, 11, 2), new DateTime(2026, 11, 1), 1, 10, default));
+        await Assert.ThrowsAsync<NotificationLogDateException>(() => service.GetEmailsAsync(null, null, null, null, new DateTime(2026, 11, 2), new DateTime(2026, 11, 1), 1, 10, default));
         Assert.False(repo.Queried);
-        await service.GetEmailsAsync(null, null, null, new DateTime(2026, 11, 1, 12, 0, 0), new DateTime(2026, 11, 2), 1, 10, default);
+        await service.GetEmailsAsync(null, null, null, null, new DateTime(2026, 11, 1, 12, 0, 0), new DateTime(2026, 11, 2), 1, 10, default);
         Assert.Equal(new DateTime(2026, 10, 31, 17, 0, 0, DateTimeKind.Utc), repo.Start);
         Assert.Equal(new DateTime(2026, 11, 2, 17, 0, 0, DateTimeKind.Utc), repo.End);
     }
@@ -138,7 +138,7 @@ public class DashboardAndNotificationLogServiceTests
         public bool IncludeContent { get; private set; }
         public DateTime? Start { get; private set; }
         public DateTime? End { get; private set; }
-        public Task<PagedResult<EmailLogListItemResponse>> GetEmailsAsync(string? keyword, string? status, string? emailType, DateTime? start, DateTime? endExclusive, int page, int pageSize, CancellationToken ct)
+        public Task<PagedResult<EmailLogListItemResponse>> GetEmailsAsync(string? keyword, string? status, string? emailType, long? emailAccountId, DateTime? start, DateTime? endExclusive, int page, int pageSize, CancellationToken ct)
         { Queried = true; Start = start; End = endExclusive; return Task.FromResult(new PagedResult<EmailLogListItemResponse>()); }
         public Task<EmailLogDetailResponse?> GetEmailAsync(long id, bool includeContent, CancellationToken ct)
         { Queried = true; IncludeContent = includeContent; return Task.FromResult<EmailLogDetailResponse?>(new EmailLogDetailResponse { EmailType = "Otp", ContentPreview = includeContent ? "encrypted" : null }); }

@@ -53,6 +53,13 @@ public sealed class ErrorCode
     public static readonly ErrorCode OTP_ALREADY_USED = new("AUTH_1012", "OTP đã được sử dụng.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OTP_LOCKED = new("AUTH_1014", "OTP đã bị khóa do nhập sai quá nhiều lần. Vui lòng yêu cầu mã mới.", HttpStatusCode.TooManyRequests);
     public static readonly ErrorCode EMAIL_SEND_FAILED = new("AUTH_1013", "Gửi email OTP thất bại.", HttpStatusCode.InternalServerError);
+    public static readonly ErrorCode EMAIL_ACCOUNT_NOT_FOUND = new("EMAIL_ACCOUNT_NOT_FOUND", "Không tìm thấy tài khoản email.", HttpStatusCode.NotFound);
+    public static readonly ErrorCode EMAIL_ACCOUNT_DUPLICATED = new("EMAIL_ACCOUNT_DUPLICATED", "Mã tài khoản email đã tồn tại.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode EMAIL_ACCOUNT_IN_USE = new("EMAIL_ACCOUNT_IN_USE", "Tài khoản email đang được sử dụng, hãy tắt thay vì xoá.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode EMAIL_ACCOUNT_INACTIVE = new("EMAIL_ACCOUNT_INACTIVE", "Tài khoản email đang tắt.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode EMAIL_ACCOUNT_QUOTA_EXCEEDED = new("EMAIL_ACCOUNT_QUOTA_EXCEEDED", "Tài khoản email đã hết hạn mức gửi trong ngày.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode EMAIL_ACCOUNT_TEST_FAILED = new("EMAIL_ACCOUNT_TEST_FAILED", "Gửi email thử thất bại.", HttpStatusCode.BadGateway);
+    public static readonly ErrorCode EMAIL_ROUTING_TYPE_INVALID = new("EMAIL_ROUTING_TYPE_INVALID", "Loại thông báo không hợp lệ.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode REFRESH_TOKEN_INVALID = new("AUTH_1020", "Refresh token không hợp lệ.", HttpStatusCode.Unauthorized);
     public static readonly ErrorCode REFRESH_TOKEN_EXPIRED = new("AUTH_1021", "Refresh token đã hết hạn.", HttpStatusCode.Unauthorized);
     public static readonly ErrorCode PASSWORD_CONFIRM_MISMATCH = new("AUTH_1030", "Xác nhận mật khẩu không khớp.", HttpStatusCode.BadRequest);

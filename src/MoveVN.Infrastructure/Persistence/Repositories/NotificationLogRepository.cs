@@ -9,7 +9,7 @@ namespace MoveVN.Infrastructure.Persistence.Repositories;
 public sealed class NotificationLogRepository(AppDbContext context) : INotificationLogRepository
 {
     private readonly AppDbContext _context = context;
-    public async Task<PagedResult<EmailLogListItemResponse>> GetEmailsAsync(string? keyword, string? status, string? emailType, DateTime? start, DateTime? endExclusive, int page, int pageSize, CancellationToken cancellationToken)
+    public async Task<PagedResult<EmailLogListItemResponse>> GetEmailsAsync(string? keyword, string? status, string? emailType, long? emailAccountId, DateTime? start, DateTime? endExclusive, int page, int pageSize, CancellationToken cancellationToken)
     {
         var query = _context.EmailLogs.AsNoTracking();
 
@@ -33,6 +33,11 @@ public sealed class NotificationLogRepository(AppDbContext context) : INotificat
         {
             var normalizedEmailType = emailType.Trim();
             query = query.Where(log => log.EmailType == normalizedEmailType);
+        }
+
+        if (emailAccountId.HasValue)
+        {
+            query = query.Where(log => log.EmailAccountId == emailAccountId.Value);
         }
 
         if (start.HasValue)
@@ -62,6 +67,9 @@ public sealed class NotificationLogRepository(AppDbContext context) : INotificat
                 MaxAttempts = log.MaxAttempts,
                 HasContent = log.ContentPreview != null && log.ContentPreview != "",
                 LastError = log.LastError,
+                EmailAccountId = log.EmailAccountId,
+                EmailAccountCode = log.EmailAccount != null ? log.EmailAccount.Code : null,
+                FromEmail = log.EmailAccount != null ? log.EmailAccount.FromEmail : null,
                 CreatedAt = log.CreatedAt,
                 SentAt = log.SentAt
             })
@@ -93,6 +101,9 @@ public sealed class NotificationLogRepository(AppDbContext context) : INotificat
                 MaxAttempts = log.MaxAttempts,
                 HasContent = log.ContentPreview != null && log.ContentPreview != "",
                 LastError = log.LastError,
+                EmailAccountId = log.EmailAccountId,
+                EmailAccountCode = log.EmailAccount != null ? log.EmailAccount.Code : null,
+                FromEmail = log.EmailAccount != null ? log.EmailAccount.FromEmail : null,
                 CreatedAt = log.CreatedAt,
                 SentAt = log.SentAt,
                 ContentPreview = includeContent ? log.ContentPreview : null,

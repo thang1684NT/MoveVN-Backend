@@ -40,6 +40,7 @@ public class BroadcastNotificationRequest
     public string Title { get; set; } = string.Empty;
     public string Body { get; set; } = string.Empty;
     public string Channel { get; set; } = "InApp";
+    public long? EmailAccountId { get; set; }
     public string TargetType { get; set; } = "All";
     public List<string> TargetRoles { get; set; } = [];
     public List<long> TargetUserIds { get; set; } = [];
@@ -50,6 +51,7 @@ public class BroadcastNotificationResponse
     public int TotalTargeted { get; set; }
     public int SuccessCount { get; set; }
     public int FailedCount { get; set; }
+    public int EmailQueuedCount { get; set; }
     public List<string> Errors { get; set; } = [];
 }
 
@@ -62,6 +64,9 @@ public class BroadcastNotificationLogResponse
     public string Title { get; set; } = string.Empty;
     public string Body { get; set; } = string.Empty;
     public string Channel { get; set; } = string.Empty;
+    public long? EmailAccountId { get; set; }
+    public string? EmailAccountCode { get; set; }
+    public string? FromEmail { get; set; }
     public string TargetType { get; set; } = string.Empty;
     public List<string> TargetRoles { get; set; } = [];
     public List<long> TargetUserIds { get; set; } = [];
