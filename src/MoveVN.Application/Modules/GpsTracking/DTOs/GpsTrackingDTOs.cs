@@ -32,6 +32,8 @@ public class GpsLivePositionResponse
 {
     public long BookingId { get; set; }
     public string State { get; set; } = "none";
+    /// <summary>Trạng thái chia sẻ: sharing | paused | declined | notShared | ended.</summary>
+    public string SharingState { get; set; } = "notShared";
     public double? Latitude { get; set; }
     public double? Longitude { get; set; }
     public double? SpeedKmh { get; set; }
@@ -90,6 +92,8 @@ public class GpsTrackingSessionResponse
     public DateTime? EndedAt { get; set; }
     public string? EndReason { get; set; }
     public string State { get; set; } = "Active";
+    /// <summary>sharing | paused | declined | notShared | ended</summary>
+    public string SharingState { get; set; } = "notShared";
     public DateTime? LastSeenAt { get; set; }
     public int SignalLostCount { get; set; }
     public bool TrackingActive { get; set; }
@@ -100,6 +104,45 @@ public class RequestGpsEnableResponse
     public long BookingId { get; set; }
     public bool Requested { get; set; }
     public DateTime RequestedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Khách thuê chủ động bật/tắt chia sẻ vị trí cho chuyến đang thuê.</summary>
+public class GpsSharingConsentRequest
+{
+    public bool Granted { get; set; }
+}
+
+public class GpsSharingConsentResponse
+{
+    public long BookingId { get; set; }
+    public bool ConsentGiven { get; set; }
+    public string SharingState { get; set; } = "notShared";
+    public DateTime UpdatedAt { get; set; } = DateTime.UtcNow;
+}
+
+/// <summary>Một xe đang cho thuê trong bản đồ tổng hợp của chủ xe.</summary>
+public class OwnerTrackingVehicleResponse
+{
+    public long BookingId { get; set; }
+    public string BookingCode { get; set; } = string.Empty;
+    public long VehicleId { get; set; }
+    public string? LicensePlate { get; set; }
+    public string BookingStatus { get; set; } = string.Empty;
+    public string SharingState { get; set; } = "notShared";
+    public string State { get; set; } = "none";
+    public double? Latitude { get; set; }
+    public double? Longitude { get; set; }
+    public double? SpeedKmh { get; set; }
+    public double? Heading { get; set; }
+    public bool IsMock { get; set; }
+    public DateTime? LastUpdatedAt { get; set; }
+    public bool TrackingActive { get; set; }
+}
+
+public class OwnerTrackingOverviewResponse
+{
+    public List<OwnerTrackingVehicleResponse> Items { get; set; } = [];
+    public DateTime ServerTimestamp { get; set; } = DateTime.UtcNow;
 }
 
 /// <summary>Payload đẩy realtime qua TrackingHub cho chủ xe khi có điểm GPS mới.</summary>
@@ -118,7 +161,8 @@ public class GpsLocationUpdatedPayload
 
 /// <summary>
 /// Payload đẩy realtime khi trạng thái tracking đổi:
-/// lost (mất tín hiệu) | restored (có lại GPS) | ended (chuyến kết thúc) | gpsEnableRequested.
+/// lost (mất tín hiệu) | restored (có lại GPS) | ended (chuyến kết thúc) |
+/// gpsEnableRequested | sharingStarted | sharingStopped.
 /// </summary>
 public class GpsStatusChangedPayload
 {
