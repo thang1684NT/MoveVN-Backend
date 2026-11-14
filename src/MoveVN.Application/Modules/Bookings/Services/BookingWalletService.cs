@@ -191,27 +191,9 @@ public class BookingWalletService : IBookingWalletService
             if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, ct))
                 throw new ValidationException(["Đang có tranh chấp, chưa thể giải ngân booking."]);
 
-            // Never pay the owner out of the deposit while the customer still owes the
-            // rent. Without this gate a 20% deposit is released as if it were the whole
-            // trip, shortchanging the owner and closing collection before the balance
-            // is actually paid. Manual paths throw a clear error before reaching here;
-            // background paths skip the booking instead of failing the whole batch.
-            var outstanding = await GetOutstandingBalanceAsync(booking, ct);
-            if (outstanding > 0m)
-            {
-                await _auditLog.LogAsync(null, "System", "Booking.EscrowReleaseHeld", "Booking", booking.Id,
-                    "Held", System.Text.Json.JsonSerializer.Serialize(new
-                    {
-                        reason = "CustomerOutstandingBalance",
-                        outstanding,
-                        booking.TotalAmount,
-                        settledAt,
-                    }), ct: ct);
-                _logger.LogWarning(
-                    "Escrow release skipped for booking {BookingId}: customer still owes {Outstanding:N0}đ.",
-                    booking.Id, outstanding);
-                return;
-            }
+            // Escrow chỉ chứa tiền cọc và được giải ngân theo đúng số đã thu. Phần tiền
+            // thuê còn lại thu trực tiếp giữa khách và chủ xe nên không giữ cọc vì khoản
+            // thanh toán ngoài hệ thống.
 
         // Cọc = tiền thuê trả trước: khi hoàn tất, toàn bộ escrow là của chủ xe sau khi trừ
         // phí nền tảng. Không trừ bồi thường tranh chấp, hoàn cọc hay phạt trễ từ escrow —

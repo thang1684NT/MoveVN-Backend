@@ -1302,11 +1302,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
             throw new ValidationException(new[] { "Booking đang có tranh chấp. Khoản tiền cọc được giữ đến khi tranh chấp kết thúc." });
 
-        var outstanding = await _walletService.GetOutstandingBalanceAsync(booking, cancellationToken);
-        if (outstanding > 0m)
-            throw new ValidationException([
-                $"Khách còn nợ {outstanding:N0}đ tiền thuê. Chưa thể giải ngân; khoản cọc được giữ đến khi khách thanh toán phần còn lại."]);
-
+        // Escrow chỉ chứa tiền cọc và được giải ngân theo đúng số đã thu; phần tiền thuê
+        // còn lại thu trực tiếp giữa khách và chủ xe nên không chặn quyết toán.
         var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
         if (checkOut is null)
             throw new ValidationException(new[] { "Cần có biên bản check-out trước khi quyết toán booking." });
@@ -1404,23 +1401,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
             if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
                 continue;
-
-            var outstanding = await _walletService.GetOutstandingBalanceAsync(booking, cancellationToken);
-            if (outstanding > 0m)
-            {
-                // Keep the escrow Held and the booking payable; the owner is not paid
-                // out of the deposit before the customer settles the balance.
-                await NotifyUserAsync(
-                    booking.CustomerId,
-                    booking,
-                    "Còn tiền thuê chưa thanh toán",
-                    $"{booking.BookingCode}: Bạn còn phải thanh toán {outstanding:N0}đ tiền thuê. Khoản cọc chưa được giải ngân cho chủ xe.",
-                    "customer",
-                    $"/booking/{booking.Id}",
-                    "BookingBalanceReminder",
-                    cancellationToken);
-                continue;
-            }
 
             var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
             if (checkOut is null)
@@ -1528,23 +1508,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
                 continue;
 
+            // Hệ thống chỉ thu cọc; phần tiền thuê còn lại khách trả trực tiếp cho chủ xe.
             var outstanding = await _walletService.GetOutstandingBalanceAsync(booking, cancellationToken);
-            if (outstanding > 0m)
-            {
-                // Do not complete the trip while the rent is still owed: the owner
-                // would later be paid only the deposit. Keep it Returned so the
-                // customer can still pay the remainder, and remind them once.
-                await NotifyUserAsync(
-                    booking.CustomerId,
-                    booking,
-                    "Còn tiền thuê chưa thanh toán",
-                    $"{booking.BookingCode}: Bạn còn phải thanh toán {outstanding:N0}đ tiền thuê để hoàn tất chuyến đi.",
-                    "customer",
-                    $"/booking/{booking.Id}",
-                    "BookingBalanceReminder",
-                    cancellationToken);
-                continue;
-            }
 
             var now = DateTime.UtcNow;
             var oldStatus = booking.Status;
@@ -1561,7 +1526,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                     FromStatus = oldStatus,
                     ToStatus = "Completed",
                     ChangedBy = null,
-                    Note = "Hệ thống tự động xác nhận đã nhận xe sau khi hết thời hạn chờ xác nhận và không có tranh chấp.",
+                    Note = outstanding > 0m
+                        ? $"Hệ thống tự động xác nhận đã nhận xe sau khi hết thời hạn chờ xác nhận và không có tranh chấp. Còn {outstanding:N0}đ tiền thuê khách thanh toán trực tiếp cho chủ xe."
+                        : "Hệ thống tự động xác nhận đã nhận xe sau khi hết thời hạn chờ xác nhận và không có tranh chấp.",
                 }, ct);
 
                 await _repo.SaveChangesAsync(ct);
@@ -1569,7 +1536,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
             await _auditLog.LogAsync(null, "System", "Booking.AutoReceipt", "Booking", booking.Id,
                 oldStatus, "Completed",
-                JsonSerializer.Serialize(new { autoConfirmedAt = now, autoConfirmHours }), ct: cancellationToken);
+                JsonSerializer.Serialize(new { autoConfirmedAt = now, autoConfirmHours, rentPaidDirectly = outstanding }), ct: cancellationToken);
 
             await NotifyUserAsync(
                 booking.CustomerId,
@@ -2352,21 +2319,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
             throw new ValidationException(["Booking đang có tranh chấp. Cần xử lý xong trước khi xác nhận hoàn tất bàn giao."]);
 
+        // Hệ thống chỉ thu tiền cọc. Phần tiền thuê còn lại do khách và chủ xe thanh toán
+        // trực tiếp ngoài hệ thống; chỉ ghi nhận số tiền để đối soát, không chặn hoàn tất.
         var outstanding = await _walletService.GetOutstandingBalanceAsync(booking, cancellationToken);
-        if (outstanding > 0m)
-        {
-            await NotifyUserAsync(
-                booking.CustomerId,
-                booking,
-                "Còn tiền thuê chưa thanh toán",
-                $"{booking.BookingCode}: Bạn còn phải thanh toán {outstanding:N0}đ tiền thuê. Chuyến đi chỉ được hoàn tất sau khi thanh toán đủ.",
-                "customer",
-                $"/booking/{booking.Id}",
-                "BookingBalanceReminder",
-                cancellationToken);
-            throw new ValidationException([
-                $"Khách còn nợ {outstanding:N0}đ tiền thuê. Chưa thể xác nhận hoàn tất; vui lòng chờ khách thanh toán phần còn lại."]);
-        }
 
         var oldStatus = booking.Status;
         booking.Status = "Completed";
@@ -2380,13 +2335,15 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             FromStatus = oldStatus,
             ToStatus = "Completed",
             ChangedBy = ownerId,
-            Note = "Chu xe xac nhan da nhan xe, chuyen di hoan tat.",
+            Note = outstanding > 0m
+                ? $"Chu xe xac nhan da nhan xe, chuyen di hoan tat. Con {outstanding:N0}d tien thue khach thanh toan truc tiep cho chu xe."
+                : "Chu xe xac nhan da nhan xe, chuyen di hoan tat.",
         }, cancellationToken);
 
         await _repo.SaveChangesAsync(cancellationToken);
 
         await _auditLog.LogAsync(ownerId, "Owner", "Booking.OwnerReceipt", "Booking", booking.Id,
-            oldStatus, "Completed", ct: cancellationToken);
+            oldStatus, JsonSerializer.Serialize(new { status = "Completed", rentPaidDirectly = outstanding }), ct: cancellationToken);
 
         await NotifyUserAsync(
             booking.CustomerId,
@@ -2767,10 +2724,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var checkInUnavailableReason = await GetCheckInUnavailableReasonAsync(b, cancellationToken);
         var paidAmount = b.EscrowStatus == "None" ? 0m : Math.Max(b.EscrowAmount, 0m);
         var remainingAmount = Math.Max(b.TotalAmount - paidAmount, 0m);
-        var canPayRemaining = remainingAmount > 0m
-            && b.EscrowStatus == "Held"
-            && !b.EscrowSettledAt.HasValue
-            && b.Status is "DepositPaid" or "Confirmed" or "InProgress" or "Returning" or "Returned" or "Completed";
+        // Hệ thống chỉ thu cọc; phần còn lại khách trả trực tiếp cho chủ xe nên không
+        // mở luồng thanh toán online để tránh khách trả hai lần.
+        const bool canPayRemaining = false;
 
         return new BookingResponse
         {
