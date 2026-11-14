@@ -48,6 +48,17 @@ public class VoucherClaimRepository : IVoucherClaimRepository
     public async Task<Promotion?> GetPromotionByIdAsync(long id, CancellationToken ct = default)
         => await _ctx.Promotions.FindAsync(new object[] { id }, ct);
 
+    public async Task<List<Promotion>> GetPromotionsByIdsAsync(IEnumerable<long> ids, CancellationToken ct = default)
+    {
+        var promotionIds = ids.Distinct().ToList();
+        if (promotionIds.Count == 0) return [];
+
+        return await _ctx.Promotions
+            .AsNoTracking()
+            .Where(p => promotionIds.Contains(p.Id))
+            .ToListAsync(ct);
+    }
+
     public async Task<int> SaveChangesAsync(CancellationToken ct = default)
         => await _ctx.SaveChangesAsync(ct);
 }
