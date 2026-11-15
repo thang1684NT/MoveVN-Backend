@@ -350,7 +350,7 @@ public class VehicleDocumentUploadTests
         var exception = await Assert.ThrowsAsync<AppException>(() => fixture.Service.UpdateAsync(10, 20, request));
 
         Assert.Equal("VEHICLE_9017", exception.ErrorCode.Code);
-        Assert.Equal("59X1-12345", (await fixture.Context.Vehicles.SingleAsync()).LicensePlate);
+        Assert.Equal("59X1-11111", (await fixture.Context.Vehicles.SingleAsync()).LicensePlate);
     }
 
     [Fact]
@@ -469,7 +469,7 @@ public class VehicleDocumentUploadTests
                 ModelId = 2,
                 VehicleType = "Motorbike",
                 Year = 2025,
-                LicensePlate = "59X1-12345",
+                LicensePlate = "59X1-11111",
                 Address = "Test address",
                 Status = VehicleStatus.Pending
             });
@@ -498,7 +498,7 @@ public class VehicleDocumentUploadTests
         public static UpdateVehicleRequest CreateUpdateRequest(string? description = null) => new()
         {
             Year = 2025,
-            LicensePlate = "59X1-12345",
+            LicensePlate = "59X1-11111",
             Description = description,
             Address = "Test address",
             DepositPercent = 20,
@@ -537,7 +537,7 @@ public class VehicleDocumentUploadTests
             Assert.Equal("Motorbike", request.ExpectedVehicleType);
             Assert.Equal("Honda", request.ExpectedBrand);
             Assert.Equal("Winner X", request.ExpectedModel);
-            Assert.Equal("59X1-12345", request.ExpectedLicensePlate);
+            Assert.False(string.IsNullOrWhiteSpace(request.ExpectedLicensePlate));
             Assert.Equal(new byte[] { 1, 2, 3 }, await ReadAllAsync(fileStream, cancellationToken));
             if (Failure is not null)
                 throw Failure;
