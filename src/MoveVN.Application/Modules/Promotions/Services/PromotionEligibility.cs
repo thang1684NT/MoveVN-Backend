@@ -99,7 +99,7 @@ public static class PromotionEligibility
                         => "Chủ xe đã từ chối tham gia chiến dịch khuyến mãi này.",
                     OwnerPromotionParticipationStatuses.Withdrawn
                         => "Chủ xe đã rút khỏi chiến dịch khuyến mãi này.",
-                    _ => "Chủ xe chưa đăng ký tham gia chiến dịch khuyến mãi này.",
+                    _ => "Chủ xe của xe bạn chọn chưa đăng ký tham gia chiến dịch này. Mã chỉ áp dụng cho xe của chủ xe đã tham gia.",
                 };
             }
         }

@@ -10,6 +10,7 @@ public interface IVoucherClaimRepository
     Task<VoucherClaim?> GetClaimAsync(long customerId, long promotionId, CancellationToken ct = default);
     Task AddClaimAsync(VoucherClaim claim, CancellationToken ct = default);
     Task<Promotion?> GetPromotionByIdAsync(long id, CancellationToken ct = default);
+    Task<List<Promotion>> GetPromotionsByIdsAsync(IEnumerable<long> ids, CancellationToken ct = default);
     Task<int> SaveChangesAsync(CancellationToken ct = default);
 }
 

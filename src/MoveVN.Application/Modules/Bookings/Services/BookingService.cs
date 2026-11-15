@@ -454,7 +454,7 @@ public partial class BookingService : IBookingService
                     if (participation?.Status != OwnerPromotionParticipationStatuses.Accepted)
                     {
                         throw new ValidationException([
-                            "Chủ xe chưa đăng ký tham gia chiến dịch khuyến mãi này."]);
+                            "Chủ xe của xe bạn chọn chưa đăng ký tham gia chiến dịch này. Mã chỉ áp dụng cho xe của chủ xe đã tham gia."]);
                     }
                 }
 
