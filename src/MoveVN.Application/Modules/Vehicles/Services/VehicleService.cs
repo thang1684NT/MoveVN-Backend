@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using System.Security.Cryptography;
+using MoveVN.Application.Common;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
@@ -177,6 +178,14 @@ public class VehicleService : IVehicleService
         ValidateDeposit(request.DepositPercent, request.SecurityRequiresDeposit, request.SecurityDepositAmount);
         ValidateDelivery(request.DeliveryFreeRadiusKm, request.DeliveryFeePerKm, request.DeliveryMaxRadiusKm);
 
+        var licensePlate = request.LicensePlate.Trim();
+        var normalizedPlate = VehicleLicensePlate.Normalize(licensePlate);
+        if (normalizedPlate.Length != 0 && await _repository.Vehicles
+                .AnyAsync(VehicleLicensePlate.DuplicateFilter(normalizedPlate), cancellationToken))
+        {
+            throw new AppException(ErrorCode.VEHICLE_LICENSE_PLATE_DUPLICATED);
+        }
+
         var pricingRequest = BuildPricingRequest(request);
         var vehicleForValidation = new Vehicle
         {
@@ -194,7 +203,7 @@ public class VehicleService : IVehicleService
             VariantId = request.VariantId,
             VehicleType = request.VehicleType,
             Year = request.Year,
-            LicensePlate = request.LicensePlate,
+            LicensePlate = licensePlate,
             OdometerKm = request.OdometerKm,
             Description = request.Description,
             DescriptionEn = string.IsNullOrWhiteSpace(request.DescriptionEn) ? null : request.DescriptionEn.Trim(),
@@ -918,7 +927,7 @@ public class VehicleService : IVehicleService
             && receipt.Result.Recommendation is "Pass" or "ManualReview";
 
     private static string NormalizeLicensePlate(string value)
-        => new(value.Where(char.IsLetterOrDigit).Select(char.ToUpperInvariant).ToArray());
+        => VehicleLicensePlate.Normalize(value);
 
     private async Task EnsureDocumentUploadAllowedAsync(long ownerId, CancellationToken cancellationToken)
     {
