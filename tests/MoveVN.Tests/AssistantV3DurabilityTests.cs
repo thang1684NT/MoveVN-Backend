@@ -34,7 +34,7 @@ public sealed class AssistantV3DurabilityTests
     {
         await using var fixture = await AssistantTestFixture.CreateAsync(true);
         var conversation = await fixture.Service().CreateAsync(1, default);
-        var sent = await fixture.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "hello"), default);
+        var sent = await fixture.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "Rental requirements?"), default);
         var faults = new ProjectionFault(fixture.Documents) { Enabled = true, ShouldFail = changes => HasMessageStatus(changes, "Completed") };
         fixture.Documents = faults;
 
@@ -49,7 +49,7 @@ public sealed class AssistantV3DurabilityTests
         faults.Enabled = false;
         await fixture.Session().SweepAsync(default);
         var completed = await fixture.Service().GetMessageAsync(conversation.Id, sent.Id, 1, default);
-        completed.Status.Should().Be("Completed"); completed.Answer!.Outcome.Should().Be("small_talk");
+        completed.Status.Should().Be("Completed"); completed.Answer!.Outcome.Should().Be("answered");
         (await fixture.Db.AssistantSyncEvents.CountAsync()).Should().Be(0);
         await fixture.Processor().ProcessMessageAsync(sent.Id, default);
         (await fixture.Service().HistoryAsync(conversation.Id, 1, false, 1, 50, default)).Items.Count(x => x.Role == "assistant").Should().Be(1);

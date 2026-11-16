@@ -20,6 +20,7 @@ internal sealed class SupportQualityFixture : IAsyncDisposable
 {
     private readonly DbConnection connection;
     private readonly string? schema;
+    private readonly string? independentConnection;
     public SupportQualityFixture()
     {
         var pg = Environment.GetEnvironmentVariable("SUPPORT_QUALITY_TEST_PG");
@@ -28,7 +29,8 @@ internal sealed class SupportQualityFixture : IAsyncDisposable
         if (options.Host != "127.0.0.1" || !options.Database!.StartsWith("movevn_support_test_", StringComparison.Ordinal))
             throw new InvalidOperationException("Support quality tests only accept an isolated local movevn_support_test_* database.");
         schema = "test_" + Guid.NewGuid().ToString("N"); options.SearchPath = schema;
-        connection = new NpgsqlConnection(options.ConnectionString);
+        independentConnection = options.ConnectionString;
+        connection = new NpgsqlConnection(independentConnection);
     }
     public AppDbContext Db { get; private set; } = null!;
     public ReportTestClock Clock { get; } = new() { UtcNow = new(2026, 10, 9, 3, 0, 0, DateTimeKind.Utc) };
@@ -37,7 +39,7 @@ internal sealed class SupportQualityFixture : IAsyncDisposable
     public SupportQualityService Service => new(Db, Tracker, Clock);
     public SupportQualityProcessor Processor => new(Db, Tracker, Notifications, Clock, NullLogger<SupportQualityProcessor>.Instance);
     public SupportTicketService Tickets => new(new SupportTicketRepository(Db), Notifications, new UnusedCloudinary(), quality: Tracker);
-    public AppDbContext IndependentContext() => new QualityContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection.ConnectionString).Options);
+    public AppDbContext IndependentContext() => new QualityContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(independentConnection).Options);
     public async Task InitializeAsync()
     {
         await connection.OpenAsync();

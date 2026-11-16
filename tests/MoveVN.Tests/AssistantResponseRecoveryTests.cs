@@ -83,7 +83,7 @@ public sealed class AssistantResponseRecoveryTests
         var browse = new SearchWithBrokenCompletion("AI_TIMEOUT");
         await new AssistantProcessor(f.Db, f.Session(), browse, f.Provider, browse, f.Notifications,
             NullLogger<AssistantProcessor>.Instance).ProcessMessageAsync(first.Id, default);
-        var next = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "tôi muốn đặt vf9 ngày 4/11 đến 6/11"), default);
+        var next = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "tôi muốn đặt vf9 ngày 2026-11-04 đến 2026-11-06"), default);
         var provider = new SelectedCar();
         await new AssistantProcessor(f.Db, f.Session(), provider, f.Provider, provider, f.Notifications,
             NullLogger<AssistantProcessor>.Instance).ProcessMessageAsync(next.Id, default);
@@ -100,7 +100,7 @@ public sealed class AssistantResponseRecoveryTests
         public int CompletionCalls;
         public Task<AssistantPlan> PlanAsync(IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct) => Task.FromResult(
             new AssistantPlan("VF 9", [new("vehicles.detail", JsonSerializer.SerializeToElement(new { id = 3 }))]) {
-                Intent = "CREATE_BOOKING", RentalPeriod = JsonSerializer.SerializeToElement(new { startAt = "2026-11-04", endAt = "2026-11-06", startEvidence = "4/11", endEvidence = "6/11" }) });
+                Intent = "CREATE_BOOKING", RentalPeriod = JsonSerializer.SerializeToElement(new { startAt = "2026-11-04", endAt = "2026-11-06", startEvidence = "2026-11-04", endEvidence = "2026-11-06" }) });
         public Task<AssistantToolResult> ExecuteAsync(long user, AssistantToolCall call, CancellationToken ct) => Task.FromResult(
             new AssistantToolResult(call.Name, JsonSerializer.SerializeToElement(new { id = 3, brandName = "VinFast", modelName = "VF 9", pricePerDay = 2310000 })));
         public Task<AssistantCompletion> CompleteAsync(AssistantGenerationRequest request, CancellationToken ct) { CompletionCalls++; throw new AssistantProviderException("AI_TIMEOUT"); }

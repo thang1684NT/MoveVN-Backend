@@ -44,6 +44,15 @@ internal sealed class BookingPostgresFixture : IAsyncDisposable
         connection = settings.ConnectionString; Db = NewDb();
     }
     public AppDbContext NewDb() => new BookingTestContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection).Options);
+    internal static async Task SeedApprovedVehicleAsync(AppDbContext db, long vehicleId, long ownerId)
+    {
+        if (!await db.Users.AnyAsync(user => user.Id == ownerId))
+            db.Users.Add(new User { Id = ownerId, Email = $"owner-{ownerId}@test.invalid", Status = "Active", FullName = "Test owner" });
+        if (!await db.VehicleBrand.AnyAsync(brand => brand.Id == 91001)) db.VehicleBrand.Add(new VehicleBrand { Id = 91001, Name = "Test brand", VehicleType = "Car" });
+        if (!await db.VehicleModel.AnyAsync(model => model.Id == 91001)) db.VehicleModel.Add(new VehicleModel { Id = 91001, BrandId = 91001, Name = "Test model" });
+        db.Vehicles.Add(new Vehicle { Id = vehicleId, OwnerId = ownerId, BrandId = 91001, ModelId = 91001, LicensePlate = "TEST-PG-" + vehicleId, VehicleType = "Car", Status = "Approved" });
+        await db.SaveChangesAsync();
+    }
     public static async Task<BookingPostgresFixture> CreateAsync()
     {
         var f = new BookingPostgresFixture();
@@ -104,9 +113,6 @@ public partial class BookingWalletServiceTests
         booking.Status = "Completed";
         db.Wallets.Add(new Wallet { UserId = OwnerId, Balance = 100000 });
         db.InspectionReports.Add(new InspectionReport { BookingId = booking.Id, Type = "CheckOut" });
-        db.Set<VehicleBrand>().Add(new VehicleBrand { Id = 1, Name = "Test brand", VehicleType = "Car" });
-        db.Set<VehicleModel>().Add(new VehicleModel { Id = 1, BrandId = 1, Name = "Test model" });
-        db.Vehicles.Add(new Vehicle { Id = 91, OwnerId = OwnerId, BrandId = 1, ModelId = 1, LicensePlate = "TEST-PG-91", Status = "Approved" });
         var term = new BookingSurchargeTerm { BookingId = booking.Id, VehicleId = 91, FeeType = "LateReturn", MaxAmount = 100000 };
         db.BookingSurchargeTerms.Add(term);
         await db.SaveChangesAsync();
@@ -172,7 +178,10 @@ public class BookingMigrationPostgresTests
     public async Task Postgres_NewBookingMigrationsApplyAndPreserveExistingReport()
     {
         await using var f = await BookingPostgresFixture.CreateAsync();
-        f.Db.Bookings.Add(new Booking { Id = 1, BookingCode = "MIGRATION-KEEP" });
+        await BookingPostgresFixture.SeedApprovedVehicleAsync(f.Db, 91, 10001);
+        f.Db.Users.Add(new User { Id = 10002, Email = "migration-customer@test.invalid", Status = "Active" });
+        f.Db.Bookings.Add(new Booking { Id = 1, BookingCode = "MIGRATION-KEEP", VehicleId = 91, OwnerId = 10001, CustomerId = 10002,
+            StartDate = DateTime.UtcNow.AddDays(2), EndDate = DateTime.UtcNow.AddDays(3) });
         f.Db.InspectionReports.Add(new InspectionReport { Id = 1, BookingId = 1, Type = "CheckIn", OdometerKm = 12345 });
         await f.Db.SaveChangesAsync();
         var checkin = new MoveVN.Infrastructure.Persistence.Migrations.AddCheckInRevisionReview();

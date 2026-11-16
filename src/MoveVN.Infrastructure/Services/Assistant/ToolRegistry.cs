@@ -66,15 +66,24 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
 
     public async Task<ToolEnvelope> ExecuteAsync(AgentCall call, Guid conversationId, long userId, string role, ConversationState state, CancellationToken ct)
     {
+        var result = await ExecuteCoreAsync(call, conversationId, userId, role, state, ct);
+        return result.Hint == null ? result : result with { Hint = AssistantOutputLocalization.Text(result.Hint) };
+    }
+    private async Task<ToolEnvelope> ExecuteCoreAsync(AgentCall call, Guid conversationId, long userId, string role, ConversationState state, CancellationToken ct)
+    {
         try
         {
             var schema = Schemas(role).SingleOrDefault(x => x.Name == call.Name);
             if (schema == null) return ToolEnvelope.Error("Tool không được phép.");
+            if (state.Memory.BlockedFields.Count > 0 && (call.Name.StartsWith("booking.", StringComparison.Ordinal)
+                || call.Name is "pricing.quote" or "promotions.validate" or "vehicles.availability"
+                || call.Name == "vehicles.search" && AssistantConversationObligations.SearchNeedsClarification(state)))
+                return ToolEnvelope.Error("CONTEXT_CLARIFICATION_REQUIRED");
             Validate(call.Args, schema.Parameters);
             var args = JsonNode.Parse(call.Args.GetRawText())!.AsObject();
             switch (call.Name)
             {
-                case "vehicles.search": return await SearchAsync(MergeFilters(state.ActiveFilters, args), ct);
+                case "vehicles.search": return await SearchAsync(AssistantConversationObligations.SearchFilters(state, MergeFilters(state.ActiveFilters, args)), ct);
                 case "vehicles.detail":
                 case "vehicles.reviews":
                 {

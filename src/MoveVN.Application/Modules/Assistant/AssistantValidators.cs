@@ -8,6 +8,10 @@ public class SendAssistantMessageValidator : AbstractValidator<SendAssistantMess
     {
         RuleFor(x => x.ClientMessageId).NotEmpty();
         RuleFor(x => x.Content).NotEmpty().MaximumLength(2000);
+        RuleFor(x => x.UiLocale).Must(locale => locale == null || locale is "vi" or "en");
+        RuleFor(x => x.Context).Must(context => context == null || context.VehicleId > 0
+            && context.Source is "vehicle_detail" or "assistant_card"
+            && (context.Source != "assistant_card" || context.SourceMessageId is { } id && id != Guid.Empty));
     }
 }
 

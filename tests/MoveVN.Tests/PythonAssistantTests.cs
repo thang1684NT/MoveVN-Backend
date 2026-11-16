@@ -35,6 +35,7 @@ public class PythonAssistantTests
     [InlineData(504, "AI_TIMEOUT")]
     [InlineData(502, "AI_INVALID_SOURCE")]
     [InlineData(502, "AI_MISSING_SOURCES")]
+    [InlineData(503, "AI_TOOLS_UNSUPPORTED")]
     public async Task Python_error_codes_are_preserved_without_exposing_details(int status, string code)
     {
         var client = Client(_ => Task.FromResult(new HttpResponseMessage((HttpStatusCode)status)
@@ -99,6 +100,7 @@ public class PythonAssistantTests
             if (path == "/assistant/plan") return Ok(new AssistantPlan(greeting ? "hello" : "license", []));
             if (path == "/assistant/retrieve") return Ok(greeting ? Array.Empty<AssistantRetrievalHit>()
                 : new[] { new AssistantRetrievalHit(1, 1, "Bring a valid driving license.") });
+            if (path == "/assistant/verify") return Ok(new AssistantVerification(true, "SUPPORTED"));
             path.Should().Be("/assistant/complete");
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             body.RootElement.GetProperty("sources").GetArrayLength().Should().Be(greeting ? 0 : 1);
@@ -131,7 +133,7 @@ public class PythonAssistantTests
         else result.Answer.Should().BeNull();
         await processor.ProcessMessageAsync(message.Id, default);
         if (greeting) paths.Should().BeEmpty();
-        else paths.Should().Equal("/assistant/plan", "/assistant/retrieve", "/assistant/complete");
+        else paths.Should().Equal(forgedSource ? ["/assistant/plan", "/assistant/retrieve", "/assistant/complete"] : ["/assistant/plan", "/assistant/retrieve", "/assistant/complete", "/assistant/verify"]);
     }
 
     [Fact]
@@ -145,6 +147,7 @@ public class PythonAssistantTests
             if (request.RequestUri!.AbsolutePath == "/assistant/plan")
                 return Ok(new AssistantPlan("Mazda 3", [new("vehicles.search", JsonSerializer.SerializeToElement(new { keyword = "Mazda 3" }))])
                     { PolicyQuery = "required documents for self drive rental" });
+            if (request.RequestUri.AbsolutePath == "/assistant/verify") return Ok(new AssistantVerification(true, "SUPPORTED"));
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             if (request.RequestUri.AbsolutePath == "/assistant/retrieve")
             {

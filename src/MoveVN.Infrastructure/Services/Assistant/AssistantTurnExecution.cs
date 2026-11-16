@@ -20,6 +20,8 @@ public sealed class AssistantTurnExecution : IDisposable
     public int? DraftVersion { get; private set; }
     public long RequiredProjectionSequence { get; }
     public string LatestMessage { get; set; } = "";
+    public string ReplyLocale { get; set; } = "vi";
+    public bool ContextLimited { get; set; }
     public object? StateContext { get; set; }
     public string WorkClass { get; set; } = "business";
     public bool IsV3 { get; set; }

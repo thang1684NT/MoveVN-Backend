@@ -20,3 +20,5 @@ TestResults/
 api*.log
 **/.tmp-build/
 **/.traffic-fine-build/
+
+artifacts/

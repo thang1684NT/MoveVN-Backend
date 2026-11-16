@@ -28,8 +28,12 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         var cache = new Dictionary<string, ToolEnvelope>();
         JsonObject? hardConstraints = null;
         AgentStep? final = null;
+        AgentRepairFeedback? repairFeedback = null;
         var schemas = ToolRegistry.Schemas(role);
-        var compactHistory = history.Select(x => x with {
+        if (state.Memory.BlockedFields.Count > 0) schemas = schemas.Where(schema => !schema.Name.StartsWith("booking.", StringComparison.Ordinal)
+            && schema.Name is not ("pricing.quote" or "promotions.validate" or "vehicles.availability")
+            && !(schema.Name == "vehicles.search" && AssistantConversationObligations.SearchNeedsClarification(state))).ToList();
+        var compactHistory = AssistantHistoryWindow.Compact(history, 7).Select(x => x with {
             Content = x.Role == "user" ? x.Content : x.Content[..Math.Min(x.Content.Length, 1200)] }).ToList();
         var reasoningSeconds = AssistantTurnExecution.Current is { } execution ? execution.ReasoningRemainingMs / 1000d
             : Math.Max(0, Math.Min(40, remaining / 1000d - 18));
@@ -42,6 +46,8 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
                 stepBudget.CancelAfter(TimeSpan.FromSeconds(Math.Min(10, Math.Max(0, reasoningSeconds - watch.Elapsed.TotalSeconds))));
                 try { step = await AskAsync(iteration, false, stepBudget.Token); }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { break; }
+                catch (AssistantProviderException ex) when (scratch.Count > 0
+                    && ex.Code is not ("AI_STATE_SYNC_PENDING" or "AI_STALE_CONTEXT" or "AI_STALE_ATTEMPT")) { break; }
             }
             if (step.Type == "final") { final = step; break; }
             if (step.Type != "tool_calls" || step.Calls.Count is < 1 or > 6 || step.Calls.Select(x => x.Id).Distinct().Count() != step.Calls.Count)
@@ -57,7 +63,8 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             {
                 AssistantStateReducer.Apply(state, JsonNode.Parse(search.Args.GetRawText())!.AsObject(), activeTurn.LatestMessage,
                     activeTurn.MessageId, activeTurn.TurnSequence, acceptedAt: activeTurn.AcceptedAt);
-                hardConstraints = state.ActiveFilters.DeepClone().AsObject();
+                AssistantConversationObligations.ResolveEvidencedFields(state, activeTurn.MessageId);
+                hardConstraints = AssistantConversationObligations.SearchFilters(state);
             }
             var batches = await Task.WhenAll(readCalls.GroupBy(x => x.Name + Canonical(x.Args)).Select(async group => {
                 await concurrency.WaitAsync(token);
@@ -91,22 +98,31 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         if (final.Type != "final" || string.IsNullOrWhiteSpace(final.Content) || final.Content.Length > 8000 || final.Calls.Count != 0)
             throw new AssistantProviderException("AI_INVALID_RESPONSE");
         var facts = GroundingRenderer.Facts(scratch);
-        var rendered = GroundingRenderer.Render(final.Content, facts);
+        using var verificationBudget = AssistantTurnExecution.Current?.Budget(ct, 3, 5) ?? CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var sources = await SourcesAsync(scratch, final.Sources, verificationBudget.Token);
+        var policyContent = string.Join(" ", AssistantPolicySentences.Extract(final.Content, sources.Count > 0));
+        var policyVerified = await AssistantEvidenceGuard.VerifyAsync(null, ai, policyContent, sources, verificationBudget.Token, sources.Count > 0);
+        var rendered = GroundingRenderer.Render(final.Content, facts, policyVerified ? AssistantPolicySentences.NumericSentences(final.Content, sources) : null);
         if (rendered.Rejected && (AssistantTurnExecution.Current?.RemainingMs ?? 60000) > 10000)
         {
+            repairFeedback = GroundingRenderer.RepairFeedback(final.Content, facts);
             try
             {
                 using var repairBudget = AssistantTurnExecution.Current?.Budget(token, 5, 8) ?? CancellationTokenSource.CreateLinkedTokenSource(token);
                 var retry = await AskAsync(6, true, repairBudget.Token);
                 if (retry.Type == "final" && !string.IsNullOrWhiteSpace(retry.Content) && retry.Content.Length <= 8000
                     && retry.Calls.Count == 0 && retry.Sources != null && retry.Sources.Count <= 6)
-                { final = retry; rendered = GroundingRenderer.Render(retry.Content, facts); }
+                {
+                    final = retry;
+                    sources = await SourcesAsync(scratch, retry.Sources, repairBudget.Token);
+                    policyContent = string.Join(" ", AssistantPolicySentences.Extract(retry.Content, sources.Count > 0));
+                    policyVerified = await AssistantEvidenceGuard.VerifyAsync(null, ai, policyContent, sources, repairBudget.Token, sources.Count > 0);
+                    rendered = GroundingRenderer.Render(retry.Content, facts, policyVerified ? AssistantPolicySentences.NumericSentences(retry.Content, sources) : null);
+                }
             }
             catch (Exception ex) when (ex is AssistantProviderException or OperationCanceledException && !ct.IsCancellationRequested) { }
         }
         // Final verification uses caller cancellation so budget exhaustion can still save a truthful partial answer.
-        using var verificationBudget = AssistantTurnExecution.Current?.Budget(ct, 3, 5) ?? CancellationTokenSource.CreateLinkedTokenSource(ct);
-        var sources = await SourcesAsync(scratch, final.Sources, verificationBudget.Token);
         var cards = scratch.Where(x => x.Result.Ok && (x.Tool.StartsWith("vehicles.") || x.Tool.StartsWith("bookings.") || x.Tool == "promotions.list"))
             .GroupBy(x => x.Tool).Select(x => x.Last()).Select(x => new AssistantToolResult(x.Tool, x.Result.Data)).ToList();
         var blocks = Blocks(scratch);
@@ -115,14 +131,14 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         var disclosures = scratch.Where(x => x.Tool == "vehicles.search" && x.Result.Relaxations.Count > 0).LastOrDefault();
         var content = rendered.Content;
         if (disclosures != null)
-            content += "\nMình đã mở rộng " + string.Join(", ", disclosures.Result.Unmet.Select(x => x switch {
-                "keyword" or "district" => "khu vực trong cùng tỉnh", "priceFrom" or "priceTo" or "dailyPriceTo" => "ngân sách",
-                "transmission" => "hộp số", "fuelType" => "nhiên liệu", "brandId" => "hãng xe", _ => x }).Distinct()) + "; các xe gợi ý có thể khác điều kiện ban đầu.";
+            content += AssistantLanguage.Pick("\nMình đã mở rộng ", "\nI broadened the ") + string.Join(", ", disclosures.Result.Unmet.Select(x => x switch {
+                "keyword" or "district" => AssistantLanguage.Pick("khu vực trong cùng tỉnh", "area within the same province"), "priceFrom" or "priceTo" or "dailyPriceTo" => AssistantLanguage.Pick("ngân sách", "budget"),
+                "transmission" => AssistantLanguage.Pick("hộp số", "transmission"), "fuelType" => AssistantLanguage.Pick("nhiên liệu", "fuel type"), "brandId" => AssistantLanguage.Pick("hãng xe", "car brand"), _ => x }).Distinct()) + AssistantLanguage.Pick("; các xe gợi ý có thể khác điều kiện ban đầu.", "; these suggestions may differ from your original requirements.");
         if (scratch.Any(x => x.Result.Status is "error" or "empty") && cards.Count == 0 && blocks.Count == 0)
             content = scratch.Any(x => x.Result.Status == "error")
                 ? "Phần tra cứu đang bị gián đoạn nên mình chưa thể kết luận kết quả. Bạn muốn thử lại hay gặp nhân viên hỗ trợ?"
                 : "Mình chưa tìm thấy kết quả khớp các điều kiện này. Bạn muốn điều chỉnh yêu cầu hay gặp nhân viên hỗ trợ?";
-        if (!await AssistantEvidenceGuard.VerifyAsync(null, ai, content, sources, verificationBudget.Token))
+        if (!policyVerified)
         {
             var partial = AssistantEvidenceGuard.VerifiedExcerpts(sources, cards);
             content = partial.Content;
@@ -134,6 +150,8 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         await db.SaveChangesAsync(ct);
         return AssistantBusinessNarrativeGuard.Apply(new(content, sources, cards, final.SuggestHandoff ? [new("RequestHandoff")] : []) {
             Blocks = blocks, QuickReplies = quick, PolicyVerified = true,
+            ReasonCode = !policyVerified ? "POLICY_UNVERIFIED" : rendered.Rejected ? "UNGROUNDED_OUTPUT"
+                : scratch.Any(x => !x.Result.Ok) ? "TOOL_LOOKUP_FAILED" : scratch.Any(x => x.Result.Unmet.Count > 0) ? "SEARCH_RELAXED" : null,
             BusinessEvidence = scratch.Where(x => x.Result.Ok).Select(x => new AssistantToolResult(x.Tool, x.Result.Data)).ToList(),
             Outcome = rendered.Rejected || scratch.Any(x => !x.Result.Ok) ? "partial" : "answered" },
             scratch.Where(x => x.Result.Ok).Select(x => new AssistantToolResult(x.Tool, x.Result.Data)).ToList());
@@ -144,10 +162,13 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             var start = Stopwatch.StartNew();
             var referenceTime = AssistantTurnExecution.Current?.AcceptedAt ?? DateTime.UtcNow;
             var response = await ai.StepAsync(new(new DateTimeOffset(DateTime.SpecifyKind(referenceTime, DateTimeKind.Utc)).ToOffset(TimeSpan.FromHours(7)).ToString("O"), role,
-                new { state.ActiveFilters, state.ShownVehicles, state.FocusVehicleId, state.LastIntent, state.SlotEvidence, state.InferredCandidates, draft = draftContext },
-                compactHistory, scratch, force ? [] : schemas, iteration, force, GroundingRenderer.Facts(scratch).Keys.Take(500).ToList()), cancellation);
+                new { state.ActiveFilters, state.ShownVehicles, state.FocusVehicleId, state.LastIntent, state.SlotEvidence, state.InferredCandidates, state.Memory, state.ReplyLocale, draft = draftContext },
+                compactHistory, scratch, force ? [] : schemas, iteration, force, GroundingRenderer.Facts(scratch).Keys.Take(500).ToList()) {
+                    ReplyLocale = AssistantLanguage.Current, RepairFeedback = repairFeedback }, cancellation);
             documents.Add(new AssistantTrace() { ConversationId = conversationId, MessageId = messageId, Step = iteration, Tool = "llm.step",
-                Status = response.Type, LatencyMs = start.ElapsedMilliseconds, Model = response.Model, Tokens = response.Tokens });
+                Status = response.Type, LatencyMs = start.ElapsedMilliseconds, Model = response.Model, Tokens = response.Tokens,
+                ReplyLocale = AssistantLanguage.Current, ContextLimited = compactHistory.Count < history.Count,
+                ReasonCode = repairFeedback?.ReasonCode });
             await documents.SaveChangesAsync(cancellation);
             return response;
         }
@@ -156,14 +177,14 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             if (call.Name == "vehicles.search" && AssistantTurnExecution.Current != null)
             {
                 var allowed = ToolRegistry.Schemas(role).Single(x => x.Name == "vehicles.search").Parameters.GetProperty("properties");
-                var safe = new JsonObject(state.ActiveFilters.Where(x => allowed.TryGetProperty(x.Key, out _))
+                var safe = new JsonObject(AssistantConversationObligations.SearchFilters(state).Where(x => allowed.TryGetProperty(x.Key, out _))
                     .Select(x => new KeyValuePair<string, JsonNode?>(x.Key, x.Value?.DeepClone())));
                 if (call.Args.TryGetProperty("page", out var page) && page.TryGetInt32(out var pageNumber)) safe["page"] = Math.Clamp(pageNumber, 1, 50);
                 call = call with { Args = JsonSerializer.SerializeToElement(safe, AgentJson.Options) };
             }
             if (call.Name == "vehicles.search" && hardConstraints != null && call.Args.ValueKind == JsonValueKind.Object)
             {
-                var proposed = ToolRegistry.MergeFilters(state.ActiveFilters, JsonNode.Parse(call.Args.GetRawText())!.AsObject());
+                var proposed = ToolRegistry.MergeFilters(AssistantConversationObligations.SearchFilters(state), JsonNode.Parse(call.Args.GetRawText())!.AsObject());
                 if (new[] { "province", "type", "startAt", "endAt", "seatsMin" }.Any(key => proposed[key]?.ToJsonString() != hardConstraints[key]?.ToJsonString()))
                     return new(call.Id, call.Name, call.Args, ToolEnvelope.Error("Không được đổi tỉnh, ngày, loại xe hoặc số ghế trong lúc tự tìm lại. Hãy hỏi khách trước."));
             }
@@ -189,6 +210,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             var traceDocuments = scope.ServiceProvider.GetRequiredService<AssistantDocumentSession>();
             traceDocuments.Add(new AssistantTrace() { ConversationId = conversationId, MessageId = messageId, Step = step, Tool = call.Name,
                 ArgsJson = RedactedArgs(call.Args), Status = result.Status, LatencyMs = start.ElapsedMilliseconds,
+                ReplyLocale = AssistantLanguage.Current, ReasonCode = result.Ok ? null : "TOOL_LOOKUP_FAILED",
                 ResultSummary = JsonSerializer.Serialize(new { result.Status, unmet = result.Unmet, relaxationCount = result.Relaxations.Count }) });
             await traceDocuments.SaveChangesAsync(cancellation);
             return new(call.Id, call.Name, call.Args, result);
@@ -203,9 +225,10 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
                 // Keep CUSTOMER constraints, not the relaxed filter set, across turns.
                 if (AssistantTurnExecution.Current == null)
                     state.ActiveFilters = ToolRegistry.MergeFilters(state.ActiveFilters, JsonNode.Parse(entry.Args.GetRawText())!.AsObject());
-                hardConstraints ??= state.ActiveFilters.DeepClone().AsObject();
+                hardConstraints ??= AssistantConversationObligations.SearchFilters(state);
                 state.ShownVehicles = entry.Result.Data.GetProperty("items").EnumerateArray().Select((x, i) =>
-                    new ShownVehicle(i + 1, x.GetProperty("id").GetInt64(), x.GetProperty("pricePerDay").GetDecimal())).ToList();
+                    new ShownVehicle(i + 1, x.GetProperty("id").GetInt64(), x.GetProperty("pricePerDay").GetDecimal(),
+                        (x.TryGetProperty("brandName", out var brand) ? brand.GetString() : "") + " " + (x.TryGetProperty("modelName", out var model) ? model.GetString() : ""))).ToList();
             }
             if (entry.Tool == "vehicles.detail" && entry.Result.Data.TryGetProperty("id", out var id)) state.FocusVehicleId = id.GetInt64();
         }

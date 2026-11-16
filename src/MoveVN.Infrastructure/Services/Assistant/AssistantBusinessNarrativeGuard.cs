@@ -10,26 +10,41 @@ public static class AssistantBusinessNarrativeGuard
     {
         facts ??= answer.Cards;
         if (answer.Sources.Count == 0 && facts.Count > 0 && facts.All(AssistantEvidenceGuard.LookupUnavailable))
-            return answer with { Content = "Mình đang bị gián đoạn khi tra cứu nên chưa thể kết luận kết quả. Bạn thử lại sau một chút hoặc nhờ nhân viên hỗ trợ nhé; yêu cầu của bạn vẫn còn trong cuộc trò chuyện.", Outcome = "partial" };
+            return answer with { Content = "Mình đang bị gián đoạn khi tra cứu nên chưa thể kết luận kết quả. Bạn thử lại sau một chút hoặc nhờ nhân viên hỗ trợ nhé; yêu cầu của bạn vẫn còn trong cuộc trò chuyện.", Outcome = "partial", ReasonCode = "LOOKUP_UNAVAILABLE" };
         var text = AssistantInputPolicy.Fold(answer.Content);
         if (facts.Any(x => x.Name == "vehicles.search" && AssistantEvidenceGuard.LookupUnavailable(x))
-            && Regex.IsMatch(text, @"\b(?:khong|chua)\s+(?:tim\s+thay|co|con)\s+(?:(?:bat\s+ky|chiec|mot\s+chiec)\s+)?xe\b|\bhet\s+xe\b", RegexOptions.None, TimeSpan.FromMilliseconds(100)))
-            return answer with { Content = "Phần tìm xe đang bị gián đoạn nên mình chưa thể kết luận xe còn hay hết. Bạn có thể xem nguồn thông tin đã tra được bên dưới hoặc nhờ nhân viên hỗ trợ nhé.", Outcome = "partial" };
-        var claimsPaid = Asserts(text, "thanh toan thanh cong", "da thanh toan", "payment successful", "payment confirmed", "payment has been confirmed", "payment is successful", "paid successfully");
+            && (Regex.IsMatch(text, @"\b(?:khong|chua)\s+(?:tim\s+thay|co|con)\s+(?:(?:bat\s+ky|chiec|mot\s+chiec)\s+)?xe\b|\bhet\s+xe\b", RegexOptions.None, TimeSpan.FromMilliseconds(100))
+                || Asserts(text, "no cars are available", "no cars available", "no matching cars found", "no cars found", "all cars are booked", "there are no cars", "no matching vehicles found")))
+            return answer with { Content = "Phần tìm xe đang bị gián đoạn nên mình chưa thể kết luận xe còn hay hết. Bạn có thể xem nguồn thông tin đã tra được bên dưới hoặc nhờ nhân viên hỗ trợ nhé.", Outcome = "partial", ReasonCode = "AVAILABILITY_UNVERIFIED" };
+        if (Asserts(text, "available", "in stock", "free on those dates", "ready to rent", "con xe", "con trong", "san xe", "co san")
+            && !facts.Any(PositiveAvailability))
+            return answer with { Content = "Lịch trống chưa được xác minh cho xe này. Bạn cho mình biết ngày và giờ nhận/trả để kiểm tra chính xác nhé?", Outcome = "partial", ReasonCode = "AVAILABILITY_UNVERIFIED" };
+        var claimsPaid = Asserts(text, "thanh toan thanh cong", "da thanh toan", "payment successful", "payment confirmed", "payment has been confirmed", "payment is confirmed", "payment was confirmed", "payment is successful", "paid successfully", "payment succeeded", "payment completed", "payment is complete", "payment has completed");
         var payment = facts.Where(x => x.Name == "payments.status").Select(x => x.Data).ToList();
         if (claimsPaid && !(payment.Count > 0 && payment.All(ConfirmedPayment)))
-            return answer with { Content = "Hệ thống chưa xác nhận thanh toán thành công. Bạn có thể kiểm tra trạng thái trong đơn thuê.", Outcome = "partial" };
-        var claimsBooking = Asserts(text, "da dat xe", "dat xe thanh cong", "booking confirmed", "booking successful");
+            return answer with { Content = "Hệ thống chưa xác nhận thanh toán thành công. Bạn có thể kiểm tra trạng thái trong đơn thuê.", Outcome = "partial", ReasonCode = "PAYMENT_UNCONFIRMED" };
+        var claimsBooking = Asserts(text, "da dat xe", "dat xe thanh cong", "booking confirmed", "booking successful", "booking is confirmed", "booking was confirmed", "booking has been confirmed");
         var details = facts.Where(x => x.Name == "bookings.detail").ToArray();
         var proposal = facts.Any(x => x.Name.StartsWith("booking.draft.", StringComparison.Ordinal) || x.Name == "booking.cancel.propose");
         if (claimsBooking && (proposal || details.Length == 0 || !details.All(x => ContainsStatus(x.Data, "Confirmed", "DepositPaid", "InProgress", "Completed"))))
-            return answer with { Content = "Mình đã chuẩn bị thông tin để bạn kiểm tra. Yêu cầu đặt xe chỉ được gửi sau khi bạn bấm xác nhận.", Outcome = "partial" };
-        var claimsCancelled = Asserts(text, "da huy don", "huy don thanh cong", "da huy chuyen", "booking cancelled", "booking canceled", "cancellation successful");
+            return answer with { Content = "Mình đã chuẩn bị thông tin để bạn kiểm tra. Yêu cầu đặt xe chỉ được gửi sau khi bạn bấm xác nhận.", Outcome = "partial", ReasonCode = "BOOKING_UNCONFIRMED" };
+        var claimsCancelled = Asserts(text, "da huy don", "huy don thanh cong", "da huy chuyen", "booking cancelled", "booking canceled", "cancellation successful", "booking is cancelled", "booking is canceled", "booking has been cancelled", "booking has been canceled");
         if (claimsCancelled && (proposal || details.Length == 0 || !details.All(x => ContainsStatus(x.Data, "Cancelled"))))
-            return answer with { Content = "Mình chưa xác nhận đơn đã hủy. Bạn cần kiểm tra đề nghị hủy và bấm xác nhận trước khi hệ thống thực hiện.", Outcome = "partial" };
+            return answer with { Content = "Mình chưa xác nhận đơn đã hủy. Bạn cần kiểm tra đề nghị hủy và bấm xác nhận trước khi hệ thống thực hiện.", Outcome = "partial", ReasonCode = "CANCELLATION_UNCONFIRMED" };
+        if (Asserts(text, "rental has been extended", "booking has been extended", "rental was extended", "booking was extended", "booking has been updated", "booking was updated", "da gia han", "da cap nhat don", "da doi ngay tra"))
+            return answer with { Content = "Mình đã ghi nhận thời gian để bạn xem lại. Đây là thay đổi tìm kiếm hoặc đề nghị; mình chưa xác nhận đơn thuê đã được cập nhật.", Outcome = "partial", ReasonCode = "BOOKING_CHANGE_UNCONFIRMED" };
+        if (AssistantPriceGuard.Unsupported(answer.Content, facts))
+            return answer with { Content = "Mình chưa xác minh được mức giá này từ dữ liệu hiện tại. Bạn xem giá trên thẻ xe hoặc để mình kiểm tra báo giá theo ngày thuê nhé.", Outcome = "partial", ReasonCode = "PRICE_UNVERIFIED" };
         if (AssistantSpecificationGuard.Unsupported(answer.Content, facts))
-            return answer with { Content = "Mình chưa có thông số đã xác thực cho phần bạn hỏi trong dữ liệu xe hiện tại. Bạn có thể xem thông tin bên dưới hoặc nhờ nhân viên kiểm tra giúp nhé.", Outcome = "partial" };
+            return answer with { Content = "Mình chưa có thông số đã xác thực cho phần bạn hỏi trong dữ liệu xe hiện tại. Bạn có thể xem thông tin bên dưới hoặc nhờ nhân viên kiểm tra giúp nhé.", Outcome = "partial", ReasonCode = "SPECIFICATION_UNVERIFIED" };
         return answer;
+    }
+    private static bool PositiveAvailability(AssistantToolResult fact)
+    {
+        if (fact.Data.ValueKind != JsonValueKind.Object || AssistantEvidenceGuard.LookupUnavailable(fact)) return false;
+        if (fact.Name == "vehicles.availability") return fact.Data.TryGetProperty("available", out var available) && available.ValueKind == JsonValueKind.True;
+        return fact.Name == "vehicles.search" && fact.Data.TryGetProperty("availabilityChecked", out var checkedValue) && checkedValue.ValueKind == JsonValueKind.True
+            && fact.Data.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array && items.GetArrayLength() > 0;
     }
     private static bool ConfirmedPayment(JsonElement value)
     {

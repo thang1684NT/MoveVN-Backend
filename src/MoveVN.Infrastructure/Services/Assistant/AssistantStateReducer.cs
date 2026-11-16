@@ -18,6 +18,8 @@ public static class AssistantStateReducer
 
     public static ConversationState Normalize(ConversationState state)
     {
+        state.Memory ??= new();
+        if (state.ReplyLocale is not ("vi" or "en")) state.ReplyLocale = "vi";
         // This migration changes representation only; it never upgrades provenance or confirmation.
         foreach (var (legacy, native) in legacyAliases)
         {
@@ -70,7 +72,7 @@ public static class AssistantStateReducer
         Normalize(state);
         patch = NativeObject(patch);
         if (evidence != null) evidence = NativeObject(evidence, evidence: true);
-        var text = AssistantInputPolicy.Fold(AssistantInputPolicy.Normalize(latest));
+        var text = AssistantNaturalInput.Normalize(latest);
         var accepted = acceptedAt ?? AssistantTurnExecution.Current?.AcceptedAt ?? DateTime.UtcNow;
         var oldDates = new[] { "startAt", "endAt" }.ToDictionary(key => key, key => state.ActiveFilters[key]?.DeepClone());
         var oldDateEvidence = new[] { "startAt", "endAt" }.ToDictionary(key => key, key => state.SlotEvidence.GetValueOrDefault(key));
@@ -82,11 +84,16 @@ public static class AssistantStateReducer
             var span = Text(proof?["evidence_text"]) ?? Text(proof?["evidenceText"]);
             var validSpan = span == null || latest.Normalize().Contains(span.Normalize(), StringComparison.Ordinal);
             var current = key == "focusVehicleId" ? JsonValue.Create(state.FocusVehicleId) : state.ActiveFilters[key];
+            if (key is "startAt" or "endAt" && state.SlotEvidence.TryGetValue(key, out var acceptedProof)
+                && acceptedProof.Origin is "inferred" or "derived"
+                && (messageId.HasValue && acceptedProof.SourceMessageId == messageId
+                    || turnSequence is > 0 && acceptedProof.SourceTurnSequence == turnSequence))
+                continue; // The same user's relative instruction is applied once across NLU/planner/agent passes.
             if (JsonNode.DeepEquals(current, value)
                 && !(value != null && (key is "startAt" or "endAt") && ExplicitTime(text, Text(value)!))) continue;
             if (value == null)
             {
-                if (!validSpan || !ClearRequested(key, text)) continue;
+                if (!validSpan || !ClearRequested(key, text, current)) continue;
                 if (key == "focusVehicleId") state.FocusVehicleId = null;
                 else state.ActiveFilters.Remove(key);
                 state.InferredCandidates.Remove(key);
@@ -134,34 +141,36 @@ public static class AssistantStateReducer
         {
             case "type": return raw == "Car"; // Fixed product boundary, never a customer authorization.
             case "seatsMin":
-                return int.TryParse(raw, out var seats) && seats is >= 1 and <= 50 && PositiveMatch(text, $@"(?<!\d){seats}\s*(?:cho\b|c\b|seats?\b)");
+                return int.TryParse(raw, out var seats) && seats is >= 1 and <= 50 && PositiveMatch(text, $@"(?<!\d){seats}[\s-]*(?:cho\b|c\b|seats?\b|seaters?\b)");
             case "transmission":
-                return folded is "automatic" or "at" ? PositiveMatch(text, @"\b(?:tu dong|automatic|at)\b")
+                if (AssistantNaturalInput.RejectsTransmission(text, raw)) return false;
+                return folded is "automatic" or "at" ? PositiveMatch(text, @"\b(?:tu dong|automatic)\b") || PositiveMatch(text, @"\b(?:transmission|hop so)\s+at\b")
                     : folded is "manual" or "mt" && PositiveMatch(text, @"\b(?:so san|manual|mt)\b");
             case "fuelType":
-                var term = folded switch { "electric" => "dien|electric", "gasoline" => "xang|gasoline", "diesel" => "dau|diesel", "hybrid" => "hybrid", _ => null };
+                var term = folded switch { "electric" => "dien|electric|ev", "gasoline" => "xang|gasoline|petrol", "diesel" => "dau|diesel", "hybrid" => "hybrid", _ => null };
                 return term != null && PositiveMatch(text, $@"\b(?:{term})\b");
             case "province":
                 folded = Regex.Replace(folded, @"^(?:thanh pho|tinh|tp[.]?)\s*", "", RegexOptions.None, TimeSpan.FromMilliseconds(50));
-                return ContainsWords(text, folded) || folded == "ho chi minh" && Match(text, @"\b(?:hcm|sai gon|tphcm)\b")
-                    || folded == "ha noi" && Match(text, @"\bhn\b");
+                return ContainsWords(text, folded) || folded == "ho chi minh" && Match(text, @"\b(?:hcm|hcmc|sai gon|saigon|tphcm)\b")
+                    || folded == "ha noi" && Match(text, @"\b(?:hn|hanoi)\b") || folded == "da nang" && Match(text, @"\bdanang\b");
             case "keyword": case "district":
                 return raw.Length is >= 2 and <= 120 && !new[] { "xe", "thue xe", "tim xe", "o to", "car" }.Contains(folded)
                     && Compact(text).Contains(Compact(folded), StringComparison.Ordinal);
             case "priceFrom": case "priceTo": case "dailyPriceTo":
-                if (!decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var money) || money is < 0 or > 1_000_000_000 || !MentionsMoney(text, money)) return false;
-                var daily = Match(text, @"(?:/\s*ngay|moi ngay|mot ngay|1 ngay|per day|/day)");
-                var trip = Match(text, @"\b(?:tong|ca chuyen|whole trip)\b");
-                return key == "priceFrom" ? Match(text, @"\b(?:tu|toi thieu|it nhat)\b")
-                    : key == "dailyPriceTo" ? daily || !trip && state.ActiveFilters["dailyPriceTo"] != null && state.ActiveFilters["priceTo"] == null
-                    : trip || !daily && state.ActiveFilters["priceTo"] != null && state.ActiveFilters["dailyPriceTo"] == null;
+                if (AssistantLanguage.HasForeignCurrency(text) || !decimal.TryParse(raw, NumberStyles.Number, CultureInfo.InvariantCulture, out var money) || money is < 0 or > 1_000_000_000 || !MentionsMoney(text, money)) return false;
+                var daily = Match(text, @"(?:/\s*ngay|moi ngay|mot ngay|1 ngay|per day|/day|daily)");
+                var trip = Match(text, @"\b(?:tong|ca chuyen|whole trip|total|for the trip)\b");
+                var minimum = AssistantNaturalInput.MinimumBudget(text);
+                return key == "priceFrom" ? minimum && !daily
+                    : !minimum && (key == "dailyPriceTo" ? daily || !trip && (state.ActiveFilters["dailyPriceTo"] != null && state.ActiveFilters["priceTo"] == null || state.Memory.BlockedFields.Any(field => field.Field == key && field.Reason == "currency"))
+                    : trip || !daily && (state.ActiveFilters["priceTo"] != null && state.ActiveFilters["dailyPriceTo"] == null || Match(text, @"\b(?:budget|ngan sach)\b") || state.Memory.BlockedFields.Any(field => field.Field == key && field.Reason == "currency")));
             case "startAt": case "endAt": return ProvesDate(state, key, raw, text, accepted, out derived);
             case "focusVehicleId":
                 if (!long.TryParse(raw, out var id) || !state.ShownVehicles.Any(vehicle => vehicle.Id == id) && state.FocusVehicleId != id) return false;
-                var ordinal = Match(text, @"\b(?:thu hai|thu 2|chiec 2|xe 2|second)\b") ? 2 : Match(text, @"\b(?:dau tien|thu nhat|thu 1|chiec 1|first)\b") ? 1
-                    : Match(text, @"\b(?:thu ba|thu 3|chiec 3|third)\b") ? 3 : 0;
+                var ordinal = AssistantNaturalInput.Ordinal(text);
                 return ordinal != 0 ? state.ShownVehicles.Any(vehicle => vehicle.Id == id && vehicle.Idx == ordinal)
-                    : Match(text, $@"\b(?:id|ma xe)\s*{id}\b") || state.FocusVehicleId == id && Match(text, @"\b(?:xe do|xe nay|con do|chiec do)\b");
+                    : Match(text, $@"\b(?:id|ma xe)\s*{id}\b") || state.FocusVehicleId == id && Match(text, @"\b(?:xe do|xe nay|con do|chiec do|that car|this car|the same car)\b")
+                        || state.ShownVehicles.Any(vehicle => vehicle.Id == id && vehicle.Name is { Length: > 2 } name && Compact(text).Contains(Compact(AssistantInputPolicy.Fold(name)), StringComparison.Ordinal));
             case "page":
                 if (!int.TryParse(raw, out var page) || page < 1) return false;
                 if (page == 1) { derived = true; return true; }
@@ -169,7 +178,7 @@ public static class AssistantStateReducer
                 derived = true;
                 return page == prior + 1 && Match(text, @"\b(?:xem them|tiep theo|next|more)\b");
             case "sortBy":
-                return raw == "price_asc" && Match(text, @"\b(?:re nhat|gia thap|tang dan|cheapest)\b")
+                return raw == "price_asc" && Match(text, @"\b(?:re nhat|re hon|gia thap|tang dan|cheapest|cheaper|lowest price)\b")
                     || raw == "price_desc" && Match(text, @"\b(?:dat nhat|gia cao|giam dan|expensive)\b");
             default: return false;
         }
@@ -181,23 +190,38 @@ public static class AssistantStateReducer
         if (!raw.Contains('T') || !DateTimeOffset.TryParse(raw, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed)) return false;
         var local = parsed.ToOffset(TimeSpan.FromHours(7));
         var today = DateOnly.FromDateTime(DateTime.SpecifyKind(accepted, DateTimeKind.Utc).AddHours(7));
-        var extension = Regex.Match(text, @"\b(?:them|extend)\s+(\d{1,2})\s*(?:ngay|days?)\b", RegexOptions.None, TimeSpan.FromMilliseconds(50));
+        var extension = Regex.Match(text, @"\b(?:(?:them|extend)(?:\s+(?:the\s+)?rental)?(?:\s+by)?\s+(\d{1,2})\s*(?:ngay|days?)|(\d{1,2})\s+more\s+days?)\b", RegexOptions.None, TimeSpan.FromMilliseconds(50));
         if (key == "endAt" && extension.Success && DateTimeOffset.TryParse(Text(state.ActiveFilters["endAt"]), out var previous))
         {
             derived = true;
-            return parsed == previous.AddDays(int.Parse(extension.Groups[1].Value, CultureInfo.InvariantCulture));
+            var days = int.Parse(extension.Groups[1].Success ? extension.Groups[1].Value : extension.Groups[2].Value, CultureInfo.InvariantCulture);
+            return days > 0 && parsed == previous.AddDays(days);
         }
-        var dates = new List<DateOnly>();
+        var duration = Regex.Match(text, @"\b(?:for|trong)\s+(\d{1,2})\s*(?:days?|ngay)\b", RegexOptions.None, TimeSpan.FromMilliseconds(50));
+        if (key == "endAt" && duration.Success && !Match(text, @"\b(?:tomorrow|mai)\b")
+            && DateTimeOffset.TryParse(Text(state.ActiveFilters["startAt"]), out var knownStart))
+        {
+            derived = true;
+            return parsed == knownStart.AddDays(int.Parse(duration.Groups[1].Value, CultureInfo.InvariantCulture));
+        }
+        var dates = AssistantNaturalInput.Dates(text, today, state.ReplyLocale, out var relative);
+        derived = relative;
         var shorthand = Regex.Match(text, @"(?<!\d)(\d{1,2})\s*[-–]\s*(\d{1,2})/(\d{1,2})(?:/(\d{4}))?(?!\d)", RegexOptions.None, TimeSpan.FromMilliseconds(50));
-        if (shorthand.Success)
+        if (dates.Count == 0 && shorthand.Success && !AssistantNaturalInput.AmbiguousSlashes(text, state.ReplyLocale))
         {
             foreach (var day in new[] { shorthand.Groups[1].Value, shorthand.Groups[2].Value })
                 if (TryDate(day, shorthand.Groups[3].Value, shorthand.Groups[4].Value, today, out var date)) dates.Add(date);
         }
-        else foreach (Match match in Regex.Matches(text, @"(?<!\d)(\d{1,2})/(\d{1,2})(?:/(\d{4}))?(?!\d)", RegexOptions.None, TimeSpan.FromMilliseconds(50)))
+        else if (dates.Count == 0 && !AssistantNaturalInput.AmbiguousSlashes(text, state.ReplyLocale)) foreach (Match match in Regex.Matches(text, @"(?<!\d)(\d{1,2})/(\d{1,2})(?:/(\d{4}))?(?!\d)", RegexOptions.None, TimeSpan.FromMilliseconds(50)))
             if (TryDate(match.Groups[1].Value, match.Groups[2].Value, match.Groups[3].Value, today, out var date)) dates.Add(date);
-        var pickup = Match(text, @"\b(?:nhan|bat dau|pickup|start)\b");
+        var pickup = Match(text, @"\b(?:nhan|bat dau|pickup|pick up|start)\b");
         var returning = Match(text, @"\b(?:tra|ket thuc|return|end)\b");
+        if (!pickup && !returning && state.Memory.PendingQuestion is { } pending)
+        {
+            var question = AssistantInputPolicy.Fold(pending);
+            pickup = Match(question, @"\b(?:nhan|pickup|pick up|start)\b");
+            returning = Match(question, @"\b(?:tra|return|end)\b");
+        }
         if (dates.Count == 0 && ExplicitTime(text, raw)
             && DateTimeOffset.TryParse(Text(state.ActiveFilters[key]), out var existing)
             && DateOnly.FromDateTime(existing.ToOffset(TimeSpan.FromHours(7)).DateTime) == DateOnly.FromDateTime(local.DateTime)
@@ -235,26 +259,31 @@ public static class AssistantStateReducer
     {
         if (!DateTimeOffset.TryParse(raw, out var parsed)) return false;
         var time = parsed.ToOffset(TimeSpan.FromHours(7));
-        return Match(text, $@"(?<!\d)0?{time.Hour}\s*(?::\s*{time.Minute:00}\b|h(?:\s*{time.Minute:00})?\b|gio\b)");
+        return Match(text, $@"(?<!\d)0?{time.Hour}\s*(?::\s*{time.Minute:00}\b|h(?:\s*{time.Minute:00})?\b|gio\b)")
+            || AssistantNaturalInput.MentionsClock(text, time.Hour, time.Minute);
     }
 
-    private static bool ClearRequested(string key, string text)
+    private static bool ClearRequested(string key, string text, JsonNode? current)
     {
-        var target = key switch { "priceFrom" or "priceTo" or "dailyPriceTo" => "gia|ngan sach|budget", "seatsMin" => "cho|seat",
+        if (key == "transmission" && (AssistantNaturalInput.RejectsTransmission(text, Text(current))
+            || Match(text, @"\b(?:any transmission|either transmission|hop so nao cung duoc|khong yeu cau hop so)\b"))) return true;
+        var target = key switch { "priceFrom" or "priceTo" or "dailyPriceTo" => "gia|ngan sach|budget|price", "seatsMin" => "cho|seats?",
             "province" or "district" => "khu vuc|dia diem|tinh|thanh pho|location", "transmission" => "hop so|tu dong|so san|transmission",
             "fuelType" => "nhien lieu|dien|xang|dau|fuel", "startAt" or "endAt" => "ngay|thoi gian|date",
             "keyword" => "tu khoa|hang xe|dong xe|keyword", "focusVehicleId" => "xe da chon|lua chon|selected", _ => null };
-        return target != null && Match(text, $@"\b(?:bo|xoa|khong gioi han|khong can(?: loc)?|khong con|clear|remove)\s+(?:(?:gioi han|dieu kien|rang buoc|loc|yeu cau|muc|ve|theo|so)\s+){{0,4}}(?:{target})\b");
+        return target != null && Match(text, $@"\b(?:bo|xoa|khong gioi han|khong can(?: loc)?|khong con|clear|remove|no limit on)\s+(?:(?:gioi han|dieu kien|rang buoc|loc|yeu cau|muc|ve|theo|so|the|a|limit|on|filter|for)\s+){{0,4}}(?:{target})\b");
     }
 
     private static bool MentionsMoney(string text, decimal value)
     {
-        foreach (Match match in Regex.Matches(text, @"(?<![\d/])(\d+(?:[.,]\d+)?)\s*(trieu|tr|cu|k|nghin|ngan|vnd|dong)?(?:\s*(\d{1,3}))?", RegexOptions.None, TimeSpan.FromMilliseconds(50)))
+        text = Regex.Replace(text, @"\b\d{1,3}(?:[.,]\d{3})+\b", match => match.Value.Replace(",", "").Replace(".", ""));
+        foreach (Match match in Regex.Matches(text, @"(?<![\d/])(\d+(?:[.,]\d+)?)\s*(trieu|million|thousand|tr|cu|k|nghin|ngan|vnd|dong)?(?:\s*(\d{1,3}))?", RegexOptions.None, TimeSpan.FromMilliseconds(50)))
         {
+            if (Match(text[Math.Max(0, match.Index - 25)..match.Index], @"\b(?:not|khong|dung)\s*$")) continue;
             var unit = match.Groups[2].Value;
             if (unit.Length == 0 && !Match(text, @"\b(?:gia|ngan sach|budget|vnd|dong)\b")) continue;
             if (!decimal.TryParse(match.Groups[1].Value.Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var number)) continue;
-            number *= unit is "trieu" or "tr" or "cu" ? 1000000 : unit is "k" or "nghin" or "ngan" ? 1000 : 1;
+            number *= unit is "trieu" or "tr" or "cu" or "million" ? 1000000 : unit is "k" or "nghin" or "ngan" or "thousand" ? 1000 : 1;
             if (unit is "trieu" or "tr" && match.Groups[3].Success)
                 number += decimal.Parse("0." + match.Groups[3].Value, CultureInfo.InvariantCulture) * 1000000;
             if (number == value) return true;
@@ -263,7 +292,7 @@ public static class AssistantStateReducer
     }
 
     private static bool PositiveMatch(string text, string pattern) => Regex.Matches(text, pattern, RegexOptions.None, TimeSpan.FromMilliseconds(50)).Cast<Match>()
-        .Any(match => !Match(text[Math.Max(0, match.Index - 25)..match.Index], @"\b(?:khong|dung)\s*(?:can |chon |lay |xe |so )*$"));
+        .Any(match => !Match(text[Math.Max(0, match.Index - 40)..match.Index], @"\b(?:khong|dung|not|no|never|without|dont|don't|do not)\s*(?:(?:can|chon|lay|xe|so|want|need|an|a|any|only)\s+)*$"));
     private static bool ContainsWords(string text, string value) => Match(text, @"\b" + Regex.Escape(value) + @"\b");
     private static string Compact(string text) => Regex.Replace(text, @"[^a-z0-9]", "", RegexOptions.None, TimeSpan.FromMilliseconds(50));
     private static bool Match(string text, string expression) => Regex.IsMatch(text, expression, RegexOptions.None, TimeSpan.FromMilliseconds(50));

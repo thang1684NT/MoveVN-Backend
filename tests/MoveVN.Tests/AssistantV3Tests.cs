@@ -86,7 +86,7 @@ public sealed class AssistantV3Tests
     [InlineData("hello again")]
     [InlineData("thanks")]
     [InlineData("thank you")]
-    public void English_social_messages_always_receive_Vietnamese(string input)
+    public void Social_shortcut_keeps_the_default_locale_when_no_turn_locale_is_supplied(string input)
     {
         var answer = AssistantInputPolicy.SmallTalk(input)!;
         answer.Content.Should().ContainAny("Chào bạn", "Rất vui được hỗ trợ bạn");
@@ -150,7 +150,9 @@ public sealed class AssistantV3Tests
         replay.Id.Should().Be(first.Id);
         replay.DeadlineAt.Should().Be(first.DeadlineAt);
         await f.Processor().ProcessMessageAsync(second.Id, default);
-        (await f.Service().GetMessageAsync(c.Id, second.Id, 1, default)).Status.Should().Be("Queued");
+        // Idle-conversation greetings complete inline at send; replaying them is a no-op.
+        (await f.Service().GetMessageAsync(c.Id, second.Id, 1, default)).Status.Should().Be("Completed");
+        (await f.Service().GetMessageAsync(c.Id, first.Id, 1, default)).Status.Should().Be("Completed");
         await f.Processor().ProcessPendingAsync(default);
         (await f.Service().GetMessageAsync(c.Id, second.Id, 1, default)).Status.Should().Be("Completed");
     }

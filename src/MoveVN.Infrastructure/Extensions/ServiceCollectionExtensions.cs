@@ -179,6 +179,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<Services.Assistant.AssistantOutboxPayloadProtector>();
         services.AddSingleton<Services.Assistant.AssistantCapacityCoordinator>();
         services.AddScoped<Services.Assistant.AssistantRolloutService>();
+        services.AddScoped<Services.Assistant.AssistantAnswerCache>();
         services.AddScoped<Services.Assistant.AssistantCanaryGuard>();
         services.AddScoped<Services.Assistant.AssistantNluClient>();
         services.AddScoped<Services.Assistant.AssistantBusinessMutationStore>();

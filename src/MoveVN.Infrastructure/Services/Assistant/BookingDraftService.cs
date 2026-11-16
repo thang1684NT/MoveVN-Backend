@@ -81,6 +81,7 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
         }
         var slots = MergeSlots(draft.SlotsJson, patch);
         await ValidateAsync(slots, conversation, ct);
+        SynchronizeCustomerFormDates(conversation, patch, slots);
         var previous = ReadQuote(draft);
         draft.SlotsJson = JsonSerializer.Serialize(slots, AgentJson.Options);
         draft.Version++;
@@ -104,6 +105,33 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
         AssistantTurnExecution.Current?.AdvanceDraftVersion(draft.Version);
         await PublishAsync(userId, conversationId, ct);
         return response;
+    }
+
+    private static void SynchronizeCustomerFormDates(AssistantConversation conversation, JsonElement patch, DraftSlots slots)
+    {
+        // HTTP form edits are explicit customer input. Model-proposed patches retain the reducer's authority checks.
+        if (AssistantTurnExecution.Current != null) return;
+        var fields = new[] { (Key: "startAt", Value: slots.StartAt), (Key: "endAt", Value: slots.EndAt) }
+            .Where(field => patch.TryGetProperty(field.Key, out _)).ToList();
+        if (fields.Count == 0) return;
+        var state = JsonSerializer.Deserialize<ConversationState>(conversation.StateJson, AgentJson.Options) ?? new();
+        foreach (var field in fields)
+        {
+            if (field.Value.HasValue)
+            {
+                state.ActiveFilters[field.Key] = field.Value.Value.ToString("O", System.Globalization.CultureInfo.InvariantCulture);
+                state.SlotEvidence[field.Key] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow, "DateTime");
+            }
+            else
+            {
+                state.ActiveFilters.Remove(field.Key);
+                state.SlotEvidence.Remove(field.Key);
+            }
+            state.InferredCandidates.Remove(field.Key);
+        }
+        if (slots.StartAt.HasValue && slots.EndAt.HasValue) state.Memory.BlockedFields.RemoveAll(field => field.Field == "dates");
+        conversation.StateJson = JsonSerializer.Serialize(state, AgentJson.Options);
+        conversation.StateVersion++;
     }
 
     public async Task<DraftResponse> PrepareAsync(Guid conversationId, long userId, int? version, CancellationToken ct, Guid? operationId = null)
