@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common;
 using MoveVN.Application.Common.Interfaces;
@@ -10,7 +11,9 @@ public class EmailDeliveryBackgroundService : BackgroundService
 {
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(3);
     private static readonly TimeSpan ProcessingTimeout = TimeSpan.FromMinutes(10);
+    private static readonly TimeSpan OtpValidity = TimeSpan.FromMinutes(10);
     private const int BatchSize = 20;
+    private const int MaxConcurrentDeliveries = 3;
     private readonly IServiceScopeFactory _scopeFactory;
     private readonly ILogger<EmailDeliveryBackgroundService> _logger;
 
@@ -45,10 +48,23 @@ public class EmailDeliveryBackgroundService : BackgroundService
         try
         {
             await RecoverStaleJobsAsync(cancellationToken);
-            var emailLogIds = await ClaimBatchAsync(cancellationToken);
-            foreach (var emailLogId in emailLogIds)
+
+            // Keep draining while the queue is full so a backlog does not add a poll
+            // interval between batches; OTP mail only waits for the current batch.
+            while (!cancellationToken.IsCancellationRequested)
             {
-                await DeliverAsync(emailLogId, cancellationToken);
+                var emailLogIds = await ClaimBatchAsync(cancellationToken);
+                if (emailLogIds.Count == 0)
+                {
+                    return;
+                }
+
+                await DeliverBatchAsync(emailLogIds, cancellationToken);
+
+                if (emailLogIds.Count < BatchSize)
+                {
+                    return;
+                }
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -88,7 +104,7 @@ public class EmailDeliveryBackgroundService : BackgroundService
                 WHERE status IN ('Pending', 'Retry')
                   AND next_attempt_at <= {now}
                   AND attempt_count < max_attempts
-                ORDER BY next_attempt_at, id
+                ORDER BY (email_type = 'Otp') DESC, next_attempt_at, id
                 FOR UPDATE SKIP LOCKED
                 LIMIT {BatchSize}
                 """)
@@ -104,6 +120,31 @@ public class EmailDeliveryBackgroundService : BackgroundService
         await transaction.CommitAsync(cancellationToken);
         return jobs.Select(job => job.Id).ToList();
     }
+
+    private Task DeliverBatchAsync(IReadOnlyCollection<long> emailLogIds, CancellationToken cancellationToken)
+        => Parallel.ForEachAsync(
+            emailLogIds,
+            new ParallelOptions
+            {
+                MaxDegreeOfParallelism = MaxConcurrentDeliveries,
+                CancellationToken = cancellationToken
+            },
+            async (emailLogId, token) =>
+            {
+                try
+                {
+                    await DeliverAsync(emailLogId, token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested)
+                {
+                    throw;
+                }
+                catch (Exception exception)
+                {
+                    // One broken job must not cancel the rest of the claimed batch.
+                    _logger.LogError(exception, "Unexpected failure delivering email {EmailLogId}.", emailLogId);
+                }
+            });
 
     private async Task DeliverAsync(long emailLogId, CancellationToken cancellationToken)
     {
@@ -134,11 +175,25 @@ public class EmailDeliveryBackgroundService : BackgroundService
 
             emailLog.AttemptCount++;
             emailLog.EmailAccountId = emailAccount?.Id ?? emailLog.EmailAccountId;
+            var otpPurpose = emailLog.EmailType == "Otp" ? ReadOtpPurpose(emailLog.PayloadJson) : null;
             await smtpSender.DeliverQueuedAsync(emailLog, emailAccount, cancellationToken);
             emailLog.Status = "Sent";
             emailLog.SentAt = DateTime.UtcNow;
             emailLog.LastError = null;
             emailLog.PayloadJson = null;
+
+            if (otpPurpose is not null)
+            {
+                try
+                {
+                    await ExtendOtpValidityAsync(dbContext, emailLog.RecipientEmail, otpPurpose, cancellationToken);
+                }
+                catch (Exception exception) when (exception is not OperationCanceledException)
+                {
+                    // The mail was already delivered; never retry it because of this bookkeeping.
+                    _logger.LogWarning(exception, "Could not extend OTP validity for {Email}.", emailLog.RecipientEmail);
+                }
+            }
 
             if (emailAccount is not null)
             {
@@ -193,6 +248,52 @@ public class EmailDeliveryBackgroundService : BackgroundService
             await dbContext.SaveChangesAsync(CancellationToken.None);
         }
     }
+
+    // An OTP only expires after it actually reaches the inbox: a queued mail can be
+    // delivered minutes after the code was created, so the validity window starts at
+    // successful delivery instead of at creation.
+    private static async Task ExtendOtpValidityAsync(
+        AppDbContext dbContext,
+        string email,
+        string purpose,
+        CancellationToken cancellationToken)
+    {
+        var normalizedEmail = email.Trim().ToLowerInvariant();
+        var latest = await dbContext.OtpCodes
+            .Where(code => code.Email == normalizedEmail && code.Purpose == purpose && !code.IsUsed)
+            .OrderByDescending(code => code.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+
+        if (latest is null)
+        {
+            return;
+        }
+
+        var expiresAt = DateTime.UtcNow.Add(OtpValidity);
+        if (latest.ExpiresAt < expiresAt)
+        {
+            latest.ExpiresAt = expiresAt;
+        }
+    }
+
+    private static string? ReadOtpPurpose(string? payloadJson)
+    {
+        if (string.IsNullOrWhiteSpace(payloadJson))
+        {
+            return null;
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<OtpPayload>(payloadJson)?.Purpose;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record OtpPayload(string Purpose);
 
     private static TimeSpan GetRetryDelay(int attemptCount)
         => TimeSpan.FromMinutes(Math.Pow(2, Math.Max(0, attemptCount - 1)));

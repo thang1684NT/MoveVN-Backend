@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
@@ -192,6 +193,13 @@ public class AdminPostManagementService : IAdminPostManagementService
                 throw new AppException(ErrorCode.VALIDATION_ERROR, ["Chủ xe không tồn tại."]);
         }
 
+        var adminNormalizedPlate = VehicleLicensePlate.Normalize(request.LicensePlate.Trim());
+        if (adminNormalizedPlate.Length != 0 && await _repository.Vehicles
+                .AnyAsync(VehicleLicensePlate.DuplicateFilter(adminNormalizedPlate), cancellationToken))
+        {
+            throw new AppException(ErrorCode.VEHICLE_LICENSE_PLATE_DUPLICATED);
+        }
+
         var brand = await _repository.GetVehicleBrandByIdAsync(request.BrandId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_BRAND_NOT_FOUND);
         var model = await _repository.GetVehicleModelByIdAsync(request.ModelId, cancellationToken)
@@ -240,7 +248,7 @@ public class AdminPostManagementService : IAdminPostManagementService
             VariantId = request.VariantId,
             VehicleType = request.VehicleType,
             Year = request.Year,
-            LicensePlate = request.LicensePlate,
+            LicensePlate = request.LicensePlate.Trim(),
             OdometerKm = request.OdometerKm,
             Description = request.Description,
             DescriptionEn = string.IsNullOrWhiteSpace(request.DescriptionEn) ? null : request.DescriptionEn.Trim(),

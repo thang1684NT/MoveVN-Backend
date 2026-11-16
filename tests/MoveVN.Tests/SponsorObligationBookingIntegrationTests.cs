@@ -436,7 +436,7 @@ public class SponsorObligationBookingIntegrationTests
         fx.Db.Users.Add(new User
         {
             Id = 6, Email = "customer2@example.com", FullName = "Khach 2",
-            Phone = "0905555666", Status = "Active", CreatedAt = DateTime.UtcNow,
+            Phone = "0906666777", Status = "Active", CreatedAt = DateTime.UtcNow,
         });
         fx.Db.Set<CustomerProfile>().Add(new CustomerProfile
         {

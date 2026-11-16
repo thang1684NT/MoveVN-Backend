@@ -23,6 +23,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode VEHICLE_DOCUMENT_IMMUTABLE = new("VEHICLE_9018", "Không thể thay đổi cà vẹt đã xác thực hoặc cà vẹt của xe đã được duyệt.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode VEHICLE_DESCRIPTION_GENERATION_FAILED = new("VEHICLE_9019", "Không thể tạo gợi ý mô tả xe lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
     public static readonly ErrorCode VEHICLE_DESCRIPTION_TRANSLATION_FAILED = new("VEHICLE_9020", "Không thể dịch mô tả lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
+    public static readonly ErrorCode VEHICLE_LICENSE_PLATE_DUPLICATED = new("VEHICLE_9021", "Biển số xe này đã được đăng ký trên hệ thống.", HttpStatusCode.Conflict);
     public static readonly ErrorCode TRANSLATOR_NOT_CONFIGURED = new("TRANSLATOR_NOT_CONFIGURED", "Tính năng dịch chưa được cấu hình trên máy chủ. Vui lòng liên hệ quản trị viên.", HttpStatusCode.ServiceUnavailable);
 
     private ErrorCode(string code, string message, HttpStatusCode httpCode)
@@ -161,6 +162,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode BOOKING_NOT_PENDING = new("BOOK_10005", "Booking không ở trạng thái chờ duyệt.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode BOOKING_NOT_OWNER = new("BOOK_10006", "Bạn không có quyền xử lý booking này.", HttpStatusCode.Forbidden);
     public static readonly ErrorCode BOOKING_REJECT_REASON_REQUIRED = new("BOOK_10007", "Vui lòng nhập lý do từ chối.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode CONTRACT_ALREADY_EXISTS = new("CONTRACT_10001", "Booking này đã có hợp đồng đang soạn / chờ ký / quá hạn / đang hiệu lực. Hoàn tất hợp đồng hiện tại trước khi tạo hợp đồng mới.", HttpStatusCode.Conflict);
     public static readonly ErrorCode NOTIFICATION_NOT_FOUND = new("NOTIFICATION_10001", "Không tìm thấy thông báo.", HttpStatusCode.NotFound);
     public static readonly ErrorCode CMS_PAGE_NOT_FOUND = new("CMS_11001", "Không tìm thấy trang.", HttpStatusCode.NotFound);
     public static readonly ErrorCode CMS_PAGE_DUPLICATED = new("CMS_11002", "Slug đã tồn tại.", HttpStatusCode.BadRequest);

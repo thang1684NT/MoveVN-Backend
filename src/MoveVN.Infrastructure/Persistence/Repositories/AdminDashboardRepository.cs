@@ -124,6 +124,29 @@ public sealed class AdminDashboardRepository(AppDbContext context, TimeProvider?
             })
             .ToList();
 
+        // Promotion usage is read from persisted application rows. Released rows
+        // belong to cancelled bookings and must not be reported as completed use.
+        var promotionUsageRaw = await _context.PromotionUsages.AsNoTracking()
+            .Where(u => !u.IsReleased && u.CreatedAt >= trendStart && u.CreatedAt < trendEnd)
+            .GroupBy(u => u.CreatedAt.AddHours(7).Date)
+            .Select(g => new
+            {
+                Date = g.Key,
+                UsageCount = g.Count(),
+                DiscountAmount = g.Sum(u => u.DiscountAmount)
+            })
+            .ToListAsync(ct);
+
+        var promotionUsageTrend = Enumerable.Range(0, trendDayCount)
+            .Select(index =>
+            {
+                var date = trendStart.AddHours(7).Date.AddDays(index);
+                var item = promotionUsageRaw.FirstOrDefault(x => x.Date == date);
+                return new DashboardPromotionUsageTrend(date.ToString("yyyy-MM-dd"),
+                    item?.UsageCount ?? 0, item?.DiscountAmount ?? 0);
+            })
+            .ToList();
+
         var revenueTrendRaw = await _context.CompletedForDashboard()
             .Where(b => b.CompletedAt >= revenueTrendStart && b.CompletedAt < revenueTrendEnd)
             .GroupBy(b => new { b.CompletedAt!.Value.AddHours(7).Year, b.CompletedAt.Value.AddHours(7).Month })
@@ -184,6 +207,7 @@ public sealed class AdminDashboardRepository(AppDbContext context, TimeProvider?
             VehicleStatusBreakdown = vehicleStatusBreakdown,
             BookingTrend = bookingTrend,
             RevenueTrend = revenueTrend,
+            PromotionUsageTrend = promotionUsageTrend,
             RecentBookings = recentBookings,
             FromDate = fromDate?.ToString("yyyy-MM-dd"),
             ToDate = toDate?.ToString("yyyy-MM-dd"),
