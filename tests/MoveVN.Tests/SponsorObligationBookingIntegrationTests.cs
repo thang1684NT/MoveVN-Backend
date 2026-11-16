@@ -435,18 +435,18 @@ public class SponsorObligationBookingIntegrationTests
         // Luật 1 chuyến active mỗi tài khoản: booking thứ 2 phải đến từ khách khác.
         fx.Db.Users.Add(new User
         {
-            Id = 5, Email = "customer2@example.com", FullName = "Khach 2",
-            Phone = "0905555666", Status = "Active", CreatedAt = DateTime.UtcNow,
+            Id = 6, Email = "customer2@example.com", FullName = "Khach 2",
+            Phone = "0906666777", Status = "Active", CreatedAt = DateTime.UtcNow,
         });
         fx.Db.Set<CustomerProfile>().Add(new CustomerProfile
         {
-            UserId = 5, NationalIdVerified = true, DriverLicenseVerified = true,
+            UserId = 6, NationalIdVerified = true, DriverLicenseVerified = true,
         });
         await fx.Db.SaveChangesAsync();
         var svc = fx.NewService();
 
         var first = await svc.CreateAsync(fx.NewRequest("OWNER200", vehicleId: 10), 3, CancellationToken.None);
-        var second = await svc.CreateAsync(fx.NewRequest("OWNER200", vehicleId: 11), 5, CancellationToken.None);
+        var second = await svc.CreateAsync(fx.NewRequest("OWNER200", vehicleId: 11), 6, CancellationToken.None);
 
         Assert.NotEqual(first.Id, second.Id);
         var obligations = await fx.Db.Set<SponsorObligation>().OrderBy(o => o.Id).ToListAsync();

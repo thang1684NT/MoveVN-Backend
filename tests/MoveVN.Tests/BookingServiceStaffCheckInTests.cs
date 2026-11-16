@@ -92,7 +92,7 @@ public partial class BookingServiceStaffCheckInTests
         public Task CancelLiveForBookingAsync(long bookingId, string reason, long? cancelledBy, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task CompleteLiveForBookingAsync(long bookingId, long? completedBy, CancellationToken cancellationToken = default)
-            => throw new NotSupportedException();
+            => Task.CompletedTask;
         public Task CancelContractAsync(long contractId, long cancelledBy, string reason, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
     }

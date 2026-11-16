@@ -65,6 +65,72 @@ public class NotificationVietnameseTextTests
     }
 
     [Fact]
+    public void English_PresentsKnownLegacyAndModernTemplates()
+    {
+        var legacy = NotificationVietnameseText.Present("Booking", "Booking da duoc duyet",
+            "BK-1 da duoc chu xe duyet. Vui long xac nhan tien coc.", "en");
+        legacy.Should().Be(("Booking approved", "BK-1 has been approved by the car owner. Please confirm your deposit."));
+
+        var modern = NotificationVietnameseText.Present("Booking", "Booking đã được duyệt",
+            "BK-1 đã được chủ xe duyệt. Vui lòng xác nhận tiền cọc.", "en");
+        modern.Should().Be(("Booking approved", "BK-1 has been approved by the car owner. Please confirm your deposit."));
+    }
+
+    [Fact]
+    public void English_UnknownOrUnmatchedTemplate_ReturnsOriginalPairWithoutMixingLanguages()
+    {
+        NotificationVietnameseText.Present("Custom", "Booking da duoc duyet", "BK-1 da duoc chu xe duyet.", "en")
+            .Should().Be(("Booking da duoc duyet", "BK-1 da duoc chu xe duyet."));
+
+        const string reason = "Vui long chup ro hon.";
+        NotificationVietnameseText.Present("DriverLicenseVerification", "GPLX can bo sung", reason, "en")
+            .Should().Be(("GPLX can bo sung", reason));
+    }
+
+    [Fact]
+    public void English_ChatKeepsOriginalTitleAndMessage()
+    {
+        NotificationVietnameseText.Present("Chat", "New message from Nguyen Van A", "Hi", "en")
+            .Should().Be(("New message from Nguyen Van A", "Hi"));
+    }
+
+    [Theory]
+    [InlineData("System", "Nạp tiền thành công", "Bạn đã nạp thành công 500000đ vào ví.", "Top-up successful", "You have successfully topped up 500000 VND into your wallet.")]
+    [InlineData("Payment", "Thanh toán cọc thành công", "BK-1: Bạn đã thanh toán cọc thành công.", "Deposit payment successful", "BK-1: You have successfully paid the deposit.")]
+    [InlineData("Contract", "Yêu cầu gia hạn được duyệt", "Chủ xe đã duyệt yêu cầu gia hạn 2 ngày. Hợp đồng phiên bản 3 đang chờ hai bên ký lại.", "Extension request approved", "The owner approved your request to extend by 2 days. Contract version 3 is now waiting for both parties to sign again.")]
+    [InlineData("SupportTicket", "Ticket hỗ trợ đã cập nhật", "TK-1 chuyển sang Đang xử lý.", "Support ticket updated", "TK-1 moved to Đang xử lý.")]
+    [InlineData("GPS", "GPS đã kết nối lại", "BK-1: Khách thuê đã bật lại chia sẻ vị trí.", "GPS reconnected", "BK-1: The customer has turned location sharing back on.")]
+    [InlineData("Dispute", "Tranh chấp đang được xử lý", "Nhân viên đã bắt đầu điều tra tranh chấp.", "Dispute under investigation", "Staff have started investigating the dispute.")]
+    [InlineData("TrafficFine", "Khách đã xác nhận trách nhiệm", "Hồ sơ tiếp tục chờ chứng từ thanh toán.", "Customer accepted responsibility", "The case is still awaiting payment documents.")]
+    [InlineData("SupportSla", "Ticket hỗ trợ đã quá hạn", "TK-1 · Đợt 2: hạn 24 giờ lúc 09:00 12/11/2026 (giờ Việt Nam).", "Support ticket overdue", "TK-1 · Cycle 2: 24 giờ deadline at 09:00 12/11/2026 (Vietnam time).")]
+    [InlineData("ReviewReply", "Có phản hồi mới cho đánh giá của bạn", "Nguyễn Văn A đã phản hồi đánh giá của bạn.", "New reply to your review", "Nguyễn Văn A has replied to your review.")]
+    [InlineData("BookingReminder", "Sắp đến giờ nhận xe", "BK-1: Lịch nhận xe lúc 09:00 (giờ Việt Nam). Vui lòng phối hợp kiểm tra tình trạng và bàn giao xe đúng lịch.", "Pickup time approaching", "BK-1: Pickup is scheduled at 09:00 (Vietnam time). Please coordinate the vehicle inspection and handover on schedule.")]
+    [InlineData("Booking", "Đã đăng ký chờ xe", "BK-1: Bạn sẽ được tự động bù giờ thuê bằng đúng số giờ trễ nếu chuyến trước trả muộn. Nếu tới giờ nhận xe mà xe vẫn chưa sẵn sàng, bạn có thể hủy miễn phí với hoàn 100% tiền cọc.", "Waiting registered", "BK-1: Your rental hours will be automatically compensated by the exact delay if the previous trip returns late. If the car is still not ready at your pickup time, you can cancel free of charge with a 100% deposit refund.")]
+    public void English_PresentsNewlyCoveredTypes(string type, string title, string body, string enTitle, string enBody)
+    {
+        NotificationVietnameseText.Present(type, title, body, "en").Should().Be((enTitle, enBody));
+    }
+
+    [Fact]
+    public void English_CatchAllTemplates_PreserveDynamicContent()
+    {
+        NotificationVietnameseText.Present("Dispute", "Cần bổ sung bằng chứng", "Vui lòng bổ sung ảnh thiệt hại xe.", "en")
+            .Should().Be(("More evidence required", "Vui lòng bổ sung ảnh thiệt hại xe."));
+
+        NotificationVietnameseText.Present("Booking", "Booking đã tự động bị hủy", "BK-9: Lý do hệ thống khác.", "en")
+            .Should().Be(("Booking automatically cancelled", "BK-9: Lý do hệ thống khác."));
+    }
+
+    [Fact]
+    public void English_LangOtherThanEn_KeepsVietnameseBehavior()
+    {
+        var text = NotificationVietnameseText.Present("Booking", "Booking da duoc duyet",
+            "BK-1 da duoc chu xe duyet. Vui long xac nhan tien coc.", null);
+
+        text.Should().Be(("Booking đã được duyệt", "BK-1 đã được chủ xe duyệt. Vui lòng xác nhận tiền cọc."));
+    }
+
+    [Fact]
     public async Task ListAndMarkRead_ReturnAccentedLegacyTextWithoutRewritingStoredHistory()
     {
         await using var connection = new SqliteConnection("Data Source=:memory:");
