@@ -2,7 +2,6 @@ name: Deploy API to Azure
 
 on:
   workflow_dispatch:
-  Bật khi main đã có P0:
   push:
     branches: [main]
 
