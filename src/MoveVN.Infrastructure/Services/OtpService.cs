@@ -89,10 +89,11 @@ public class OtpService : IOtpService
             CreatedAt = DateTime.UtcNow
         }, cancellationToken);
 
-        await _emailSender.SendOtpAsync(email, otp, purpose.ToString(), cancellationToken);
-
-        // Đảm bảo mã OTP được lưu ngay, không phụ thuộc caller có gọi SaveChanges hay không.
+        // Lưu mã trước khi đưa mail vào hàng đợi: worker có thể gửi xong trước khi
+        // SaveChanges chạy và cần thấy mã để gia hạn hạn dùng theo lúc gửi thành công.
         await _otpCodeRepository.SaveChangesAsync(cancellationToken);
+
+        await _emailSender.SendOtpAsync(email, otp, purpose.ToString(), cancellationToken);
     }
 
     public async Task VerifyOtpAsync(string email, string otp, OtpPurpose purpose, CancellationToken cancellationToken = default, long? entityId = null)
