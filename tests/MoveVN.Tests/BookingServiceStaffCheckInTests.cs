@@ -121,6 +121,7 @@ public partial class BookingServiceStaffCheckInTests
             .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning))
             .Options;
         var context = database ?? new AppDbContext(options);
+        if (context.Database.IsNpgsql()) BookingPostgresFixture.SeedApprovedVehicleAsync(context, 91, OwnerId).GetAwaiter().GetResult();
 
         var customer = new User { Id = CustomerId, Email = "customer@example.com", FullName = "Khach Hang", Phone = "0901000000", Status = "Active", CreatedAt = DateTime.UtcNow };
         var booking = new Booking
@@ -191,7 +192,7 @@ public partial class BookingServiceStaffCheckInTests
             wallet ?? new FakeDisputeBookingWalletService(),
             new DisputeRepository(context),
             new CheckoutCloudinary(),
-            null!,
+            new VehicleCatalogRepository(context),
             null!,
             systemConfig!,
             NullLogger<BookingService>.Instance,

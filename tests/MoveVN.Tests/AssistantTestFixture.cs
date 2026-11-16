@@ -34,6 +34,7 @@ public sealed class AssistantPostgresFactAttribute : FactAttribute
 internal sealed class AssistantTestFixture : IAsyncDisposable
 {
     private readonly string? schema;
+    private readonly string? mongoDatabase;
     private readonly string? connection;
     private readonly string memory = Guid.NewGuid().ToString();
     public AssistantTestContext Db { get; }
@@ -54,6 +55,8 @@ internal sealed class AssistantTestFixture : IAsyncDisposable
         if (postgres)
         {
             schema = "assistant_test_" + Guid.NewGuid().ToString("N");
+            // Mongo database names are capped at 38 bytes; the schema name alone exceeds it.
+            mongoDatabase = "assistant_" + Guid.NewGuid().ToString("N")[..12];
             var builder = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("ASSISTANT_TEST_DB"))
                 { SearchPath = schema, Pooling = false };
             connection = builder.ConnectionString;
@@ -78,7 +81,7 @@ internal sealed class AssistantTestFixture : IAsyncDisposable
             var createSchema = "CREATE SCHEMA " + fixture.schema;
             await fixture.Db.Database.ExecuteSqlRawAsync(createSchema);
             await fixture.Db.GetService<IRelationalDatabaseCreator>().CreateTablesAsync();
-            fixture.mongo = new MongoDbContext(Microsoft.Extensions.Options.Options.Create(new MongoDbSettings { ConnectionString = Environment.GetEnvironmentVariable("ASSISTANT_TEST_MONGO")!, DatabaseName = fixture.schema! }));
+            fixture.mongo = new MongoDbContext(Microsoft.Extensions.Options.Options.Create(new MongoDbSettings { ConnectionString = Environment.GetEnvironmentVariable("ASSISTANT_TEST_MONGO")!, DatabaseName = fixture.mongoDatabase! }));
             var documents = new MongoAssistantDocuments(fixture.mongo);
             await documents.EnsureReadyAsync(default);
             await documents.EnsureIndexesAsync(default);
@@ -104,7 +107,7 @@ internal sealed class AssistantTestFixture : IAsyncDisposable
             var dropSchema = "DROP SCHEMA " + schema + " CASCADE";
             await Db.Database.ExecuteSqlRawAsync(dropSchema);
         }
-        if (mongo != null) await mongo.Database.Client.DropDatabaseAsync(schema);
+        if (mongo != null && mongoDatabase != null) await mongo.Database.Client.DropDatabaseAsync(mongoDatabase);
         await Db.DisposeAsync();
     }
 }
@@ -138,7 +141,7 @@ internal sealed class TestAssistantScheduler : IAssistantScheduler
     public void WakeUp() => Calls++;
 }
 
-internal sealed class FakeAssistantProvider : IAssistantAiClient, IAssistantRetrievalClient, IAssistantTools
+internal sealed class FakeAssistantProvider : IAssistantAiClient, IAssistantRetrievalClient, IAssistantTools, IAssistantEvidenceVerifier
 {
     public int Completions { get; private set; }
     public Exception? Failure { get; set; }
@@ -155,6 +158,7 @@ internal sealed class FakeAssistantProvider : IAssistantAiClient, IAssistantRetr
         return Completion;
     }
     public Task<AssistantToolResult> ExecuteAsync(long userId, AssistantToolCall call, CancellationToken ct) => throw new NotSupportedException();
+    public Task<AssistantVerification> VerifyAsync(string content, IReadOnlyList<AssistantSource> sources, CancellationToken ct) => Task.FromResult(new AssistantVerification(true, "SUPPORTED"));
 }
 
 internal sealed class FakeAssistantNotifications : INotificationService

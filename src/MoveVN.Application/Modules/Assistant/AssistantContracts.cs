@@ -3,7 +3,12 @@ using MoveVN.Application.Common.Models;
 
 namespace MoveVN.Application.Modules.Assistant;
 
-public record SendAssistantMessageRequest(Guid ClientMessageId, string Content);
+public record SendAssistantMessageRequest(Guid ClientMessageId, string Content)
+{
+    public string? UiLocale { get; init; }
+    public AssistantVehicleContext? Context { get; init; }
+}
+public record AssistantVehicleContext(long VehicleId, string Source = "vehicle_detail", Guid? SourceMessageId = null);
 public record AssistantHandoffRequest(bool Confirmed, string Subject, string Message);
 public record AssistantFeedbackRequest(Guid MessageId, bool Helpful);
 public record AssistantConversationResponse(Guid Id, string Status, long? TicketId, DateTime CreatedAt);
@@ -60,6 +65,8 @@ public record AssistantAction(string Type, string? ResourceId = null);
 public record AssistantAnswer(string Content, IReadOnlyList<AssistantSource> Sources,
     IReadOnlyList<AssistantToolResult> Cards, IReadOnlyList<AssistantAction> Actions)
 {
+    public string ReplyLocale { get; init; } = "vi";
+    public string? ReasonCode { get; init; }
     public AssistantRentalPeriod? RentalPeriod { get; init; }
     public IReadOnlyList<AssistantBlock> Blocks { get; init; } = [];
     public IReadOnlyList<string> QuickReplies { get; init; } = [];
@@ -105,6 +112,10 @@ public record AssistantCompletion(string Content, IReadOnlyList<AssistantSourceR
 public record AssistantGenerationRequest(IReadOnlyList<AssistantHistoryItem> History,
     IReadOnlyList<AssistantSource> Sources, IReadOnlyList<AssistantToolResult> ToolResults);
 public record AssistantVerification(bool Supported, string ReasonCode);
+public interface IAssistantEvidenceVerifier
+{
+    Task<AssistantVerification> VerifyAsync(string content, IReadOnlyList<AssistantSource> sources, CancellationToken ct);
+}
 
 public interface IAssistantService
 {

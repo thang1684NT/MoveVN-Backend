@@ -21,6 +21,8 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
     private bool active;
     private bool projecting;
     private bool allowQuarantined;
+    private AssistantConversationSnapshot? cachedSnapshot;
+    private Guid cachedSnapshotId;
     public bool ProjectionPending { get; private set; }
     private bool HasReceipts => db.Model.FindEntityType(typeof(AssistantOperationReceipt)) != null;
     public async Task<List<T>> ListAsync<T>(Expression<Func<T, bool>> filter, CancellationToken ct, AssistantReadOptions? options = null) where T : class
@@ -45,6 +47,8 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
     {
         tracked.Clear();
         locked.Clear();
+        cachedSnapshot = null;
+        cachedSnapshotId = default;
         active = true;
         ProjectionPending = false;
         return new Transaction(this, await db.Database.BeginTransactionAsync(ct));
@@ -79,8 +83,8 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
         var required = await db.AssistantOperationReceipts.AsNoTracking().Where(x => x.ConversationId == conversationId)
             .Select(x => (long?)x.ProjectionSequence).MaxAsync(ct) ?? 0;
         if (required == 0) return;
-        var snapshot = await documents.SnapshotAsync(conversationId, ct);
-        if (snapshot == null || snapshot.Conversation.AppliedThroughSequence < required)
+        var snapshot = await CachedSnapshotAsync(conversationId, ct);
+        if (snapshot.Conversation.AppliedThroughSequence < required)
             throw new AssistantProviderException("AI_STATE_SYNC_PENDING");
     }
 
@@ -111,8 +115,8 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
         var turn = AssistantTurnExecution.Current;
         if (turn == null || turn.ConversationId != conversationId) return;
         if (turn.UserId != userId) throw new AssistantProviderException("AI_STALE_ATTEMPT");
-        var snapshot = await documents.SnapshotAsync(conversationId, ct);
-        if (snapshot == null || snapshot.Conversation.StateVersion != turn.StateVersion
+        var snapshot = await CachedSnapshotAsync(conversationId, ct);
+        if (snapshot.Conversation.StateVersion != turn.StateVersion
             || (turn.DraftVersion.HasValue && snapshot.Draft?.Version != turn.DraftVersion))
             throw new AssistantProviderException("AI_STALE_CONTEXT");
     }
@@ -121,7 +125,19 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
     {
         await LockAsync(conversationId, ct);
         await EnsureProjectionAsync(conversationId, ct);
-        return await documents.SnapshotAsync(conversationId, ct) ?? throw new AssistantProviderException("AI_STATE_SYNC_PENDING");
+        return await CachedSnapshotAsync(conversationId, ct);
+    }
+
+    private async Task<AssistantConversationSnapshot> CachedSnapshotAsync(Guid conversationId, CancellationToken ct)
+    {
+        // The advisory lock held by the ambient transaction serializes writers, so a snapshot
+        // fetched earlier in the same transaction is still current. Only our own ApplyAsync
+        // (ReplayAsync) changes documents mid-transaction, and it invalidates the cache.
+        if (cachedSnapshot != null && cachedSnapshotId == conversationId) return cachedSnapshot;
+        cachedSnapshot = await documents.SnapshotAsync(conversationId, ct)
+            ?? throw new AssistantProviderException("AI_STATE_SYNC_PENDING");
+        cachedSnapshotId = conversationId;
+        return cachedSnapshot;
     }
 
     public async Task SaveChangesAsync(CancellationToken ct = default)
@@ -182,7 +198,13 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
             Exception? last = null;
             for (var attempt = 0; attempt < 3; attempt++)
             {
-                try { await documents.ApplyAsync(item.Id, batch, ct); last = null; break; }
+                try
+                {
+                    await documents.ApplyAsync(item.Id, batch, ct);
+                    cachedSnapshot = null; // AppliedThroughSequence changed; a cached snapshot would be stale.
+                    cachedSnapshotId = default;
+                    last = null; break;
+                }
                 catch (Exception ex) when (ex is IOException or MongoDB.Driver.MongoException or TimeoutException) { last = ex; }
             }
             if (last != null) throw new AssistantProviderException("AI_STATE_SYNC_PENDING");

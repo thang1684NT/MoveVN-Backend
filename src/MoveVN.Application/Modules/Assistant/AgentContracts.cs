@@ -10,6 +10,8 @@ public sealed class ConversationState
     public List<ShownVehicle> ShownVehicles { get; set; } = [];
     public long? FocusVehicleId { get; set; }
     public string? LastIntent { get; set; }
+    public string ReplyLocale { get; set; } = "vi";
+    public ConversationMemory Memory { get; set; } = new();
     public Dictionary<string, SlotEvidence> SlotEvidence { get; set; } = [];
     public JsonObject InferredCandidates { get; set; } = new();
     public int StateSchemaVersion { get; set; } = 3;
@@ -18,7 +20,17 @@ public sealed class ConversationState
 }
 public sealed record SlotEvidence(string Origin, string Confirmation, Guid? SourceMessageId,
     long? SourceTurnSequence, string? EvidenceText, DateTime UpdatedAt, string? Precision = null);
-public record ShownVehicle(int Idx, long Id, decimal PricePerDay);
+public record ShownVehicle(int Idx, long Id, decimal PricePerDay, string? Name = null);
+public sealed class ConversationMemory
+{
+    public string? Topic { get; set; }
+    public string? PendingQuestion { get; set; }
+    public Guid? SourceMessageId { get; set; }
+    public List<PendingInputField> BlockedFields { get; set; } = [];
+    public List<PendingConversationTopic> UnresolvedTopics { get; set; } = [];
+}
+public record PendingInputField(string Field, string Reason, Guid SourceMessageId);
+public record PendingConversationTopic(string Key, string? CountryHint, Guid SourceMessageId);
 public record ToolEnvelope(bool Ok, string Status, JsonElement Data, JsonObject AppliedFilters,
     IReadOnlyList<object> Relaxations, IReadOnlyList<string> Unmet, string? Hint = null)
 {
@@ -31,7 +43,12 @@ public record AgentCall(string Id, string Name, JsonElement Args);
 public record AgentScratch(string CallId, string Tool, JsonElement Args, ToolEnvelope Result);
 public record AgentStepRequest(string Now, string UserRole, object State, IReadOnlyList<AssistantHistoryItem> Messages,
     IReadOnlyList<AgentScratch> Scratchpad, IReadOnlyList<AgentToolSchema> Tools, int Iteration, bool ForceFinal,
-    IReadOnlyList<string> GroundingKeys);
+    IReadOnlyList<string> GroundingKeys)
+{
+    public string ReplyLocale { get; init; } = "vi";
+    public AgentRepairFeedback? RepairFeedback { get; init; }
+}
+public record AgentRepairFeedback(string ReasonCode, IReadOnlyList<string> RejectedKeys, string Instruction);
 public sealed class AgentStep
 {
     public string Type { get; set; } = string.Empty;

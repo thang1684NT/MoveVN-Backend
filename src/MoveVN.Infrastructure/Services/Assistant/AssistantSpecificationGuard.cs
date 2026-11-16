@@ -9,7 +9,7 @@ namespace MoveVN.Infrastructure.Services.Assistant;
 /// Semantic attribution and nonnumeric claims still require the model contract.</summary>
 public static class AssistantSpecificationGuard
 {
-    private static readonly Regex Measures = new(@"(?<![\w/])(\d+(?:[.,]\d+)?)\s*(?:[-–—‑]\s*(\d+(?:[.,]\d+)?))?\s*(km/h|kwh|km|kw|hp|ma luc|cho|do)\b",
+    private static readonly Regex Measures = new(@"(?<![\w/])(\d+(?:[.,]\d+)?)\s*(?:[-–—‑]\s*(\d+(?:[.,]\d+)?))?\s*[-‑]?\s*(km/h|kwh|km|kw|hp|ma luc|cho|do|seats?|seaters?|degrees?)\b",
         RegexOptions.Compiled, TimeSpan.FromMilliseconds(100));
 
     public static bool Unsupported(string content, IReadOnlyList<AssistantToolResult> facts)
@@ -46,7 +46,8 @@ public static class AssistantSpecificationGuard
         foreach (Match match in Measures.Matches(AssistantInputPolicy.Fold(content)))
             foreach (var group in new[] { match.Groups[1], match.Groups[2] })
                 if (group.Success && decimal.TryParse(group.Value.Replace(',', '.'), NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var number))
-                    values.Add((number, match.Groups[3].Value));
+                    values.Add((number, match.Groups[3].Value.StartsWith("seat", StringComparison.Ordinal) ? "cho"
+                        : match.Groups[3].Value.StartsWith("degree", StringComparison.Ordinal) ? "do" : match.Groups[3].Value));
         return values;
     }
 }

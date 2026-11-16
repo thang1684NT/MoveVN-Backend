@@ -5,6 +5,7 @@ using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
 using MoveVN.Domain.Entities;
+using MoveVN.Infrastructure.Services.Assistant;
 
 namespace MoveVN.Infrastructure.Persistence.Mongo;
 
@@ -37,6 +38,7 @@ public sealed class MongoAssistantDocuments(MongoDbContext context) : IAssistant
         [typeof(AssistantTrace)] = "assistant_traces",
         [typeof(AssistantCaseBacklog)] = "assistant_case_backlog"
         ,[typeof(AssistantMutationResult)] = "assistant_mutation_results"
+        ,[typeof(AssistantAnswerCacheEntry)] = AssistantAnswerCache.CollectionName
     };
 
     static MongoAssistantDocuments()
@@ -206,6 +208,10 @@ public sealed class MongoAssistantDocuments(MongoDbContext context) : IAssistant
         await Index(Builders<AssistantBookingDraft>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.CreatedAt));
         await Index(Builders<AssistantTrace>.IndexKeys.Ascending(x => x.ConversationId).Ascending(x => x.MessageId).Ascending(x => x.Step));
         await Index(Builders<AssistantCaseBacklog>.IndexKeys.Ascending(x => x.ConversationId).Ascending(x => x.MessageId).Ascending(x => x.Reason), true);
+        await Index(Builders<AssistantAnswerCacheEntry>.IndexKeys.Ascending(x => x.Key), true);
+        await context.Database.GetCollection<AssistantAnswerCacheEntry>(AssistantAnswerCache.CollectionName, CollectionSettings).Indexes.CreateOneAsync(
+            new CreateIndexModel<AssistantAnswerCacheEntry>(Builders<AssistantAnswerCacheEntry>.IndexKeys.Ascending(x => x.CreatedAt),
+                new CreateIndexOptions<AssistantAnswerCacheEntry> { ExpireAfter = TimeSpan.FromHours(24) }), cancellationToken: ct);
     }
 }
 

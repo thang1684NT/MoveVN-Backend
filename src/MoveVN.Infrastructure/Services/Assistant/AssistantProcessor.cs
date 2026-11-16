@@ -18,7 +18,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
     IConfiguration? configuration = null, IAgentOrchestrator? agent = null, IAssistantEvents? events = null, AssistantCaseMiner? caseMiner = null,
     IServiceScopeFactory? scopes = null, AssistantCapacityCoordinator? capacity = null,
     ConversationContextStore? contextStore = null, AssistantNluClient? nlu = null, BookingDraftService? draftService = null,
-    AssistantRolloutService? rollout = null, IAssistantScheduler? scheduler = null) : IAssistantProcessor
+    AssistantRolloutService? rollout = null, IAssistantScheduler? scheduler = null, AssistantAnswerCache? answerCache = null) : IAssistantProcessor
 {
     public async Task ProcessPendingAsync(CancellationToken ct)
     {
@@ -103,7 +103,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             receipt = await db.AssistantOperationReceipts.SingleOrDefaultAsync(x => x.OperationId == messageId, ct)
                 ?? new AssistantOperationReceipt {
                     OperationId = messageId, ActorId = conversation.UserId, ConversationId = conversationId, Kind = "turn",
-                    IdempotencyKey = snapshot.ClientMessageId.ToString("N"), PayloadHash = BookingDraftService.Hash(snapshot.Content),
+                    IdempotencyKey = snapshot.ClientMessageId.ToString("N"), PayloadHash = AssistantService.MessagePayloadHash(snapshot.Content, snapshot.UiLocale, snapshot.ContextJson),
                     AcceptedAt = snapshot.CreatedAt, TurnSequence = snapshot.TurnSequence,
                     DeadlineAt = snapshot.DeadlineAt ?? snapshot.CreatedAt.AddSeconds(60), WorkClass = snapshot.WorkClass ?? "business" };
             if (db.Entry(receipt).State == EntityState.Detached) db.AssistantOperationReceipts.Add(receipt);
@@ -121,13 +121,18 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         string? error = null;
         var stage = "History";
         string? degradationReason = null;
+        string? answerSource = null;
+        var cacheablePolicyTurn = false;
         var expectedFinalVersion = ready.Conversation.StateVersion;
         var expectedFinalDraftVersion = ready.Draft?.Version;
         string? usageJson = null;
+        var contextLimited = false;
+        ConversationState? completedState = null;
         using (var execution = new AssistantTurnExecution(messageId, conversationId, receipt.ActorId, attempt, receipt.TurnSequence,
             receipt.AcceptedAt, receipt.DeadlineAt!.Value, receipt.StateVersion, receipt.DraftVersion, receipt.RequiredProjectionSequence))
         {
             execution.LatestMessage = snapshot.Content;
+            execution.ReplyLocale = snapshot.ReplyLocale ?? AssistantLanguage.Resolve(snapshot.Content, ready.Conversation.ReplyLocale, snapshot.UiLocale);
             execution.WorkClass = receipt.WorkClass ?? "business";
             using var monitorStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             Task? monitor = null;
@@ -140,7 +145,10 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 // Include its user text so a retry/refinement can retain constraints.
                 var previous = ready.Messages.Where(x => (x.Status == "Completed" || x.Status == "Failed") && x.Id != messageId
                     && (x.TurnSequence > 0 && snapshot.TurnSequence > 0 ? x.TurnSequence < snapshot.TurnSequence : x.CreatedAt < snapshot.CreatedAt))
-                    .OrderBy(x => x.CreatedAt).ThenBy(x => x.TurnSequence).TakeLast(40).ToList();
+                    .OrderBy(x => x.TurnSequence).ThenBy(x => x.CreatedAt)
+                    .Where(x => AssistantInputPolicy.SmallTalk(x.Content) == null).ToList();
+                execution.ContextLimited = previous.Count > 10;
+                previous = previous.TakeLast(10).ToList();
                 var history = new List<AssistantHistoryItem>();
                 AssistantRentalPeriod? knownFormPeriod = null;
                 foreach (var item in previous)
@@ -159,18 +167,37 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                                 RentalPeriod = historical.RentalPeriod });
                 }
                 history.Add(new("user", snapshot.Content) { MessageId = snapshot.Id, ReceivedAt = DateTime.SpecifyKind(snapshot.CreatedAt, DateTimeKind.Utc) });
+                var state = contextStore == null
+                    ? JsonSerializer.Deserialize<ConversationState>(ready.Conversation.StateJson, AgentJson.Options) ?? new()
+                    : await contextStore.LoadAsync(conversationId, receipt.ActorId, token);
+                state.ReplyLocale = execution.ReplyLocale;
+                await ApplyViewedVehicleAsync(state, snapshot, token);
+                execution.StateContext = state;
+                var beforeObservedFilters = state.ActiveFilters.ToJsonString();
+                var beforeBlockedFields = JsonSerializer.Serialize(state.Memory.BlockedFields, AgentJson.Options);
+                AssistantConversationObligations.Observe(state, snapshot.Content, messageId, receipt.TurnSequence, receipt.AcceptedAt);
+                if (contextStore != null) await contextStore.SaveAsync(conversationId, receipt.ActorId, state, token);
+                if ((beforeObservedFilters != state.ActiveFilters.ToJsonString()
+                    || beforeBlockedFields != JsonSerializer.Serialize(state.Memory.BlockedFields, AgentJson.Options)) && draftService != null)
+                    await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
                 answer = AssistantInputPolicy.SmallTalk(snapshot.Content);
                 var options = rollout == null ? null : await rollout.GetAsync(token);
                 var v3 = receipt.Variant == "v3" && (options == null || options.Enabled && !options.KillSwitch);
                 receipt.Variant = v3 ? "v3" : "v2";
                 execution.IsV3 = v3;
                 if (v3 && scopes != null) monitor = WatchRolloutAsync(scopes, execution, work, monitorStop.Token);
+                if (answer == null && !v3 && answerCache != null && snapshot.ContextJson == null)
+                {
+                    stage = "AnswerCache";
+                    var cached = await answerCache.GetAsync(snapshot.Content, execution.ReplyLocale, token);
+                    if (cached != null) { answer = cached; answerSource = "cache"; }
+                }
                 if (answer == null && v3 && nlu != null && contextStore != null)
                 {
                     stage = "Understanding";
-                    var state = await contextStore.LoadAsync(conversationId, receipt.ActorId, token);
                     var before = state.ActiveFilters.ToJsonString();
                     state = await nlu.UnderstandAsync(state, history, token);
+                    AssistantConversationObligations.ResolveEvidencedFields(state, messageId);
                     await contextStore.SaveAsync(conversationId, receipt.ActorId, state, token);
                     if (before != state.ActiveFilters.ToJsonString() && draftService != null)
                         await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
@@ -178,15 +205,27 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 if (answer == null && (v3 && agent != null || configuration?["Assistant:Mode"]?.Equals("agent", StringComparison.OrdinalIgnoreCase) == true))
                 {
                     stage = "Agent";
-                    answer = await (agent ?? throw new AssistantProviderException("AI_UNAVAILABLE"))
-                        .RunAsync(conversationId, messageId, receipt.ActorId, history, token);
+                    try
+                    {
+                        answer = await (agent ?? throw new AssistantProviderException("AI_UNAVAILABLE"))
+                            .RunAsync(conversationId, messageId, receipt.ActorId, history, token);
+                    }
+                    catch (AssistantProviderException ex) when (ex.Code == "AI_TOOLS_UNSUPPORTED")
+                    {
+                        // The agent propagates this preflight only before any tool has run.
+                        // The legacy adapter exposes read tools only; confirmations and mutation permissions are unchanged.
+                        degradationReason = ex.Code;
+                    }
                 }
-                else if (answer == null)
+                if (answer == null)
                 {
                     stage = "Plan";
                     AssistantPlan plan;
                     using (var planBudget = execution.Budget(token, 18, 18))
                         plan = await ai.PlanAsync(history, planBudget.Token);
+                    if (AssistantConversationObligations.PolicyQuery(state) is { } pendingPolicy)
+                        plan = plan with { PolicyQuery = string.IsNullOrWhiteSpace(plan.PolicyQuery) ? pendingPolicy
+                            : plan.PolicyQuery[..Math.Min(plan.PolicyQuery.Length, 1200)] + " " + pendingPolicy[..Math.Min(pendingPolicy.Length, 799)] };
                     if (plan.Intent == "CLARIFICATION" && plan.Tools is { Count: 0 } && string.IsNullOrWhiteSpace(plan.Query))
                         plan = plan with { Query = "clarification" };
                     if (plan.Tools == null || plan.Tools.Count > 3 || string.IsNullOrWhiteSpace(plan.Query)
@@ -194,6 +233,8 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                         throw new AssistantProviderException("AI_INVALID_RESPONSE");
                     if (plan.Intent == "OUT_OF_SCOPE" && plan.Tools.Count == 0)
                         throw new AssistantProviderException("AI_OUT_OF_SCOPE");
+                    cacheablePolicyTurn = plan.Tools is { Count: 0 } && plan.Intent != "CLARIFICATION";
+                    state.LastIntent = plan.Intent ?? plan.Tools.FirstOrDefault()?.Name;
                     receipt.WorkClass = plan.Tools.Count > 1 || plan.Tools.Count > 0 && plan.PolicyQuery != null ? "complex" : "business";
                     execution.WorkClass = receipt.WorkClass;
                     stage = "Retrieval";
@@ -216,13 +257,37 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                     stage = "Tools";
                     foreach (var tool in plan.Tools)
                     {
+                        var call = tool;
+                        if (tool.Name == "vehicles.search" && tool.Arguments.ValueKind == JsonValueKind.Object)
+                        {
+                            var beforeFilters = state.ActiveFilters.ToJsonString();
+                            AssistantStateReducer.Apply(state, System.Text.Json.Nodes.JsonNode.Parse(tool.Arguments.GetRawText())!.AsObject(),
+                                snapshot.Content, messageId, receipt.TurnSequence, acceptedAt: receipt.AcceptedAt);
+                            AssistantConversationObligations.ResolveEvidencedFields(state, messageId);
+                            if (beforeFilters != state.ActiveFilters.ToJsonString() && draftService != null)
+                                await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
+                            call = tool with { Arguments = LegacySearchFilters(state) };
+                        }
+                        if (tool.Name == "vehicles.search" && AssistantConversationObligations.SearchNeedsClarification(state))
+                        {
+                            results.Add(new(tool.Name, JsonSerializer.SerializeToElement(new { lookupStatus = "clarification_required", availabilityChecked = false, items = Array.Empty<object>() })));
+                            continue;
+                        }
                         using var toolBudget = execution.Budget(token, 8, 18);
-                        try { results.Add(await tools.ExecuteAsync(receipt.ActorId, tool, toolBudget.Token)); }
+                        try
+                        {
+                            var result = await tools.ExecuteAsync(receipt.ActorId, call, toolBudget.Token);
+                            results.Add(result);
+                            FoldPipelineReferences(state, result);
+                        }
                         catch (AssistantProviderException ex) when (ex.Code is not ("AI_INVALID_TOOL" or "AI_INVALID_SOURCE" or "AI_POLICY_CONFLICT")) { results.Add(Unavailable(tool.Name)); }
                         catch (HttpRequestException) { results.Add(Unavailable(tool.Name)); }
                         catch (AppException) { results.Add(Unavailable(tool.Name)); }
                     }
-                    if (sources.Count == 0 && results.Count > 0 && results.All(AssistantEvidenceGuard.LookupUnavailable)) answer = Partial(results, sources);
+                    if (contextStore != null) await contextStore.SaveAsync(conversationId, receipt.ActorId, state, token);
+                    if (sources.Count == 0 && AssistantConversationObligations.SearchNeedsClarification(state))
+                        answer = new(AssistantLanguage.Pick("Mình cần làm rõ điều kiện tìm kiếm trước khi tìm xe tiếp.", "I need to clarify the search requirements before searching again."), [], [], []) { Outcome = "clarification" };
+                    else if (sources.Count == 0 && results.Count > 0 && results.All(AssistantEvidenceGuard.LookupUnavailable)) answer = Partial(results, sources);
                     else if ((SelectedVehicleAnswer(plan, results, sources, FormPeriod(plan.RentalPeriod, history)) ?? CatalogAnswer(plan, results, sources)) is { } catalogAnswer) answer = catalogAnswer;
                     else if (execution.RemainingMs < 8000) answer = Partial(results, sources);
                     else
@@ -261,9 +326,10 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                         if (completion.SuggestHandoff) actions.Add(new("RequestHandoff"));
                         answer = new(completion.Content.Trim(), sources.Where(s => completion.Sources.Any(x => x.Id == s.Id && x.Version == s.Version)).ToList(),
                             results, actions) { Outcome = IsClarification(completion.Content, history) ? "clarification" : retrievalFailed ? "partial" : "answered", BusinessEvidence = results };
-                        if (v3 && answer.Outcome != "clarification" && !await AssistantEvidenceGuard.VerifyAsync(ai, null, answer.Content, answer.Sources, token))
+                        var policyText = string.Join(" ", AssistantPolicySentences.Extract(answer.Content, answer.Sources.Count > 0));
+                        if (answer.Outcome != "clarification" && !await AssistantEvidenceGuard.VerifyAsync(ai, null, policyText, answer.Sources, token, answer.Sources.Count > 0))
                             answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, results);
-                        if (v3) answer = answer with { PolicyVerified = true };
+                        answer = answer with { PolicyVerified = true };
                         answer = AssistantBusinessNarrativeGuard.Apply(answer, results);
                         }
                     }
@@ -289,12 +355,27 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 monitorStop.Cancel();
                 if (monitor != null) { try { await monitor; } catch (OperationCanceledException) { } }
             }
+            if (answer != null && contextStore != null && execution.StateContext is ConversationState memoryState)
+            {
+                memoryState.ReplyLocale = execution.ReplyLocale;
+                answer = AssistantConversationObligations.Complete(answer, memoryState, execution.ReplyLocale);
+                if (answer.Outcome != "small_talk")
+                {
+                    var safeQuestion = AssistantInputPolicy.Redact(answer.Content);
+                    memoryState.Memory.PendingQuestion = answer.Content.Contains('?') ? safeQuestion[..Math.Min(safeQuestion.Length, 500)] : null;
+                    memoryState.Memory.Topic = memoryState.LastIntent;
+                    memoryState.Memory.SourceMessageId = messageId;
+                }
+                await contextStore.SaveAsync(conversationId, receipt.ActorId, memoryState, ct);
+            }
             expectedFinalVersion = execution.StateVersion;
             expectedFinalDraftVersion = execution.DraftVersion;
-            if (answer != null && execution.IsV3 && !answer.PolicyVerified
+            if (answer != null && !answer.PolicyVerified
                 && !await AssistantEvidenceGuard.VerifyAsync(ai, null, answer.Content, answer.Sources, ct))
                 answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, answer.Cards);
             receipt.WorkClass = execution.WorkClass;
+            completedState = execution.StateContext as ConversationState;
+            contextLimited = execution.ContextLimited;
             usageJson = JsonSerializer.Serialize(new { tokens = execution.Tokens,
                 measured = execution.WorkClass == "small_talk" || execution.UsageResponses > 0 && execution.UsageComplete,
                 responses = execution.UsageResponses }, AssistantService.Json);
@@ -321,6 +402,27 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         }
         if (answer != null) answer = AssistantBusinessNarrativeGuard.Apply(answer,
             answer.BusinessEvidence.Count > 0 ? answer.BusinessEvidence : answer.Cards);
+        if (answer != null) answer = AssistantOutputLocalization.Apply(answer, snapshot.ReplyLocale ?? AssistantLanguage.Resolve(snapshot.Content, ready.Conversation.ReplyLocale, snapshot.UiLocale));
+        if (answer != null && completedState != null) answer = AssistantConversationObligations.Complete(answer, completedState,
+            snapshot.ReplyLocale ?? completedState.ReplyLocale);
+        var reasonCode = answer?.ReasonCode ?? error ?? degradationReason ?? answer?.Outcome ?? "answered";
+        var metadata = System.Text.Json.Nodes.JsonNode.Parse(usageJson ?? "{}")!.AsObject();
+        var replyLocale = snapshot.ReplyLocale ?? AssistantLanguage.Resolve(snapshot.Content, ready.Conversation.ReplyLocale, snapshot.UiLocale);
+        metadata["replyLocale"] = replyLocale;
+        metadata["outcome"] = answer?.Outcome ?? "failed";
+        metadata["reasonCode"] = reasonCode;
+        metadata["contextLimited"] = contextLimited;
+        if (answerSource != null) metadata["answerSource"] = answerSource;
+        usageJson = metadata.ToJsonString();
+        if (answer != null && answerCache != null && receipt.Variant != "v3" && error == null && answerSource == null && cacheablePolicyTurn
+            && answer.Outcome == "answered" && answer.PolicyVerified && answer.Sources.Count > 0
+            && answer.BusinessEvidence.Count == 0 && answer.Actions.Count == 0 && answer.RentalPeriod == null
+            && snapshot.ContextJson == null && AssistantInputPolicy.Redact(snapshot.Content) == snapshot.Content)
+        {
+            // Only pure-policy, verified, tool-free answers become reusable. Customer data and
+            // booking-dependent wording never enter the cache; sources stay re-checked at read.
+            await answerCache.PutAsync(snapshot.Content, replyLocale, answer, ct);
+        }
         await using var finish = await documents.BeginAsync(ct);
         var current = await AssistantTransactions.ConversationAsync(db, documents, conversationId, ct);
         var pending = await documents.SingleAsync<AssistantMessage>(x => x.Id == messageId, ct);
@@ -334,11 +436,19 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         pending.StateVersion = expectedFinalVersion; pending.DraftVersion = expectedFinalDraftVersion;
         active.Status = "Committed"; active.ErrorCode = pending.ErrorCode;
         active.Outcome = pending.Status == "Cancelled" ? "cancelled" : answer?.Outcome ?? (error == null ? "answered" : "failed");
+        reasonCode = pending.Status == "Cancelled" ? "CANCELLED" : pending.ErrorCode ?? reasonCode;
+        metadata["outcome"] = active.Outcome;
+        metadata["reasonCode"] = reasonCode;
         active.WorkClass = receipt.WorkClass; active.Variant = receipt.Variant;
         active.StateVersion = expectedFinalVersion; active.DraftVersion = expectedFinalDraftVersion;
-        active.ResultJson = usageJson;
+        active.ResultJson = metadata.ToJsonString();
         active.CompletedAt = pending.CompletedAt; active.AttemptId = null; active.LeaseUntil = null;
         active.UpdatedAt = DateTime.UtcNow; active.ProjectionSequence = -1;
+        documents.Add(new AssistantTrace { ConversationId = conversationId, MessageId = messageId, Tool = "turn.completed",
+            Status = pending.Status, ReplyLocale = replyLocale, Outcome = active.Outcome, ReasonCode = reasonCode,
+            ContextLimited = contextLimited, LatencyMs = Math.Max(0, (long)(pending.CompletedAt!.Value - receipt.AcceptedAt).TotalMilliseconds),
+            Tokens = (int)Math.Min(int.MaxValue, metadata["tokens"]?.GetValue<long>() ?? 0),
+            ResultSummary = JsonSerializer.Serialize(new { outcome = active.Outcome, reasonCode, contextLimited }, AssistantService.Json) });
         if (pending.Status == "Failed" && caseMiner != null)
             await caseMiner.AddAsync(conversationId, messageId, error ?? "failed", snapshot.Content, ct);
         if (degradationReason != null && caseMiner != null)
@@ -352,7 +462,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         if (text.Length > 350 || !text.TrimEnd().EndsWith('?')
             || System.Text.RegularExpressions.Regex.IsMatch(text, @"https?://|<[^>]+>")) return false;
         var folded = AssistantInputPolicy.Fold(text.TrimStart());
-        if (!new[] { "ban muon", "ban can", "ban co", "ban dinh", "ban cho", "cho minh biet", "minh can", "y ban", "ban dang", "vui long" }
+        if (!new[] { "ban muon", "ban can", "ban co", "ban dinh", "ban cho", "cho minh biet", "minh can", "y ban", "ban dang", "vui long", "would you", "could you", "can you", "do you", "which", "what", "when", "where", "please", "how many", "how much" }
             .Any(folded.StartsWith)) return false;
         // Referencing a customer-supplied calendar day/amount is allowed in a
         // question. An invented price, percentage or ID still needs evidence.
@@ -361,6 +471,47 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             .Select(match => match.Value).ToHashSet();
         return System.Text.RegularExpressions.Regex.Matches(text, @"\d+").Cast<System.Text.RegularExpressions.Match>()
             .All(match => customerNumbers.Contains(match.Value));
+    }
+
+    private async Task ApplyViewedVehicleAsync(ConversationState state, AssistantMessage message, CancellationToken ct)
+    {
+        if (message.ContextJson == null) return;
+        var context = JsonSerializer.Deserialize<AssistantVehicleContext>(message.ContextJson, AssistantService.Json);
+        if (context == null) return;
+        var text = AssistantInputPolicy.Fold(message.Content);
+        // A page is context, not a replacement for an explicit reference to previously shown vehicles.
+        if (AssistantNaturalInput.Ordinal(text) > 0 || System.Text.RegularExpressions.Regex.IsMatch(text, @"\b(?:previous|that car|xe do|chiec do|id|ma xe)\b|\b(?:car|vehicle)\s*#?\s*\d+")
+            || state.ShownVehicles.Any(vehicle => vehicle.Name is { Length: > 0 } name && text.Contains(AssistantInputPolicy.Fold(name), StringComparison.Ordinal))) return;
+        var vehicle = await db.Vehicles.AsNoTracking().Where(vehicle => vehicle.Id == context.VehicleId && vehicle.Status == "Approved")
+            .Select(vehicle => new { vehicle.Id, vehicle.PricePerDay, Name = vehicle.Brand.Name + " " + vehicle.Model.Name }).SingleOrDefaultAsync(ct);
+        if (vehicle == null) return;
+        state.FocusVehicleId = vehicle.Id;
+        if (state.ShownVehicles.All(shown => shown.Id != vehicle.Id))
+            state.ShownVehicles.Add(new(state.ShownVehicles.Count + 1, vehicle.Id, vehicle.PricePerDay, vehicle.Name));
+    }
+
+    private static JsonElement LegacySearchFilters(ConversationState state)
+    {
+        var filters = new System.Text.Json.Nodes.JsonObject();
+        foreach (var (key, value) in AssistantConversationObligations.SearchFilters(state))
+        {
+            var legacy = key switch { "startAt" => "startDate", "endAt" => "endDate", "seatsMin" => "seatCount", _ => key };
+            if (legacy is not ("keyword" or "type" or "province" or "priceFrom" or "priceTo" or "dailyPriceTo" or "startDate" or "endDate" or "page" or "seatCount" or "transmission" or "fuelType" or "sortBy")) continue;
+            filters[legacy] = legacy == "seatCount" ? System.Text.Json.Nodes.JsonValue.Create(value?.ToString()) : value?.DeepClone();
+        }
+        // A single browsing day is not an availability period; preserve it in state and ask for the other endpoint.
+        if ((filters["startDate"] != null) != (filters["endDate"] != null)) { filters.Remove("startDate"); filters.Remove("endDate"); }
+        return JsonSerializer.SerializeToElement(filters, AssistantService.Json);
+    }
+
+    private static void FoldPipelineReferences(ConversationState state, AssistantToolResult result)
+    {
+        if (result.Data.ValueKind != JsonValueKind.Object || AssistantEvidenceGuard.LookupUnavailable(result)) return;
+        if (result.Name == "vehicles.search" && result.Data.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array)
+            state.ShownVehicles = items.EnumerateArray().Where(item => item.TryGetProperty("id", out var id) && id.TryGetInt64(out _)).Select((item, index) => new ShownVehicle(index + 1,
+                item.GetProperty("id").GetInt64(), item.TryGetProperty("pricePerDay", out var price) && price.TryGetDecimal(out var amount) ? amount : 0,
+                (item.TryGetProperty("brandName", out var brand) ? brand.GetString() : "") + " " + (item.TryGetProperty("modelName", out var model) ? model.GetString() : ""))).ToList();
+        if (result.Name == "vehicles.detail" && result.Data.TryGetProperty("id", out var focus) && focus.TryGetInt64(out var vehicleId)) state.FocusVehicleId = vehicleId;
     }
 
     private static async Task WatchRolloutAsync(IServiceScopeFactory scopes, AssistantTurnExecution execution,

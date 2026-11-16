@@ -48,6 +48,10 @@ public class AssistantTrace
     public long LatencyMs { get; set; }
     public string ResultSummary { get; set; } = string.Empty;
     public string? Model { get; set; }
+    public string? ReplyLocale { get; set; }
+    public string? Outcome { get; set; }
+    public string? ReasonCode { get; set; }
+    public bool ContextLimited { get; set; }
     public int Tokens { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
