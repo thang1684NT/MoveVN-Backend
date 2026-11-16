@@ -15,6 +15,7 @@ namespace MoveVN.Infrastructure.Services;
 
 public class SmtpEmailSender : IEmailSender
 {
+    private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(20);
     private readonly IEncryptionService _encryption;
     private readonly IConfiguration _configuration;
     private readonly ILogger<SmtpEmailSender> _logger;
@@ -208,7 +209,8 @@ public class SmtpEmailSender : IEmailSender
 
         using var client = new SmtpClient(settings.Host, settings.Port)
         {
-            EnableSsl = settings.EnableSsl
+            EnableSsl = settings.EnableSsl,
+            Timeout = (int)SendTimeout.TotalMilliseconds
         };
 
         if (!string.IsNullOrWhiteSpace(settings.Username))
@@ -218,7 +220,21 @@ public class SmtpEmailSender : IEmailSender
 
         try
         {
-            await client.SendMailAsync(message, cancellationToken);
+            // SmtpClient.Timeout only covers synchronous sends, so the async send
+            // needs its own deadline: one hung connection must not stall the worker.
+            using var sendDeadline = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            sendDeadline.CancelAfter(SendTimeout);
+            await client.SendMailAsync(message, sendDeadline.Token);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogError(
+                "Email to {Email} timed out after {Seconds:0}s via {Host}:{Port}",
+                email,
+                SendTimeout.TotalSeconds,
+                settings.Host,
+                settings.Port);
+            throw new TimeoutException($"SMTP send timed out after {SendTimeout.TotalSeconds:0}s.");
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         {
