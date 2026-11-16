@@ -66,4 +66,15 @@ public class TrackingController : BaseApiController
     [HttpPost("{bookingId}/request-gps")]
     public async Task<ActionResult<ApiResponse<RequestGpsEnableResponse>>> RequestGpsEnable(long bookingId, CancellationToken cancellationToken = default)
         => Success(await _gpsTrackingService.RequestGpsEnableAsync(bookingId, cancellationToken));
+
+    /// <summary>Khách thuê bật/tắt chia sẻ vị trí cho chuyến (lưu lựa chọn phía máy chủ).</summary>
+    [HttpPost("{bookingId}/consent")]
+    public async Task<ActionResult<ApiResponse<GpsSharingConsentResponse>>> SetSharingConsent(long bookingId, GpsSharingConsentRequest request, CancellationToken cancellationToken = default)
+        => Success(await _gpsTrackingService.SetSharingConsentAsync(bookingId, request, cancellationToken));
+
+    /// <summary>Bản đồ tổng hợp của chủ xe: các xe đang cho thuê kèm vị trí mới nhất.</summary>
+    [HttpGet("owner/vehicles")]
+    [Authorize(Roles = "Owner")]
+    public async Task<ActionResult<ApiResponse<OwnerTrackingOverviewResponse>>> GetOwnerActiveVehicles(CancellationToken cancellationToken = default)
+        => Success(await _gpsTrackingService.GetOwnerActiveVehiclesAsync(cancellationToken));
 }

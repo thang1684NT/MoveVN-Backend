@@ -22,6 +22,18 @@ public class GpsTrackingService : IGpsTrackingService
     private static readonly string[] ActiveBookingStatuses = ["InProgress", "Returning"];
     private static readonly string[] ValidPointStatuses = ["ok", "gps_off", "no_network"];
 
+    // State của TrackingSession dùng thêm 2 giá trị (không đổi schema):
+    // Paused = khách đã từng chia sẻ rồi dừng; Declined = khách từ chối trước khi chia sẻ.
+    private const string SessionStatePaused = "Paused";
+    private const string SessionStateDeclined = "Declined";
+
+    // Trạng thái chia sẻ trả cho client: sharing | paused | declined | notShared | ended.
+    private const string SharingStateSharing = "sharing";
+    private const string SharingStatePaused = "paused";
+    private const string SharingStateDeclined = "declined";
+    private const string SharingStateNotShared = "notShared";
+    private const string SharingStateEnded = "ended";
+
     private readonly ICurrentUserContext _currentUserContext;
     private readonly IBookingRepository _bookingRepository;
     private readonly ITrackingSessionRepository _trackingSessionRepository;
@@ -105,6 +117,14 @@ public class GpsTrackingService : IGpsTrackingService
         }
 
         var now = DateTime.UtcNow;
+        var session = await _trackingSessionRepository.GetByBookingIdAsync(bookingId, cancellationToken);
+        // Khách đã chủ động tắt chia sẻ (hoặc từ chối) → không nhận điểm, tránh việc
+        // client cũ/auto-resume vô tình bật lại khi chưa có sự đồng ý.
+        if (session is not null && (!session.ConsentGiven || session.State is SessionStatePaused or SessionStateDeclined))
+        {
+            throw new AppException(ErrorCode.GPS_SHARING_DISABLED);
+        }
+
         // Lọc nhiễu + giãn nhịp ghi: điện thoại gửi mỗi ~8s nhưng Mongo/Redis/Postgres
         // chỉ cần ghi thưa hơn rất nhiều (xem GpsIngestPolicy).
         var decisions = _gpsIngestPolicy.Evaluate(booking.Id, request.Points, now);
@@ -127,7 +147,6 @@ public class GpsTrackingService : IGpsTrackingService
             if (decision.PersistSession) sessionPoint = point;
         }
 
-        var session = await _trackingSessionRepository.GetByBookingIdAsync(bookingId, cancellationToken);
         if (acceptedPoints.Count == 0)
         {
             // Cả batch là nhiễu: vẫn trả 200 để app không retry, nhưng không ghi gì.
@@ -256,43 +275,7 @@ public class GpsTrackingService : IGpsTrackingService
     {
         var booking = await GetAccessibleBookingAsync(bookingId, cancellationToken);
         var session = await _trackingSessionRepository.GetByBookingIdAsync(bookingId, cancellationToken);
-        var response = new GpsLivePositionResponse
-        {
-            BookingId = booking.Id,
-            TrackingActive = IsActiveBooking(booking),
-        };
-
-        if (session is null)
-        {
-            return response; // chưa có điểm nào: state = none
-        }
-
-        response.LastUpdatedAt = session.LastSeenAt;
-        var live = await _gpsLivePositionStore.GetAsync(bookingId, cancellationToken);
-        if (live is not null)
-        {
-            response.State = "live";
-            response.Latitude = live.Latitude;
-            response.Longitude = live.Longitude;
-            response.SpeedKmh = live.SpeedKmh;
-            response.Heading = live.Heading;
-            response.IsMock = live.IsMock;
-            response.Status = live.Status;
-            response.LastUpdatedAt = live.ServerTimestamp;
-            return response;
-        }
-
-        // Redis hết hạn = quá lâu không có cập nhật. Quyết định live/stale theo
-        // LastSeenAt (thời gian thật) thay vì cờ session — reload trang vẫn đúng
-        // ngay cả khi cờ Stale chưa kịp cập nhật hoặc Redis hết hạn sớm hơn ngưỡng.
-        var staleAfter = TimeSpan.FromSeconds(GetConfigInt("GpsTracking:StaleAfterSeconds", 120));
-        var isFresh = session.LastSeenAt is { } lastSeen && DateTime.UtcNow - lastSeen <= staleAfter;
-        response.State = session.State == "Ended" || session.EndedAt is not null
-            ? "ended"
-            : isFresh ? "live" : "stale";
-        response.Latitude = session.LastLatitude is not null ? (double)session.LastLatitude : null;
-        response.Longitude = session.LastLongitude is not null ? (double)session.LastLongitude : null;
-        return response;
+        return await BuildLivePositionAsync(booking, session, cancellationToken);
     }
 
     public async Task<List<GpsRoutePointResponse>> GetRouteAsync(long bookingId, DateTime? from, DateTime? to, CancellationToken cancellationToken = default)
@@ -325,6 +308,7 @@ public class GpsTrackingService : IGpsTrackingService
             EndedAt = session.EndedAt,
             EndReason = session.EndReason,
             State = session.State,
+            SharingState = ResolveSharingState(session),
             LastSeenAt = session.LastSeenAt,
             SignalLostCount = session.SignalLostCount,
             TrackingActive = IsActiveBooking(booking),
@@ -372,6 +356,129 @@ public class GpsTrackingService : IGpsTrackingService
         return new RequestGpsEnableResponse { BookingId = booking.Id, Requested = true, RequestedAt = now };
     }
 
+    public async Task<GpsSharingConsentResponse> SetSharingConsentAsync(long bookingId, GpsSharingConsentRequest request, CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUserContext.UserId ?? throw new AppException(ErrorCode.UNAUTHORIZED);
+        var booking = await GetAccessibleBookingAsync(bookingId, cancellationToken);
+        // Chỉ khách thuê (người cầm thiết bị) mới quyết định chia sẻ vị trí.
+        if (booking.CustomerId != userId)
+        {
+            throw new AppException(ErrorCode.BOOKING_NOT_OWNER);
+        }
+        if (!IsActiveBooking(booking))
+        {
+            throw new AppException(ErrorCode.GPS_BOOKING_NOT_ACTIVE);
+        }
+
+        var now = DateTime.UtcNow;
+        var session = await _trackingSessionRepository.GetByBookingIdAsync(bookingId, cancellationToken);
+        if (session is null)
+        {
+            session = new TrackingSession
+            {
+                BookingId = booking.Id,
+                CustomerId = booking.CustomerId,
+                OwnerId = booking.OwnerId,
+                VehicleId = booking.VehicleId,
+                StartedAt = now,
+                ConsentGiven = request.Granted,
+                ConsentAt = request.Granted ? now : null,
+                State = request.Granted ? "Active" : SessionStateDeclined,
+                EndReason = request.Granted ? null : "sharingDeclined",
+                UpdatedAt = now,
+            };
+            // Session mới nằm trong ChangeTracker (Added) — không gọi Update.
+            await _trackingSessionRepository.AddAsync(session, cancellationToken);
+        }
+        else if (session.State == "Ended" || session.EndedAt is not null)
+        {
+            throw new AppException(ErrorCode.GPS_TRACKING_NOT_FOUND);
+        }
+        else if (request.Granted)
+        {
+            session.ConsentGiven = true;
+            session.ConsentAt ??= now;
+            session.State = "Active";
+            session.EndReason = null;
+            session.UpdatedAt = now;
+            _trackingSessionRepository.Update(session);
+        }
+        else
+        {
+            session.ConsentGiven = false;
+            // Chưa từng gửi điểm nào → "từ chối"; đã từng chia sẻ → "đã dừng".
+            session.State = session.LastSeenAt is null ? SessionStateDeclined : SessionStatePaused;
+            session.EndReason = session.State == SessionStateDeclined ? "sharingDeclined" : "sharingStopped";
+            session.UpdatedAt = now;
+            _trackingSessionRepository.Update(session);
+        }
+
+        await _trackingSessionRepository.SaveChangesAsync(cancellationToken);
+
+        await _gpsRealtimeDispatcher.SendStatusChangedAsync(new GpsStatusChangedPayload
+        {
+            BookingId = booking.Id,
+            Status = request.Granted ? "sharingStarted" : "sharingStopped",
+            ServerTimestamp = now,
+        }, cancellationToken);
+
+        return new GpsSharingConsentResponse
+        {
+            BookingId = booking.Id,
+            ConsentGiven = session.ConsentGiven,
+            SharingState = ResolveSharingState(session),
+            UpdatedAt = now,
+        };
+    }
+
+    public async Task<OwnerTrackingOverviewResponse> GetOwnerActiveVehiclesAsync(CancellationToken cancellationToken = default)
+    {
+        var userId = _currentUserContext.UserId ?? throw new AppException(ErrorCode.UNAUTHORIZED);
+        var bookings = await _bookingRepository.FindAsync(
+            booking => booking.OwnerId == userId && ActiveBookingStatuses.Contains(booking.Status),
+            cancellationToken);
+
+        var response = new OwnerTrackingOverviewResponse { ServerTimestamp = DateTime.UtcNow };
+        if (bookings.Count == 0)
+        {
+            return response;
+        }
+
+        var licensePlates = new Dictionary<long, string?>();
+        foreach (var booking in bookings.OrderBy(booking => booking.StartDate))
+        {
+            var session = await _trackingSessionRepository.GetByBookingIdAsync(booking.Id, cancellationToken);
+            var live = await BuildLivePositionAsync(booking, session, cancellationToken);
+
+            if (!licensePlates.TryGetValue(booking.VehicleId, out var licensePlate))
+            {
+                var vehicle = await _bookingRepository.GetVehicleByIdAsync(booking.VehicleId, cancellationToken);
+                licensePlate = vehicle?.LicensePlate;
+                licensePlates[booking.VehicleId] = licensePlate;
+            }
+
+            response.Items.Add(new OwnerTrackingVehicleResponse
+            {
+                BookingId = booking.Id,
+                BookingCode = booking.BookingCode,
+                VehicleId = booking.VehicleId,
+                LicensePlate = licensePlate,
+                BookingStatus = booking.Status,
+                SharingState = live.SharingState,
+                State = live.State,
+                Latitude = live.Latitude,
+                Longitude = live.Longitude,
+                SpeedKmh = live.SpeedKmh,
+                Heading = live.Heading,
+                IsMock = live.IsMock,
+                LastUpdatedAt = live.LastUpdatedAt,
+                TrackingActive = live.TrackingActive,
+            });
+        }
+
+        return response;
+    }
+
     public async Task CheckSessionsAsync(CancellationToken cancellationToken = default)
     {
         var now = DateTime.UtcNow;
@@ -401,6 +508,12 @@ public class GpsTrackingService : IGpsTrackingService
             if (!IsActiveBooking(booking))
             {
                 await EndSessionAsync(session, booking, "bookingEnded", now, cancellationToken);
+                continue;
+            }
+
+            // Khách đã dừng chia sẻ / từ chối: không phải "mất tín hiệu", không quét stale.
+            if (!session.ConsentGiven || session.State is SessionStatePaused or SessionStateDeclined)
+            {
                 continue;
             }
 
@@ -622,6 +735,75 @@ public class GpsTrackingService : IGpsTrackingService
     private static bool IsActiveBooking(Booking booking) => ActiveBookingStatuses.Contains(booking.Status);
 
     private static string NormalizeStatus(string? status) => ValidPointStatuses.Contains(status) ? status! : "ok";
+
+    private async Task<GpsLivePositionResponse> BuildLivePositionAsync(Booking booking, TrackingSession? session, CancellationToken cancellationToken)
+    {
+        var response = new GpsLivePositionResponse
+        {
+            BookingId = booking.Id,
+            TrackingActive = IsActiveBooking(booking),
+            SharingState = ResolveSharingState(session),
+        };
+
+        if (session is null)
+        {
+            return response; // chưa có phiên: state = none
+        }
+
+        response.LastUpdatedAt = session.LastSeenAt;
+        if (response.SharingState is SharingStatePaused or SharingStateDeclined)
+        {
+            // Khách đã tắt chia sẻ: không trả toạ độ, kể cả khi Redis còn dữ liệu cũ.
+            return response;
+        }
+
+        var live = await _gpsLivePositionStore.GetAsync(booking.Id, cancellationToken);
+        if (live is not null)
+        {
+            response.State = "live";
+            response.Latitude = live.Latitude;
+            response.Longitude = live.Longitude;
+            response.SpeedKmh = live.SpeedKmh;
+            response.Heading = live.Heading;
+            response.IsMock = live.IsMock;
+            response.Status = live.Status;
+            response.LastUpdatedAt = live.ServerTimestamp;
+            return response;
+        }
+
+        // Redis hết hạn = quá lâu không có cập nhật. Quyết định live/stale theo
+        // LastSeenAt (thời gian thật) thay vì cờ session — reload trang vẫn đúng
+        // ngay cả khi cờ Stale chưa kịp cập nhật hoặc Redis hết hạn sớm hơn ngưỡng.
+        var staleAfter = TimeSpan.FromSeconds(GetConfigInt("GpsTracking:StaleAfterSeconds", 120));
+        var isFresh = session.LastSeenAt is { } lastSeen && DateTime.UtcNow - lastSeen <= staleAfter;
+        // Chưa từng nhận điểm nào (khách mới đồng ý chia sẻ) → "none", không phải "mất tín hiệu".
+        response.State = session.State == "Ended" || session.EndedAt is not null
+            ? "ended"
+            : session.LastSeenAt is null ? "none"
+            : isFresh ? "live" : "stale";
+        response.Latitude = session.LastLatitude is not null ? (double)session.LastLatitude : null;
+        response.Longitude = session.LastLongitude is not null ? (double)session.LastLongitude : null;
+        return response;
+    }
+
+    private static string ResolveSharingState(TrackingSession? session)
+    {
+        if (session is null)
+        {
+            return SharingStateNotShared;
+        }
+        if (session.State == "Ended" || session.EndedAt is not null)
+        {
+            return SharingStateEnded;
+        }
+
+        return session.State switch
+        {
+            SessionStatePaused => SharingStatePaused,
+            SessionStateDeclined => SharingStateDeclined,
+            _ => session.ConsentGiven ? SharingStateSharing : SharingStateNotShared,
+        };
+    }
 
     private static bool IsValidCoordinate(double latitude, double longitude)
         => Math.Abs(latitude) <= 90 && Math.Abs(longitude) <= 180 && (latitude != 0 || longitude != 0);

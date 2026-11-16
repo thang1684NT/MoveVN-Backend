@@ -23,6 +23,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode VEHICLE_DOCUMENT_IMMUTABLE = new("VEHICLE_9018", "Không thể thay đổi cà vẹt đã xác thực hoặc cà vẹt của xe đã được duyệt.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode VEHICLE_DESCRIPTION_GENERATION_FAILED = new("VEHICLE_9019", "Không thể tạo gợi ý mô tả xe lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
     public static readonly ErrorCode VEHICLE_DESCRIPTION_TRANSLATION_FAILED = new("VEHICLE_9020", "Không thể dịch mô tả lúc này. Vui lòng thử lại.", HttpStatusCode.BadGateway);
+    public static readonly ErrorCode VEHICLE_LICENSE_PLATE_DUPLICATED = new("VEHICLE_9021", "Biển số xe này đã được đăng ký trên hệ thống.", HttpStatusCode.Conflict);
     public static readonly ErrorCode TRANSLATOR_NOT_CONFIGURED = new("TRANSLATOR_NOT_CONFIGURED", "Tính năng dịch chưa được cấu hình trên máy chủ. Vui lòng liên hệ quản trị viên.", HttpStatusCode.ServiceUnavailable);
 
     private ErrorCode(string code, string message, HttpStatusCode httpCode)
@@ -189,6 +190,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode GPS_POINTS_INVALID = new("GPS_13002", "Dữ liệu vị trí không hợp lệ.", HttpStatusCode.UnprocessableEntity);
     public static readonly ErrorCode GPS_TRACKING_NOT_FOUND = new("GPS_13003", "Không tìm thấy phiên theo dõi vị trí.", HttpStatusCode.NotFound);
     public static readonly ErrorCode GPS_TOO_MANY_POINTS = new("GPS_13004", "Gửi quá nhiều điểm vị trí trong một lần.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode GPS_SHARING_DISABLED = new("GPS_13005", "Chia sẻ vị trí đang tắt cho chuyến này.", HttpStatusCode.BadRequest);
 
     public override string ToString() => $"{Code}: {Message}";
 }

@@ -28,6 +28,12 @@ public interface IGpsTrackingService
     /// <summary>Chủ xe yêu cầu khách bật lại GPS (gửi thông báo, không thể bật hộ).</summary>
     Task<RequestGpsEnableResponse> RequestGpsEnableAsync(long bookingId, CancellationToken cancellationToken = default);
 
+    /// <summary>Khách thuê chủ động bật/tắt chia sẻ vị trí cho chuyến đang thuê.</summary>
+    Task<GpsSharingConsentResponse> SetSharingConsentAsync(long bookingId, GpsSharingConsentRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>Bản đồ tổng hợp: các xe đang cho thuê của chủ xe kèm vị trí mới nhất (một lần gọi).</summary>
+    Task<OwnerTrackingOverviewResponse> GetOwnerActiveVehiclesAsync(CancellationToken cancellationToken = default);
+
     /// <summary>Quét các phiên đang mở: kết thúc phiên của booking đã xong, đánh dấu mất tín hiệu. Chạy định kỳ từ background service.</summary>
     Task CheckSessionsAsync(CancellationToken cancellationToken = default);
 
