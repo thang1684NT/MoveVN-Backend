@@ -99,8 +99,7 @@ public class ContractService : IContractService
 
         var hasLive = await _contractRepository.HasLiveContractAsync(bookingId, cancellationToken);
         if (hasLive)
-            throw new ValidationException(
-                ["Booking này đã có hợp đồng đang soạn / chờ ký / quá hạn / đang hiệu lực. Hoàn tất hợp đồng hiện tại trước khi tạo hợp đồng mới."]);
+            throw new AppException(ErrorCode.CONTRACT_ALREADY_EXISTS);
 
         // Cho phép dựng lại hợp đồng sau khi phiên bản cũ ở trạng thái kết thúc
         // (Cancelled/Terminated/Completed/Superseded) mà không vi phạm unique index
