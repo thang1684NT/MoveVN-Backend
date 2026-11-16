@@ -1304,14 +1304,14 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         // Escrow chỉ chứa tiền cọc và được giải ngân theo đúng số đã thu; phần tiền thuê
         // còn lại thu trực tiếp giữa khách và chủ xe nên không chặn quyết toán.
-        var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
-        if (checkOut is null)
-            throw new ValidationException(new[] { "Cần có biên bản check-out trước khi quyết toán booking." });
+        // Booking Completed đã bao hàm việc trả/nhận xe được xác nhận (hoặc hệ thống tự
+        // xác nhận sau thời gian chờ không tranh chấp); biên bản check-out chỉ dùng làm
+        // mốc cửa sổ tranh chấp khi có, không phải điều kiện bắt buộc để giải ngân.
+        var (completionAnchor, checkOut) = await GetCompletionAnchorAsync(booking, cancellationToken);
 
         if (DateTime.UtcNow < booking.StartDate)
             throw new ValidationException(new[] { "Chưa đến ngày nhận xe, chưa thể hoàn tất và giải ngân tiền cọc." });
 
-        var completionAnchor = booking.CompletedAt ?? checkOut.CreatedAt;
         if (DateTime.UtcNow < completionAnchor.AddHours(48))
         {
             throw new ValidationException(new[] { "Khoản tiền đang được giữ trong 48 giờ sau khi hoàn tất để khách có thể mở tranh chấp." });
@@ -1360,6 +1360,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             booking.Status, JsonSerializer.Serialize(new
             {
                 escrowReleased = true,
+                settledWithoutCheckoutReport = checkOut is null,
                 now = DateTime.UtcNow,
             }), ct: cancellationToken);
 
@@ -1391,7 +1392,6 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var now = DateTime.UtcNow;
         var candidates = await _repo.GetCompletedWithHeldEscrowAsync(batchSize, cancellationToken);
         var releasedCount = 0;
-        var stuckMissingCheckout = new List<Booking>();
 
         foreach (var candidate in candidates)
         {
@@ -1402,17 +1402,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
                 continue;
 
-            var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
-            if (checkOut is null)
-            {
-                // Booking hoàn tất nhưng mất biên bản check-out: không thể quyết toán escrow tự động
-                // (điều kiện cọc theo docs). Đây là bất thường dữ liệu — leo thang nhân viên thay vì
-                // bỏ qua im lặng mãi mãi, để cọc không bị kẹt vô thời hạn.
-                stuckMissingCheckout.Add(booking);
-                continue;
-            }
-
-            var completionAnchor = booking.CompletedAt ?? checkOut.CreatedAt;
+            // Booking Completed đã bao hàm việc trả/nhận xe được xác nhận; thiếu biên bản
+            // check-out không chặn giải ngân — cửa sổ tranh chấp 48h vẫn được tôn trọng.
+            var (completionAnchor, checkOut) = await GetCompletionAnchorAsync(booking, cancellationToken);
             if (now < completionAnchor.AddHours(48))
             {
                 continue;
@@ -1433,13 +1425,14 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 _logger.LogWarning(ex, "Auto-collect unpaid surcharges failed for booking {BookingId}", booking.Id);
             }
 
+            if (checkOut is null)
+            {
+                await _auditLog.LogAsync(null, "System", "Booking.AutoReleaseWithoutCheckout", "Booking", booking.Id,
+                    booking.Status, JsonSerializer.Serialize(new { escrowReleased = true, completionAnchor }), ct: cancellationToken);
+            }
+
             releasedCount++;
             _logger.LogInformation("Auto-released escrow for booking {BookingId} ({BookingCode}).", booking.Id, booking.BookingCode);
-        }
-
-        if (stuckMissingCheckout.Count > 0)
-        {
-            await EscalateStuckCompletedEscrowAsync(stuckMissingCheckout, now, cancellationToken);
         }
 
         if (releasedCount > 0)
@@ -1448,48 +1441,20 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
     }
 
     /// <summary>
-    /// Cảnh báo nhân viên về booking đã Completed nhưng thiếu biên bản check-out khiến cọc kẹt.
-    /// Không tự quyết toán thay; dedupe theo mã booking để không spam lặp mỗi lần quét.
+    /// Mốc tính cửa sổ tranh chấp 48h trước khi giải ngân cọc: ưu tiên thời điểm hoàn tất
+    /// chính thức, sau đó là biên bản check-out, rồi lịch sử trạng thái, cuối cùng là lần cập nhật gần nhất.
     /// </summary>
-    private async Task EscalateStuckCompletedEscrowAsync(
-        List<Booking> stuckBookings,
-        DateTime now,
-        CancellationToken cancellationToken)
+    private async Task<(DateTime Anchor, InspectionReport? CheckOut)> GetCompletionAnchorAsync(Booking booking, CancellationToken cancellationToken)
     {
-        var staffIds = await _disputeRepository.GetStaffUserIdsAsync(cancellationToken);
-        if (staffIds.Count == 0)
-        {
-            _logger.LogWarning("Có {Count} booking Completed-Held thiếu biên bản check-out nhưng không có nhân viên để cảnh báo.", stuckBookings.Count);
-            return;
-        }
-
-        foreach (var booking in stuckBookings)
-        {
-            await _auditLog.LogAsync(null, "System", "Booking.StuckEscrowMissingCheckout", "Booking", booking.Id,
-                booking.Status, JsonSerializer.Serialize(new { booking.EscrowAmount, booking.EscrowStatus }), ct: cancellationToken);
-
-            foreach (var staffId in staffIds)
-            {
-                try
-                {
-                    await NotifyUserAsync(
-                        staffId,
-                        booking,
-                        "Cọc kẹt: thiếu biên bản check-out",
-                        $"{booking.BookingCode}: Booking đã hoàn tất nhưng không có biên bản check-out nên chưa thể quyết toán khoản cọc {booking.EscrowAmount:N0}đ. Vui lòng kiểm tra và xử lý thủ công.",
-                        "staff",
-                        $"/staff/bookings/{booking.Id}",
-                        "StuckEscrowMissingCheckout",
-                        cancellationToken);
-                }
-                catch (Exception ex) when (ex is not OperationCanceledException)
-                {
-                    _logger.LogWarning(ex, "Không gửi được cảnh báo cọc kẹt cho booking {BookingId} tới nhân viên {StaffId}.", booking.Id, staffId);
-                }
-            }
-        }
-
-        _logger.LogWarning("Đã leo cảnh báo {Count} booking Completed-Held thiếu biên bản check-out.", stuckBookings.Count);
+        var checkOut = await _disputeRepository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
+        DateTime anchor = booking.CompletedAt
+            ?? checkOut?.CreatedAt
+            ?? (await _repo.GetStatusHistoryAsync(booking.Id, cancellationToken))
+                .Where(h => h.ToStatus == "Completed")
+                .Select(h => (DateTime?)h.CreatedAt)
+                .FirstOrDefault()
+            ?? booking.UpdatedAt;
+        return (anchor, checkOut);
     }
 
     public async Task<int> AutoConfirmOwnerReceiptAsync(int batchSize, CancellationToken cancellationToken = default)
