@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 using MoveVN.Api.Controllers;
-using MoveVN.Api.Services;
+using MoveVN.Application.Modules.Notifications.Services;
 
 namespace MoveVN.Tests;
 
@@ -21,8 +21,8 @@ public class PushDeviceTests
     [Fact]
     public void ReplayUsesSameDeliveryButAnotherDeviceOrNotificationGetsItsOwnDelivery()
     {
-        Assert.Equal(BookingPushBackgroundService.DeliveryId(42, "device-a"), BookingPushBackgroundService.DeliveryId(42, "device-a"));
-        Assert.NotEqual(BookingPushBackgroundService.DeliveryId(42, "device-a"), BookingPushBackgroundService.DeliveryId(43, "device-a"));
-        Assert.NotEqual(BookingPushBackgroundService.DeliveryId(42, "device-a"), BookingPushBackgroundService.DeliveryId(42, "device-b"));
+        Assert.Equal(RemotePushService.DeliveryId(42, "device-a"), RemotePushService.DeliveryId(42, "device-a"));
+        Assert.NotEqual(RemotePushService.DeliveryId(42, "device-a"), RemotePushService.DeliveryId(43, "device-a"));
+        Assert.NotEqual(RemotePushService.DeliveryId(42, "device-a"), RemotePushService.DeliveryId(42, "device-b"));
     }
 }

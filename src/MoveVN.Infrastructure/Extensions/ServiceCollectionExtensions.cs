@@ -41,6 +41,8 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.IRemotePushRepository, RemotePushRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.IRemotePushSender, ExpoPushSender>();
         services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IAdminDashboardRepository, MoveVN.Infrastructure.Persistence.Repositories.AdminDashboardRepository>();
         services.AddScoped<MoveVN.Application.Modules.Owner.Interfaces.IOwnerDashboardRepository, OwnerDashboardRepository>();
         services.AddScoped<MoveVN.Application.Modules.Vehicles.Interfaces.IFavoriteVehicleRepository, FavoriteVehicleRepository>();

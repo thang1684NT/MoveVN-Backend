@@ -17,6 +17,14 @@ public class MongoIndexInitializer
 
     public async Task CreateIndexesAsync(int gpsRetentionDays, CancellationToken cancellationToken = default)
     {
+        await _context.PushTokens.Indexes.CreateManyAsync([
+            new CreateIndexModel<PushTokenDocument>(Builders<PushTokenDocument>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.DeviceId)),
+            new CreateIndexModel<PushTokenDocument>(Builders<PushTokenDocument>.IndexKeys.Ascending(x => x.FcmToken).Ascending(x => x.IsActive))
+        ], cancellationToken);
+        await _context.PushDeliveries.Indexes.CreateManyAsync([
+            new CreateIndexModel<PushDeliveryDocument>(Builders<PushDeliveryDocument>.IndexKeys.Ascending(x => x.Status).Ascending(x => x.NextAttemptAt).Ascending(x => x.LeaseUntil)),
+            new CreateIndexModel<PushDeliveryDocument>(Builders<PushDeliveryDocument>.IndexKeys.Ascending(x => x.ExpiresAt), new CreateIndexOptions { ExpireAfter = TimeSpan.Zero })
+        ], cancellationToken);
         await DisableAuditTtlAsync(cancellationToken);
         await EnsureUniqueActiveBookingRoomIndexAsync(cancellationToken);
         await EnsureGpsPointsCollectionAsync(gpsRetentionDays, cancellationToken);
