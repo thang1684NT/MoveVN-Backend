@@ -1,7 +1,11 @@
-bin/
-obj/
+**/bin/
+**/obj/
 .vs/
+.git/
+.gitignore
 *.log
+*.md
 .env
 .keys/
 artifacts/
+publish/
