@@ -149,12 +149,36 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IBookingRepository, BookingRepository>();
         services.AddScoped<ITrackingSessionRepository, TrackingSessionRepository>();
         services.AddSingleton<IGpsLivePositionStore, RedisGpsLiveStore>();
-        services.AddHttpClient<IOsrmMapMatcher, OsrmMapMatcher>(client =>
+        // Provider cho map matching của playback: Geoapify khi có GEOAPIFY_API_KEY
+        // (hoặc GpsTracking:SnapProvider=geoapify|osrm ép cụ thể), còn không thì OSRM.
+        services.AddHttpClient<GeoapifyMapMatcher>(client =>
+        {
+            client.BaseAddress = new Uri("https://api.geoapify.com/");
+            client.Timeout = TimeSpan.FromSeconds(30);
+        });
+        services.AddHttpClient<OsrmMapMatcher>(client =>
         {
             client.Timeout = TimeSpan.FromSeconds(15);
             // OSRM demo trả 403 khi request không có User-Agent (HttpClient mặc định không gửi).
             client.DefaultRequestHeaders.UserAgent.ParseAdd("MoveVN/1.0");
         });
+
+        var geoapifyKey = configuration["GEOAPIFY_API_KEY"];
+        var snapProvider = configuration["GpsTracking:SnapProvider"]?.Trim().ToLowerInvariant();
+        var useGeoapify = snapProvider switch
+        {
+            "geoapify" => true,
+            "osrm" => false,
+            _ => !string.IsNullOrWhiteSpace(geoapifyKey),
+        };
+        if (useGeoapify)
+        {
+            services.AddScoped<IOsrmMapMatcher>(sp => sp.GetRequiredService<GeoapifyMapMatcher>());
+        }
+        else
+        {
+            services.AddScoped<IOsrmMapMatcher>(sp => sp.GetRequiredService<OsrmMapMatcher>());
+        }
         services.AddScoped<IAdminUserActivityRepository, AdminUserActivityRepository>();
         services.AddScoped<IInspectionPdfGenerator, Services.InspectionPdfGenerator>();
         services.AddHttpClient<IInspectionPdfImageLoader, Services.InspectionPdfImageLoader>(client => client.Timeout = TimeSpan.FromSeconds(15))

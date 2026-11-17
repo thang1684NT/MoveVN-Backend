@@ -1,12 +1,15 @@
+using MongoDB.Bson.Serialization.Attributes;
+
 namespace MoveVN.Domain.Documents;
 
 /// <summary>
 /// Một điểm GPS trong lộ trình chuyến đi, lưu trong MongoDB time-series collection
 /// "gps_points" (timeField = Timestamp, metaField = Meta, TTL cấu hình — mặc định 60 ngày).
 /// Collection time-series tự sinh _id phía server nên document không khai báo Id.
-/// Các trường không đổi trong suốt phiên (BookingId, VehicleId, CustomerId) phải nằm
-/// trong Meta để MongoDB nén hiệu quả.
+/// [BsonIgnoreExtraElements]: sau khi delete point trong time-series, MongoDB materialize
+/// bucket cũ và bản ghi đọc ra có thêm _id — không ignore sẽ ném FormatException khi find.
 /// </summary>
+[BsonIgnoreExtraElements]
 public class GpsPointDocument
 {
     public DateTime Timestamp { get; set; } = DateTime.UtcNow;
