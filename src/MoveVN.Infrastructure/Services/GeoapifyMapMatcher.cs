@@ -149,17 +149,13 @@ public class GeoapifyMapMatcher : IOsrmMapMatcher
                 }
             }
 
-            var snappedPoints = new List<double[]>();
-            foreach (var item in snapped.OrderBy(item => item.Index))
-            {
-                var last = snappedPoints.Count > 0 ? snappedPoints[^1] : null;
-                if (last is not null && Math.Abs(last[0] - item.Point[0]) < 1e-7 && Math.Abs(last[1] - item.Point[1]) < 1e-7)
-                {
-                    continue; // xe đứng yên: bỏ điểm trùng liền kề
-                }
-
-                snappedPoints.Add(item.Point);
-            }
+            // Giữ ĐỦ một mốc cho mỗi điểm GPS (kể cả điểm trùng toạ độ khi đang đỗ):
+            // caller dựng polyline phát lại bằng cách đi qua từng mốc này theo thời gian,
+            // nên lược bớt điểm trùng sẽ nuốt mất đoạn quay đầu/đứng yên giữa chuyến.
+            var snappedPoints = snapped
+                .OrderBy(item => item.Index)
+                .Select(item => item.Point)
+                .ToList();
 
             if (path.Count < 2 && snappedPoints.Count < 2)
             {

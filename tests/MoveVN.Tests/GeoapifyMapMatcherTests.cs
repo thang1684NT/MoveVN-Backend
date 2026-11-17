@@ -33,10 +33,11 @@ public class GeoapifyMapMatcherTests
             ]}}]}
             """));
 
-        var path = await matcher.MatchAsync([[21.02, 105.8], [21.03, 105.81]]);
+        var result = await matcher.MatchAsync([[21.02, 105.8], [21.03, 105.81]]);
 
-        path.Should().NotBeNull();
-        path!.Should().HaveCount(4);
+        result.Should().NotBeNull();
+        var path = result!.Path;
+        path.Should().HaveCount(4);
         path[0].Should().Equal(21.02, 105.8); // đổi sang [lat, lng]
         path[1].Should().Equal(21.025, 105.805); // điểm trùng liền kề giữa 2 LineString bị bỏ
         path[2].Should().Equal(21.03, 105.81);

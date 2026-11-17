@@ -22,6 +22,24 @@ public class GpsTrackingService : IGpsTrackingService
     private static readonly string[] ActiveBookingStatuses = ["InProgress", "Returning"];
     private static readonly string[] ValidPointStatuses = ["ok", "gps_off", "no_network"];
 
+    /// <summary>Geometry map matching dài hơn quỹ đạo GPS quá 35% ⇒ matcher dựng đường vòng, không dùng.</summary>
+    private const double MaxGeometryDetourRatio = 1.35;
+
+    /// <summary>Hai đỉnh liền kề cách &gt; 250 m = geometry đứt leg; nối thẳng sẽ thành đường cắt ngang.</summary>
+    private const double MaxGeometryJumpMeters = 250;
+
+    /// <summary>
+    /// Geometry lệch khỏi vệt GPS quá ngưỡng này là matcher tự dựng đường khác (đi–về thành vòng).
+    /// Đây là mức sàn; ngưỡng thực tế nới theo sai số GPS (2 × trung vị accuracy).
+    /// </summary>
+    private const double MaxGeometryOffsetMeters = 40;
+
+    /// <summary>
+    /// Giữa hai mốc GPS liền kề, đường bám phố không được dài quá ngưỡng này so với khoảng cách thẳng.
+    /// Vượt ngưỡng = matcher dựng vòng (đi–về song song) → nối thẳng cho đúng thực tế.
+    /// </summary>
+    private const double MaxHopDetourRatio = 1.6;
+
     // State của TrackingSession dùng thêm 2 giá trị (không đổi schema):
     // Paused = khách đã từng chia sẻ rồi dừng; Declined = khách từ chối trước khi chia sẻ.
     private const string SessionStatePaused = "Paused";
@@ -141,6 +159,22 @@ public class GpsTrackingService : IGpsTrackingService
             }
 
             var point = request.Points[index];
+            if (decision.Latitude is { } pinnedLat && decision.Longitude is { } pinnedLng)
+            {
+                // Đang đỗ: dùng toạ độ mốc thay cho toạ độ nhiễu của điện thoại.
+                point = new GpsPointRequest
+                {
+                    Latitude = pinnedLat,
+                    Longitude = pinnedLng,
+                    SpeedKmh = decision.SpeedKmh ?? point.SpeedKmh,
+                    AccuracyMeters = point.AccuracyMeters,
+                    Heading = point.Heading,
+                    IsMock = point.IsMock,
+                    Status = point.Status,
+                    ClientTimestamp = point.ClientTimestamp,
+                };
+            }
+
             acceptedPoints.Add(point);
             if (decision.PersistLog) logPoints.Add(point);
             if (decision.PersistLivePosition) livePoint = point;
@@ -551,9 +585,15 @@ public class GpsTrackingService : IGpsTrackingService
     }
 
     /// <summary>
-    /// Polyline phát lại chuyến: lấy log Mongo, decimate về ≤ 95 điểm (giới hạn của
-    /// OSRM public server) rồi map matching. Kết quả cache 30 phút theo booking.
-    /// OSRM lỗi/không match → fallback nối thẳng các điểm decimate (Matched=false).
+    /// Polyline phát lại chuyến: lấy log Mongo, decimate về ≤ 1.000 điểm rồi map matching.
+    /// <para>
+    /// Chuyến ĐANG THUÊ (InProgress/Returning): KHÔNG map matching — chỉ trả vị trí GPS thật.
+    /// Dữ liệu còn chạy nên matching vừa tốn credit vừa dễ khớp nhầm, tạo tuyến vòng/"ô vuông"
+    /// trong lúc khách đang xem. Matching chỉ chạy khi chuyến đã kết thúc.
+    /// </para>
+    /// Geometry của matcher chỉ được dùng khi đủ tin cậy: không đứt leg (không có bước nhảy
+    /// dài) và không dài hơn quỹ đạo GPS quá 35%. Nếu không, dùng chuỗi điểm đã snap theo
+    /// đúng thứ tự GPS — luôn liền mạch nên không bao giờ bị nối thẳng thành ô vuông.
     /// </summary>
     public async Task<GpsRoadPathResponse> GetRoadPathAsync(long bookingId, CancellationToken cancellationToken = default)
     {
@@ -576,12 +616,22 @@ public class GpsTrackingService : IGpsTrackingService
             return response;
         }
 
+        if (IsActiveBooking(booking))
+        {
+            // Đang thuê: chỉ hiện vị trí thật, cache ngắn để thấy điểm mới.
+            response.Path = points
+                .Select(point => new GpsLatLngPoint { Latitude = point.Latitude, Longitude = point.Longitude })
+                .ToList();
+            _memoryCache.Set(cacheKey, response, TimeSpan.FromSeconds(30));
+            return response;
+        }
+
         // Decimate giữ đều các điểm. Geoapify nhận tối đa 1.000 waypoint/request
         // (1 credit/100 điểm); OSRM public giới hạn thấp hơn nên vẫn cần decimate.
         var maxPointsForMatching = GetConfigInt("GpsTracking:MaxMatchingPoints", 1000);
         var step = Math.Max(1, (int)Math.Ceiling(points.Count / (double)maxPointsForMatching));
         var sampled = points.Where((_, index) => index % step == 0).ToList();
-        if (sampled[^1] != points[^1])
+        if (!ReferenceEquals(sampled[^1], points[^1]))
         {
             sampled.Add(points[^1]);
         }
@@ -592,26 +642,254 @@ public class GpsTrackingService : IGpsTrackingService
         var matched = await _osrmMapMatcher.MatchAsync(latLngs, timestamps, cancellationToken);
         if (matched is not null)
         {
-            response.Matched = true;
-            // Dùng geometry TUYẾN ĐƯỜNG của Geoapify (bám phố chi tiết) cho hiển thị/phát lại.
-            // Danh sách snapped chỉ là phương án dự phòng khi thiếu geometry.
-            var playbackPath = matched.Path is { Count: >= 2 } route
-                ? route
-                : matched.SnappedPoints ?? [];
-            response.Path = playbackPath.Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] }).ToList();
+            var trackKm = PolylineLengthKm(latLngs);
+            var geometry = matched.Path is { Count: >= 2 } ? matched.Path : null;
+            var anchors = matched.SnappedPoints is { Count: >= 2 } ? matched.SnappedPoints : latLngs;
+            var playbackPath = anchors;
+
+            if (geometry is not null && anchors.Count >= 2)
+            {
+                // Hành lang cho phép geometry lệch khỏi vệt GPS: tối thiểu 40 m, nới theo sai số GPS thực tế.
+                var corridorMeters = Math.Max(MaxGeometryOffsetMeters, 2 * MedianAccuracyMeters(sampled));
+                // Đi qua từng mốc GPS thật, chèn geometry bám phố giữa hai mốc khi chặng đó hợp lý.
+                // Kiểm tra theo TỪNG chặng (không loại cả tuyến) để chặng xấu chỉ bị nối thẳng.
+                var anchored = BuildAnchoredPath(anchors, geometry, corridorMeters, out var usedGeometry);
+                var usable = usedGeometry
+                    && trackKm > 0
+                    && PolylineLengthKm(anchored) <= trackKm * MaxGeometryDetourRatio;
+                if (usable)
+                {
+                    playbackPath = anchored;
+                }
+            }
+
+            if (playbackPath.Count >= 2)
+            {
+                response.Matched = true;
+                response.Path = playbackPath
+                    .Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] })
+                    .ToList();
+            }
+            else
+            {
+                response.Path = latLngs
+                    .Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] })
+                    .ToList();
+            }
         }
         else
         {
             response.Path = latLngs.Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] }).ToList();
         }
 
-        // Chuyến chưa kết thúc hoặc chưa khớp được đường thì cache ngắn để mở lại trang
-        // thấy điểm mới và tự thử lại khi OSRM hoạt động trở lại.
-        var cacheTtl = !response.Matched
-            ? TimeSpan.FromMinutes(5)
-            : IsActiveBooking(booking) ? TimeSpan.FromMinutes(2) : TimeSpan.FromMinutes(30);
+        // Chưa khớp được đường thì cache ngắn để mở lại trang và tự thử lại khi matcher hoạt động lại.
+        var cacheTtl = !response.Matched ? TimeSpan.FromMinutes(5) : TimeSpan.FromMinutes(30);
         _memoryCache.Set(cacheKey, response, cacheTtl);
         return response;
+    }
+
+    private static double PolylineLengthKm(List<double[]> points)
+    {
+        double total = 0;
+        for (var index = 1; index < points.Count; index++)
+        {
+            total += HaversineKm(points[index - 1][0], points[index - 1][1], points[index][0], points[index][1]);
+        }
+
+        return total;
+    }
+
+    /// <summary>
+    /// Geometry map matching bị đứt leg (matcher không nối được hai điểm) tạo ra bước nhảy dài.
+    /// Nối thẳng hai đỉnh đó sẽ vẽ đường cắt ngang nhà cửa/sông — nhìn như "ô vuông".
+    /// </summary>
+    private static bool HasLongJump(List<double[]> points, double maxJumpMeters)
+    {
+        var maxJumpKm = maxJumpMeters / 1000.0;
+        for (var index = 1; index < points.Count; index++)
+        {
+            if (HaversineKm(points[index - 1][0], points[index - 1][1], points[index][0], points[index][1]) > maxJumpKm)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Dựng polyline phát lại <b>đi qua đúng vị trí snap của từng điểm GPS</b> theo thứ tự thời gian,
+    /// chèn geometry bám phố giữa hai mốc khi đoạn đó hợp lý.
+    /// <para>
+    /// Vì sao phải neo theo mốc: geometry của Geoapify chỉ là "đường nó dựng giữa các điểm khớp".
+    /// Với tuyến đi–về trên cùng con phố, nó có thể bỏ hẳn lượt về hoặc đẩy lượt về sang đường
+    /// song song → tuyến bị hụt/quẹo sai. Neo theo mốc giữ đủ khúc quẹo thật và tổng chiều dài
+    /// khớp quỹ đạo GPS, mà đoạn giữa hai mốc vẫn bám đường phố.
+    /// </para>
+    /// </summary>
+    private static List<double[]> BuildAnchoredPath(List<double[]> anchors, List<double[]> geometry, double corridorMeters, out bool usedGeometry)
+    {
+        usedGeometry = false;
+        var path = new List<double[]> { anchors[0] };
+        if (anchors.Count < 2)
+        {
+            return path;
+        }
+
+        var assigned = AssignAnchorsToGeometry(anchors, geometry);
+        for (var index = 1; index < anchors.Count; index++)
+        {
+            var from = anchors[index - 1];
+            var to = anchors[index];
+            var start = assigned[index - 1];
+            var end = assigned[index];
+            var chordMeters = HaversineKm(from[0], from[1], to[0], to[1]) * 1000;
+
+            if (end > start)
+            {
+                var slice = geometry.GetRange(start, end - start + 1);
+                var sliceMeters = PolylineLengthKm(slice) * 1000;
+                // Đoạn bám phố chỉ dùng khi không vòng quá xa, không đứt khúc và không đi lạc khỏi
+                // hướng thật của chặng; nếu không thì nối thẳng hai mốc.
+                var plausible = sliceMeters <= Math.Max(chordMeters * MaxHopDetourRatio, chordMeters + 120)
+                    && !HasLongJump(slice, MaxGeometryJumpMeters)
+                    && StaysNearChord(slice, from, to, Math.Max(corridorMeters, chordMeters * 0.45));
+                if (plausible)
+                {
+                    usedGeometry = true;
+                    for (var k = 1; k < slice.Count; k++)
+                    {
+                        AppendIfNew(path, slice[k]);
+                    }
+                }
+            }
+
+            AppendIfNew(path, to);
+        }
+
+        return path;
+    }
+
+    /// <summary>
+    /// Đoạn geometry có nằm quanh đường thẳng nối hai mốc không? Matcher hay đẩy cả chặng sang
+    /// đường song song/vòng qua dãy phố khác — kiểm tra này loại đúng chặng đó mà vẫn cho phép
+    /// đường cong và khúc quẹo (dung sai nới theo độ dài chặng).
+    /// </summary>
+    private static bool StaysNearChord(List<double[]> slice, double[] from, double[] to, double maxOffsetMeters)
+    {
+        foreach (var vertex in slice)
+        {
+            if (DistanceToSegmentMeters(vertex, from, to) > maxOffsetMeters)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Gán mỗi mốc GPS vào đỉnh geometry gần nhất trong một cửa sổ tiến về trước.
+    /// Cửa sổ + ràng buộc đơn điệu tránh việc tuyến đi–về trùng phố bị khớp nhầm sang lượt đối diện.
+    /// </summary>
+    private static int[] AssignAnchorsToGeometry(List<double[]> anchors, List<double[]> geometry)
+    {
+        var assigned = new int[anchors.Count];
+        // Cửa sổ đủ rộng để nhảy qua đoạn geometry dư, nhưng không vượt quá số đỉnh thật
+        // (geometry ngắn hơn 40 đỉnh vẫn phải chạy được, nếu không Math.Clamp ném lỗi).
+        var span = geometry.Count / Math.Max(1, anchors.Count) * 8;
+        var window = Math.Min(geometry.Count - 1, Math.Max(8, span));
+        var cursor = 0;
+        for (var index = 0; index < anchors.Count; index++)
+        {
+            var best = cursor;
+            var bestDistance = double.MaxValue;
+            var limit = Math.Min(geometry.Count - 1, cursor + window);
+            for (var k = cursor; k <= limit; k++)
+            {
+                var distance = HaversineKm(anchors[index][0], anchors[index][1], geometry[k][0], geometry[k][1]);
+                if (distance < bestDistance)
+                {
+                    bestDistance = distance;
+                    best = k;
+                }
+            }
+
+            assigned[index] = best;
+            cursor = best;
+        }
+
+        return assigned;
+    }
+
+    private static void AppendIfNew(List<double[]> path, double[] point)
+    {
+        var last = path[^1];
+        if (Math.Abs(last[0] - point[0]) < 1e-7 && Math.Abs(last[1] - point[1]) < 1e-7)
+        {
+            return;
+        }
+
+        path.Add(point);
+    }
+
+    /// <summary>
+    /// Matcher hay đẩy tuyến đi–về sang đường song song rồi nối lại thành vòng (chênh 40–80 m
+    /// so với vệt GPS). Nhìn trên bản đồ thành "ô vuông" dù tổng chiều dài chỉ hơn vài phần trăm.
+    /// Vì vậy mọi đỉnh geometry phải nằm trong hành lang quanh vệt GPS thật.
+    /// </summary>
+    private static bool StaysWithinCorridor(List<double[]> geometry, List<double[]> track, double maxOffsetMeters)
+    {
+        foreach (var vertex in geometry)
+        {
+            var nearest = double.MaxValue;
+            for (var index = 1; index < track.Count; index++)
+            {
+                var distance = DistanceToSegmentMeters(vertex, track[index - 1], track[index]);
+                if (distance < nearest)
+                {
+                    nearest = distance;
+                    if (nearest <= maxOffsetMeters)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (nearest > maxOffsetMeters)
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>Khoảng cách từ một điểm tới đoạn thẳng giữa hai điểm GPS (xấp xỉ phẳng, đủ chính xác ở quy mô chuyến đi).</summary>
+    private static double DistanceToSegmentMeters(double[] point, double[] start, double[] end)
+    {
+        const double metersPerDegreeLatitude = 111_320.0;
+        var metersPerDegreeLongitude = metersPerDegreeLatitude * Math.Cos(start[0] * Math.PI / 180.0);
+        var pointX = (point[1] - start[1]) * metersPerDegreeLongitude;
+        var pointY = (point[0] - start[0]) * metersPerDegreeLatitude;
+        var segmentX = (end[1] - start[1]) * metersPerDegreeLongitude;
+        var segmentY = (end[0] - start[0]) * metersPerDegreeLatitude;
+        var lengthSquared = segmentX * segmentX + segmentY * segmentY;
+        var t = lengthSquared <= 0 ? 0 : Math.Clamp((pointX * segmentX + pointY * segmentY) / lengthSquared, 0, 1);
+        var dx = pointX - t * segmentX;
+        var dy = pointY - t * segmentY;
+        return Math.Sqrt(dx * dx + dy * dy);
+    }
+
+    /// <summary>Trung vị sai số GPS: bền hơn trung bình khi vài điểm trong nhà báo sai số 100 m.</summary>
+    private static double MedianAccuracyMeters(List<GpsPointDocument> points)
+    {
+        var values = points
+            .Where(point => point.AccuracyMeters is > 0)
+            .Select(point => point.AccuracyMeters!.Value)
+            .OrderBy(value => value)
+            .ToList();
+        return values.Count == 0 ? 0 : values[values.Count / 2];
     }
 
     public async Task<GpsTripSummaryResponse> GetSummaryAsync(long bookingId, CancellationToken cancellationToken = default)
@@ -816,15 +1094,27 @@ public class GpsTrackingService : IGpsTrackingService
     private static bool IsValidCoordinate(double latitude, double longitude)
         => Math.Abs(latitude) <= 90 && Math.Abs(longitude) <= 180 && (latitude != 0 || longitude != 0);
 
+    /// <summary>
+    /// Quãng đường tích luỹ giữa các mốc log. Bỏ qua dịch chuyển nhỏ hơn ngưỡng nhiễu
+    /// (điện thoại đặt yên vẫn nhảy vài mét): nếu cộng hết, chuyến 300 m bị thổi lên 360 m.
+    /// </summary>
+    private const double DistanceNoiseMeters = 8;
+
     private static double ComputeTotalDistanceKm(List<GpsPointDocument> points)
     {
         var ordered = points.OrderBy(point => point.Timestamp).ToList();
         double total = 0;
         for (var index = 1; index < ordered.Count; index++)
         {
-            total += HaversineKm(
+            var stepKm = HaversineKm(
                 ordered[index - 1].Latitude, ordered[index - 1].Longitude,
                 ordered[index].Latitude, ordered[index].Longitude);
+            if (stepKm * 1000 < DistanceNoiseMeters)
+            {
+                continue;
+            }
+
+            total += stepKm;
         }
 
         return total;
