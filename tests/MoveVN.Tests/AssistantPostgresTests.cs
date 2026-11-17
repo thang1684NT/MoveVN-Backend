@@ -77,7 +77,7 @@ public class AssistantPostgresTests
         var next = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "thanks"), default);
         next.TurnSequence.Should().Be(2);
         await f.Processor().ProcessMessageAsync(next.Id, default);
-        (await f.Service().GetMessageAsync(conversation.Id, next.Id, 1, default)).Status.Should().Be("Queued");
+        (await f.Service().GetMessageAsync(conversation.Id, next.Id, 1, default)).Status.Should().Be("Completed");
     }
 
     [AssistantPostgresFact]

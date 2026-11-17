@@ -7,8 +7,8 @@ namespace MoveVN.Infrastructure.Services;
 
 /// <summary>
 /// Gọi OSRM /match để map matching. Dùng server công cộng router.project-osrm.org
-/// (giới hạn ~100 điểm/request và 1 request/s) — caller phải tự decimate + cache.
-/// Có thể tự host OSRM và đặt OSRM_BASE_URL khi cần nâng cấp.
+/// (demo chỉ nhận 10 toạ độ/request và ~1 request/s) — caller phải tự decimate + cache.
+/// Có thể tự host OSRM và đặt OSRM_BASE_URL khi cần nâng cấp; timestamps hiện chưa dùng.
 /// </summary>
 public class OsrmMapMatcher : IOsrmMapMatcher
 {
@@ -42,7 +42,7 @@ public class OsrmMapMatcher : IOsrmMapMatcher
         }
     }
 
-    public async Task<List<double[]>?> MatchAsync(List<double[]> latLngs, CancellationToken cancellationToken = default)
+    public async Task<MapMatchResult?> MatchAsync(List<double[]> latLngs, List<DateTime>? timestampsUtc = null, CancellationToken cancellationToken = default)
     {
         if (!_enabled || latLngs is not { Count: >= 2 })
         {
@@ -91,7 +91,7 @@ public class OsrmMapMatcher : IOsrmMapMatcher
                 }
             }
 
-            return path.Count >= 2 ? path : null;
+            return path.Count >= 2 ? new MapMatchResult(path, null) : null;
         }
         catch (Exception exception) when (exception is HttpRequestException or JsonException or TaskCanceledException or InvalidOperationException or UriFormatException)
         {

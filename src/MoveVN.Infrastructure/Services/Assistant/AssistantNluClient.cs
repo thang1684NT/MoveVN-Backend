@@ -28,11 +28,13 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
             || uri.Scheme != "https" && !(uri.Scheme == "http" && uri.IsLoopback) || string.IsNullOrWhiteSpace(key))
             throw new AssistantProviderException("AI_UNAVAILABLE");
         var payload = new {
-            history = history.TakeLast(81).Select(item => new { role = item.Role, content = AssistantInputPolicy.Redact(item.Content),
+            history = AssistantHistoryWindow.Compact(history).Select(item => new { role = item.Role, content = AssistantInputPolicy.Redact(item.Content),
                 messageId = item.MessageId, receivedAt = item.ReceivedAt, references = item.References, rentalPeriod = item.RentalPeriod }),
             current_date = DateTime.SpecifyKind(acceptedAt, DateTimeKind.Utc).AddHours(7).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture),
+            replyLocale = AssistantLanguage.Current,
+            memory = state.Memory,
             state = RentalState(state), shown_cars = state.ShownVehicles.Take(20).Select(item => new {
-                car_id = item.Id, car_name = "Displayed vehicle " + item.Idx, daily_price = decimal.ToInt32(item.PricePerDay) }),
+                car_id = item.Id, car_name = item.Name ?? "Displayed vehicle " + item.Idx, daily_price = decimal.ToInt32(item.PricePerDay) }),
             focus_car_id = state.FocusVehicleId
         };
         using var client = factory.CreateClient("Assistant");
@@ -93,6 +95,18 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
                 patch[mapped] = converted;
                 if (evidence?[slot] is JsonObject proof) mappedEvidence[mapped] = proof.DeepClone();
             }
+            // A full vehicle name takes precedence over auxiliary brand/model fields, regardless of JSON order.
+            var carName = Text(updates["car_name"]);
+            var brand = Text(updates["brand"]);
+            var model = Text(updates["model"]);
+            var keyword = !string.IsNullOrWhiteSpace(carName) ? carName : !string.IsNullOrWhiteSpace(brand) && !string.IsNullOrWhiteSpace(model)
+                ? brand + " " + model : model ?? brand;
+            if (!string.IsNullOrWhiteSpace(keyword))
+            {
+                patch["keyword"] = keyword;
+                var proofKey = !string.IsNullOrWhiteSpace(carName) ? "car_name" : !string.IsNullOrWhiteSpace(model) ? "model" : "brand";
+                if (evidence?[proofKey] is JsonObject proof) mappedEvidence["keyword"] = proof.DeepClone();
+            }
             // Sparse absent fields retain their values and provenance. No summary or model ID grants authority.
             AssistantStateReducer.Apply(state, patch, latest, turn?.MessageId, turn?.TurnSequence, mappedEvidence, acceptedAt);
             var intent = Text(result["intent"]);
@@ -137,7 +151,7 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
 
     private static string? Map(string slot, string latest, ConversationState state) => slot switch {
         "seat_count" => "seatsMin", "pickup_location" => "province", "transmission" => "transmission", "fuel_type" => "fuelType",
-        "brand" or "model" or "car_name" => "keyword", "min_price" => "priceFrom", "car_id" => "focusVehicleId",
+        "min_price" => "priceFrom", "car_id" => "focusVehicleId",
         "start_date" or "start_time" => "startAt", "end_date" or "end_time" => "endAt",
         "max_price" or "budget" => Daily(latest) ? "dailyPriceTo" : state.ActiveFilters["dailyPriceTo"] != null && state.ActiveFilters["priceTo"] == null
             && !AssistantInputPolicy.Fold(latest).Contains("tong") ? "dailyPriceTo" : "priceTo",
@@ -147,7 +161,7 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
     private static bool Daily(string latest)
     {
         var text = AssistantInputPolicy.Fold(latest);
-        return text.Contains("/ngay") || text.Contains("moi ngay") || text.Contains("mot ngay") || text.Contains("per day");
+        return text.Contains("/ngay") || text.Contains("moi ngay") || text.Contains("mot ngay") || text.Contains("per day") || text.Contains("/day") || text.Contains("daily");
     }
 
     private static JsonNode? ComposeDate(string slot, JsonNode value, JsonObject updates, ConversationState state)

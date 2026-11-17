@@ -17,9 +17,20 @@ public class BookingRedisIntegrationTests
 {
     private sealed class ClientFactory : IHttpClientFactory, IDisposable
     {
-        private readonly HttpClient client = new() { Timeout = TimeSpan.FromSeconds(15) };
+        private readonly HttpClient client = new(new RedisTestContentTypeHandler()) { Timeout = TimeSpan.FromSeconds(15) };
         public HttpClient CreateClient(string name) => client;
         public void Dispose() => client.Dispose();
+    }
+    // The local SRH proxy compares Content-Type literally and rejects the valid optional charset.
+    // Omit that parameter in this integration transport; production HTTP behavior is unchanged.
+    private sealed class RedisTestContentTypeHandler : DelegatingHandler
+    {
+        public RedisTestContentTypeHandler() : base(new HttpClientHandler()) { }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+        {
+            if (request.Content?.Headers.ContentType is { MediaType: "application/json" } type) type.CharSet = null;
+            return base.SendAsync(request, ct);
+        }
     }
     [BookingRedisFact]
     public async Task Redis_ConcurrentVehicleLockHasOneWinner_AndOnlyItsOwnerCanRelease()

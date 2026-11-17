@@ -100,6 +100,125 @@ public class AssistantAgentTests
     }
 
     [Fact]
+    public async Task Quick_booking_keeps_the_selected_vehicle_and_requires_both_dates_before_quoting()
+    {
+        await using var f = await Fixture.Create();
+        var selected = await f.Service.PatchAsync(f.ConversationId, 1, 0, JsonSerializer.SerializeToElement(new { vehicleId = 12 }), default);
+        selected.Slots.VehicleId.Should().Be(12);
+        selected.Missing.Should().Contain(["startAt", "endAt", "pickupMode"]);
+        selected.Quote.Should().BeNull();
+        selected.ConfirmToken.Should().BeNull();
+        await FluentActions.Awaiting(() => f.Service.PrepareAsync(f.ConversationId, 1, selected.Version, default)).Should().ThrowAsync<ValidationException>();
+        f.Created.Should().Be(0);
+
+        var start = DateTimeOffset.UtcNow.AddDays(2);
+        var withDates = await f.Service.PatchAsync(f.ConversationId, 1, selected.Version,
+            JsonSerializer.SerializeToElement(new { startAt = start, endAt = start.AddDays(2), pickupMode = "self_pickup" }), default);
+        var prepared = await f.Service.PrepareAsync(f.ConversationId, 1, withDates.Version, default);
+        prepared.Slots.VehicleId.Should().Be(12);
+        prepared.Quote!.VehicleId.Should().Be(12);
+        prepared.ConfirmToken.Should().NotBeNullOrEmpty();
+        f.Created.Should().Be(0);
+        await f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default);
+        f.CreatedRequest!.VehicleId.Should().Be(12);
+        f.CreatedRequest.StartDate.Should().Be(start.UtcDateTime);
+        f.CreatedRequest.EndDate.Should().Be(start.AddDays(2).UtcDateTime);
+        f.Created.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Changing_quick_booking_dates_requotes_and_invalidates_the_old_confirmation()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.Prepare();
+        var newReturn = prepared.Slots.EndAt!.Value.AddDays(1);
+        var edited = await f.Service.PatchAsync(f.ConversationId, 1, prepared.Version,
+            JsonSerializer.SerializeToElement(new { endAt = newReturn }), default);
+        edited.Quote!.EndAt.Should().Be(newReturn);
+        edited.ConfirmToken.Should().NotBeNullOrEmpty().And.NotBe(prepared.ConfirmToken);
+        await FluentActions.Awaiting(() => f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default)).Should().ThrowAsync<AppException>();
+        f.Created.Should().Be(0);
+        var confirmed = await f.Service.ConfirmAsync(edited.ConfirmToken!, 1, new(), default);
+        confirmed.Status.Should().Be("PaymentPending");
+        f.CreatedRequest!.StartDate.Should().Be(prepared.Slots.StartAt!.Value.UtcDateTime);
+        f.CreatedRequest.EndDate.Should().Be(newReturn.UtcDateTime);
+        f.Created.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Payment_link_failure_keeps_the_committed_quick_booking_and_confirmation_replay()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.Prepare();
+        var first = await f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default);
+        first.Status.Should().Be("PaymentPending");
+        first.BookingId.Should().Be(71);
+        first.Payment.Should().BeNull();
+        first.Message.Should().Contain("Đơn đã tạo");
+        f.PaymentLinkCalls.Should().Be(1);
+        var replay = await f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default);
+        replay.BookingId.Should().Be(first.BookingId);
+        replay.Status.Should().Be("PaymentPending");
+        f.Created.Should().Be(1);
+        f.PaymentLinkCalls.Should().Be(1);
+        await FluentActions.Awaiting(() => f.Service.PaymentLinkAsync(f.ConversationId, 1, default)).Should().ThrowAsync<HttpRequestException>();
+        f.PaymentLinkCalls.Should().Be(2);
+        f.Created.Should().Be(1);
+        (await f.Service.GetAsync(f.ConversationId, 1, default))!.BookingId.Should().Be(first.BookingId);
+    }
+
+    [Theory]
+    [InlineData("past-pickup")]
+    [InlineData("return-before-pickup")]
+    [InlineData("equal-dates")]
+    public async Task Invalid_quick_booking_dates_are_rejected_without_overwriting_the_prepared_draft(string scenario)
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.Prepare();
+        var start = scenario == "past-pickup" ? DateTimeOffset.UtcNow.AddDays(-1) : prepared.Slots.StartAt!.Value;
+        var end = scenario == "return-before-pickup" ? start.AddHours(-1) : scenario == "equal-dates" ? start : prepared.Slots.EndAt!.Value;
+        await FluentActions.Awaiting(() => f.Service.PatchAsync(f.ConversationId, 1, prepared.Version,
+            JsonSerializer.SerializeToElement(new { startAt = start, endAt = end }), default)).Should().ThrowAsync<ValidationException>();
+        var saved = (await f.Service.GetAsync(f.ConversationId, 1, default))!;
+        saved.Version.Should().Be(prepared.Version);
+        saved.Slots.StartAt.Should().Be(prepared.Slots.StartAt);
+        saved.Slots.EndAt.Should().Be(prepared.Slots.EndAt);
+        saved.Quote!.QuoteId.Should().Be(prepared.Quote!.QuoteId);
+        f.Created.Should().Be(0);
+    }
+
+    [Theory]
+    [InlineData("get")]
+    [InlineData("patch")]
+    [InlineData("prepare")]
+    [InlineData("confirm")]
+    [InlineData("payment-link")]
+    public async Task Another_active_customer_cannot_read_edit_or_confirm_the_quick_booking(string action)
+    {
+        await using var f = await Fixture.Create();
+        f.Db.Users.Add(new User { Id = 2, Email = "other-customer@test.invalid", FullName = "Other customer", Status = "Active" });
+        f.Db.UserRoles.Add(new UserRole { UserId = 2, RoleId = 1 });
+        await f.Db.SaveChangesAsync();
+        var prepared = await f.Prepare();
+        async Task Attempt()
+        {
+            switch (action)
+            {
+                case "get": await f.Service.GetAsync(f.ConversationId, 2, default); break;
+                case "patch": await f.Service.PatchAsync(f.ConversationId, 2, prepared.Version, JsonSerializer.SerializeToElement(new { customerNote = "Other customer edit" }), default); break;
+                case "prepare": await f.Service.PrepareAsync(f.ConversationId, 2, prepared.Version, default); break;
+                case "confirm": await f.Service.ConfirmAsync(prepared.ConfirmToken!, 2, new(), default); break;
+                case "payment-link": await f.Service.PaymentLinkAsync(f.ConversationId, 2, default); break;
+            }
+        }
+        var denied = await FluentActions.Awaiting(Attempt).Should().ThrowAsync<AppException>();
+        denied.Which.ErrorCode.Should().Be(MoveVN.Application.Common.Errors.ErrorCode.NOT_FOUND);
+        (await f.Service.GetAsync(f.ConversationId, 1, default))!.Version.Should().Be(prepared.Version);
+        f.Created.Should().Be(0);
+        f.PaymentLinkCalls.Should().Be(0);
+    }
+
+    [Fact]
     public async Task Price_changes_require_new_token_and_explicit_acceptance()
     {
         await using var f = await Fixture.Create();
@@ -368,6 +487,77 @@ public class AssistantAgentTests
         f.Created.Should().Be(0);
     }
 
+    [Fact]
+    public async Task Customer_form_dates_are_shared_with_reopened_conversation_state_and_sparse_clears()
+    {
+        await using var f = await Fixture.Create();
+        var start = DateTimeOffset.UtcNow.AddDays(2);
+        var draft = await f.Service.PatchAsync(f.ConversationId, 1, 0, JsonSerializer.SerializeToElement(new { startAt = start, endAt = start.AddDays(2) }), default);
+        var initial = (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single();
+        var editedStart = start.AddDays(5);
+        draft = await f.Service.PatchAsync(f.ConversationId, 1, draft.Version, JsonSerializer.SerializeToElement(new { startAt = editedStart, endAt = editedStart.AddDays(3) }), default);
+        var reopenedSession = new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance);
+        var store = new ConversationContextStore(f.Db, reopenedSession);
+        var state = await store.LoadAsync(f.ConversationId, 1, default);
+        DateTimeOffset.Parse(state.ActiveFilters["startAt"]!.GetValue<string>()).Should().Be(draft.Slots.StartAt);
+        DateTimeOffset.Parse(state.ActiveFilters["endAt"]!.GetValue<string>()).Should().Be(draft.Slots.EndAt);
+        state.SlotEvidence["startAt"].Origin.Should().Be("CustomerForm");
+        state.SlotEvidence["startAt"].Confirmation.Should().Be("Confirmed");
+        state.SlotEvidence["startAt"].Precision.Should().Be("DateTime");
+        var after = (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single();
+        after.StateVersion.Should().BeGreaterThan(initial.StateVersion);
+        draft = await f.Service.PatchAsync(f.ConversationId, 1, draft.Version, JsonSerializer.SerializeToElement(new { endAt = (DateTimeOffset?)null }), default);
+        state = await store.LoadAsync(f.ConversationId, 1, default);
+        DateTimeOffset.Parse(state.ActiveFilters["startAt"]!.GetValue<string>()).Should().Be(editedStart);
+        state.ActiveFilters["endAt"].Should().BeNull();
+        state.SlotEvidence.Should().NotContainKey("endAt");
+        var beforeUnrelated = (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single().StateVersion;
+        await f.Service.PatchAsync(f.ConversationId, 1, draft.Version, JsonSerializer.SerializeToElement(new { customerNote = "Keep dates" }), default);
+        (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single().StateVersion.Should().Be(beforeUnrelated);
+    }
+
+    [Fact]
+    public async Task An_agent_patch_cannot_create_customer_form_date_authority()
+    {
+        await using var f = await Fixture.Create();
+        var now = DateTime.UtcNow;
+        var messageId = Guid.NewGuid(); var attempt = Guid.NewGuid();
+        f.Db.AssistantOperationReceipts.Add(new AssistantOperationReceipt { OperationId = messageId, ActorId = 1, ConversationId = f.ConversationId,
+            Kind = "turn", Status = "Processing", AttemptId = attempt, TurnSequence = 1, LeaseUntil = now.AddMinutes(1), DeadlineAt = now.AddMinutes(1) });
+        await f.Db.SaveChangesAsync();
+        using var turn = new AssistantTurnExecution(messageId, f.ConversationId, 1, attempt, 1, now, now.AddMinutes(1), 0, null, 0);
+        await f.Service.PatchAsync(f.ConversationId, 1, 0, JsonSerializer.SerializeToElement(new { startAt = DateTimeOffset.UtcNow.AddDays(2) }), default);
+        var conversation = (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single();
+        conversation.StateVersion.Should().Be(0);
+        var state = JsonSerializer.Deserialize<ConversationState>(conversation.StateJson, AgentJson.Options)!;
+        state.ActiveFilters["startAt"].Should().BeNull();
+        state.SlotEvidence.Should().NotContainKey("startAt");
+    }
+
+    [Theory]
+    [InlineData("7 seats please")]
+    [InlineData("not automatic")]
+    public async Task Observed_customer_filters_invalidate_a_prepared_draft_before_planner_failure(string text)
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.Prepare();
+        var session = new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance);
+        var store = new ConversationContextStore(f.Db, session);
+        var state = await store.LoadAsync(f.ConversationId, 1, default);
+        state.ActiveFilters["transmission"] = "Automatic";
+        await store.SaveAsync(f.ConversationId, 1, state, default);
+        var service = new AssistantService(f.Db, session, new TestAssistantScheduler(), new MoveVN.Infrastructure.Persistence.Repositories.SupportTickets.SupportTicketRepository(f.Db));
+        var message = await service.SendAsync(f.ConversationId, 1, new(Guid.NewGuid(), text), default);
+        var provider = new FakeAssistantProvider { Failure = new AssistantProviderException("AI_TIMEOUT") };
+        await new AssistantProcessor(f.Db, session, provider, provider, provider, new FakeAssistantNotifications(), NullLogger<AssistantProcessor>.Instance,
+            contextStore: store, draftService: f.Service).ProcessMessageAsync(message.Id, default);
+        var after = await f.Service.GetAsync(f.ConversationId, 1, default);
+        after!.Version.Should().BeGreaterThan(prepared.Version);
+        after.Status.Should().Be("Collecting");
+        after.Quote.Should().BeNull();
+        f.Created.Should().Be(0);
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         public AppDbContext Db { get; } = new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -376,6 +566,7 @@ public class AssistantAgentTests
         public Guid ConversationId { get; } = Guid.NewGuid();
         public decimal Price { get; set; } = 1000000;
         public int Created { get; private set; }
+        public int PaymentLinkCalls { get; private set; }
         public CreateBookingRequest? CreatedRequest { get; private set; }
         public Dictionary<string, decimal> DeliveryDefaults { get; } = new() {
             [SystemConfigKeys.DeliveryFreeRadiusKm] = 5m, [SystemConfigKeys.DeliveryFeePerKm] = 10000m, [SystemConfigKeys.DeliveryMaxRadiusKm] = 50m };
@@ -406,7 +597,7 @@ public class AssistantAgentTests
                 Proxy<IPromotionService>((m, a) => { f.PromotionBases.Add(((ApplyPromotionRequest)a![0]!).TotalAmount);
                     return Task.FromResult(new ApplyPromotionResponse { Success = true, DiscountAmount = f.PromotionDiscount }); }),
                 Proxy<IBookingRepository>((m, a) => Task.FromResult(false)), bookings,
-                Proxy<IPaymentService>(), new ConfigurationBuilder().Build(), systemConfigs:
+                Proxy<IPaymentService>((m, a) => { f.PaymentLinkCalls++; throw new HttpRequestException("Synthetic payment provider unavailable"); }), new ConfigurationBuilder().Build(), systemConfigs:
                 Proxy<ISystemConfigService>((m, a) => Task.FromResult(f.DeliveryDefaults[(string)a![0]!])));
             return f;
         }
