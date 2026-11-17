@@ -3,6 +3,8 @@ using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
+using MoveVN.Application.Common.Errors;
+using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 
 namespace MoveVN.Infrastructure.Services;
@@ -39,6 +41,28 @@ public class VehicleRegistrationVerificationService : IVehicleRegistrationVerifi
     }
 
     public async Task<VehicleRegistrationVerificationResult> VerifyFileAsync(
+        VehicleRegistrationVerificationRequest request,
+        Stream fileStream,
+        string fileName,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return await VerifyFileCoreAsync(request, fileStream, fileName, cancellationToken);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            _logger.LogWarning("Vehicle registration verification service timed out.");
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_VERIFICATION_FAILED);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException)
+        {
+            _logger.LogWarning(ex, "Vehicle registration verification service is unavailable or returned an invalid response.");
+            throw new AppException(ErrorCode.VEHICLE_DOCUMENT_VERIFICATION_FAILED);
+        }
+    }
+
+    private async Task<VehicleRegistrationVerificationResult> VerifyFileCoreAsync(
         VehicleRegistrationVerificationRequest request,
         Stream fileStream,
         string fileName,
