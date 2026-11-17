@@ -11,6 +11,12 @@ public class VehicleResponse
     public string ModelName { get; set; } = string.Empty;
     public int? VariantId { get; set; }
     public string? VariantName { get; set; }
+    public string? Transmission { get; set; }
+    public string? FuelType { get; set; }
+    public byte? SeatCount { get; set; }
+    public string? BodyType { get; set; }
+    public string? BikeType { get; set; }
+    public string? EngineCapacity { get; set; }
     public string VehicleType { get; set; } = string.Empty;
     public short Year { get; set; }
     public string LicensePlate { get; set; } = string.Empty;
