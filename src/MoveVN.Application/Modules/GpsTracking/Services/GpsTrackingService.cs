@@ -576,8 +576,9 @@ public class GpsTrackingService : IGpsTrackingService
             return response;
         }
 
-        // Decimate giữ đều các điểm (OSRM public nhận tối đa ~100 tọa độ/request).
-        const int maxPointsForMatching = 95;
+        // Decimate giữ đều các điểm. Geoapify nhận tối đa 1.000 waypoint/request
+        // (1 credit/100 điểm); OSRM public giới hạn thấp hơn nên vẫn cần decimate.
+        var maxPointsForMatching = GetConfigInt("GpsTracking:MaxMatchingPoints", 1000);
         var step = Math.Max(1, (int)Math.Ceiling(points.Count / (double)maxPointsForMatching));
         var sampled = points.Where((_, index) => index % step == 0).ToList();
         if (sampled[^1] != points[^1])
@@ -586,11 +587,18 @@ public class GpsTrackingService : IGpsTrackingService
         }
 
         var latLngs = sampled.Select(point => new[] { point.Latitude, point.Longitude }).ToList();
-        var matched = await _osrmMapMatcher.MatchAsync(latLngs, cancellationToken);
-        if (matched is { Count: >= 2 } path)
+        // Timestamp thật của từng điểm đo giúp matching lọc vị trí phi lý (xe không thể di chuyển quá nhanh).
+        var timestamps = sampled.Select(point => point.Timestamp).ToList();
+        var matched = await _osrmMapMatcher.MatchAsync(latLngs, timestamps, cancellationToken);
+        if (matched is not null)
         {
             response.Matched = true;
-            response.Path = path.Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] }).ToList();
+            // Dùng geometry TUYẾN ĐƯỜNG của Geoapify (bám phố chi tiết) cho hiển thị/phát lại.
+            // Danh sách snapped chỉ là phương án dự phòng khi thiếu geometry.
+            var playbackPath = matched.Path is { Count: >= 2 } route
+                ? route
+                : matched.SnappedPoints ?? [];
+            response.Path = playbackPath.Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] }).ToList();
         }
         else
         {
