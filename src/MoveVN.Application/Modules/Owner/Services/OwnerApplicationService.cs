@@ -97,10 +97,15 @@ public class OwnerApplicationService : IOwnerApplicationService
         string status;
         string nextStep;
 
-        if (customerProfile is not null && customerProfile.NationalIdVerified)
+        if (customerProfile is not null && customerProfile.NationalIdVerified && customerProfile.DriverLicenseVerified)
         {
             status = "WaitingBankInfo";
             nextStep = "BankInfo";
+        }
+        else if (customerProfile is not null && customerProfile.NationalIdVerified)
+        {
+            status = "WaitingDriverLicense";
+            nextStep = "DriverLicense";
         }
         else
         {
@@ -133,10 +138,10 @@ public class OwnerApplicationService : IOwnerApplicationService
         var userId = GetCurrentUserId();
 
         var data = await _userRepository.GetOwnerApplicationCurrentDataAsync(userId, cancellationToken);
-
         var bankInfoCompleted = data is not null
             && !string.IsNullOrWhiteSpace(data.BankName)
-            && !string.IsNullOrWhiteSpace(data.BankAccountNumber);
+            && !string.IsNullOrWhiteSpace(data.BankAccountNumber)
+            && !string.IsNullOrWhiteSpace(data.BankAccountHolderName);
 
         return new OwnerApplicationResponse
         {
@@ -146,7 +151,7 @@ public class OwnerApplicationService : IOwnerApplicationService
             NationalIdRequestStatus = data?.CustomerNationalIdRequestStatus,
             BankInfoCompleted = bankInfoCompleted,
             IsOwner = data?.IsOwner ?? false,
-            NextStep = DetermineNextStep(data, data?.CustomerNationalIdVerified ?? false, bankInfoCompleted, data?.IsOwner ?? false),
+            NextStep = DetermineNextStep(data, data?.CustomerNationalIdVerified ?? false, data?.DriverLicenseVerified ?? false, bankInfoCompleted, data?.IsOwner ?? false),
             FullName = data?.UserFullName,
             NationalIdNumber = DocumentMask.Mask(_encryption.Decrypt(data?.CustomerNationalId)),
             BankName = data?.BankName,
@@ -174,9 +179,17 @@ public class OwnerApplicationService : IOwnerApplicationService
 
         var customerProfile = await _userRepository.GetCustomerProfileByUserIdAsync(userId, cancellationToken);
 
-        if (customerProfile is not null && customerProfile.NationalIdVerified)
+        var bankInfoCompleted = !string.IsNullOrWhiteSpace(application.BankName)
+            && !string.IsNullOrWhiteSpace(application.BankAccountNumber)
+            && !string.IsNullOrWhiteSpace(application.BankAccountHolderName);
+        var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
+        if (customerProfile?.NationalIdVerified == true && customerProfile.DriverLicenseVerified)
         {
-            application.Status = "ReadyToSubmit";
+            application.Status = bankInfoCompleted ? "ReadyToSubmit" : "WaitingBankInfo";
+        }
+        else if (customerProfile?.NationalIdVerified == true)
+        {
+            application.Status = "WaitingDriverLicense";
         }
         else
         {
@@ -186,11 +199,7 @@ public class OwnerApplicationService : IOwnerApplicationService
         _userRepository.UpdateOwnerApplication(application);
         await _unitOfWork.SaveChangesAsync(cancellationToken);
 
-        var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
         await _activityLogger.LogAsync(userId, user?.Email, AuthEventType.OwnerApplicationBankUpdated, null, null, cancellationToken: cancellationToken);
-
-        var bankInfoCompleted = !string.IsNullOrWhiteSpace(application.BankName)
-            && !string.IsNullOrWhiteSpace(application.BankAccountNumber);
 
         return new OwnerApplicationResponse
         {
@@ -199,7 +208,7 @@ public class OwnerApplicationService : IOwnerApplicationService
             NationalIdVerified = customerProfile?.NationalIdVerified ?? false,
             BankInfoCompleted = bankInfoCompleted,
             IsOwner = false,
-            NextStep = DetermineNextStep(application, customerProfile?.NationalIdVerified ?? false, bankInfoCompleted, false),
+            NextStep = DetermineNextStep(application, customerProfile?.NationalIdVerified ?? false, customerProfile?.DriverLicenseVerified ?? false, bankInfoCompleted, false),
             Email = user?.Email,
             EmailVerified = user?.IsEmailVerified ?? false,
             DriverLicenseVerified = customerProfile?.DriverLicenseVerified ?? false
@@ -238,6 +247,15 @@ public class OwnerApplicationService : IOwnerApplicationService
             throw new AppException(ErrorCode.OWNER_CCCD_NOT_VERIFIED);
         }
 
+        if (!customerProfile.DriverLicenseVerified)
+        {
+            throw new AppException(ErrorCode.OWNER_DRIVER_LICENSE_NOT_VERIFIED);
+        }
+
+        application.BankName = string.IsNullOrWhiteSpace(customerProfile.BankName) ? application.BankName : customerProfile.BankName;
+        application.BankAccountNumber = string.IsNullOrWhiteSpace(customerProfile.BankAccountNumber) ? application.BankAccountNumber : customerProfile.BankAccountNumber;
+        application.BankAccountHolderName = string.IsNullOrWhiteSpace(customerProfile.BankAccountHolderName) ? application.BankAccountHolderName : customerProfile.BankAccountHolderName;
+
         if (string.IsNullOrWhiteSpace(application.BankName)
             || string.IsNullOrWhiteSpace(application.BankAccountNumber)
             || string.IsNullOrWhiteSpace(application.BankAccountHolderName))
@@ -245,7 +263,13 @@ public class OwnerApplicationService : IOwnerApplicationService
             throw new AppException(ErrorCode.OWNER_BANK_INFO_MISSING);
         }
 
-        if (application.Status != "ReadyToSubmit")
+        // Approved without an Owner role can result from a legacy partial commit. Keep
+        // the same eligibility checks above, then let the locked transaction reconcile it.
+        if (application.Status is "WaitingCccdVerification" or "WaitingDriverLicense" or "WaitingBankInfo")
+        {
+            application.Status = "ReadyToSubmit";
+        }
+        else if (application.Status is not ("ReadyToSubmit" or "Approved"))
         {
             throw new AppException(ErrorCode.OWNER_NOT_READY_TO_SUBMIT);
         }
@@ -262,60 +286,78 @@ public class OwnerApplicationService : IOwnerApplicationService
 
         try
         {
+            var currentRoles = await _roleRepository.GetUserRoleNamesAsync(userId, cancellationToken);
+            if (currentRoles.Contains(UserRoleType.Owner.ToString(), StringComparer.OrdinalIgnoreCase))
+            {
+                throw new AppException(ErrorCode.OWNER_ALREADY_OWNER);
+            }
+
             var ownerRole = await _roleRepository.GetByNameAsync(UserRoleType.Owner, cancellationToken)
                 ?? throw new AppException(ErrorCode.INVALID_ROLE);
 
-            application.Status = "Approved";
-            application.SubmittedAt = DateTime.UtcNow;
-            application.ApprovedAt = DateTime.UtcNow;
-            application.UpdatedAt = DateTime.UtcNow;
-            _userRepository.UpdateOwnerApplication(application);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            var existingOwnerProfile = await _userRepository.GetOwnerProfileByUserIdAsync(userId, cancellationToken);
-            if (existingOwnerProfile is null)
+            await _unitOfWork.ExecuteInTransactionAsync(async transactionCancellationToken =>
             {
-                existingOwnerProfile = new OwnerProfile
+                application.Status = "Approved";
+                application.SubmittedAt ??= DateTime.UtcNow;
+                application.ApprovedAt ??= DateTime.UtcNow;
+                application.UpdatedAt = DateTime.UtcNow;
+                _userRepository.UpdateOwnerApplication(application);
+
+                var existingOwnerProfile = await _userRepository.GetOwnerProfileByUserIdAsync(userId, transactionCancellationToken);
+                if (existingOwnerProfile is null)
+                {
+                    existingOwnerProfile = new OwnerProfile
+                    {
+                        UserId = userId,
+                        BankName = application.BankName,
+                        BankAccountNumber = application.BankAccountNumber,
+                        BankAccountHolderName = application.BankAccountHolderName,
+                        IsVerified = true,
+                        VerifiedAt = DateTime.UtcNow
+                    };
+                    await _userRepository.AddOwnerProfileAsync(existingOwnerProfile, transactionCancellationToken);
+                }
+                else
+                {
+                    existingOwnerProfile.BankName = application.BankName;
+                    existingOwnerProfile.BankAccountNumber = application.BankAccountNumber;
+                    existingOwnerProfile.BankAccountHolderName = application.BankAccountHolderName;
+                    existingOwnerProfile.IsVerified = true;
+                    existingOwnerProfile.VerifiedAt = DateTime.UtcNow;
+                    _userRepository.UpdateOwnerProfile(existingOwnerProfile);
+                }
+
+                await _roleRepository.AddUserRoleAsync(new UserRole
                 {
                     UserId = userId,
-                    BankName = application.BankName,
-                    BankAccountNumber = application.BankAccountNumber,
-                    BankAccountHolderName = application.BankAccountHolderName,
-                    IsVerified = true,
-                    VerifiedAt = DateTime.UtcNow
-                };
-                await _userRepository.AddOwnerProfileAsync(existingOwnerProfile, cancellationToken);
-            }
-            else
-            {
-                existingOwnerProfile.BankName = application.BankName;
-                existingOwnerProfile.BankAccountNumber = application.BankAccountNumber;
-                existingOwnerProfile.BankAccountHolderName = application.BankAccountHolderName;
-                existingOwnerProfile.IsVerified = true;
-                existingOwnerProfile.VerifiedAt = DateTime.UtcNow;
-                _userRepository.UpdateOwnerProfile(existingOwnerProfile);
-            }
+                    RoleId = ownerRole.Id,
+                    AssignedAt = DateTime.UtcNow
+                }, transactionCancellationToken);
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            await _roleRepository.AddUserRoleAsync(new UserRole
-            {
-                UserId = userId,
-                RoleId = ownerRole.Id,
-                AssignedAt = DateTime.UtcNow
+                await _unitOfWork.SaveChangesAsync(transactionCancellationToken);
             }, cancellationToken);
 
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-            await _activityLogger.LogAsync(userId, user.Email, AuthEventType.OwnerApplicationSubmitted, null, null, cancellationToken: cancellationToken);
-            await _activityLogger.LogAsync(userId, user.Email, AuthEventType.OwnerRoleAssigned, null, null, cancellationToken: cancellationToken);
-            await NotifyOwnerApplicationAsync(
+            await TryRecordOwnerSubmissionAsync(
+                () => _activityLogger.LogAsync(userId, user.Email, AuthEventType.OwnerApplicationSubmitted, null, null, cancellationToken: cancellationToken),
+                "application submitted",
+                userId,
+                application.Id);
+            await TryRecordOwnerSubmissionAsync(
+                () => _activityLogger.LogAsync(userId, user.Email, AuthEventType.OwnerRoleAssigned, null, null, cancellationToken: cancellationToken),
+                "role assigned",
+                userId,
+                application.Id);
+            await TryRecordOwnerSubmissionAsync(() => NotifyOwnerApplicationAsync(
                 userId,
                 application,
                 "Hồ sơ chủ xe đã được duyệt",
                 "Bạn đã trở thành chủ xe trên MoveVN. Vui lòng đăng nhập lại nếu chưa thấy vai trò mới.",
                 "/become-owner",
                 "OwnerApplicationApproved",
-                cancellationToken);
+                cancellationToken),
+                "approval notification",
+                userId,
+                application.Id);
         }
         finally
         {
@@ -432,7 +474,7 @@ public class OwnerApplicationService : IOwnerApplicationService
         if (attemptState.IsLocked)
         {
             throw new AppException(ErrorCode.NATIONAL_ID_UPLOAD_LOCKED, [
-                $"Bạn đã gửi ảnh CCCD không đạt quá nhiều lần. Vui lòng thử lại sau {attemptState.LockedUntil:yyyy-MM-dd HH:mm:ss} UTC."
+                $"Báº¡n Ä‘Ã£ gá»­i áº£nh CCCD khÃ´ng Ä‘áº¡t quÃ¡ nhiá»u láº§n. Vui lÃ²ng thá»­ láº¡i sau {attemptState.LockedUntil:yyyy-MM-dd HH:mm:ss} UTC."
             ]);
         }
 
@@ -459,7 +501,7 @@ public class OwnerApplicationService : IOwnerApplicationService
             if (preVerifyResult is null)
             {
                 verificationRequest.Status = "Failed";
-                verificationRequest.DecisionReason = "Dịch vụ xác thực CCCD tạm thời không khả dụng. Vui lòng thử lại sau.";
+                verificationRequest.DecisionReason = "Dịch vụ xác thực CCCD đang tạm thời không khả dụng. Vui lòng thử lại sau.";
                 verificationRequest.ExternalProvider = "AI_VERIFICATION";
                 verificationRequest.ProcessedAt = DateTime.UtcNow;
                 _userRepository.UpdateVerificationRequest(verificationRequest);
@@ -512,93 +554,114 @@ public class OwnerApplicationService : IOwnerApplicationService
             if (shouldAutoVerify)
             {
                 var nationalIdHash = HashNationalId(preVerifyResult.NationalId);
-
-                // === Check duplicate CCCD across all users ===
-                var existingProfile = await _userRepository.GetByNationalIdHashAsync(nationalIdHash, cancellationToken);
-                if (existingProfile != null)
+                var nationalIdLock = await _redisLockService.AcquireLockAsync(
+                    $"national_id:hash_lock:{nationalIdHash}",
+                    TimeSpan.FromMinutes(5),
+                    cancellationToken);
+                if (nationalIdLock is null)
                 {
-                    if (existingProfile.UserId == userId)
-                    {
-                        _logger.LogInformation("User {UserId} re-verified same CCCD (hash {Hash})", userId, nationalIdHash);
-                    }
-                    else
-                    {
-                        var existingUser = await _userRepository.GetByIdAsync(existingProfile.UserId, cancellationToken);
-                        if (existingUser?.Status is not ("Deleted" or "Suspended"))
-                        {
-                            _logger.LogWarning("User {UserId} tried to use CCCD (hash {Hash}) already registered to user {OwnerId}", userId, nationalIdHash, existingProfile.UserId);
-                            verificationRequest.Status = "Rejected";
-                            verificationRequest.DecisionReason = "CCCD này đã được đăng ký cho tài khoản khác.";
-                            verificationRequest.ProcessedAt = DateTime.UtcNow;
-                            _userRepository.UpdateVerificationRequest(verificationRequest);
-                            application.UpdatedAt = DateTime.UtcNow;
-                            _userRepository.UpdateOwnerApplication(application);
-                            await _unitOfWork.SaveChangesAsync(cancellationToken);
-                            throw new AppException(ErrorCode.OWNER_NATIONAL_ID_DUPLICATED);
-                        }
-                        _logger.LogInformation("User {UserId} reusing CCCD from {Status} user {OwnerId}", userId, existingUser!.Status, existingProfile.UserId);
-                    }
+                    throw new AppException(ErrorCode.REDIS_LOCK_FAILED);
                 }
 
-                if (wasAlreadyVerified && customerProfile.NationalIdHash != nationalIdHash)
+                try
                 {
-                    _logger.LogWarning("User {UserId} tried to change verified CCCD (old hash {OldHash}, new hash {NewHash})", userId, customerProfile.NationalIdHash, nationalIdHash);
-                    verificationRequest.Status = "Rejected";
-                    verificationRequest.DecisionReason = "Bạn đã xác thực CCCD trước đó, không thể thay đổi sang CCCD khác.";
-                    verificationRequest.ProcessedAt = DateTime.UtcNow;
-                    _userRepository.UpdateVerificationRequest(verificationRequest);
+                    // === Check duplicate CCCD across all users ===
+                    var existingProfile = await _userRepository.GetByNationalIdHashAsync(nationalIdHash, cancellationToken);
+                    if (existingProfile != null)
+                    {
+                        if (existingProfile.UserId == userId)
+                        {
+                            _logger.LogInformation("User {UserId} re-verified same CCCD (hash {Hash})", userId, nationalIdHash);
+                        }
+                        else
+                        {
+                            var existingUser = await _userRepository.GetByIdAsync(existingProfile.UserId, cancellationToken);
+                            if (existingUser?.Status is not ("Deleted" or "Suspended"))
+                            {
+                                _logger.LogWarning("User {UserId} tried to use CCCD (hash {Hash}) already registered to user {OwnerId}", userId, nationalIdHash, existingProfile.UserId);
+                                verificationRequest.Status = "Rejected";
+                                verificationRequest.DecisionReason = "CCCD nÃ y Ä‘Ã£ Ä‘Æ°á»£c Ä‘Äƒng kÃ½ cho tÃ i khoáº£n khÃ¡c.";
+                                verificationRequest.ProcessedAt = DateTime.UtcNow;
+                                _userRepository.UpdateVerificationRequest(verificationRequest);
+                                application.UpdatedAt = DateTime.UtcNow;
+                                _userRepository.UpdateOwnerApplication(application);
+                                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                                throw new AppException(ErrorCode.OWNER_NATIONAL_ID_DUPLICATED);
+                            }
+                            _logger.LogInformation("User {UserId} reusing CCCD from {Status} user {OwnerId}", userId, existingUser!.Status, existingProfile.UserId);
+                        }
+                    }
+
+                    if (wasAlreadyVerified && customerProfile.NationalIdHash != nationalIdHash)
+                    {
+                        _logger.LogWarning("User {UserId} tried to change verified CCCD (old hash {OldHash}, new hash {NewHash})", userId, customerProfile.NationalIdHash, nationalIdHash);
+                        verificationRequest.Status = "Rejected";
+                        verificationRequest.DecisionReason = "Báº¡n Ä‘Ã£ xÃ¡c thá»±c CCCD trÆ°á»›c Ä‘Ã³, khÃ´ng thá»ƒ thay Ä‘á»•i sang CCCD khÃ¡c.";
+                        verificationRequest.ProcessedAt = DateTime.UtcNow;
+                        _userRepository.UpdateVerificationRequest(verificationRequest);
+                        application.UpdatedAt = DateTime.UtcNow;
+                        _userRepository.UpdateOwnerApplication(application);
+                        await _unitOfWork.SaveChangesAsync(cancellationToken);
+                        throw new AppException(ErrorCode.OWNER_NATIONAL_ID_DUPLICATED, ["Báº¡n Ä‘Ã£ xÃ¡c thá»±c CCCD trÆ°á»›c Ä‘Ã³, khÃ´ng thá»ƒ thay Ä‘á»•i sang CCCD khÃ¡c."]);
+                    }
+
+                    verificationRequest.Status = "Verified";
+                    verificationRequest.DecisionReason = "AI Ä‘Ã£ xÃ¡c thá»±c CCCD thÃ nh cÃ´ng.";
+
+                    customerProfile.NationalId = _encryption.Encrypt(preVerifyResult.NationalId);
+                    customerProfile.NationalIdHash = nationalIdHash;
+                    customerProfile.NationalIdMasked = MaskNationalId(preVerifyResult.NationalId);
+                    customerProfile.VerifiedFullName = preVerifyResult.FullName is { Length: > 0 } ? preVerifyResult.FullName.Trim() : null;
+                    if (preVerifyResult.DateOfBirth.HasValue)
+                        customerProfile.DateOfBirth = DateOnly.FromDateTime(preVerifyResult.DateOfBirth.Value);
+                    customerProfile.Address = _encryption.Encrypt(preVerifyResult.Address);
+                    customerProfile.NationalIdVerified = true;
+                    _userRepository.UpdateCustomerProfile(customerProfile);
+
+                    var bankInfoCompleted = !string.IsNullOrWhiteSpace(application.BankName)
+                        && !string.IsNullOrWhiteSpace(application.BankAccountNumber)
+                        && !string.IsNullOrWhiteSpace(application.BankAccountHolderName);
+                    var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
+                    application.Status = !customerProfile.DriverLicenseVerified
+                        ? "WaitingDriverLicense"
+                        : bankInfoCompleted ? "ReadyToSubmit" : "WaitingBankInfo";
                     application.UpdatedAt = DateTime.UtcNow;
                     _userRepository.UpdateOwnerApplication(application);
+                    application.NationalIdVerificationRequestId = verificationRequest.Id;
+                    application.UpdatedAt = DateTime.UtcNow;
+                    _userRepository.UpdateOwnerApplication(application);
+
                     await _unitOfWork.SaveChangesAsync(cancellationToken);
-                    throw new AppException(ErrorCode.OWNER_NATIONAL_ID_DUPLICATED, ["Bạn đã xác thực CCCD trước đó, không thể thay đổi sang CCCD khác."]);
-                }
+                    await _uploadAttemptLimiter.RegisterAcceptedAsync(userId, cancellationToken);
 
-                verificationRequest.Status = "Verified";
-                verificationRequest.DecisionReason = "AI đã xác thực CCCD thành công.";
+                    await _activityLogger.LogAsync(userId, user?.Email, AuthEventType.NationalIdVerified, null, null, cancellationToken: cancellationToken);
+                    await LogAiResultAsync(userId, verificationRequest, preVerifyResult, cancellationToken);
 
-                customerProfile.NationalId = _encryption.Encrypt(preVerifyResult.NationalId);
-                customerProfile.NationalIdHash = nationalIdHash;
-                customerProfile.NationalIdMasked = MaskNationalId(preVerifyResult.NationalId);
-                customerProfile.VerifiedFullName = preVerifyResult.FullName is { Length: > 0 } ? preVerifyResult.FullName.Trim() : null;
-                if (preVerifyResult.DateOfBirth.HasValue)
-                    customerProfile.DateOfBirth = DateOnly.FromDateTime(preVerifyResult.DateOfBirth.Value);
-                customerProfile.Address = _encryption.Encrypt(preVerifyResult.Address);
-                customerProfile.NationalIdVerified = true;
-                _userRepository.UpdateCustomerProfile(customerProfile);
+                    _logger.LogInformation("User {UserId} CCCD verification completed successfully (hash {Hash})", userId, nationalIdHash);
 
-                bool bankInfoCompleted = !string.IsNullOrWhiteSpace(application.BankName)
-                    && !string.IsNullOrWhiteSpace(application.BankAccountNumber);
-
-                application.Status = bankInfoCompleted ? "ReadyToSubmit" : "WaitingBankInfo";
-                application.NationalIdVerificationRequestId = verificationRequest.Id;
-                application.UpdatedAt = DateTime.UtcNow;
-                _userRepository.UpdateOwnerApplication(application);
-
-                await _unitOfWork.SaveChangesAsync(cancellationToken);
-                await _uploadAttemptLimiter.RegisterAcceptedAsync(userId, cancellationToken);
-
-                var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
-                await _activityLogger.LogAsync(userId, user?.Email, AuthEventType.NationalIdVerified, null, null, cancellationToken: cancellationToken);
-
-                await LogAiResultAsync(userId, verificationRequest, preVerifyResult, cancellationToken);
-
-                _logger.LogInformation("User {UserId} CCCD verification completed successfully (hash {Hash})", userId, nationalIdHash);
-
-                return new NationalIdUploadResponse
+                    return new NationalIdUploadResponse
+                    {
+                        Status = "Verified",
+                        NationalIdVerified = true,
+                        OwnerApplicationStatus = application.Status,
+                        NextStep = application.Status == "Approved"
+                            ? "OwnerDashboard"
+                            : !customerProfile.DriverLicenseVerified ? "DriverLicense"
+                            : bankInfoCompleted ? "ReviewSubmit" : "BankInfo",
+                        Message = verificationRequest.DecisionReason
+                    };
+                    }
+                finally
                 {
-                    Status = "Verified",
-                    NationalIdVerified = true,
-                    OwnerApplicationStatus = application.Status,
-                    NextStep = bankInfoCompleted ? "ReviewSubmit" : "BankInfo",
-                    Message = verificationRequest.DecisionReason
-                };
+                    await _redisLockService.ReleaseLockAsync(nationalIdLock, cancellationToken);
+                }
             }
 
             var isPending = recommendation is "ManualReview" or "NeedMoreInfo";
             if (isPending)
             {
                 verificationRequest.Status = "Pending";
-                verificationRequest.DecisionReason = "AI chưa đủ chắc chắn, hồ sơ cần nhân viên kiểm tra.";
+                verificationRequest.DecisionReason = "AI chÆ°a Ä‘á»§ cháº¯c cháº¯n, há»“ sÆ¡ cáº§n nhÃ¢n viÃªn kiá»ƒm tra.";
                 _userRepository.UpdateVerificationRequest(verificationRequest);
 
                 application.UpdatedAt = DateTime.UtcNow;
@@ -619,7 +682,7 @@ public class OwnerApplicationService : IOwnerApplicationService
             }
 
             verificationRequest.Status = "Rejected";
-            verificationRequest.DecisionReason = "Hình ảnh không hợp lệ hoặc quá mờ. Vui lòng kiểm tra lại ảnh chụp của bạn.\nKhuyến khích sử dụng ảnh chụp từ ứng dụng VNeID để có chất lượng tốt nhất.";
+            verificationRequest.DecisionReason = "Ảnh CCCD chưa đạt yêu cầu. Vui lòng chụp lại mặt trước rõ nét, đủ sáng, không bị lóa hoặc mất góc rồi thử lại.";
             _userRepository.UpdateVerificationRequest(verificationRequest);
 
             application.UpdatedAt = DateTime.UtcNow;
@@ -749,18 +812,26 @@ public class OwnerApplicationService : IOwnerApplicationService
         }
     }
 
-    private static string DetermineNextStep(OwnerApplicationCurrentData? data, bool nationalIdVerified, bool bankInfoCompleted, bool isOwner)
+    private static string DetermineNextStep(OwnerApplicationCurrentData? data, bool nationalIdVerified, bool driverLicenseVerified, bool bankInfoCompleted, bool isOwner)
     {
         if (isOwner) return "OwnerDashboard";
         if (data is null) return "BecomeOwner";
-        return DetermineNextStep(data.Status);
+        if (data.Status is "ManualReview" or "NeedMoreInfo" or "Rejected") return DetermineNextStep(data.Status);
+        if (!nationalIdVerified) return "UploadNationalId";
+        if (!driverLicenseVerified) return "DriverLicense";
+        if (!bankInfoCompleted) return "BankInfo";
+        return "ReviewSubmit";
     }
 
-    private static string DetermineNextStep(OwnerApplication? application, bool nationalIdVerified, bool bankInfoCompleted, bool isOwner)
+    private static string DetermineNextStep(OwnerApplication? application, bool nationalIdVerified, bool driverLicenseVerified, bool bankInfoCompleted, bool isOwner)
     {
         if (isOwner) return "OwnerDashboard";
         if (application is null) return "BecomeOwner";
-        return DetermineNextStep(application.Status);
+        if (application.Status is "ManualReview" or "NeedMoreInfo" or "Rejected") return DetermineNextStep(application.Status);
+        if (!nationalIdVerified) return "UploadNationalId";
+        if (!driverLicenseVerified) return "DriverLicense";
+        if (!bankInfoCompleted) return "BankInfo";
+        return "ReviewSubmit";
     }
 
     private static string DetermineNextStep(string status)
@@ -768,9 +839,10 @@ public class OwnerApplicationService : IOwnerApplicationService
         return status switch
         {
             "WaitingCccdVerification" => "UploadNationalId",
+            "WaitingDriverLicense" => "DriverLicense",
             "WaitingBankInfo" => "BankInfo",
             "ReadyToSubmit" => "ReviewSubmit",
-            "Approved" => "OwnerDashboard",
+            "Approved" => "ReviewSubmit",
             "ManualReview" => "ManualReview",
             "NeedMoreInfo" => "NeedMoreInfo",
             "Rejected" => "Rejected",
@@ -802,5 +874,26 @@ public class OwnerApplicationService : IOwnerApplicationService
             }),
             Channel = "InApp"
         }, cancellationToken);
+    }
+
+    private async Task TryRecordOwnerSubmissionAsync(
+        Func<Task> action,
+        string actionName,
+        long userId,
+        long applicationId)
+    {
+        try
+        {
+            await action();
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(
+                ex,
+                "Owner application {OwnerApplicationId} committed for user {UserId}, but {ActionName} failed.",
+                applicationId,
+                userId,
+                actionName);
+        }
     }
 }

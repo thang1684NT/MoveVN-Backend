@@ -12,7 +12,6 @@ using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Owner.DTOs;
 using MoveVN.Application.Modules.Owner.Interfaces;
-using MoveVN.Domain.Entities;
 
 namespace MoveVN.Application.Modules.Owner.Services;
 
@@ -204,7 +203,12 @@ public class NationalIdReviewService : INationalIdReviewService
             {
                 application.NationalIdVerificationRequestId = request.Id;
             }
-            application.Status = DetermineApplicationStatus(application);
+            var bankInfoCompleted = !string.IsNullOrWhiteSpace(application.BankName)
+                && !string.IsNullOrWhiteSpace(application.BankAccountNumber)
+                && !string.IsNullOrWhiteSpace(application.BankAccountHolderName);
+            application.Status = !customerProfile.DriverLicenseVerified
+                ? "WaitingDriverLicense"
+                : bankInfoCompleted ? "ReadyToSubmit" : "WaitingBankInfo";
             application.UpdatedAt = DateTime.UtcNow;
             _userRepository.UpdateOwnerApplication(application);
         }
@@ -289,14 +293,6 @@ public class NationalIdReviewService : INationalIdReviewService
             }),
             Channel = "InApp"
         }, cancellationToken);
-    }
-
-    private static string DetermineApplicationStatus(OwnerApplication application)
-    {
-        bool bankInfoCompleted = !string.IsNullOrWhiteSpace(application.BankName)
-            && !string.IsNullOrWhiteSpace(application.BankAccountNumber)
-            && !string.IsNullOrWhiteSpace(application.BankAccountHolderName);
-        return bankInfoCompleted ? "ReadyToSubmit" : "WaitingBankInfo";
     }
 
     private static string HashNationalId(string? nationalId)

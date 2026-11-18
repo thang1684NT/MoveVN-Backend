@@ -168,8 +168,14 @@ public class StaffOwnerApplicationService : IStaffOwnerApplicationService
             throw new AppException(ErrorCode.OWNER_CCCD_NOT_VERIFIED);
         }
 
+        if (!customerProfile.DriverLicenseVerified)
+        {
+            throw new AppException(ErrorCode.OWNER_DRIVER_LICENSE_NOT_VERIFIED);
+        }
+
         if (string.IsNullOrWhiteSpace(application.BankName)
-            || string.IsNullOrWhiteSpace(application.BankAccountNumber))
+            || string.IsNullOrWhiteSpace(application.BankAccountNumber)
+            || string.IsNullOrWhiteSpace(application.BankAccountHolderName))
         {
             throw new AppException(ErrorCode.OWNER_BANK_INFO_MISSING);
         }
