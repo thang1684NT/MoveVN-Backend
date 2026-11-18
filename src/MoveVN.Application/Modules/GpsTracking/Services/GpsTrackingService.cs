@@ -40,6 +40,32 @@ public class GpsTrackingService : IGpsTrackingService
     /// </summary>
     private const double MaxHopDetourRatio = 1.6;
 
+    /// <summary>Hai điểm log cách nhau quá ngưỡng này = mất tín hiệu, tách đoạn (không nối bằng đường thẳng).</summary>
+    private const int DefaultMatchGapSeconds = 120;
+
+    /// <summary>
+    /// Gap thời gian chỉ tách đoạn khi xe đã rời chỗ quá ngưỡng này. Heartbeat lúc đỗ
+    /// (300s, lệch vài mét) không phải mất tín hiệu; chẻ ra sẽ khiến mỗi mẩu match riêng
+    /// và lệch đường, tuyến phát lại bị vụn. Chặng ngắn sau mất sóng (vào hầm ~100 m)
+    /// vẫn phải giữ chung đoạn để matcher vẽ đúng khúc đường đã đi.
+    /// </summary>
+    private const double MinGapMoveMeters = 200;
+
+    /// <summary>
+    /// Cụm điểm quanh quẩn trong bán kính này đủ lâu là đang đỗ / mất sóng (vào hầm, bãi ngầm),
+    /// không phải di chuyển. Matcher nếu thấy từng điểm sẽ snap mỗi điểm sang một nhánh phố
+    /// khác nhau quanh ngã tư rồi nối thành vòng tam giác — phải gộp cụm về một mốc trước khi match.
+    /// </summary>
+    private const double StationaryClusterRadiusMeters = 60;
+
+    private const double StationaryClusterMinSeconds = 60;
+
+    /// <summary>Nhảy xa hơn quãng đường xe chạy hợp lý trong khoảng thời gian đó ⇒ đứt đoạn.</summary>
+    private const double MaxSegmentSpeedMetersPerSecond = 120.0 / 3.6;
+
+    /// <summary>Đoạn playback dài hơn quãng đường GPS cho phép trong thời gian thực ⇒ geometry ảo, bỏ.</summary>
+    private const double MaxPlaybackSpeedKmh = 150;
+
     // State của TrackingSession dùng thêm 2 giá trị (không đổi schema):
     // Paused = khách đã từng chia sẻ rồi dừng; Declined = khách từ chối trước khi chia sẻ.
     private const string SessionStatePaused = "Paused";
@@ -585,21 +611,22 @@ public class GpsTrackingService : IGpsTrackingService
     }
 
     /// <summary>
-    /// Polyline phát lại chuyến: lấy log Mongo, decimate về ≤ 1.000 điểm rồi map matching.
+    /// Polyline phát lại chuyến: lấy log Mongo, tách các đoạn liền mạch (không nối qua gap),
+    /// decimate từng đoạn về ≤ 1.000 điểm rồi map matching riêng từng đoạn.
     /// <para>
-    /// Chuyến ĐANG THUÊ (InProgress/Returning): KHÔNG map matching — chỉ trả vị trí GPS thật.
-    /// Dữ liệu còn chạy nên matching vừa tốn credit vừa dễ khớp nhầm, tạo tuyến vòng/"ô vuông"
-    /// trong lúc khách đang xem. Matching chỉ chạy khi chuyến đã kết thúc.
+    /// Chuyến ĐANG THUÊ (InProgress/Returning): KHÔNG map matching — chỉ trả vị trí GPS thật,
+    /// vẫn tách đoạn để client không nối thẳng qua lúc mất tín hiệu.
     /// </para>
     /// Geometry của matcher chỉ được dùng khi đủ tin cậy: không đứt leg (không có bước nhảy
-    /// dài) và không dài hơn quỹ đạo GPS quá 35%. Nếu không, dùng chuỗi điểm đã snap theo
-    /// đúng thứ tự GPS — luôn liền mạch nên không bao giờ bị nối thẳng thành ô vuông.
+    /// dài), không dài hơn quỹ đạo GPS quá 35% và tốc độ trung bình không vượt 150 km/h.
+    /// Nếu không, dùng chuỗi điểm đã snap theo đúng thứ tự GPS — luôn liền mạch.
     /// </summary>
     public async Task<GpsRoadPathResponse> GetRoadPathAsync(long bookingId, CancellationToken cancellationToken = default)
     {
         var booking = await GetAccessibleBookingAsync(bookingId, cancellationToken);
 
-        var cacheKey = $"gps_roadpath:{bookingId}";
+        // v5: gap ngắn sau mất sóng (hầm) giữ chung đoạn; v4 có thể còn cache tuyến cụt ở đó.
+        var cacheKey = $"gps_roadpath:v5:{bookingId}";
         if (_memoryCache.TryGetValue(cacheKey, out GpsRoadPathResponse? cached) && cached is not null)
         {
             return cached;
@@ -616,76 +643,215 @@ public class GpsTrackingService : IGpsTrackingService
             return response;
         }
 
+        var gapSeconds = GetConfigInt("GpsTracking:MatchGapSeconds", DefaultMatchGapSeconds);
+        var continuousSegments = SplitIntoSegments(points, gapSeconds);
+        var maxPointsForMatching = GetConfigInt("GpsTracking:MaxMatchingPoints", 1000);
+
         if (IsActiveBooking(booking))
         {
             // Đang thuê: chỉ hiện vị trí thật, cache ngắn để thấy điểm mới.
-            response.Path = points
-                .Select(point => new GpsLatLngPoint { Latitude = point.Latitude, Longitude = point.Longitude })
-                .ToList();
+            foreach (var segment in continuousSegments)
+            {
+                response.Segments.Add(new GpsPathSegment
+                {
+                    Matched = false,
+                    Points = segment
+                        .Select(point => new GpsLatLngPoint { Latitude = point.Latitude, Longitude = point.Longitude })
+                        .ToList(),
+                });
+            }
+
+            response.Path = response.Segments.SelectMany(segment => segment.Points).ToList();
             _memoryCache.Set(cacheKey, response, TimeSpan.FromSeconds(30));
             return response;
         }
 
-        // Decimate giữ đều các điểm. Geoapify nhận tối đa 1.000 waypoint/request
-        // (1 credit/100 điểm); OSRM public giới hạn thấp hơn nên vẫn cần decimate.
-        var maxPointsForMatching = GetConfigInt("GpsTracking:MaxMatchingPoints", 1000);
-        var step = Math.Max(1, (int)Math.Ceiling(points.Count / (double)maxPointsForMatching));
-        var sampled = points.Where((_, index) => index % step == 0).ToList();
-        if (!ReferenceEquals(sampled[^1], points[^1]))
+        var anyMatched = false;
+        foreach (var segment in continuousSegments)
         {
-            sampled.Add(points[^1]);
-        }
-
-        var latLngs = sampled.Select(point => new[] { point.Latitude, point.Longitude }).ToList();
-        // Timestamp thật của từng điểm đo giúp matching lọc vị trí phi lý (xe không thể di chuyển quá nhanh).
-        var timestamps = sampled.Select(point => point.Timestamp).ToList();
-        var matched = await _osrmMapMatcher.MatchAsync(latLngs, timestamps, cancellationToken);
-        if (matched is not null)
-        {
-            var trackKm = PolylineLengthKm(latLngs);
-            var geometry = matched.Path is { Count: >= 2 } ? matched.Path : null;
-            var anchors = matched.SnappedPoints is { Count: >= 2 } ? matched.SnappedPoints : latLngs;
-            var playbackPath = anchors;
-
-            if (geometry is not null && anchors.Count >= 2)
+            List<double[]> path;
+            var matched = false;
+            if (segment.Count < 2)
             {
-                // Hành lang cho phép geometry lệch khỏi vệt GPS: tối thiểu 40 m, nới theo sai số GPS thực tế.
-                var corridorMeters = Math.Max(MaxGeometryOffsetMeters, 2 * MedianAccuracyMeters(sampled));
-                // Đi qua từng mốc GPS thật, chèn geometry bám phố giữa hai mốc khi chặng đó hợp lý.
-                // Kiểm tra theo TỪNG chặng (không loại cả tuyến) để chặng xấu chỉ bị nối thẳng.
-                var anchored = BuildAnchoredPath(anchors, geometry, corridorMeters, out var usedGeometry);
-                var usable = usedGeometry
-                    && trackKm > 0
-                    && PolylineLengthKm(anchored) <= trackKm * MaxGeometryDetourRatio;
-                if (usable)
-                {
-                    playbackPath = anchored;
-                }
-            }
-
-            if (playbackPath.Count >= 2)
-            {
-                response.Matched = true;
-                response.Path = playbackPath
-                    .Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] })
-                    .ToList();
+                path = segment.Select(point => new[] { point.Latitude, point.Longitude }).ToList();
             }
             else
             {
-                response.Path = latLngs
-                    .Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] })
-                    .ToList();
+                (path, matched) = await BuildMatchedSegmentAsync(segment, maxPointsForMatching, cancellationToken);
             }
+
+            anyMatched |= matched;
+            response.Segments.Add(new GpsPathSegment
+            {
+                Matched = matched,
+                Points = path.Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] }).ToList(),
+            });
         }
-        else
-        {
-            response.Path = latLngs.Select(pair => new GpsLatLngPoint { Latitude = pair[0], Longitude = pair[1] }).ToList();
-        }
+
+        response.Matched = anyMatched;
+        response.Path = response.Segments.SelectMany(segment => segment.Points).ToList();
 
         // Chưa khớp được đường thì cache ngắn để mở lại trang và tự thử lại khi matcher hoạt động lại.
         var cacheTtl = !response.Matched ? TimeSpan.FromMinutes(5) : TimeSpan.FromMinutes(30);
         _memoryCache.Set(cacheKey, response, cacheTtl);
         return response;
+    }
+
+    /// <summary>
+    /// Cắt trace thành các đoạn liền mạch: mất tín hiệu quá lâu, nhảy xa bất khả thi hoặc
+    /// điểm báo status lỗi đều tạo ranh giới. Không bao giờ để client nối thẳng hai bên gap.
+    /// </summary>
+    internal static List<List<GpsPointDocument>> SplitIntoSegments(List<GpsPointDocument> points, int gapSeconds)
+    {
+        var segments = new List<List<GpsPointDocument>>();
+        List<GpsPointDocument>? current = null;
+        GpsPointDocument? previous = null;
+        foreach (var point in points.OrderBy(point => point.Timestamp))
+        {
+            if (current is null || (previous is not null && IsGapBetween(previous, point, gapSeconds)))
+            {
+                current = [];
+                segments.Add(current);
+            }
+
+            current.Add(point);
+            previous = point;
+        }
+
+        return segments;
+    }
+
+    private static bool IsGapBetween(GpsPointDocument previous, GpsPointDocument current, int gapSeconds)
+    {
+        if (NormalizeStatus(previous.Status) != "ok" || NormalizeStatus(current.Status) != "ok")
+        {
+            return true;
+        }
+
+        var seconds = Math.Max(0, (current.Timestamp - previous.Timestamp).TotalSeconds);
+        var meters = HaversineKm(previous.Latitude, previous.Longitude, current.Latitude, current.Longitude) * 1000;
+        var maxMeters = Math.Max(300, seconds * MaxSegmentSpeedMetersPerSecond + 150);
+        // Nhảy xa bất khả thi luôn là gap, kể cả khi thời gian ngắn.
+        if (meters > maxMeters)
+        {
+            return true;
+        }
+
+        // Đứng yên (heartbeat khi đỗ, GPS trôi vài mét) không phải gap: giữ chung đoạn
+        // để matcher có đủ ngữ cảnh và tuyến không bị cắt vụn.
+        return seconds > gapSeconds && meters > MinGapMoveMeters;
+    }
+
+    private static List<GpsPointDocument> DecimateSegment(List<GpsPointDocument> points, int maxPoints)
+    {
+        if (points.Count <= maxPoints)
+        {
+            return points;
+        }
+
+        var step = Math.Max(1, (int)Math.Ceiling(points.Count / (double)maxPoints));
+        var sampled = new List<GpsPointDocument>(maxPoints + 1);
+        for (var index = 0; index < points.Count; index += step)
+        {
+            sampled.Add(points[index]);
+        }
+
+        if (!ReferenceEquals(sampled[^1], points[^1]))
+        {
+            sampled.Add(points[^1]);
+        }
+
+        return sampled;
+    }
+
+    /// <summary>
+    /// Gộp mỗi cụm "đứng yên" (mọi điểm nằm trong bán kính nhỏ, kéo dài đủ lâu) về điểm cuối cụm —
+    /// vị trí xe thực sự rời đi, và cũng là chỗ dừng cuối nếu cụm kết thúc chuyến.
+    /// GPS trong hầm/bãi ngầm trôi qua lại vài chục mét; giữ nguyên từng điểm thì Geoapify match
+    /// mỗi điểm sang một nhánh phố khác nhau và nối thành tam giác không ai lái.
+    /// </summary>
+    internal static List<GpsPointDocument> CollapseStationaryClusters(List<GpsPointDocument> points)
+    {
+        if (points.Count < 2)
+        {
+            return points;
+        }
+
+        var collapsed = new List<GpsPointDocument>(points.Count);
+        var runStart = 0;
+        for (var index = 1; index < points.Count; index++)
+        {
+            var driftMeters = HaversineKm(
+                points[runStart].Latitude,
+                points[runStart].Longitude,
+                points[index].Latitude,
+                points[index].Longitude) * 1000;
+            if (driftMeters <= StationaryClusterRadiusMeters)
+            {
+                continue;
+            }
+
+            AppendRun(collapsed, points, runStart, index - 1);
+            runStart = index;
+        }
+
+        AppendRun(collapsed, points, runStart, points.Count - 1);
+        return collapsed;
+    }
+
+    private static void AppendRun(List<GpsPointDocument> output, List<GpsPointDocument> points, int start, int end)
+    {
+        var stationarySeconds = (points[end].Timestamp - points[start].Timestamp).TotalSeconds;
+        if (end > start && stationarySeconds >= StationaryClusterMinSeconds)
+        {
+            output.Add(points[end]);
+            return;
+        }
+
+        for (var index = start; index <= end; index++)
+        {
+            output.Add(points[index]);
+        }
+    }
+
+    private async Task<(List<double[]> Path, bool Matched)> BuildMatchedSegmentAsync(
+        List<GpsPointDocument> segment,
+        int maxPointsForMatching,
+        CancellationToken cancellationToken)
+    {
+        var gpsPoints = CollapseStationaryClusters(segment);
+        var sampled = DecimateSegment(gpsPoints, maxPointsForMatching);
+        var latLngs = sampled.Select(point => new[] { point.Latitude, point.Longitude }).ToList();
+        // Timestamp thật của từng điểm đo giúp matching lọc vị trí phi lý (xe không thể di chuyển quá nhanh).
+        var timestamps = sampled.Select(point => point.Timestamp).ToList();
+        var matched = await _osrmMapMatcher.MatchAsync(latLngs, timestamps, cancellationToken);
+        if (matched is null)
+        {
+            return (latLngs, false);
+        }
+
+        var trackKm = PolylineLengthKm(latLngs);
+        var geometry = matched.Path is { Count: >= 2 } ? matched.Path : null;
+        var anchors = matched.SnappedPoints is { Count: >= 2 } ? matched.SnappedPoints : latLngs;
+        if (geometry is null || anchors.Count < 2)
+        {
+            return (anchors, false);
+        }
+
+        // Hành lang cho phép geometry lệch khỏi vệt GPS: tối thiểu 40 m, nới theo sai số GPS thực tế.
+        var corridorMeters = Math.Max(MaxGeometryOffsetMeters, 2 * MedianAccuracyMeters(sampled));
+        // Đi qua từng mốc GPS thật, chèn geometry bám phố giữa hai mốc khi chặng đó hợp lý.
+        // Kiểm tra theo TỪNG chặng (không loại cả tuyến) để chặng xấu chỉ bị nối thẳng.
+        var anchored = BuildAnchoredPath(anchors, geometry, corridorMeters, out var usedGeometry);
+        var anchoredKm = PolylineLengthKm(anchored);
+        var durationSeconds = (sampled[^1].Timestamp - sampled[0].Timestamp).TotalSeconds;
+        var averageSpeedKmh = durationSeconds > 0 ? anchoredKm * 3600.0 / durationSeconds : 0;
+        // Chặn geometry "dựng đường" vòng xa: vừa so với quỹ đạo GPS, vừa so với thời gian thực.
+        var usable = usedGeometry
+            && trackKm > 0
+            && anchoredKm <= trackKm * MaxGeometryDetourRatio
+            && averageSpeedKmh <= MaxPlaybackSpeedKmh;
+        return usable ? (anchored, true) : (anchors, false);
     }
 
     private static double PolylineLengthKm(List<double[]> points)
