@@ -93,6 +93,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode OWNER_CCCD_NOT_VERIFIED = new("OWNER_6005", "CCCD phải được xác thực trước khi gửi.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_BANK_INFO_MISSING = new("OWNER_6006", "Thông tin ngân hàng chưa đầy đủ.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_NOT_READY_TO_SUBMIT = new("OWNER_6007", "Đơn đăng ký chưa sẵn sàng để gửi.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode OWNER_DRIVER_LICENSE_NOT_VERIFIED = new("OWNER_6017", "GPLX phải được xác thực trước khi nâng cấp lên chủ xe.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_EMAIL_NOT_VERIFIED = new("OWNER_6008", "Email phải được xác thực trước khi tạo đơn chủ xe.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_USER_NOT_ACTIVE = new("OWNER_6009", "Tài khoản phải ở trạng thái hoạt động.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_FILE_INVALID = new("OWNER_6010", "Tệp không hợp lệ. Chỉ chấp nhận ảnh JPG/PNG/WebP dưới 5MB.", HttpStatusCode.BadRequest);
