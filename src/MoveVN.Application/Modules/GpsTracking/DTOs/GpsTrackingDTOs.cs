@@ -59,12 +59,28 @@ public class GpsLatLngPoint
     public double Longitude { get; set; }
 }
 
+/// <summary>
+/// Một đoạn liền mạch của lộ trình. Gps gap (mất tín hiệu, nhảy xa, status lỗi) tách thành
+/// đoạn mới — client không được nối hai đoạn liền kề bằng đường thẳng.
+/// </summary>
+public class GpsPathSegment
+{
+    /// <summary>true nếu đoạn này có dùng geometry bám phố từ map matcher.</summary>
+    public bool Matched { get; set; }
+    public List<GpsLatLngPoint> Points { get; set; } = [];
+}
+
 /// <summary>Polyline lộ trình để phát lại chuyến đi. Matched=true nghĩa là đã map matching theo đường phố (OSRM).</summary>
 public class GpsRoadPathResponse
 {
     public long BookingId { get; set; }
     public bool Matched { get; set; }
+
+    /// <summary>Toàn bộ điểm nối liền (tương thích client cũ); client mới dùng Segments.</summary>
     public List<GpsLatLngPoint> Path { get; set; } = [];
+
+    /// <summary>Các đoạn liền mạch; giữa hai đoạn là gap, không vẽ/không tính quãng đường.</summary>
+    public List<GpsPathSegment> Segments { get; set; } = [];
 }
 
 public class GpsTripSummaryResponse
