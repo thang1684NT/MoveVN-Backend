@@ -188,7 +188,7 @@ public class WithdrawalServiceTests
             ToAccountNumber = LastPayoutInput.ToAccountNumber, State = TransferState
         });
         public Task<decimal> GetPayoutBalanceAsync() => throw new NotImplementedException();
-        public bool VerifyWebhookSignature(string rawBody, string signature) => throw new NotImplementedException();
+        public Task<bool> VerifyWebhookSignatureAsync(string rawBody) => throw new NotImplementedException();
     }
 
     private static AppDbContext CreateContext(string dbName)

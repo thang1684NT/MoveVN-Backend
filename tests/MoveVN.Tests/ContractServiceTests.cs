@@ -854,7 +854,7 @@ public partial class ContractServiceTests
         public Task<PaymentLinkInfo> GetPaymentLinkInfoAsync(long orderCode) => throw new NotSupportedException();
         public Task<decimal> GetPayoutBalanceAsync() => throw new NotSupportedException();
         public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotSupportedException();
-        public bool VerifyWebhookSignature(string rawBody, string signature) => false;
+        public Task<bool> VerifyWebhookSignatureAsync(string rawBody) => Task.FromResult(false);
     }
 
     [Fact]

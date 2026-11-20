@@ -42,30 +42,6 @@ public class PaymentsController : BaseApiController
         return Success(response, "Thanh toán cọc bằng ví thành công.");
     }
 
-    /// <summary>Thu nốt phần tiền thuê còn lại của booking qua PayOS.</summary>
-    [HttpPost("booking/{bookingId:long}/remaining")]
-    [Authorize(Roles = "Customer")]
-    public async Task<ActionResult<ApiResponse<CreatePaymentLinkResponse>>> CreateRemainingPaymentLink(
-        long bookingId,
-        [FromQuery] string? returnUrl,
-        CancellationToken cancellationToken)
-    {
-        var userId = _currentUser.UserId!.Value;
-        var response = await _paymentService.CreateRemainingPaymentLinkAsync(bookingId, userId, returnUrl, cancellationToken);
-        return Success(response);
-    }
-
-    /// <summary>Thu nốt phần tiền thuê còn lại bằng số dư ví MoveVN.</summary>
-    [HttpPost("wallet/remaining/{bookingId:long}")]
-    [Authorize(Roles = "Customer")]
-    public async Task<ActionResult<ApiResponse<WalletDepositPaymentResponse>>> PayRemainingWithWallet(
-        long bookingId, CancellationToken cancellationToken)
-    {
-        var userId = _currentUser.UserId!.Value;
-        var response = await _paymentService.PayRemainingWithWalletAsync(bookingId, userId, cancellationToken);
-        return Success(response, "Thanh toán phần còn lại bằng ví thành công.");
-    }
-
     /// <summary>Số đã thu / còn phải thu, tính từ payment đã đối soát.</summary>
     [HttpGet("booking/{bookingId:long}/summary")]
     public async Task<ActionResult<ApiResponse<BookingPaymentSummaryResponse>>> GetBookingPaymentSummary(
@@ -118,6 +94,19 @@ public class PaymentsController : BaseApiController
         var userId = _currentUser.UserId!.Value;
         var isStaffOrAdmin = User.IsInRole("Staff") || User.IsInRole("Admin");
         var response = await _paymentService.CheckPaymentStatusAsync(orderCode, userId, isStaffOrAdmin, cancellationToken);
+        return Success(response, response.Message);
+    }
+
+    /// <summary>
+    /// Hủy link thanh toán PayOS đang chờ (khách đổi ý không thanh toán nữa).
+    /// </summary>
+    [HttpPost("cancel/{orderCode:long}")]
+    public async Task<ActionResult<ApiResponse<PaymentStatusResponse>>> CancelPaymentLink(
+        long orderCode, CancellationToken cancellationToken)
+    {
+        var userId = _currentUser.UserId!.Value;
+        var isStaffOrAdmin = User.IsInRole("Staff") || User.IsInRole("Admin");
+        var response = await _paymentService.CancelPendingPaymentLinkAsync(orderCode, userId, isStaffOrAdmin, cancellationToken);
         return Success(response, response.Message);
     }
 }

@@ -43,7 +43,7 @@ public interface IPayOsService
     /// <summary>
     /// Verifies that a webhook payload signature is authentic from PayOS.
     /// </summary>
-    bool VerifyWebhookSignature(string rawBody, string signature);
+    Task<bool> VerifyWebhookSignatureAsync(string rawBody);
 }
 
 // --- DTOs ---
@@ -70,6 +70,10 @@ public record PaymentLinkResult
     public string QrCode { get; init; } = "";
     public string PaymentLinkId { get; init; } = "";
     public long OrderCode { get; init; }
+    public string Bin { get; init; } = "";
+    public string AccountNumber { get; init; } = "";
+    public string AccountName { get; init; } = "";
+    public long? ExpiredAt { get; init; }
 }
 
 public record PaymentLinkInfo
