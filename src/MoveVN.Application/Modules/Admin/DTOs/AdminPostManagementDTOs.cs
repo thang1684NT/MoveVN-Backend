@@ -107,11 +107,18 @@ public sealed class AdminPostStatsResponse
     public int PendingListings { get; set; }
     public int ApprovedListings { get; set; }
     public int RejectedListings { get; set; }
+    public int HiddenListings { get; set; }
     public int TotalOwners { get; set; }
+    public int AddedInPeriod { get; set; }
     public List<VehicleModerationChartPoint> VehicleTypeChart { get; set; } = [];
+    public List<PostVehicleTypeCount> VehicleTypes { get; set; } = [];
     public List<MonthlyPostCount> MonthlyPostStats { get; set; } = [];
+    public List<MonthlyPostTypeCount> MonthlyPostTypes { get; set; } = [];
     public List<AdminPostRecentItem> RecentPosts { get; set; } = [];
 }
+
+public sealed record PostVehicleTypeCount(string VehicleType, int Total, int AddedInPeriod, int Pending, int Approved);
+public sealed record MonthlyPostTypeCount(string Month, string VehicleType, int Count);
 
 public sealed class MonthlyPostCount
 {

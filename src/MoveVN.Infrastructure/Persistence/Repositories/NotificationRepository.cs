@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Domain.Entities;
+using MoveVN.Application.Modules.Notifications;
 
 namespace MoveVN.Infrastructure.Persistence.Repositories;
 
@@ -14,10 +15,11 @@ public class NotificationRepository : INotificationRepository
         _context = context;
     }
 
-    public async Task<PagedResult<Notification>> GetMineAsync(long userId, bool unreadOnly, int page, int pageSize, CancellationToken ct)
+    public async Task<PagedResult<Notification>> GetMineAsync(long userId, bool unreadOnly, int page, int pageSize, CancellationToken ct, string? category = null)
     {
         var query = _context.Notifications.AsNoTracking()
             .Where(n => n.UserId == userId && (n.Channel == "InApp" || n.Channel == "Both") && (!unreadOnly || !n.IsRead));
+        if (category is not null) query = query.Where(NotificationCategories.Matches(category));
         return new PagedResult<Notification>
         {
             Page = page, PageSize = pageSize,

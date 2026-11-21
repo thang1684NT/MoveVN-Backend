@@ -37,100 +37,62 @@ public class AdminPostManagementService : IAdminPostManagementService
         _embeddingScheduler = embeddingScheduler;
     }
 
-    public async Task<AdminPostStatsResponse> GetPostStatsAsync(CancellationToken cancellationToken = default)
+    public async Task<AdminPostStatsResponse> GetPostStatsAsync(CancellationToken cancellationToken = default, int days = 30, string? vehicleType = null)
     {
-        var vehicles = await _repository.Vehicles.AsNoTracking().ToListAsync(cancellationToken);
+        if (days is not (7 or 30 or 90) || vehicleType?.Length > 32)
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Invalid post statistics filter."]);
 
-        var totalVehicles = vehicles.Count;
-        var pendingListings = vehicles.Count(v => v.Status == VehicleStatus.Pending);
-        var approvedListings = vehicles.Count(v => v.Status == VehicleStatus.Approved);
-        var rejectedListings = vehicles.Count(v => v.Status == VehicleStatus.Rejected);
-
-        var ownerIds = vehicles.Select(v => v.OwnerId).Distinct().ToList();
-        var totalOwners = await _repository.Vehicles
-            .AsNoTracking()
-            .Select(v => v.OwnerId)
-            .Distinct()
-            .CountAsync(cancellationToken);
-
-        var carCount = vehicles.Count(v => v.VehicleType == "Car");
-        var motorbikeCount = vehicles.Count(v => v.VehicleType == "Motorbike");
-
-        var vehicleTypeChart = new List<VehicleModerationChartPoint>
-        {
-            new() { Label = "Ô tô", Value = carCount },
-            new() { Label = "Xe máy", Value = motorbikeCount }
-        };
-
-        var now = DateTime.UtcNow;
-        var monthlyPostStats = new List<MonthlyPostCount>();
-        for (var i = 5; i >= 0; i--)
-        {
-            var monthDate = now.AddMonths(-i);
-            var monthKey = monthDate.ToString("yyyy-MM");
-            var count = vehicles.Count(v => v.CreatedAt.ToString("yyyy-MM") == monthKey);
-            monthlyPostStats.Add(new MonthlyPostCount
-            {
-                Month = monthDate.ToString("MM/yyyy"),
-                Count = count
-            });
-        }
-
-        var recentPosts = vehicles
-            .OrderByDescending(v => v.CreatedAt)
-            .Take(5)
-            .ToList();
-
-        var recentOwnerIds = recentPosts.Select(v => v.OwnerId).Distinct().ToList();
-        var ownerProfiles = await _repository.Vehicles
-            .AsNoTracking()
-            .Where(v => recentOwnerIds.Contains(v.OwnerId))
-            .GroupBy(v => v.OwnerId)
-            .Select(g => new { OwnerId = g.Key, Count = g.Count() })
+        var vehicles = _repository.Vehicles.AsNoTracking();
+        var today = VietnamTime.Date(DateTime.UtcNow);
+        var periodStart = VietnamTime.StartOfDayUtc(today.AddDays(1 - days));
+        var periodEnd = VietnamTime.StartOfDayUtc(today.AddDays(1));
+        var months = Enumerable.Range(-5, 6).Select(i => new DateOnly(today.Year, today.Month, 1).AddMonths(i)).ToArray();
+        var monthStart = VietnamTime.StartOfDayUtc(months[0]);
+        var totals = await vehicles.GroupBy(v => new { v.VehicleType, v.Status })
+            .Select(g => new { g.Key.VehicleType, g.Key.Status, Count = g.Count(), Added = g.Count(v => v.CreatedAt >= periodStart && v.CreatedAt < periodEnd) })
             .ToListAsync(cancellationToken);
+        var typeCounts = totals.GroupBy(x => x.VehicleType).Select(g => new PostVehicleTypeCount(g.Key,
+            g.Sum(x => x.Count), g.Sum(x => x.Added), g.Where(x => x.Status == VehicleStatus.Pending).Sum(x => x.Count),
+            g.Where(x => x.Status == VehicleStatus.Approved).Sum(x => x.Count))).ToDictionary(x => x.VehicleType);
+        typeCounts.TryAdd("Car", new("Car", 0, 0, 0, 0));
+        typeCounts.TryAdd("Motorbike", new("Motorbike", 0, 0, 0, 0));
 
-        var brandCache = new Dictionary<int, string>();
-        var modelCache = new Dictionary<int, string>();
-
-        var recentItems = new List<AdminPostRecentItem>();
-        foreach (var v in recentPosts)
+        var monthly = await vehicles.Where(v => v.CreatedAt >= monthStart && v.CreatedAt < periodEnd)
+            .GroupBy(v => new { Year = v.CreatedAt.AddHours(7).Year, Month = v.CreatedAt.AddHours(7).Month, v.VehicleType })
+            .Select(g => new { g.Key.Year, g.Key.Month, g.Key.VehicleType, Count = g.Count() }).ToListAsync(cancellationToken);
+        var monthlyPostStats = months.Select(month => new MonthlyPostCount
         {
-            if (!brandCache.TryGetValue(v.BrandId, out var brandName))
-            {
-                var brand = await _repository.GetVehicleBrandByIdAsync(v.BrandId, cancellationToken);
-                brandName = brand?.Name ?? "";
-                brandCache[v.BrandId] = brandName;
-            }
-            if (!modelCache.TryGetValue(v.ModelId, out var modelName))
-            {
-                var model = await _repository.GetVehicleModelByIdAsync(v.ModelId, cancellationToken);
-                modelName = model?.Name ?? "";
-                modelCache[v.ModelId] = modelName;
-            }
+            Month = month.ToString("MM/yyyy"),
+            Count = monthly.Where(x => x.Year == month.Year && x.Month == month.Month).Sum(x => x.Count)
+        }).ToList();
 
-            recentItems.Add(new AdminPostRecentItem
+        var recent = string.IsNullOrWhiteSpace(vehicleType) ? vehicles : vehicles.Where(v => v.VehicleType == vehicleType.Trim());
+        var recentItems = await recent.OrderByDescending(v => v.CreatedAt).ThenByDescending(v => v.Id).Take(10)
+            .Select(v => new AdminPostRecentItem
             {
                 Id = v.Id,
-                OwnerName = "",
                 VehicleType = v.VehicleType,
-                BrandName = brandName,
-                ModelName = modelName,
+                BrandName = v.Brand.Name,
+                ModelName = v.Model.Name,
                 LicensePlate = v.LicensePlate,
                 PricePerDay = v.PricePerDay,
                 Status = v.Status,
                 CreatedAt = v.CreatedAt
-            });
-        }
+            }).ToListAsync(cancellationToken);
 
         return new AdminPostStatsResponse
         {
-            TotalVehicles = totalVehicles,
-            PendingListings = pendingListings,
-            ApprovedListings = approvedListings,
-            RejectedListings = rejectedListings,
-            TotalOwners = totalOwners,
-            VehicleTypeChart = vehicleTypeChart,
+            TotalVehicles = totals.Sum(x => x.Count),
+            PendingListings = totals.Where(x => x.Status == VehicleStatus.Pending).Sum(x => x.Count),
+            ApprovedListings = totals.Where(x => x.Status == VehicleStatus.Approved).Sum(x => x.Count),
+            RejectedListings = totals.Where(x => x.Status == VehicleStatus.Rejected).Sum(x => x.Count),
+            HiddenListings = totals.Where(x => x.Status == VehicleStatus.Hidden).Sum(x => x.Count),
+            TotalOwners = await vehicles.Select(v => v.OwnerId).Distinct().CountAsync(cancellationToken),
+            AddedInPeriod = totals.Sum(x => x.Added),
+            VehicleTypeChart = [new() { Label = "Ô tô", Value = typeCounts["Car"].Total }, new() { Label = "Xe máy", Value = typeCounts["Motorbike"].Total }],
+            VehicleTypes = typeCounts.Values.OrderBy(x => x.VehicleType).ToList(),
             MonthlyPostStats = monthlyPostStats,
+            MonthlyPostTypes = monthly.Select(x => new MonthlyPostTypeCount($"{x.Month:00}/{x.Year:0000}", x.VehicleType, x.Count)).ToList(),
             RecentPosts = recentItems
         };
     }

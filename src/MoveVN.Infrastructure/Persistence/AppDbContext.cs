@@ -4,6 +4,7 @@ using MoveVN.Domain.Enums;
 using MoveVN.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using System.Linq.Expressions;
 using System.Text;
 using System.Text.Json;
@@ -16,10 +17,12 @@ namespace MoveVN.Infrastructure.Persistence;
 public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>
 {
     private readonly AuditExecutionContext? _auditContext;
-    public AppDbContext(DbContextOptions<AppDbContext> options, AuditExecutionContext? auditContext = null)
+    private readonly OperationsChanges? _operationsChanges;
+    public AppDbContext(DbContextOptions<AppDbContext> options, AuditExecutionContext? auditContext = null, OperationsChanges? operationsChanges = null)
         : base(options)
     {
         _auditContext = auditContext;
+        _operationsChanges = operationsChanges;
     }
 
     public DbSet<Area> Area => Set<Area>();
@@ -699,6 +702,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             ? await Database.BeginTransactionAsync(cancellationToken) : null;
         if (Database.IsNpgsql()) await BookingWriteGuard.ApplyAsync(this, cancellationToken);
         var policyPages = await PreparePolicyRevisionsAsync(cancellationToken);
+        var operationsAreas = _operationsChanges is null ? OperationsArea.None : OperationsChanges.Capture(ChangeTracker);
         int result;
         try { result = await SaveAuditedAsync(acceptAllChangesOnSuccess, cancellationToken); }
         catch (DbUpdateConcurrencyException) when (ChangeTracker.Entries<CmsPage>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
@@ -714,6 +718,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
                 CmsPolicyRevisions.Add(PolicyRevision(page));
         if (ChangeTracker.Entries<CmsPolicyRevision>().Any(e => e.State == EntityState.Added))
             await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        if (operationsAreas != OperationsArea.None)
+            _operationsChanges!.Record(Database.CurrentTransaction?.GetDbTransaction(), operationsAreas);
         if (guardTransaction != null) await guardTransaction.CommitAsync(cancellationToken);
         return result;
     }

@@ -6,7 +6,7 @@ namespace MoveVN.Application.Modules.Admin.Interfaces;
 
 public interface IAdminPostManagementService
 {
-    Task<AdminPostStatsResponse> GetPostStatsAsync(CancellationToken cancellationToken = default);
+    Task<AdminPostStatsResponse> GetPostStatsAsync(CancellationToken cancellationToken = default, int days = 30, string? vehicleType = null);
     Task<AdminVehicleOcrPreviewResponse> PreviewVehicleOcrAsync(AdminVehicleOcrPreviewRequest request, CancellationToken cancellationToken = default);
     Task<VehicleDetailResponse> CreateVehicleAsync(CreateAdminVehicleRequest request, long adminUserId, CancellationToken cancellationToken = default);
     Task<PagedResult<AdminOwnerListItem>> GetOwnersWithVehiclesAsync(string? keyword, int page, int pageSize, CancellationToken cancellationToken = default);

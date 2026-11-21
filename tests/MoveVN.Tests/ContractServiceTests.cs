@@ -84,7 +84,7 @@ public partial class ContractServiceTests
     {
         public List<CreateNotificationRequest> Created { get; } = [];
 
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null, string? category = null)
             => Task.FromResult(new PagedResult<NotificationResponse>());
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new NotificationUnreadCountResponse());

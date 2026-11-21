@@ -42,6 +42,7 @@ public static class ServiceCollectionExtensions
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
         services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IAdminDashboardRepository, MoveVN.Infrastructure.Persistence.Repositories.AdminDashboardRepository>();
+        services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IOperationsWorkspaceRepository, OperationsWorkspaceRepository>();
         services.AddScoped<MoveVN.Application.Modules.Owner.Interfaces.IOwnerDashboardRepository, OwnerDashboardRepository>();
         services.AddScoped<MoveVN.Application.Modules.Vehicles.Interfaces.IFavoriteVehicleRepository, FavoriteVehicleRepository>();
         services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.INotificationLogRepository, MoveVN.Infrastructure.Persistence.Repositories.NotificationLogRepository>();
@@ -51,9 +52,11 @@ public static class ServiceCollectionExtensions
             ?? throw new InvalidOperationException("DefaultConnection is not configured.");
         connectionString = PostgresConnectionSettings.Normalize(connectionString);
 
-        services.AddDbContext<AppDbContext>(options =>
+        services.AddSingleton<OperationsChanges>();
+        services.AddDbContext<AppDbContext>((provider, options) =>
             options.UseNpgsql(connectionString, npgsqlOptions =>
-                npgsqlOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
+                npgsqlOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName))
+                .AddInterceptors(provider.GetRequiredService<OperationsChanges>()));
         services.AddMemoryCache();
         services.AddScoped<MoveVN.Application.Modules.ViolationReports.IViolationReportService, ViolationReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();

@@ -104,7 +104,7 @@ public class VehicleAvailabilityAlertService(IVehicleAvailabilityAlertRepository
                 try
                 {
                     var count = await repository.CountUnreadNotificationsAsync(item.UserId, ct);
-                    await realtime.SendCreatedAsync(item.UserId, new NotificationResponse { Id = item.Id, Type = item.Type,
+                    await realtime.SendCreatedAsync(item.UserId, new NotificationResponse { Id = item.Id, Type = item.Type, Category = MoveVN.Application.Modules.Notifications.NotificationCategories.Resolve(item),
                         Title = item.Title, Body = item.Body, DataJson = item.DataJson, Channel = item.Channel,
                         CreatedAt = item.CreatedAt, SentAt = item.SentAt }, count, ct);
                 }

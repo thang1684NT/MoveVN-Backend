@@ -312,7 +312,7 @@ public class ReviewReplyTests
             if (Fail) throw new InvalidOperationException("Notification offline");
             Sent.TryAdd(request.DeduplicationKey!, request); return Task.FromResult(new NotificationResponse());
         }
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken ct = default, string? lang = null) => throw new NotSupportedException();
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken ct = default, string? lang = null, string? category = null) => throw new NotSupportedException();
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken ct = default) => throw new NotSupportedException();
         public Task<NotificationResponse> MarkAsReadAsync(long id, CancellationToken ct = default, string? lang = null) => throw new NotSupportedException();
         public Task<MarkAllNotificationsReadResponse> MarkAllAsReadAsync(CancellationToken ct = default) => throw new NotSupportedException();

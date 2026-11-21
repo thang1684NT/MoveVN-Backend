@@ -125,6 +125,7 @@ builder.Services.Configure<ApiBehaviorOptions>(options =>
     };
 });
 builder.Services.AddSignalR();
+builder.Services.AddHostedService<OperationsRealtimeService>();
 builder.Services.AddHostedService<PresenceCleanupService>();
 builder.Services.AddHostedService<EmailDeliveryBackgroundService>();
 builder.Services.AddHostedService<BookingReminderBackgroundService>();
@@ -225,7 +226,8 @@ builder.Services
                     && (path.StartsWithSegments("/hubs/presence")
                         || path.StartsWithSegments("/hubs/notifications")
                         || path.StartsWithSegments("/hubs/chat")
-                        || path.StartsWithSegments("/hubs/tracking")))
+                        || path.StartsWithSegments("/hubs/tracking")
+                        || path.StartsWithSegments("/hubs/operations")))
                 {
                     context.Token = accessToken;
                 }
@@ -374,6 +376,7 @@ app.MapHub<PresenceHub>("/hubs/presence");
 app.MapHub<NotificationHub>("/hubs/notifications");
 app.MapHub<ChatHub>("/hubs/chat");
 app.MapHub<TrackingHub>("/hubs/tracking");
+app.MapHub<OperationsHub>("/hubs/operations", options => options.CloseOnAuthenticationExpiration = true);
 
 app.Run();
 
