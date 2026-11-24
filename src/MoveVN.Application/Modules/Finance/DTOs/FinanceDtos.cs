@@ -24,6 +24,10 @@ public class FinanceOverviewResponse
     public int RefundedCount { get; set; }
     public decimal PendingWithdrawalAmount { get; set; }
     public int PendingWithdrawalCount { get; set; }
+    /// <summary>Dự kiến thu: tổng phí nền tảng sẽ trích từ các cọc đang Held khi giải ngân (min(phí, cọc)).</summary>
+    public decimal PlannedPlatformFeeAmount { get; set; }
+    /// <summary>Dự kiến chi: phần cọc đang Held sẽ về ví chủ xe khi giải ngân (cọc − phí).</summary>
+    public decimal PlannedOwnerAmount { get; set; }
     /// <summary>Công thức đối soát: số dư PayOS merchant kỳ vọng ≈ HeldAmount + PendingWithdrawalAmount + tồn ví user (kiểm tra tay với PayOS dashboard).</summary>
     public string ReconciliationNote { get; set; } = string.Empty;
 }
@@ -61,6 +65,14 @@ public class FinanceEntryResponse
     public decimal OwnerAmount { get; set; }
     public decimal RefundAmount { get; set; }
     public string? Note { get; set; }
+    /// <summary>Chỉ dòng held: trạng thái booking để biết đã hoàn tất chưa.</summary>
+    public string? BookingStatus { get; set; }
+    /// <summary>Chỉ dòng held: ngày trả xe dự kiến (mốc ước tính khi chưa hoàn tất).</summary>
+    public DateTime? BookingEndDate { get; set; }
+    /// <summary>Chỉ dòng held: mốc bắt đầu giữ 48h = CompletedAt ?? biên bản check-out.</summary>
+    public DateTime? EscrowHoldBaseAt { get; set; }
+    /// <summary>Chỉ dòng held: đã có biên bản check-out chưa (thiếu thì không quyết toán tự động được).</summary>
+    public bool HasCheckOutReport { get; set; }
 }
 
 public class FinanceDetailResponse
@@ -74,9 +86,15 @@ public class FinanceDetailResponse
     public decimal TotalPlatformFee { get; set; }
     public decimal TotalOwnerAmount { get; set; }
     public decimal TotalRefundAmount { get; set; }
+    /// <summary>Chỉ dòng surcharges: tổng phụ thu đã thu (Charged + PaidExternal).</summary>
+    public decimal TotalPaidAmount { get; set; }
+    /// <summary>Chỉ dòng surcharges: tổng phụ thu chờ xác nhận (ExternalPending + PendingConfirmation).</summary>
+    public decimal TotalPendingAmount { get; set; }
+    /// <summary>Chỉ dòng surcharges: tổng phụ thu còn nợ (Unpaid).</summary>
+    public decimal TotalOutstandingAmount { get; set; }
 }
 
-public record RevenueDailyTotal(DateTime Date, decimal PlatformFeeRevenue, decimal WithdrawalsPaid);
+public record RevenueDailyTotal(DateTime Date, decimal PlatformFeeRevenue, decimal WithdrawalsPaid, decimal PlannedPlatformFeeRevenue);
 
 public class RevenuePoint
 {
@@ -84,6 +102,8 @@ public class RevenuePoint
     public string Label { get; set; } = string.Empty;
     public decimal PlatformFeeRevenue { get; set; }
     public decimal WithdrawalsPaid { get; set; }
+    /// <summary>Phí nền tảng dự kiến thu từ cọc đang giữ (chưa giải ngân), theo ngày giữ cọc.</summary>
+    public decimal PlannedPlatformFeeRevenue { get; set; }
 }
 
 public class RevenueReportResponse

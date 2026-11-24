@@ -191,6 +191,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode GPS_TRACKING_NOT_FOUND = new("GPS_13003", "Không tìm thấy phiên theo dõi vị trí.", HttpStatusCode.NotFound);
     public static readonly ErrorCode GPS_TOO_MANY_POINTS = new("GPS_13004", "Gửi quá nhiều điểm vị trí trong một lần.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode GPS_SHARING_DISABLED = new("GPS_13005", "Chia sẻ vị trí đang tắt cho chuyến này.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode GPS_FEATURE_DISABLED = new("GPS_13006", "Chức năng chia sẻ vị trí đang tắt.", HttpStatusCode.BadRequest);
 
     public override string ToString() => $"{Code}: {Message}";
 }

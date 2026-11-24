@@ -44,6 +44,7 @@ public static class SystemConfigKeys
     public const string PromotionMaxUsesPerCustomer = "promotion_max_uses_per_customer";
     public const string ReturningStuckHours = "returning_stuck_hours";
     public const string GpsRetentionDays = "gps_retention_days";
+    public const string GpsTrackingEnabled = "gps_tracking_enabled";
     public const string LateReturnRiskNotifyHours = "late_return_risk_notify_hours";
     public const string LateReturnVoucherCapPercent = "late_return_voucher_cap_percent";
     public const string LateReturnVoucherValidityDays = "late_return_voucher_validity_days";
@@ -98,6 +99,7 @@ public static class SystemConfigKeys
         new(SponsorBudgetPeriodDays, "Voucher", "Độ dài kỳ ngân sách (ngày)", "int", "30", "Số ngày của một kỳ ngân sách tài trợ. Hạn mức được cấp lại theo từng kỳ; phần đã cam kết trong kỳ hiện tại dùng để kiểm tra còn đủ ngân sách hay không.", 1, 366),
         new(SponsorMaxPerVoucher, "Voucher", "Trần tài trợ cho mỗi lượt voucher (VND)", "decimal", "0", "Số tiền tối đa nền tảng chịu cho MỘT lượt áp voucher SYSTEM/SHARED. Bắt buộc lớn hơn 0 khi bật voucher tài trợ; phần nền tảng phải chịu vượt trần thì lượt áp voucher bị từ chối. Giá trị 0/âm/thiếu KHÔNG phải là không giới hạn.", 0, 1000000000),
         new(PromotionMaxUsesPerCustomer, "Voucher", "Số lượt dùng tối đa mỗi khách cho một voucher", "int", "0", "Giới hạn số booking còn hiệu lực mà MỘT khách được dùng cùng một mã khuyến mãi. Lượt đã hủy được trả lại nên không tính. Đặt 0 = không giới hạn (giữ nguyên hành vi cũ).", 0, 1000),
+        new(GpsTrackingEnabled, "GPS", "Bật chia sẻ vị trí khi thuê", "bool", "false", "Bật/tắt toàn bộ chức năng chia sẻ vị trí: khách gửi điểm, chủ xe xem live và bản đồ tổng hợp. Mặc định TẮT — đây là tính năng tùy chọn, không bắt buộc để hoàn tất chuyến. Khi tắt, app không xin quyền vị trí; dữ liệu GPS cũ (phát lại) vẫn giữ tới hạn lưu."),
         new(GpsRetentionDays, "GPS", "Số ngày lưu điểm GPS (MongoDB)", "int", GpsRetentionDaysDefault.ToString(), "Điểm GPS thô tự động bị xoá sau số ngày này. Giảm xuống sẽ dọn dữ liệu cũ hơn ngưỡng mới ngay trong lần áp dụng kế tiếp (tối đa 10 phút).", 1, 365),
         new(LateReturnRiskNotifyHours, "Background jobs", "Cảnh báo xe có thể trả muộn (giờ)", "int", "24", "Số giờ trước thời điểm nhận xe để cảnh báo khách và chủ xe khi chuyến trước của xe đang quá hạn trả. Khách có thể chấp nhận chờ (hệ thống tự bù giờ) hoặc hủy miễn phí với hoàn 100% cọc.", 1, 168),
         new(LateReturnVoucherCapPercent, "Voucher", "Trần voucher bù trừ xe trả muộn (% giá trị đơn)", "decimal", "30", "Phần trăm tối đa trên tổng giá trị đơn thuê để cấp voucher bù trừ khi booking bị hủy do chuyến trước trả muộn. Voucher chia đôi chi phí giữa nền tảng và chủ xe (SHARED 50%).", 0, 100),

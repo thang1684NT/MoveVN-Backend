@@ -12,7 +12,7 @@ public class FinanceService(
     IPlatformWalletService? platformWalletService = null,
     ISystemConfigService? systemConfigService = null) : IFinanceService
 {
-    public static readonly string[] DetailKinds = ["fees", "held", "payouts", "transactions", "cancellations", "owner-earnings", "refunds"];
+    public static readonly string[] DetailKinds = ["fees", "held", "payouts", "transactions", "cancellations", "surcharges", "owner-earnings", "refunds"];
 
     // from/to là ngày lịch Việt Nam; ngày kết thúc được tính trọn ngày, UTC+7.
     private static (DateTime? From, DateTime? ToExclusive) Range(DateTime? from, DateTime? to)
@@ -48,7 +48,10 @@ public class FinanceService(
         var range = Range(from, to);
         var days = await repository.GetDailyRevenueAsync(range.From!.Value, range.ToExclusive!.Value, ct);
         var byBucket = days.GroupBy(d => BucketStart(d.Date, mode))
-            .ToDictionary(g => g.Key, g => (Fee: g.Sum(d => d.PlatformFeeRevenue), Paid: g.Sum(d => d.WithdrawalsPaid)));
+            .ToDictionary(g => g.Key, g => (
+                Fee: g.Sum(d => d.PlatformFeeRevenue),
+                Paid: g.Sum(d => d.WithdrawalsPaid),
+                Planned: g.Sum(d => d.PlannedPlatformFeeRevenue)));
         var points = new List<RevenuePoint>();
         var cursor = BucketStart(from.Date, mode);
         var last = BucketStart(to.Date, mode);
@@ -58,6 +61,7 @@ public class FinanceService(
             points.Add(new RevenuePoint {
                 Period = cursor.ToString("yyyy-MM-dd"), Label = Label(cursor, mode),
                 PlatformFeeRevenue = total.Fee, WithdrawalsPaid = total.Paid,
+                PlannedPlatformFeeRevenue = total.Planned,
             });
             cursor = mode switch {
                 "week" => cursor.AddDays(7), "month" => cursor.AddMonths(1),
