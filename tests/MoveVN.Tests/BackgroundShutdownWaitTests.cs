@@ -180,7 +180,7 @@ public sealed class BackgroundShutdownWaitTests
         public Task<PayoutResult> CreatePayoutAsync(CreatePayoutInput input) => throw new NotSupportedException();
         public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotSupportedException();
         public Task<decimal> GetPayoutBalanceAsync() => throw new NotSupportedException();
-        public bool VerifyWebhookSignature(string rawBody, string signature) => throw new NotSupportedException();
+        public Task<bool> VerifyWebhookSignatureAsync(string rawBody) => throw new NotSupportedException();
     }
 
     private sealed record CapturedEntry(LogLevel Level, Exception? Exception, string Message);

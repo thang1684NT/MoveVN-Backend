@@ -20,18 +20,15 @@ public interface IPaymentService
     Task<PaymentStatusResponse> CheckPaymentStatusAsync(long orderCode, long requesterUserId, bool isStaffOrAdmin, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Hủy link thanh toán PayOS đang chờ (khách đổi ý). Chỉ chủ giao dịch hoặc Staff/Admin;
+    /// link đã hết hạn/đã hủy ở PayOS vẫn được đánh Cancelled cục bộ để khách không kẹt Pending.
+    /// </summary>
+    Task<PaymentStatusResponse> CancelPendingPaymentLinkAsync(long orderCode, long requesterUserId, bool isStaffOrAdmin, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Thanh toán tiền cọc bằng số dư ví MoveVN (không qua PayOS).
     /// </summary>
     Task<WalletDepositPaymentResponse> PayDepositWithWalletAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
-
-    /// <summary>
-    /// Tạo link PayOS để thu nốt phần tiền thuê còn lại sau cọc (không thu vượt
-    /// số đã xác nhận). Chỉ áp dụng cho booking đang giữ escrow.
-    /// </summary>
-    Task<CreatePaymentLinkResponse> CreateRemainingPaymentLinkAsync(long bookingId, long customerId, string? returnUrl = null, CancellationToken cancellationToken = default);
-
-    /// <summary>Thu nốt phần còn lại bằng số dư ví MoveVN.</summary>
-    Task<WalletDepositPaymentResponse> PayRemainingWithWalletAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
 
     /// <summary>Số đã thu (đã đối soát) và số còn phải thu của một booking.</summary>
     Task<BookingPaymentSummaryResponse> GetBookingPaymentSummaryAsync(long bookingId, long userId, CancellationToken cancellationToken = default);

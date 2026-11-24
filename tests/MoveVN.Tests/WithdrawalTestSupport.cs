@@ -283,5 +283,5 @@ internal sealed class FakePayOsService : IPayOsService{
         ToBin = "970422",
         State = "SUCCEEDED"
     });
-    public bool VerifyWebhookSignature(string rawBody, string signature) => throw new NotImplementedException();
+    public Task<bool> VerifyWebhookSignatureAsync(string rawBody) => throw new NotImplementedException();
 }

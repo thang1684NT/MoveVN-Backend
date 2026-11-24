@@ -66,7 +66,7 @@ public partial class PaymentServiceWalletDepositTests
         public Task<PayoutResult> CreatePayoutAsync(CreatePayoutInput input) => throw new NotImplementedException();
         public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotImplementedException();
         public Task<decimal> GetPayoutBalanceAsync() => throw new NotImplementedException();
-        public bool VerifyWebhookSignature(string rawBody, string signature) => throw new NotImplementedException();
+        public Task<bool> VerifyWebhookSignatureAsync(string rawBody) => throw new NotImplementedException();
     }
 
     private static AppDbContext CreateContext(string dbName)

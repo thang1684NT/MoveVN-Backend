@@ -88,7 +88,11 @@ public class PayOsService : IPayOsService
             CheckoutUrl = response.CheckoutUrl,
             QrCode = response.QrCode,
             PaymentLinkId = response.PaymentLinkId,
-            OrderCode = response.OrderCode
+            OrderCode = response.OrderCode,
+            Bin = response.Bin,
+            AccountNumber = response.AccountNumber,
+            AccountName = response.AccountName,
+            ExpiredAt = response.ExpiredAt > 0 ? response.ExpiredAt : null
         };
     }
 
@@ -207,7 +211,7 @@ public class PayOsService : IPayOsService
         }
     }
 
-    public bool VerifyWebhookSignature(string rawBody, string signature)
+    public async Task<bool> VerifyWebhookSignatureAsync(string rawBody)
     {
         if (string.IsNullOrWhiteSpace(_settings.ChecksumKey))
         {
@@ -219,9 +223,9 @@ public class PayOsService : IPayOsService
         {
             var webhook = JsonSerializer.Deserialize<Webhook>(rawBody);
             if (webhook == null) return false;
-            
-            // Note: VerifyAsync requires the full Webhook object
-            var verifiedData = _payOS.Webhooks.VerifyAsync(webhook).GetAwaiter().GetResult();
+
+            // VerifyAsync requires the full Webhook object (chữ ký nằm trong chính payload).
+            var verifiedData = await _payOS.Webhooks.VerifyAsync(webhook);
             return verifiedData != null;
         }
         catch (Exception ex)
