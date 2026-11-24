@@ -104,8 +104,13 @@ public class UploadNationalIdTests
 
     private sealed class StubRedisLock : IRedisLockService
     {
-        public Task<RedisLock?> AcquireLockAsync(string lockKey, TimeSpan expiry, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task ReleaseLockAsync(RedisLock lockObj, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public readonly List<string> AcquiredKeys = [];
+        public Task<RedisLock?> AcquireLockAsync(string lockKey, TimeSpan expiry, CancellationToken cancellationToken = default)
+        {
+            AcquiredKeys.Add(lockKey);
+            return Task.FromResult<RedisLock?>(new RedisLock(lockKey, "test-token", DateTime.UtcNow.Add(expiry)));
+        }
+        public Task ReleaseLockAsync(RedisLock lockObj, CancellationToken cancellationToken = default) => Task.CompletedTask;
     }
 
     private sealed class FakeCloudinary : ICloudinaryService
@@ -225,6 +230,7 @@ public class UploadNationalIdTests
     {
         public readonly FakeUserRepo Repos = new();
         public readonly RecordingNationalIdLimiter Limiter = new();
+        public readonly StubRedisLock Locks = new();
         private readonly FakeAiClient _ai;
         public bool AiCalled => _ai.Called;
         public OwnerApplication App = new() { Id = 1, UserId = 1, Status = "WaitingCccdVerification" };
@@ -241,7 +247,7 @@ public class UploadNationalIdTests
                 new FakeUserContext(userId),
                 Repos,
                 new StubRoleRepo(),
-                new StubRedisLock(),
+                Locks,
                 new FakeCloudinary(),
                 new FakeActivityLogger(),
                 new FakeHasher(),
@@ -373,6 +379,25 @@ public class UploadNationalIdTests
         h.Repos.AddedRequests.Should().ContainSingle().Which.Status.Should().Be("Pending");
     }
 
+    [Fact]
+    public async Task OcrSuccessWithManualReviewRecommendation_DoesNotVerifyNationalId()
+    {
+        var h = new Harness(1, new NationalIdPreVerifyResult
+        {
+            Success = true,
+            Confidence = 0.8,
+            NationalId = "048209123456",
+            Recommendation = "ManualReview",
+            RawResponse = "{}",
+        });
+
+        var result = await h.Upload();
+
+        result.Status.Should().Be("Pending");
+        result.NationalIdVerified.Should().BeFalse();
+        h.Profile.NationalIdVerified.Should().BeFalse();
+    }
+
     [Fact] // UTCID12
     public async Task BadImage_ReturnsRejected()
     {
@@ -491,5 +516,16 @@ public class UploadNationalIdTests
         Assert.Same(ErrorCode.OWNER_NATIONAL_ID_DUPLICATED, (await Assert.ThrowsAsync<AppException>(act)).ErrorCode);
         h.Limiter.FailureCount.Should().Be(0);
         h.Limiter.AcceptedCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Pass_UsesHashScopedLockForDuplicateCheck()
+    {
+        var h = new Harness(1, PassResult("048209123456"));
+
+        var result = await h.Upload();
+
+        result.Status.Should().Be("Verified");
+        h.Locks.AcquiredKeys.Should().ContainSingle().Which.Should().Be($"national_id:hash_lock:{Sha256Hex("048209123456")}");
     }
 }

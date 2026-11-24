@@ -93,6 +93,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode OWNER_CCCD_NOT_VERIFIED = new("OWNER_6005", "CCCD phải được xác thực trước khi gửi.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_BANK_INFO_MISSING = new("OWNER_6006", "Thông tin ngân hàng chưa đầy đủ.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_NOT_READY_TO_SUBMIT = new("OWNER_6007", "Đơn đăng ký chưa sẵn sàng để gửi.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode OWNER_DRIVER_LICENSE_NOT_VERIFIED = new("OWNER_6017", "GPLX phải được xác thực trước khi nâng cấp lên chủ xe.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_EMAIL_NOT_VERIFIED = new("OWNER_6008", "Email phải được xác thực trước khi tạo đơn chủ xe.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_USER_NOT_ACTIVE = new("OWNER_6009", "Tài khoản phải ở trạng thái hoạt động.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode OWNER_FILE_INVALID = new("OWNER_6010", "Tệp không hợp lệ. Chỉ chấp nhận ảnh JPG/PNG/WebP dưới 5MB.", HttpStatusCode.BadRequest);
@@ -162,6 +163,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode BOOKING_NOT_PENDING = new("BOOK_10005", "Booking không ở trạng thái chờ duyệt.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode BOOKING_NOT_OWNER = new("BOOK_10006", "Bạn không có quyền xử lý booking này.", HttpStatusCode.Forbidden);
     public static readonly ErrorCode BOOKING_REJECT_REASON_REQUIRED = new("BOOK_10007", "Vui lòng nhập lý do từ chối.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode CONTRACT_ALREADY_EXISTS = new("CONTRACT_10001", "Booking này đã có hợp đồng đang soạn / chờ ký / quá hạn / đang hiệu lực. Hoàn tất hợp đồng hiện tại trước khi tạo hợp đồng mới.", HttpStatusCode.Conflict);
     public static readonly ErrorCode NOTIFICATION_NOT_FOUND = new("NOTIFICATION_10001", "Không tìm thấy thông báo.", HttpStatusCode.NotFound);
     public static readonly ErrorCode CMS_PAGE_NOT_FOUND = new("CMS_11001", "Không tìm thấy trang.", HttpStatusCode.NotFound);
     public static readonly ErrorCode CMS_PAGE_DUPLICATED = new("CMS_11002", "Slug đã tồn tại.", HttpStatusCode.BadRequest);

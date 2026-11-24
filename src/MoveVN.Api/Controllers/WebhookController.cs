@@ -51,7 +51,7 @@ public class WebhookController : ControllerBase
                 return Ok(new { success = true });
             }
 
-            var isValid = _payOsService.VerifyWebhookSignature(rawBody, webhook.Signature);
+            var isValid = await _payOsService.VerifyWebhookSignatureAsync(rawBody);
             if (!isValid)
             {
                 _logger.LogWarning("Invalid webhook signature.");

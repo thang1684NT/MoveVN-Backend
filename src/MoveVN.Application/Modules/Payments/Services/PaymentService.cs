@@ -71,6 +71,25 @@ public class PaymentService : IPaymentService
         if (booking.CustomerId != customerId)
             throw new ValidationException(new[] { "Bạn không có quyền thanh toán booking này." });
 
+        // Chống tạo 2 link cọc Pending song song (double-click 2 tab): cả hai đều thanh
+        // toán được, link thứ hai sẽ bị hoàn vào ví gây nhầm lẫn cho khách.
+        var depositLinkLock = await _lockService.AcquireLockAsync($"booking:deposit-link:{bookingId}", TimeSpan.FromSeconds(30), cancellationToken);
+        if (depositLinkLock is null)
+            throw new ValidationException(["Link thanh toán cọc đang được tạo ở nơi khác, vui lòng thử lại."]);
+
+        try
+        {
+            return await CreatePaymentLinkLockedAsync(booking, bookingId, customerId, returnUrl, operationId, cancellationToken);
+        }
+        finally
+        {
+            await _lockService.ReleaseLockAsync(depositLinkLock, cancellationToken);
+        }
+    }
+
+    private async Task<CreatePaymentLinkResponse> CreatePaymentLinkLockedAsync(Booking booking, long bookingId,
+        long customerId, string? returnUrl, Guid? operationId, CancellationToken cancellationToken)
+    {
         if (booking.Status != "Approved")
             throw new ValidationException(new[] { "Booking chưa được duyệt, không thể thanh toán cọc." });
 
@@ -92,7 +111,8 @@ public class PaymentService : IPaymentService
                 // The provider call may have succeeded before its response was lost. Preserve the durable order code;
                 // never cancel it or generate another payment merely to repair an HTTP response.
                 return new CreatePaymentLinkResponse("", "", existingOperation.OrderCode ?? 0,
-                    existingOperation.GatewayTransactionId ?? "") { Status = "PendingReconciliation" };
+                    existingOperation.GatewayTransactionId ?? "", existingOperation.Amount, "", "", "")
+                { Status = "PendingReconciliation" };
             }
         }
             
@@ -121,7 +141,11 @@ public class PaymentService : IPaymentService
                         CheckoutUrl: string.Empty,
                         QrCode: string.Empty,
                         OrderCode: orderCode,
-                        PaymentLinkId: existingPayment.GatewayTransactionId ?? string.Empty
+                        PaymentLinkId: existingPayment.GatewayTransactionId ?? string.Empty,
+                        Amount: existingPayment.Amount,
+                        Bin: string.Empty,
+                        AccountNumber: string.Empty,
+                        AccountName: string.Empty
                     );
                 }
 
@@ -202,8 +226,15 @@ public class PaymentService : IPaymentService
             CheckoutUrl: result.CheckoutUrl,
             QrCode: result.QrCode,
             OrderCode: result.OrderCode,
-            PaymentLinkId: result.PaymentLinkId
-        );
+            PaymentLinkId: result.PaymentLinkId,
+            Amount: amount,
+            Bin: result.Bin,
+            AccountNumber: result.AccountNumber,
+            AccountName: result.AccountName
+        )
+        {
+            ExpiredAt = result.ExpiredAt
+        };
     }
 
     public async Task<CreatePaymentLinkResponse> CreateBookingTopUpLinkAsync(long bookingId, long customerId, string? returnUrl = null, CancellationToken cancellationToken = default)
@@ -241,14 +272,14 @@ public class PaymentService : IPaymentService
 
         if (pendingPayment.OrderCode.HasValue)
         {
-            orderCode = pendingPayment.OrderCode.Value;
+            var previousCode = pendingPayment.OrderCode.Value;
             try
             {
-                var payOsInfo = await _payOsService.GetPaymentLinkInfoAsync(orderCode);
+                var payOsInfo = await _payOsService.GetPaymentLinkInfoAsync(previousCode);
                 if (string.Equals(payOsInfo.Status, "PAID", StringComparison.OrdinalIgnoreCase))
                 {
                     await HandlePaymentConfirmedAsync(new WebhookPaymentData(
-                        orderCode,
+                        previousCode,
                         payOsInfo.AmountPaid,
                         "",
                         pendingPayment.GatewayTransactionId ?? ""
@@ -256,23 +287,43 @@ public class PaymentService : IPaymentService
                     return new CreatePaymentLinkResponse(
                         CheckoutUrl: string.Empty,
                         QrCode: string.Empty,
-                        OrderCode: orderCode,
-                        PaymentLinkId: pendingPayment.GatewayTransactionId ?? string.Empty
+                        OrderCode: previousCode,
+                        PaymentLinkId: pendingPayment.GatewayTransactionId ?? string.Empty,
+                        Amount: pendingPayment.Amount,
+                        Bin: string.Empty,
+                        AccountNumber: string.Empty,
+                        AccountName: string.Empty
                     );
                 }
 
-                if (string.Equals(payOsInfo.Status, "PENDING", StringComparison.OrdinalIgnoreCase))
+                // PENDING, CANCELLED, EXPIRED hay bất kỳ trạng thái nào khác: bỏ link cũ và
+                // sinh mã mới. Tái dùng orderCode của link đã chết sẽ bị PayOS từ chối
+                // ("orderCode đã tồn tại") và khách kẹt không thanh toán được cọc bổ sung.
+                try
                 {
-                    await _payOsService.CancelPaymentLinkAsync(orderCode, "User requested new link");
-                    pendingPayment.Status = PaymentStatus.Cancelled;
-                    _paymentRepo.Update(pendingPayment);
-                    await _unitOfWork.SaveChangesAsync(cancellationToken);
-                    orderCode = 0;
+                    await _payOsService.CancelPaymentLinkAsync(previousCode, "User requested new link");
                 }
+                catch (Exception ex)
+                {
+                    _logger.LogWarning(ex, "Không hủy được link cọc bổ sung cũ {OrderCode}", previousCode);
+                }
+                pendingPayment.Status = PaymentStatus.Cancelled;
+                pendingPayment.Note = "Thay thế bằng link cọc bổ sung mới.";
+                _paymentRepo.Update(pendingPayment);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                orderCode = 0;
             }
             catch (Exception ex)
             {
-                _logger.LogWarning(ex, "Failed to get or cancel existing top-up payment link");
+                // Không đối soát được trạng thái link cũ (mạng/PayOS lỗi): vẫn bỏ link cũ
+                // và sinh mã mới để khách không kẹt. Nếu link cũ bị thanh toán muộn,
+                // webhook sẽ thấy payment đã Cancelled và hoàn tiền vào ví, không phân bổ escrow.
+                _logger.LogWarning(ex, "Failed to reconcile existing top-up payment link {OrderCode}", previousCode);
+                pendingPayment.Status = PaymentStatus.Cancelled;
+                pendingPayment.Note = "Link cũ không đối soát được, thay bằng link mới.";
+                _paymentRepo.Update(pendingPayment);
+                await _unitOfWork.SaveChangesAsync(cancellationToken);
+                orderCode = 0;
             }
         }
 
@@ -332,8 +383,15 @@ public class PaymentService : IPaymentService
             CheckoutUrl: result.CheckoutUrl,
             QrCode: result.QrCode,
             OrderCode: result.OrderCode,
-            PaymentLinkId: result.PaymentLinkId
-        );
+            PaymentLinkId: result.PaymentLinkId,
+            Amount: amount,
+            Bin: result.Bin,
+            AccountNumber: result.AccountNumber,
+            AccountName: result.AccountName
+        )
+        {
+            ExpiredAt = result.ExpiredAt
+        };
     }
 
     public async Task<BookingTopUpPendingResponse?> GetPendingTopUpAsync(long bookingId, long userId, CancellationToken cancellationToken = default)
@@ -415,272 +473,6 @@ public class PaymentService : IPaymentService
             BookingStatus = booking.Status,
             EscrowStatus = booking.EscrowStatus,
         };
-    }
-
-    public async Task<CreatePaymentLinkResponse> CreateRemainingPaymentLinkAsync(
-        long bookingId, long customerId, string? returnUrl = null, CancellationToken cancellationToken = default)
-    {
-        var booking = await _bookingRepo.GetByIdAsync(bookingId, cancellationToken)
-            ?? throw new NotFoundException("Booking không tồn tại.");
-        if (booking.CustomerId != customerId)
-            throw new ValidationException(["Bạn không có quyền thanh toán booking này."]);
-
-        // Serialize link creation with the wallet payment and the PayOS balance
-        // webhook on one key, then reload. Without this, two channels can both read
-        // the full outstanding, collect it twice and credit escrow twice.
-        var balanceLock = await _lockService.AcquireLockAsync($"booking:balance:{bookingId}", TimeSpan.FromSeconds(30), cancellationToken);
-        if (balanceLock is null)
-            throw new ValidationException(["Khoản còn lại đang được thanh toán ở nơi khác, vui lòng thử lại."]);
-
-        try
-        {
-            booking = await _bookingRepo.GetByIdAsync(bookingId, cancellationToken)
-                ?? throw new NotFoundException("Booking không tồn tại.");
-            if (!CanCollectOutstanding(booking))
-                throw new ValidationException(["Booking không còn ở trạng thái có thể thu phần tiền còn lại."]);
-
-            var (_, outstanding, payments) = await LoadBookingPaymentsAsync(booking, cancellationToken);
-            if (outstanding <= 0m)
-                throw new ValidationException(["Booking đã được thanh toán đủ, không còn khoản nào cần thu."]);
-
-            // Reconcile an existing pending balance link before creating another one.
-            // PayOS is the source of truth: a link that is already PAID must be
-            // confirmed locally (otherwise the customer is asked to pay twice).
-            var existing = payments
-                .Where(p => p.Type == BookingBalanceType && p.Status == PaymentStatus.Pending)
-                .OrderByDescending(p => p.CreatedAt)
-                .FirstOrDefault();
-            if (existing?.OrderCode is { } existingCode)
-            {
-                try
-                {
-                    var payOsInfo = await _payOsService.GetPaymentLinkInfoAsync(existingCode);
-                    if (string.Equals(payOsInfo.Status, "PAID", StringComparison.OrdinalIgnoreCase))
-                    {
-                        // The webhook path needs the same key: release it first or this
-                        // call deadlocks against our own lock.
-                        await _lockService.ReleaseLockAsync(balanceLock, cancellationToken);
-                        balanceLock = null;
-                        await HandlePaymentConfirmedAsync(new WebhookPaymentData(
-                            existingCode, payOsInfo.AmountPaid, "", existing.GatewayTransactionId ?? ""),
-                            cancellationToken);
-                        return new CreatePaymentLinkResponse(
-                            CheckoutUrl: string.Empty,
-                            QrCode: string.Empty,
-                            OrderCode: existingCode,
-                            PaymentLinkId: existing.GatewayTransactionId ?? string.Empty);
-                    }
-
-                    if (string.Equals(payOsInfo.Status, "PENDING", StringComparison.OrdinalIgnoreCase))
-                    {
-                        await _payOsService.CancelPaymentLinkAsync(existingCode, "User requested new remaining-payment link");
-                        existing.Status = PaymentStatus.Cancelled;
-                        existing.Note = "Thay thế bằng link thu phần còn lại mới.";
-                        _paymentRepo.Update(existing);
-                        await _unitOfWork.SaveChangesAsync(cancellationToken);
-                    }
-                }
-                catch (Exception ex)
-                {
-                    _logger.LogWarning(ex, "Failed to reconcile existing remaining-payment link {OrderCode}", existingCode);
-                }
-            }
-
-            var orderCode = await GenerateUniqueOrderCodeAsync(cancellationToken);
-            var payment = new Payment
-            {
-                BookingId = booking.Id,
-                PayerId = customerId,
-                Type = BookingBalanceType,
-                Amount = outstanding,
-                Gateway = "PayOS",
-                Status = PaymentStatus.Pending,
-                OrderCode = orderCode,
-                IdempotencyKey = $"payos_balance_{booking.Id}_{Guid.NewGuid():N}",
-                Note = $"Chờ thanh toán phần còn lại booking {booking.BookingCode}"
-            };
-            await _paymentRepo.AddAsync(payment, cancellationToken);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            if (string.IsNullOrWhiteSpace(returnUrl) || returnUrl.Contains("/account/wallet"))
-            {
-                returnUrl = string.IsNullOrWhiteSpace(returnUrl)
-                    ? $"http://localhost:5173/booking/{bookingId}"
-                    : returnUrl.Replace("/account/wallet", $"/booking/{bookingId}");
-            }
-
-            var result = await _payOsService.CreatePaymentLinkAsync(new CreatePaymentLinkInput
-            {
-                OrderCode = orderCode,
-                Amount = (int)outstanding,
-                Description = $"Thanh toan con lai {booking.BookingCode}",
-                Items = new List<PaymentItemInput>
-                {
-                    new PaymentItemInput("Phần tiền thuê còn lại", 1, (int)outstanding)
-                },
-                ExpireAfterMinutes = 30,
-                ReturnUrl = returnUrl,
-                CancelUrl = returnUrl
-            });
-
-            payment.GatewayTransactionId = result.PaymentLinkId;
-            _paymentRepo.Update(payment);
-            await _unitOfWork.SaveChangesAsync(cancellationToken);
-
-            return new CreatePaymentLinkResponse(
-                CheckoutUrl: result.CheckoutUrl,
-                QrCode: result.QrCode,
-                OrderCode: result.OrderCode,
-                PaymentLinkId: result.PaymentLinkId);
-        }
-        finally
-        {
-            if (balanceLock is not null)
-                await _lockService.ReleaseLockAsync(balanceLock, cancellationToken);
-        }
-    }
-
-    public async Task<WalletDepositPaymentResponse> PayRemainingWithWalletAsync(
-        long bookingId, long customerId, CancellationToken ct = default)
-    {
-        // Same key as the PayOS balance webhook and remaining-link creation: the three
-        // channels must not each observe the full outstanding and collect it twice.
-        var lockHandle = await _lockService.AcquireLockAsync($"booking:balance:{bookingId}", TimeSpan.FromSeconds(30), ct);
-        if (lockHandle == null)
-            throw new ValidationException(["Giao dịch thanh toán đang được xử lý, vui lòng thử lại."]);
-
-        try
-        {
-            Payment? createdPayment = null;
-            Booking? paidBooking = null;
-            decimal paidAmount = 0m;
-
-            await _unitOfWork.ExecuteInTransactionAsync(async innerCt =>
-            {
-                var liveBooking = await _bookingRepo.GetByIdAsync(bookingId, innerCt)
-                    ?? throw new NotFoundException("Booking không tồn tại.");
-                if (liveBooking.CustomerId != customerId)
-                    throw new ValidationException(["Bạn không có quyền thanh toán booking này."]);
-                if (!CanCollectOutstanding(liveBooking))
-                    throw new ValidationException(["Booking không còn ở trạng thái có thể thu phần tiền còn lại."]);
-
-                var (collected, outstanding, payments) = await LoadBookingPaymentsAsync(liveBooking, innerCt);
-                if (outstanding <= 0m)
-                    throw new ValidationException(["Booking đã được thanh toán đủ, không còn khoản nào cần thu."]);
-                RemainingBalanceCalculator.ValidatePaymentAmount(outstanding, outstanding);
-
-                var wallets = await _walletRepo.FindAsync(w => w.UserId == customerId, innerCt);
-                var wallet = wallets.FirstOrDefault()
-                    ?? throw new ValidationException(["Ví của bạn chưa được khởi tạo."]);
-                if (wallet.Balance < outstanding)
-                    throw new ValidationException([
-                        $"Số dư ví không đủ. Cần {outstanding:N0}đ, hiện có {wallet.Balance:N0}đ."]);
-
-                paidAmount = outstanding;
-                var payment = new Payment
-                {
-                    BookingId = liveBooking.Id,
-                    PayerId = customerId,
-                    Type = BookingBalanceType,
-                    Amount = outstanding,
-                    Gateway = "Wallet",
-                    Status = PaymentStatus.Paid,
-                    PaidAt = DateTime.UtcNow,
-                    GatewayTransactionId = $"WALLET-BALANCE-{liveBooking.BookingCode}",
-                    // Deterministic for this collected state: a double-tap cannot
-                    // create two balance payments for the same outstanding amount.
-                    IdempotencyKey = $"wallet_booking_balance_{liveBooking.Id}_{collected:0}",
-                    Note = "Thanh toán phần tiền thuê còn lại bằng ví MoveVN"
-                };
-                await _paymentRepo.AddAsync(payment, innerCt);
-
-                var walletTx = new WalletTransaction
-                {
-                    WalletId = wallet.Id,
-                    Type = WalletTransactionType.BookingPayment,
-                    Amount = -outstanding,
-                    BalanceAfter = wallet.Balance - outstanding,
-                    ReferenceId = liveBooking.Id,
-                    IdempotencyKey = $"bookingpayment_wallet_balance_{liveBooking.Id}_{collected:0}",
-                    Note = $"Thanh toán phần còn lại bằng ví cho booking {liveBooking.BookingCode}"
-                };
-                await _walletRepo.AddTransactionAsync(walletTx, innerCt);
-                wallet.Balance -= outstanding;
-                wallet.TotalSpent += outstanding;
-                _walletRepo.Update(wallet);
-
-                // A pending PayOS balance link must not remain payable after the
-                // customer already paid with the wallet.
-                foreach (var pending in payments.Where(p =>
-                             p.Type == BookingBalanceType && p.Status == PaymentStatus.Pending))
-                {
-                    pending.Status = PaymentStatus.Cancelled;
-                    pending.Note = "Thay thế bằng thanh toán phần còn lại qua ví MoveVN";
-                    _paymentRepo.Update(pending);
-                    if (pending.OrderCode.HasValue)
-                    {
-                        try
-                        {
-                            await _payOsService.CancelPaymentLinkAsync(pending.OrderCode.Value, "Paid via wallet");
-                        }
-                        catch (Exception ex)
-                        {
-                            _logger.LogWarning(ex, "Không hủy được PayOS balance link {OrderCode}", pending.OrderCode);
-                        }
-                    }
-                }
-
-                liveBooking.EscrowAmount += outstanding;
-                liveBooking.UpdatedAt = DateTime.UtcNow;
-                _bookingRepo.Update(liveBooking);
-                await _bookingRepo.AddStatusHistoryAsync(new BookingStatusHistory
-                {
-                    BookingId = liveBooking.Id,
-                    FromStatus = liveBooking.Status,
-                    ToStatus = liveBooking.Status,
-                    ChangedBy = customerId,
-                    Note = $"Thanh toán phần còn lại {outstanding:N0}đ bằng ví MoveVN.",
-                    CreatedAt = DateTime.UtcNow
-                }, innerCt);
-
-                await _unitOfWork.SaveChangesAsync(innerCt);
-                createdPayment = payment;
-                paidBooking = liveBooking;
-            }, ct);
-
-            if (paidBooking is not null)
-            {
-                await NotifyUserAsync(
-                    paidBooking.OwnerId,
-                    paidBooking,
-                    "Khách đã thanh toán phần còn lại",
-                    $"{paidBooking.BookingCode}: khách đã thanh toán {paidAmount:N0}đ còn lại bằng ví MoveVN.",
-                    "owner",
-                    $"/booking/{paidBooking.Id}",
-                    "BookingBalancePaid",
-                    ct);
-
-                await NotifyUserAsync(
-                    paidBooking.CustomerId,
-                    paidBooking,
-                    "Thanh toán phần còn lại thành công",
-                    $"{paidBooking.BookingCode}: bạn đã thanh toán {paidAmount:N0}đ còn lại bằng ví MoveVN.",
-                    "customer",
-                    $"/booking/{paidBooking.Id}",
-                    "BookingBalancePaid",
-                    ct);
-            }
-
-            return new WalletDepositPaymentResponse(bookingId, createdPayment?.Id ?? 0, paidAmount, "Paid");
-        }
-        catch (DbUpdateConcurrencyException)
-        {
-            throw new ValidationException(["Giao dịch ví đang bận, vui lòng thử lại."]);
-        }
-        finally
-        {
-            await _lockService.ReleaseLockAsync(lockHandle, ct);
-        }
     }
 
     public async Task HandlePaymentConfirmedAsync(WebhookPaymentData data, CancellationToken cancellationToken = default)
@@ -1415,8 +1207,15 @@ public class PaymentService : IPaymentService
             payOsResponse.CheckoutUrl,
             payOsResponse.QrCode,
             orderCode,
-            payOsResponse.PaymentLinkId
-        );
+            payOsResponse.PaymentLinkId,
+            amount,
+            payOsResponse.Bin,
+            payOsResponse.AccountNumber,
+            payOsResponse.AccountName
+        )
+        {
+            ExpiredAt = payOsResponse.ExpiredAt
+        };
     }
 
     // ──────────────────────────────────────────────
@@ -1576,5 +1375,61 @@ public class PaymentService : IPaymentService
             false,
             "Đang chờ thanh toán."
         );
+    }
+
+    public async Task<PaymentStatusResponse> CancelPendingPaymentLinkAsync(long orderCode, long requesterUserId, bool isStaffOrAdmin, CancellationToken cancellationToken = default)
+    {
+        _logger.LogInformation("CancelPendingPaymentLink called for OrderCode={OrderCode}", orderCode);
+
+        var payments = await _paymentRepo.FindAsync(p => p.OrderCode == orderCode, cancellationToken);
+        var payment = payments.FirstOrDefault();
+
+        if (payment == null)
+        {
+            _logger.LogWarning("CancelPendingPaymentLink: Payment not found for OrderCode={OrderCode}", orderCode);
+            return new PaymentStatusResponse(orderCode, "NotFound", 0, 0, false, "Không tìm thấy giao dịch.");
+        }
+
+        // Chỉ chủ giao dịch hoặc Staff/Admin được hủy; không lộ sự tồn tại mã đơn người khác.
+        if (!isStaffOrAdmin && payment.PayerId != requesterUserId)
+        {
+            _logger.LogWarning("CancelPendingPaymentLink: user {UserId} probed OrderCode={OrderCode} owned by {PayerId}", requesterUserId, orderCode, payment.PayerId);
+            return new PaymentStatusResponse(orderCode, "NotFound", 0, 0, false, "Không tìm thấy giao dịch.");
+        }
+
+        if (payment.Status != PaymentStatus.Pending)
+        {
+            return new PaymentStatusResponse(
+                orderCode,
+                payment.Status,
+                payment.Amount,
+                payment.Status == PaymentStatus.Paid ? payment.Amount : 0,
+                payment.Status == PaymentStatus.Paid,
+                payment.Status == PaymentStatus.Paid
+                    ? "Thanh toán đã được xác nhận."
+                    : $"Trạng thái giao dịch: {payment.Status}.");
+        }
+
+        if (payment.OrderCode.HasValue)
+        {
+            try
+            {
+                await _payOsService.CancelPaymentLinkAsync(payment.OrderCode.Value, "Customer cancelled payment");
+            }
+            catch (Exception ex)
+            {
+                // Link có thể đã hết hạn hoặc đã hủy ở PayOS: vẫn đánh Cancelled cục bộ
+                // để khách không kẹt mãi ở Pending.
+                _logger.LogWarning(ex, "CancelPendingPaymentLink: PayOS cancel failed for OrderCode={OrderCode}", orderCode);
+            }
+        }
+
+        payment.Status = PaymentStatus.Cancelled;
+        payment.Note = "Cancelled by customer";
+        _paymentRepo.Update(payment);
+        await _unitOfWork.SaveChangesAsync(cancellationToken);
+
+        _logger.LogInformation("CancelPendingPaymentLink: OrderCode={OrderCode} cancelled", orderCode);
+        return new PaymentStatusResponse(orderCode, PaymentStatus.Cancelled, payment.Amount, 0, false, "Đã hủy giao dịch.");
     }
 }

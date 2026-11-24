@@ -8,6 +8,7 @@ internal sealed class FakeDisputeBookingWalletService : IBookingWalletService
 {
     public decimal PayerWalletBalance { get; set; }
     public int SurchargeCollectionCalls { get; private set; }
+    public int EscrowReleaseCalls { get; private set; }
     public Dictionary<string, decimal> TransfersByKey { get; } = new();
 
     public Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default) => throw new NotImplementedException();
@@ -16,7 +17,11 @@ internal sealed class FakeDisputeBookingWalletService : IBookingWalletService
     public BookingCancellationQuote BuildCancellationQuote(Booking booking, decimal paidDeposit, DateTime now) => throw new NotImplementedException();
     public BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now, string? policyMessage = null) => throw new NotImplementedException();
     public BookingCancellationQuote BuildAutoCancellationQuote(Booking booking, decimal paidDeposit, DateTime now, bool customerFault, bool ownerFault, bool pickupDelayed) => throw new NotImplementedException();
-    public Task ReleaseCompletedEscrowAsync(Booking booking, DateTime settledAt, CancellationToken ct = default) => Task.CompletedTask;
+    public Task ReleaseCompletedEscrowAsync(Booking booking, DateTime settledAt, CancellationToken ct = default)
+    {
+        EscrowReleaseCalls++;
+        return Task.CompletedTask;
+    }
     public Task ApplyCancellationWalletSettlementAsync(Booking booking, BookingCancellationQuote quote, DateTime cancelledAt, CancellationToken ct = default, string cancellationSource = "Customer") => throw new NotImplementedException();
     public Task<decimal> CreditPlatformFeeToAdminAsync(Booking booking, DateTime completedAt, CancellationToken ct, decimal? amountOverride = null, string? note = null) => throw new NotImplementedException();
     public Task<bool> TrySettlePlatformFeeAsync(Booking booking, DateTime settledAt, CancellationToken ct = default) => Task.FromResult(true);

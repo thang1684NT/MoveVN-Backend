@@ -6,6 +6,10 @@ public class VehicleListItemResponse
     public string BrandName { get; set; } = string.Empty;
     public string ModelName { get; set; } = string.Empty;
     public string? VariantName { get; set; }
+    public string? Transmission { get; set; }
+    public string? FuelType { get; set; }
+    public byte? SeatCount { get; set; }
+    public string? BikeType { get; set; }
     public string VehicleType { get; set; } = string.Empty;
     public short Year { get; set; }
     public string LicensePlate { get; set; } = string.Empty;

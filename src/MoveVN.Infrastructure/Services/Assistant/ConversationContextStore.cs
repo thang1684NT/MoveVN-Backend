@@ -17,11 +17,20 @@ public sealed class ConversationContextStore(AppDbContext db, AssistantDocumentS
             ?? throw new AppException(ErrorCode.NOT_FOUND);
         versions[id] = row.StateVersion;
         var state = JsonSerializer.Deserialize<ConversationState>(row.StateJson, AgentJson.Options) ?? new();
+        state.ReplyLocale = AssistantTurnExecution.Current?.ReplyLocale ?? row.ReplyLocale ?? state.ReplyLocale;
         if (AssistantTurnExecution.Current is { } turn) turn.StateContext = state;
         return state;
     }
     public async Task SaveAsync(Guid id, long userId, ConversationState state, CancellationToken ct)
     {
+        var json = JsonSerializer.Serialize(state, AgentJson.Options);
+        // Fast path: two SaveAsync calls run per turn, and small talk usually changes nothing.
+        // Serializing + a plain read must not cost a SQL transaction, an advisory lock and
+        // two Mongo snapshot transactions just to reach the existing no-op early return.
+        var current = await documents.FindAsync<AssistantConversation>(x => x.Id == id, ct)
+            ?? throw new AppException(ErrorCode.NOT_FOUND);
+        AssistantTransactions.Owner(current, userId);
+        if (current.Status != "BotActive" || current.StateJson == json) return;
         await using var tx = await documents.BeginAsync(ct);
         var row = await AssistantTransactions.ConversationAsync(db, documents, id, ct);
         AssistantTransactions.Owner(row, userId);
@@ -29,7 +38,6 @@ public sealed class ConversationContextStore(AppDbContext db, AssistantDocumentS
         if (row.Status != "BotActive") return;
         if (versions.TryGetValue(id, out var expected) && expected != row.StateVersion)
             throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
-        var json = JsonSerializer.Serialize(state, AgentJson.Options);
         if (row.StateJson == json) return;
         row.StateJson = json;
         row.StateVersion++;

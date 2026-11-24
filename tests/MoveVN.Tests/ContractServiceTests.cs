@@ -2,6 +2,7 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
@@ -363,8 +364,8 @@ public partial class ContractServiceTests
 
         var act = async () => await service.CreateAsync(BookingId, OwnerId);
 
-        (await act.Should().ThrowAsync<ValidationException>()).Which
-            .Errors.Should().Contain(e => e.Contains("hợp đồng"));
+        (await act.Should().ThrowAsync<AppException>()).Which
+            .ErrorCode.Should().Be(ErrorCode.CONTRACT_ALREADY_EXISTS);
         context.Contracts.Count().Should().Be(1);
     }
 
@@ -853,7 +854,7 @@ public partial class ContractServiceTests
         public Task<PaymentLinkInfo> GetPaymentLinkInfoAsync(long orderCode) => throw new NotSupportedException();
         public Task<decimal> GetPayoutBalanceAsync() => throw new NotSupportedException();
         public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotSupportedException();
-        public bool VerifyWebhookSignature(string rawBody, string signature) => false;
+        public Task<bool> VerifyWebhookSignatureAsync(string rawBody) => Task.FromResult(false);
     }
 
     [Fact]

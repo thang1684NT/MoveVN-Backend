@@ -41,6 +41,7 @@ public class SubmitOwnerApplicationTests
         public OwnerProfile? OwnerProfile;
         public OwnerProfile? AddedOwnerProfile;
         public OwnerProfile? UpdatedOwnerProfile;
+        public OwnerApplicationCurrentData? CurrentApplicationData;
 
         public Task<OwnerApplication?> GetLatestOwnerApplicationByUserIdAsync(long userId, CancellationToken cancellationToken = default)
             => Task.FromResult(App != null && App.UserId == userId ? App : null);
@@ -86,7 +87,8 @@ public class SubmitOwnerApplicationTests
         public Task<(List<AdminUserListItem> Items, int TotalCount)> GetAdminUserListAsync(string? keyword, string? sortBy, string? role, string? status, bool? isOnline, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<OwnerApplication?> GetOwnerApplicationByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<StaffOwnerApplicationQueryResult>> GetOwnerApplicationsByFilterAsync(string? status, string? keyword, DateTime? fromDate, DateTime? toDate, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<OwnerApplicationCurrentData?> GetOwnerApplicationCurrentDataAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<OwnerApplicationCurrentData?> GetOwnerApplicationCurrentDataAsync(long userId, CancellationToken cancellationToken = default)
+            => Task.FromResult(CurrentApplicationData);
         public Task<List<User>> GetUsersByRoleAsync(IEnumerable<string> roles, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<User>> GetAllActiveUsersAsync(CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<List<User>> GetUsersByIdsAsync(IEnumerable<long> ids, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -155,8 +157,10 @@ public class SubmitOwnerApplicationTests
     private sealed class FakeNotif : INotificationService
     {
         public readonly List<CreateNotificationRequest> Sent = [];
+        public bool ThrowOnCreate;
         public Task<NotificationResponse> CreateAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default)
         {
+            if (ThrowOnCreate) throw new InvalidOperationException("notification unavailable");
             Sent.Add(request);
             return Task.FromResult(new NotificationResponse());
         }
@@ -180,10 +184,20 @@ public class SubmitOwnerApplicationTests
 
     private sealed class FakeUow : IUnitOfWork
     {
+        public int TransactionCount { get; private set; }
+        public int SaveCount { get; private set; }
         public void Dispose() { }
         public MoveVN.Application.Interfaces.IGenericRepository<T> Repository<T>() where T : MoveVN.Domain.Common.BaseEntity => throw new NotImplementedException();
-        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default) => Task.FromResult(0);
-        public Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
+        {
+            SaveCount++;
+            return Task.FromResult(0);
+        }
+        public async Task ExecuteInTransactionAsync(Func<CancellationToken, Task> operation, CancellationToken cancellationToken = default)
+        {
+            TransactionCount++;
+            await operation(cancellationToken);
+        }
     }
 
     private sealed class FakeEncryption : IEncryptionService
@@ -207,6 +221,7 @@ public class SubmitOwnerApplicationTests
         public readonly FakeRedisLock Locks;
         public readonly FakeActivityLogger Activities = new();
         public readonly FakeNotif Notifications = new();
+        public readonly FakeUow UnitOfWork = new();
         public readonly OwnerApplicationService Service;
 
         public Harness(
@@ -240,7 +255,7 @@ public class SubmitOwnerApplicationTests
                 new FakeNationalIdLog(),
                 new FakeNationalIdLimiter(),
                 NullLogger<OwnerApplicationService>.Instance,
-                new FakeUow(),
+                UnitOfWork,
                 new FakeEncryption());
         }
 
@@ -434,5 +449,93 @@ public class SubmitOwnerApplicationTests
         h.Roles.AddedRoles.Should().ContainSingle();
         h.Activities.Events.Should().Equal(AuthEventType.OwnerApplicationSubmitted, AuthEventType.OwnerRoleAssigned);
         h.Notifications.Sent.Should().ContainSingle();
+    }
+
+    [Fact]
+    public async Task ApprovedApplicationWithoutOwnerRole_RepairsOwnerProfileAndRoleAtomically()
+    {
+        var approvedApp = ReadyApp();
+        approvedApp.Status = "Approved";
+        approvedApp.SubmittedAt = DateTime.UtcNow.AddMinutes(-5);
+        approvedApp.ApprovedAt = approvedApp.SubmittedAt;
+        var h = ValidHarness(app: approvedApp);
+
+        var result = await h.Submit();
+
+        result.Status.Should().Be("Approved");
+        result.IsOwner.Should().BeTrue();
+        h.Repos.App!.Status.Should().Be("Approved");
+        h.Repos.AddedOwnerProfile.Should().NotBeNull();
+        h.Roles.AddedRoles.Should().ContainSingle();
+        h.UnitOfWork.TransactionCount.Should().Be(1);
+        h.UnitOfWork.SaveCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task ReadyApplication_PersistsApprovalProfileAndRoleInSingleTransaction()
+    {
+        var h = ValidHarness();
+
+        await h.Submit();
+
+        h.UnitOfWork.TransactionCount.Should().Be(1);
+        h.UnitOfWork.SaveCount.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task CurrentApplicationMissingBankHolder_ReportsBankInfoIncompleteAndRoutesToBankInfo()
+    {
+        var h = new Harness();
+        h.Repos.CurrentApplicationData = new OwnerApplicationCurrentData
+        {
+            Id = 10,
+            Status = "ReadyToSubmit",
+            BankName = "Vietcombank",
+            BankAccountNumber = "3213134324",
+            BankAccountHolderName = null,
+            CustomerNationalIdVerified = true,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        var result = await h.Service.GetCurrentApplicationAsync();
+
+        result.BankInfoCompleted.Should().BeFalse();
+        result.NextStep.Should().Be("BankInfo");
+    }
+
+    [Fact]
+    public async Task ApprovedApplicationWithoutRole_IsRoutedBackToSubmitInsteadOfOwnerDashboard()
+    {
+        var h = new Harness();
+        h.Repos.CurrentApplicationData = new OwnerApplicationCurrentData
+        {
+            Id = 10,
+            Status = "Approved",
+            BankName = "Vietcombank",
+            BankAccountNumber = "3213134324",
+            BankAccountHolderName = "DUY",
+            CustomerNationalIdVerified = true,
+            IsOwner = false,
+            CreatedAt = DateTime.UtcNow
+        };
+
+        var result = await h.Service.GetCurrentApplicationAsync();
+
+        result.IsOwner.Should().BeFalse();
+        result.NextStep.Should().Be("ReviewSubmit");
+    }
+
+    [Fact]
+    public async Task NotificationFailureAfterCommit_DoesNotReturnUpgradeFailure()
+    {
+        var h = ValidHarness();
+        h.Notifications.ThrowOnCreate = true;
+
+        var result = await h.Submit();
+
+        result.IsOwner.Should().BeTrue();
+        h.UnitOfWork.TransactionCount.Should().Be(1);
+        h.UnitOfWork.SaveCount.Should().Be(1);
+        h.Roles.AddedRoles.Should().ContainSingle();
     }
 }

@@ -27,7 +27,7 @@ public class AssistantToolsTests
         var end = start?.AddDays(2);
         var vehicles = Proxy<IPublicVehicleService>((method, args) =>
         {
-            if (method.Name == "GetVehicleDetailAsync") return Task.FromResult(new VehicleResponse { Id = 42, Features = [new() { Name = "ABS" }] });
+            if (method.Name == "GetVehicleDetailAsync") return Task.FromResult(new PublicVehicleDetailResponse { Id = 42, Features = [new() { Name = "ABS" }] });
             method.Name.Should().Be("SearchWithAiAsync");
             var request = (PublicVehicleAiSearchRequest)args![0]!;
             request.Page.Should().Be(2);
@@ -118,7 +118,7 @@ public class AssistantToolsTests
         var vehicles = Proxy<IPublicVehicleService>((method, args) =>
         {
             method.Name.Should().Be("GetVehicleDetailAsync");
-            return Task.FromResult(new VehicleResponse { Id = 42, BrandName = "Example", LicensePlate = "private",
+            return Task.FromResult(new PublicVehicleDetailResponse { Id = 42, BrandName = "Example", LicensePlate = "private",
                 Documents = [new VehicleDocumentResponse { FileUrl = "private" }] });
         });
         var result = await new AssistantTools(db, Proxy<IBookingService>(), vehicles).ExecuteAsync(1,

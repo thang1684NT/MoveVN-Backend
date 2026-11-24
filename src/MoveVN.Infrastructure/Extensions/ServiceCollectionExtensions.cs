@@ -41,6 +41,8 @@ public static class ServiceCollectionExtensions
 {
     public static IServiceCollection AddInfrastructure(this IServiceCollection services, IConfiguration configuration)
     {
+        services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.IRemotePushRepository, RemotePushRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.IRemotePushSender, ExpoPushSender>();
         services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IAdminDashboardRepository, MoveVN.Infrastructure.Persistence.Repositories.AdminDashboardRepository>();
         services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IOperationsWorkspaceRepository, OperationsWorkspaceRepository>();
         services.AddScoped<MoveVN.Application.Modules.Owner.Interfaces.IOwnerDashboardRepository, OwnerDashboardRepository>();
@@ -206,6 +208,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<Services.Assistant.AssistantOutboxPayloadProtector>();
         services.AddSingleton<Services.Assistant.AssistantCapacityCoordinator>();
         services.AddScoped<Services.Assistant.AssistantRolloutService>();
+        services.AddScoped<Services.Assistant.AssistantAnswerCache>();
         services.AddScoped<Services.Assistant.AssistantCanaryGuard>();
         services.AddScoped<Services.Assistant.AssistantNluClient>();
         services.AddScoped<Services.Assistant.AssistantBusinessMutationStore>();

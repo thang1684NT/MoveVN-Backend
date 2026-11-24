@@ -100,13 +100,20 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         var previous = await documents.FindAsync<AssistantMessage>(x => x.ConversationId == id && x.ClientMessageId == request.ClientMessageId, ct);
         if (previous != null)
         {
-            if (AssistantInputPolicy.Normalize(previous.Content) != content) throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
+            if (AssistantInputPolicy.Normalize(previous.Content) != content || previous.UiLocale != request.UiLocale
+                || previous.ContextJson != (request.Context == null ? null : JsonSerializer.Serialize(request.Context, Json)))
+                throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
             var replay = Map(previous);
             return await SourcesCurrentAsync(replay.Answer, ct) ? replay
                 : replay with { Status = "Stale", Answer = null, ErrorCode = "AI_SOURCE_STALE" };
         }
         if (conversation.Status == "Closed") throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
-        var message = new AssistantMessage { ConversationId = id, ClientMessageId = request.ClientMessageId, Content = content };
+        await ValidateContextAsync(id, request.Context, ct);
+        var locale = AssistantLanguage.Resolve(content, conversation.ReplyLocale, request.UiLocale);
+        var message = new AssistantMessage { ConversationId = id, ClientMessageId = request.ClientMessageId, Content = content,
+            ReplyLocale = locale, UiLocale = request.UiLocale,
+            ContextJson = request.Context == null ? null : JsonSerializer.Serialize(request.Context, Json) };
+        conversation.ReplyLocale = locale;
         if (conversation.TicketId.HasValue)
         {
             var ticket = await AssistantTransactions.TicketAsync(db, conversation.TicketId.Value, ct);
@@ -129,41 +136,84 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
                 await RecordAdmissionAsync("AI_QUEUE_BUSY", ct);
                 throw new AppException(ErrorCode.ASSISTANT_QUEUE_BUSY, data: new { retryAfterSeconds = 3 });
             }
-            var workClass = AssistantInputPolicy.SmallTalk(content) == null ? "business" : "small_talk";
-            var samples = await db.AssistantOperationReceipts.AsNoTracking().Where(x => x.Kind == "turn"
-                && (workClass == "small_talk" ? x.WorkClass == "small_talk" : x.WorkClass == "business" || x.WorkClass == "complex")
-                && x.StartedAt != null && x.CompletedAt != null && x.AcceptedAt > DateTime.UtcNow.AddHours(-24))
-                .OrderByDescending(x => x.AcceptedAt).Take(100).ToListAsync(ct);
-            var estimate = AssistantAdmissionPolicy.Estimate(workClass, samples.Select(x => x.CompletedAt!.Value - x.StartedAt!.Value));
-            var wait = TimeSpan.Zero;
-            foreach (var queued in pending)
+            var smallTalk = AssistantInputPolicy.SmallTalk(content);
+            var workClass = smallTalk == null ? "business" : "small_talk";
+            // A plain greeting on an idle conversation completes inline: no queue claim, no
+            // worker round-trip, no AI call. Mirrors the processor's small-talk transforms
+            // (Obligations.Complete is a no-op for small_talk, so no state load is needed).
+            if (smallTalk != null && pending.Count == 0 && request.Context == null && !await db.AssistantOperationReceipts.AsNoTracking().AnyAsync(x =>
+                x.ConversationId == id && x.Kind == "turn" && (x.Status == "Accepted" || x.Status == "Processing" || x.Status == "Committed"), ct))
             {
-                // Unknown in-flight residual is bounded by its existing hard deadline.
-                if (queued.Status == "Processing")
-                    wait += TimeSpan.FromMilliseconds(Math.Max(0, ((queued.DeadlineAt ?? queued.CreatedAt.AddSeconds(60)) - DateTime.UtcNow).TotalMilliseconds));
-                else wait += AssistantAdmissionPolicy.Estimate(queued.WorkClass ?? "business", []);
+                conversation.NextTurnSequence = Math.Max(conversation.NextTurnSequence, pending.Select(x => x.TurnSequence).DefaultIfEmpty(0).Max()) + 1;
+                message.TurnSequence = conversation.NextTurnSequence;
+                message.WorkClass = "small_talk";
+                message.StateVersion = conversation.StateVersion;
+                message.DeadlineAt = message.CreatedAt.AddSeconds(60);
+                message.Status = "Completed";
+                message.StartedAt = message.CreatedAt;
+                message.CompletedAt = DateTime.UtcNow;
+                var answer = AssistantBusinessNarrativeGuard.Apply(smallTalk, []);
+                answer = AssistantOutputLocalization.Apply(answer, locale);
+                message.ResultJson = JsonSerializer.Serialize(answer, Json);
+                var metadata = new System.Text.Json.Nodes.JsonObject {
+                    ["tokens"] = 0, ["measured"] = true, ["responses"] = 0, ["outcome"] = "small_talk",
+                    ["reasonCode"] = "small_talk", ["replyLocale"] = locale, ["contextLimited"] = false, ["answerSource"] = "inline" };
+                db.AssistantOperationReceipts.Add(new AssistantOperationReceipt {
+                    OperationId = message.Id, ActorId = userId, ConversationId = id, Kind = "turn",
+                    IdempotencyKey = request.ClientMessageId.ToString("N"), PayloadHash = MessagePayloadHash(content, message.UiLocale, message.ContextJson),
+                    TurnSequence = message.TurnSequence, DeadlineAt = message.DeadlineAt, AcceptedAt = message.CreatedAt,
+                    StartedAt = message.StartedAt, CompletedAt = message.CompletedAt, WorkClass = "small_talk",
+                    StateVersion = conversation.StateVersion, RequiredProjectionSequence = conversation.AppliedThroughSequence,
+                    Variant = conversation.AssignedVariant ?? "v2", Status = "Committed", Outcome = "small_talk", ProjectionSequence = -1,
+                    ResultJson = metadata.ToJsonString() });
+                documents.Add(new AssistantTrace { ConversationId = id, MessageId = message.Id, Tool = "turn.completed",
+                    Status = "Completed", ReplyLocale = locale, Outcome = "small_talk", ReasonCode = "small_talk",
+                    LatencyMs = Math.Max(0, (long)(message.CompletedAt.Value - message.CreatedAt).TotalMilliseconds), Tokens = 0,
+                    ResultSummary = JsonSerializer.Serialize(new { outcome = "small_talk", reasonCode = "small_talk" }, Json) });
+                documents.Add(message);
+                await db.SaveChangesAsync(ct);
+                await tx.CommitAsync(ct);
+                if (events != null) await events.PublishAsync(userId, id, documents.ProjectionPending ? "Projecting" : "Completed", ct);
+                var completed = Map(message);
+                return documents.ProjectionPending ? completed with { ProjectionStatus = "Pending", Phase = "Accepted" } : completed;
             }
-            // Other conversations share a bounded worker pool; estimate earliest available slot.
             var now = DateTime.UtcNow;
             var running = await db.AssistantOperationReceipts.AsNoTracking().Where(x => x.Kind == "turn"
                 && (x.Status == "Processing" || x.Status == "Accepted") && x.DeadlineAt > now
                 && (workClass == "small_talk" ? x.WorkClass == "small_talk" : x.WorkClass != "small_talk"))
                 .OrderBy(x => x.AcceptedAt).Take(256).ToListAsync(ct);
-            var slots = capacity?.MaxConcurrentConversations ?? 2;
-            var loads = new double[slots];
-            foreach (var queued in running.OrderBy(x => x.Status == "Processing" ? 0 : 1).ThenBy(x => x.AcceptedAt))
+            if (pending.Count > 0 || running.Count > 0)
             {
-                var index = Array.IndexOf(loads, loads.Min());
-                var cost = queued.Status == "Processing" ? Math.Max(0, (queued.DeadlineAt!.Value - now).TotalSeconds)
-                    : AssistantAdmissionPolicy.Estimate(queued.WorkClass ?? "business", []).TotalSeconds;
-                loads[index] += cost;
-            }
-            var globalWait = TimeSpan.FromSeconds(loads.Min());
-            if (globalWait > wait) wait = globalWait;
-            if (!AssistantAdmissionPolicy.CanAdmit(wait, estimate))
-            {
-                await RecordAdmissionAsync("AI_QUEUE_DEADLINE_EXCEEDED", ct);
-                throw new AppException(ErrorCode.ASSISTANT_QUEUE_DEADLINE, data: new { retryAfterSeconds = Math.Clamp((int)Math.Ceiling(wait.TotalSeconds), 1, 30) });
+                var samples = await db.AssistantOperationReceipts.AsNoTracking().Where(x => x.Kind == "turn"
+                    && (workClass == "small_talk" ? x.WorkClass == "small_talk" : x.WorkClass == "business" || x.WorkClass == "complex")
+                    && x.StartedAt != null && x.CompletedAt != null && x.AcceptedAt > DateTime.UtcNow.AddHours(-24))
+                    .OrderByDescending(x => x.AcceptedAt).Take(100).ToListAsync(ct);
+                var estimate = AssistantAdmissionPolicy.Estimate(workClass, samples.Select(x => x.CompletedAt!.Value - x.StartedAt!.Value));
+                var wait = TimeSpan.Zero;
+                foreach (var queued in pending)
+                {
+                    // Unknown in-flight residual is bounded by its existing hard deadline.
+                    if (queued.Status == "Processing")
+                        wait += TimeSpan.FromMilliseconds(Math.Max(0, ((queued.DeadlineAt ?? queued.CreatedAt.AddSeconds(60)) - DateTime.UtcNow).TotalMilliseconds));
+                    else wait += AssistantAdmissionPolicy.Estimate(queued.WorkClass ?? "business", []);
+                }
+                // Other conversations share a bounded worker pool; estimate earliest available slot.
+                var slots = capacity?.MaxConcurrentConversations ?? 2;
+                var loads = new double[slots];
+                foreach (var queued in running.OrderBy(x => x.Status == "Processing" ? 0 : 1).ThenBy(x => x.AcceptedAt))
+                {
+                    var index = Array.IndexOf(loads, loads.Min());
+                    var cost = queued.Status == "Processing" ? Math.Max(0, (queued.DeadlineAt!.Value - now).TotalSeconds)
+                        : AssistantAdmissionPolicy.Estimate(queued.WorkClass ?? "business", []).TotalSeconds;
+                    loads[index] += cost;
+                }
+                var globalWait = TimeSpan.FromSeconds(loads.Min());
+                if (globalWait > wait) wait = globalWait;
+                if (!AssistantAdmissionPolicy.CanAdmit(wait, estimate))
+                {
+                    await RecordAdmissionAsync("AI_QUEUE_DEADLINE_EXCEEDED", ct);
+                    throw new AppException(ErrorCode.ASSISTANT_QUEUE_DEADLINE, data: new { retryAfterSeconds = Math.Clamp((int)Math.Ceiling(wait.TotalSeconds), 1, 30) });
+                }
             }
             conversation.NextTurnSequence = Math.Max(conversation.NextTurnSequence, pending.Select(x => x.TurnSequence).DefaultIfEmpty(0).Max()) + 1;
             message.TurnSequence = conversation.NextTurnSequence;
@@ -172,7 +222,7 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
             message.StateVersion = conversation.StateVersion;
             db.AssistantOperationReceipts.Add(new AssistantOperationReceipt {
                 OperationId = message.Id, ActorId = userId, ConversationId = id, Kind = "turn", IdempotencyKey = request.ClientMessageId.ToString("N"),
-                PayloadHash = BookingDraftService.Hash(content), TurnSequence = message.TurnSequence, DeadlineAt = message.DeadlineAt,
+                PayloadHash = MessagePayloadHash(content, message.UiLocale, message.ContextJson), TurnSequence = message.TurnSequence, DeadlineAt = message.DeadlineAt,
                 AcceptedAt = message.CreatedAt, WorkClass = workClass, StateVersion = conversation.StateVersion,
                 RequiredProjectionSequence = conversation.AppliedThroughSequence, Variant = conversation.AssignedVariant ?? "v2" });
         }
@@ -183,6 +233,27 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         var response = Map(message);
         return documents.ProjectionPending ? response with { ProjectionStatus = "Pending", Phase = "Accepted" } : response;
     }
+
+    private async Task ValidateContextAsync(Guid conversationId, AssistantVehicleContext? context, CancellationToken ct)
+    {
+        if (context == null) return;
+        if (!await db.Vehicles.AsNoTracking().AnyAsync(vehicle => vehicle.Id == context.VehicleId && vehicle.Status == "Approved", ct))
+            throw new AppException(ErrorCode.NOT_FOUND);
+        if (context.Source != "assistant_card") return;
+        var original = await documents.FindAsync<AssistantMessage>(message => message.Id == context.SourceMessageId
+            && message.ConversationId == conversationId && message.Status == "Completed", ct);
+        var answer = ReadAnswer(original?.ResultJson);
+        if (answer == null || !answer.Cards.Any(card => card.Name.StartsWith("vehicles.", StringComparison.Ordinal)
+            && ContainsVehicle(card.Data, context.VehicleId))) throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
+    }
+
+    private static bool ContainsVehicle(JsonElement data, long id) => data.ValueKind == JsonValueKind.Object
+        && (data.TryGetProperty("id", out var value) && value.TryGetInt64(out var found) && found == id
+            || data.TryGetProperty("items", out var items) && items.ValueKind == JsonValueKind.Array
+                && items.EnumerateArray().Any(item => ContainsVehicle(item, id)));
+
+    internal static string MessagePayloadHash(string content, string? uiLocale, string? contextJson) =>
+        BookingDraftService.Hash(uiLocale == null && contextJson == null ? content : JsonSerializer.Serialize(new { content, uiLocale, contextJson }, Json));
 
     public async Task<AssistantMessageResponse> GetMessageAsync(Guid id, Guid messageId, long userId, CancellationToken ct)
     {

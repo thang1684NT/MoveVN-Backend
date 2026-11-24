@@ -88,7 +88,7 @@ public class AssistantStateReducerV3Tests
     public void Newly_explicit_date_with_assumed_hour_is_not_confirmed_booking_time()
     {
         var state = new ConversationState();
-        AssistantStateReducer.Apply(state, new() { ["startDate"] = "2026-11-06T08:00:00+07:00" }, "Nhận xe 6/11/2026");
+        AssistantStateReducer.Apply(state, new() { ["startDate"] = "2026-11-06T08:00:00+07:00" }, "Nhận xe 2026-11-06");
         Assert.Equal("Unconfirmed", state.SlotEvidence["startAt"].Confirmation);
         Assert.Equal("DateOnly", state.SlotEvidence["startAt"].Precision);
         AssistantStateReducer.Apply(state, new() { ["startDate"] = "2026-11-06T10:00:00+07:00" }, "Đổi giờ nhận sang 10h");
@@ -165,7 +165,7 @@ public class AssistantStateReducerV3Tests
     {
         var state = new ConversationState();
         AssistantStateReducer.Apply(state, new() { ["seatsMin"] = 7, ["type"] = "Car", ["page"] = 1,
-            ["startAt"] = "2026-11-06T08:00:00+07:00" }, "Xe 7 chỗ, nhận ngày 6/11/2026");
+            ["startAt"] = "2026-11-06T08:00:00+07:00" }, "Xe 7 chỗ, nhận ngày 2026-11-06");
         Assert.Equal("user_provided", state.SlotEvidence["seatsMin"].Origin);
         Assert.Equal("system_verified", state.SlotEvidence["type"].Origin);
         Assert.Equal("inferred", state.SlotEvidence["page"].Origin);
@@ -194,7 +194,7 @@ public class AssistantStateReducerV3Tests
     public void Explicitly_confirming_the_same_assumed_hour_updates_only_confirmation_provenance()
     {
         var state = new ConversationState();
-        AssistantStateReducer.Apply(state, new() { ["startAt"] = "2026-11-06T08:00:00+07:00" }, "Nhận ngày 6/11/2026");
+        AssistantStateReducer.Apply(state, new() { ["startAt"] = "2026-11-06T08:00:00+07:00" }, "Nhận ngày 2026-11-06");
         Assert.Equal("Unconfirmed", state.SlotEvidence["startAt"].Confirmation);
         AssistantStateReducer.Apply(state, new() { ["startAt"] = "2026-11-06T08:00:00+07:00" }, "Giờ nhận 8h nhé");
         Assert.Equal("Confirmed", state.SlotEvidence["startAt"].Confirmation);

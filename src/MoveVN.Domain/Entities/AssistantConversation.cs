@@ -7,6 +7,7 @@ public class AssistantConversation
     public string Status { get; set; } = "BotActive";
     public long? TicketId { get; set; }
     public string StateJson { get; set; } = "{}";
+    public string? ReplyLocale { get; set; }
     public int StateVersion { get; set; }
     public long NextTurnSequence { get; set; }
     public long AppliedThroughSequence { get; set; }
@@ -20,6 +21,9 @@ public class AssistantMessage
     public Guid ConversationId { get; set; }
     public Guid ClientMessageId { get; set; }
     public string Content { get; set; } = string.Empty;
+    public string? ReplyLocale { get; set; }
+    public string? UiLocale { get; set; }
+    public string? ContextJson { get; set; }
     public string Status { get; set; } = "Queued";
     public string? ResultJson { get; set; }
     public string? ErrorCode { get; set; }

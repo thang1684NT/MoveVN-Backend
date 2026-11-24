@@ -376,9 +376,18 @@ public class UserRepository : IUserRepository
                     {
                         Id = app.Id,
                         Status = app.Status,
-                        BankName = app.BankName,
-                        BankAccountNumber = app.BankAccountNumber,
-                        BankAccountHolderName = app.BankAccountHolderName,
+                        BankName = _context.CustomerProfiles
+                            .Where(cp => cp.UserId == userId)
+                            .Select(cp => cp.BankName)
+                            .FirstOrDefault() ?? app.BankName,
+                        BankAccountNumber = _context.CustomerProfiles
+                            .Where(cp => cp.UserId == userId)
+                            .Select(cp => cp.BankAccountNumber)
+                            .FirstOrDefault() ?? app.BankAccountNumber,
+                        BankAccountHolderName = _context.CustomerProfiles
+                            .Where(cp => cp.UserId == userId)
+                            .Select(cp => cp.BankAccountHolderName)
+                            .FirstOrDefault() ?? app.BankAccountHolderName,
                         CreatedAt = app.CreatedAt,
                         RejectionReason = app.RejectionReason,
                         UserFullName = _context.Users

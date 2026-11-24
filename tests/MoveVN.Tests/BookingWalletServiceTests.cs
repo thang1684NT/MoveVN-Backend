@@ -94,7 +94,7 @@ public partial class BookingWalletServiceTests
         public Task CancelPaymentLinkAsync(long orderCode, string reason) => throw new NotImplementedException();
         public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotImplementedException();
         public Task<decimal> GetPayoutBalanceAsync() => throw new NotImplementedException();
-        public bool VerifyWebhookSignature(string rawBody, string signature) => throw new NotImplementedException();
+        public Task<bool> VerifyWebhookSignatureAsync(string rawBody) => throw new NotImplementedException();
     }
 
     private static AppDbContext CreateContext(string dbName)
@@ -189,6 +189,7 @@ public partial class BookingWalletServiceTests
             new User { Id = OwnerId, Email = "owner@test.com", FullName = "Owner" });
         await ctx.SaveChangesAsync();
 
+        if (ctx.Database.IsNpgsql()) await BookingPostgresFixture.SeedApprovedVehicleAsync(ctx, 91, OwnerId);
         await ctx.Wallets.AddAsync(new Wallet { UserId = CustomerId, Balance = 100_000m });
         await ctx.SaveChangesAsync();
 
@@ -197,6 +198,7 @@ public partial class BookingWalletServiceTests
             BookingCode = "BK-OVERDUE-001",
             CustomerId = CustomerId,
             OwnerId = OwnerId,
+            VehicleId = ctx.Database.IsNpgsql() ? 91 : 0,
             StartDate = startDate,
             EndDate = startDate.AddDays(5),
             TotalDays = 5,

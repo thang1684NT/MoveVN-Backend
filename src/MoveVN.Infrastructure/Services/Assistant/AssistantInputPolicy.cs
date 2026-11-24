@@ -28,7 +28,7 @@ public static class AssistantInputPolicy
         var content = thanks
             ? "Rất vui được hỗ trợ bạn! Bạn cần tìm xe hay hỗ trợ thêm về chuyến thuê nào nhé?"
             : "Chào bạn! Mình có thể giúp tìm xe, xem đơn thuê hoặc giải đáp chính sách MoveVN. Bạn cần hỗ trợ gì nhé?";
-        return new(content, [], [], []) { Outcome = "small_talk", QuickReplies = ["Tìm xe thuê", "Xem đơn của tôi", "Gặp nhân viên"] };
+        return AssistantOutputLocalization.Apply(new(content, [], [], []) { Outcome = "small_talk", QuickReplies = ["Tìm xe thuê", "Xem đơn của tôi", "Gặp nhân viên"] }, AssistantLanguage.Current);
     }
 
     public static string Redact(string text)

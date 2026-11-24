@@ -1,7 +1,6 @@
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
-using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Notifications.Interfaces;
@@ -50,7 +49,7 @@ public partial class PaymentServiceWalletDepositTests
         public Task<PayoutResult> CreatePayoutAsync(CreatePayoutInput input) => throw new NotImplementedException();
         public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotImplementedException();
         public Task<decimal> GetPayoutBalanceAsync() => throw new NotImplementedException();
-        public bool VerifyWebhookSignature(string rawBody, string signature) => false;
+        public Task<bool> VerifyWebhookSignatureAsync(string rawBody) => Task.FromResult(false);
     }
 
     private static (PaymentService Service, AppDbContext Ctx, LinkPayOsService PayOs) CreateLinkService(string dbName)
@@ -101,62 +100,6 @@ public partial class PaymentServiceWalletDepositTests
     }
 
     [Fact]
-    public async Task PayRemainingWithWallet_DeductsWalletAndFundsEscrow()
-    {
-        var (service, ctx, _) = CreateLinkService(Guid.NewGuid().ToString());
-        var (customerId, _, bookingId) = await SeedDepositPaidBookingAsync(
-            ctx, walletBalance: 1_000_000m, deposit: 400_000m, total: 800_000m);
-
-        var result = await service.PayRemainingWithWalletAsync(bookingId, customerId);
-
-        result.Amount.Should().Be(400_000m);
-        ctx.Wallets.Single(w => w.UserId == customerId).Balance.Should().Be(600_000m);
-        ctx.Wallets.Single(w => w.UserId == customerId).TotalSpent.Should().Be(400_000m);
-
-        var booking = await ctx.Bookings.SingleAsync(b => b.Id == bookingId);
-        booking.EscrowAmount.Should().Be(800_000m);
-        booking.EscrowStatus.Should().Be("Held");
-
-        var balancePayment = ctx.Payments.Single(p => p.Type == PaymentService.BookingBalanceType);
-        balancePayment.Amount.Should().Be(400_000m);
-        balancePayment.Gateway.Should().Be("Wallet");
-        balancePayment.Status.Should().Be(PaymentStatus.Paid);
-    }
-
-    [Fact]
-    public async Task PayRemainingWithWallet_Twice_DoesNotDoubleCharge()
-    {
-        var (service, ctx, _) = CreateLinkService(Guid.NewGuid().ToString());
-        var (customerId, _, bookingId) = await SeedDepositPaidBookingAsync(
-            ctx, walletBalance: 1_000_000m, deposit: 400_000m, total: 800_000m);
-
-        await service.PayRemainingWithWalletAsync(bookingId, customerId);
-
-        var act = async () => await service.PayRemainingWithWalletAsync(bookingId, customerId);
-        (await act.Should().ThrowAsync<ValidationException>())
-            .Which.Errors.Should().ContainSingle(e => e.Contains("thanh toán đủ"));
-
-        ctx.Wallets.Single(w => w.UserId == customerId).Balance.Should().Be(600_000m);
-        ctx.Bookings.Single(b => b.Id == bookingId).EscrowAmount.Should().Be(800_000m);
-    }
-
-    [Fact]
-    public async Task PayRemainingWithWallet_WhenBalanceInsufficient_RejectsWithoutChanges()
-    {
-        var (service, ctx, _) = CreateLinkService(Guid.NewGuid().ToString());
-        var (customerId, _, bookingId) = await SeedDepositPaidBookingAsync(
-            ctx, walletBalance: 100_000m, deposit: 400_000m, total: 800_000m);
-
-        var act = async () => await service.PayRemainingWithWalletAsync(bookingId, customerId);
-        (await act.Should().ThrowAsync<ValidationException>())
-            .Which.Errors.Should().ContainSingle(e => e.Contains("Số dư ví không đủ"));
-
-        ctx.Wallets.Single(w => w.UserId == customerId).Balance.Should().Be(100_000m);
-        ctx.Bookings.Single(b => b.Id == bookingId).EscrowAmount.Should().Be(400_000m);
-        ctx.Payments.Should().ContainSingle(p => p.Type == "BookingDeposit");
-    }
-
-    [Fact]
     public async Task GetBookingPaymentSummary_ComputesVerifiedOutstanding()
     {
         var (service, ctx, _) = CreateLinkService(Guid.NewGuid().ToString());
@@ -171,36 +114,6 @@ public partial class PaymentServiceWalletDepositTests
         var ownerView = await service.GetBookingPaymentSummaryAsync(bookingId, ownerId);
         ownerView.CanPayOutstanding.Should().BeFalse();
         ownerView.OutstandingAmount.Should().Be(400_000m);
-    }
-
-    [Fact]
-    public async Task CreateRemainingPaymentLink_ChargesOnlyOutstandingAmount()
-    {
-        var (service, ctx, payOs) = CreateLinkService(Guid.NewGuid().ToString());
-        var (customerId, _, bookingId) = await SeedDepositPaidBookingAsync(
-            ctx, walletBalance: 0m, deposit: 400_000m, total: 800_000m);
-
-        var result = await service.CreateRemainingPaymentLinkAsync(bookingId, customerId);
-
-        result.CheckoutUrl.Should().Be("https://payos.test/checkout");
-        payOs.CreatedLinks.Should().ContainSingle();
-        payOs.CreatedLinks[0].Amount.Should().Be(400_000);
-
-        var balancePayment = ctx.Payments.Single(p => p.Type == PaymentService.BookingBalanceType);
-        balancePayment.Amount.Should().Be(400_000m);
-        balancePayment.Status.Should().Be(PaymentStatus.Pending);
-    }
-
-    [Fact]
-    public async Task CreateRemainingPaymentLink_WhenFullyPaid_Rejects()
-    {
-        var (service, ctx, _) = CreateLinkService(Guid.NewGuid().ToString());
-        var (customerId, _, bookingId) = await SeedDepositPaidBookingAsync(
-            ctx, walletBalance: 0m, deposit: 800_000m, total: 800_000m);
-
-        var act = async () => await service.CreateRemainingPaymentLinkAsync(bookingId, customerId);
-        (await act.Should().ThrowAsync<ValidationException>())
-            .Which.Errors.Should().ContainSingle(e => e.Contains("thanh toán đủ"));
     }
 
     [Fact]

@@ -40,9 +40,22 @@ public class NationalIdVerificationClient : INationalIdVerificationClient
         fileContent.Headers.ContentType = new MediaTypeHeaderValue(GetContentType(fileName));
         content.Add(fileContent, "front_image", fileName);
 
-        using var response = await httpClient.PostAsync(
-            $"{baseUrl.TrimEnd('/')}/verify/national-id-file", content, cancellationToken);
+        HttpResponseMessage responseMessage;
+        try
+        {
+            responseMessage = await httpClient.PostAsync(
+                $"{baseUrl.TrimEnd('/')}/verify/national-id-file", content, cancellationToken);
+        }
+        catch (HttpRequestException ex)
+        {
+            // Keep transport failures on the same path as an unavailable AI
+            // response so the owner upload can be recorded as temporarily
+            // unavailable instead of surfacing as an unhandled 500.
+            _logger.LogWarning(ex, "AI national ID verification service is unavailable at {BaseUrl}.", baseUrl);
+            return null;
+        }
 
+        using var response = responseMessage;
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
         if (!response.IsSuccessStatusCode)

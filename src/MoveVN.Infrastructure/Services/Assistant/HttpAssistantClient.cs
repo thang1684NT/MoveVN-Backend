@@ -6,17 +6,18 @@ using MoveVN.Application.Modules.Assistant;
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfiguration configuration)
-    : IAssistantAiClient, IAssistantAgentClient
+    : IAssistantAiClient, IAssistantAgentClient, IAssistantEvidenceVerifier
 {
     public Task<AgentStep> StepAsync(AgentStepRequest request, CancellationToken ct) =>
-        PostAsync<AgentStep>("assistant/step", request, ct);
+        PostAsync<AgentStep>("assistant/step", request with { Messages = AssistantHistoryWindow.Compact(request.Messages, 7) }, ct);
     public Task<AssistantPlan> PlanAsync(IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct) =>
-        PostAsync<AssistantPlan>("assistant/plan", new { taskCode = "vehicle_chatbot", history, state = AssistantTurnExecution.Current?.StateContext }, ct);
+        PostAsync<AssistantPlan>("assistant/plan", new { taskCode = "vehicle_chatbot", history = AssistantHistoryWindow.Compact(history), state = AssistantTurnExecution.Current?.StateContext, replyLocale = AssistantLanguage.Current }, ct);
 
     public async Task<AssistantCompletion> CompleteAsync(AssistantGenerationRequest request, CancellationToken ct)
     {
         var result = await PostAsync<AssistantCompletion>("assistant/complete",
-            new { taskCode = "vehicle_chatbot", request.History, request.Sources, request.ToolResults }, ct);
+            new { taskCode = "vehicle_chatbot", history = AssistantHistoryWindow.Compact(request.History), request.Sources, request.ToolResults,
+                state = AssistantTurnExecution.Current?.StateContext, replyLocale = AssistantLanguage.Current }, ct);
         // Only the trusted request context permits greetings/clarifications without evidence.
         // Never accept an EvidenceFree flag from the model or discard fabricated citations.
         return result with { EvidenceFree = request.Sources.Count == 0 && request.ToolResults.Count == 0
@@ -26,16 +27,16 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
 
     public async Task<IReadOnlyList<AssistantRetrievalHit>> RetrieveAsync(string query,
         IReadOnlyList<AssistantPolicyDocument> documents, CancellationToken ct) =>
-        await PostAsync<List<AssistantRetrievalHit>>("assistant/retrieve", new { query, limit = 6, documents }, ct);
+        await PostAsync<List<AssistantRetrievalHit>>("assistant/retrieve", new { query, limit = 6, documents, replyLocale = AssistantLanguage.Current }, ct);
 
     public async Task<IReadOnlyList<AssistantRetrievalHit>> RetrieveIndexedAsync(string query, CancellationToken ct) =>
-        await PostAsync<List<AssistantRetrievalHit>>("assistant/retrieve", new { query, limit = 6, indexed = true }, ct);
+        await PostAsync<List<AssistantRetrievalHit>>("assistant/retrieve", new { query, limit = 6, indexed = true, replyLocale = AssistantLanguage.Current }, ct);
 
     public Task<JsonElement> IndexPoliciesAsync(int afterId, CancellationToken ct) =>
         PostAsync<JsonElement>($"assistant/index/policies?after_id={afterId}", new { }, ct);
 
     public Task<AssistantVerification> VerifyAsync(string content, IReadOnlyList<AssistantSource> sources, CancellationToken ct) =>
-        PostAsync<AssistantVerification>("assistant/verify", new { content, sources }, ct);
+        PostAsync<AssistantVerification>("assistant/verify", new { content, sources, replyLocale = AssistantLanguage.Current }, ct);
 
     private async Task<T> PostAsync<T>(string path, object body, CancellationToken ct)
     {
@@ -101,7 +102,7 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
                         && detail.GetString() is string detailCode
                         && new[] { "AI_UNAVAILABLE", "AI_INVALID_KEY", "AI_RATE_LIMITED", "AI_TIMEOUT", "AI_PROVIDER_ERROR",
                             "AI_INPUT_TOO_LARGE", "AI_INVALID_RESPONSE", "AI_INVALID_TOOL", "AI_INVALID_SOURCE", "AI_MISSING_SOURCES", "AI_NO_EVIDENCE",
-                            "AI_POLICY_CONFLICT", "AI_RETRIEVAL_UNAVAILABLE", "AI_EMBEDDING_UNAVAILABLE", "AI_REQUEST_REJECTED" }.Contains(detailCode))
+                            "AI_POLICY_CONFLICT", "AI_RETRIEVAL_UNAVAILABLE", "AI_EMBEDDING_UNAVAILABLE", "AI_REQUEST_REJECTED", "AI_TOOLS_UNSUPPORTED" }.Contains(detailCode))
                         code = detailCode;
                 }
                 catch (JsonException) { }

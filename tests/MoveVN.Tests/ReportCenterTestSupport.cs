@@ -22,6 +22,7 @@ internal sealed class ReportCenterFixture : IAsyncDisposable
 {
     private readonly DbConnection connection;
     private readonly string? schema;
+    private readonly string? independentConnection;
     public ReportCenterFixture()
     {
         var postgres = Environment.GetEnvironmentVariable("REPORT_CENTER_TEST_PG");
@@ -31,14 +32,15 @@ internal sealed class ReportCenterFixture : IAsyncDisposable
             throw new InvalidOperationException("Report tests require an isolated local movevn_report_test_* database.");
         schema = "test_" + Guid.NewGuid().ToString("N");
         settings.SearchPath = schema;
-        connection = new NpgsqlConnection(settings.ConnectionString);
+        independentConnection = settings.ConnectionString;
+        connection = new NpgsqlConnection(independentConnection);
     }
     public AppDbContext Db { get; private set; } = null!;
     public ReportTestClock Clock { get; } = new();
     public ReportCenterService Service => new(Db, Clock);
     public RecordingReportBuilder Builder { get; } = new();
     public AppDbContext IndependentContext() => connection is NpgsqlConnection
-        ? new ReportOnlyContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connection.ConnectionString).Options)
+        ? new ReportOnlyContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(independentConnection).Options)
         : throw new InvalidOperationException("Independent workers require PostgreSQL.");
     public ReportCenterProcessor Processor => new(Db, Builder, Clock, NullLogger<ReportCenterProcessor>.Instance);
     public async Task InitializeAsync()

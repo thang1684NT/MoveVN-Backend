@@ -116,7 +116,7 @@ public class VehicleAvailabilityAlertPostgresTests
             var cs = new NpgsqlConnectionStringBuilder(Environment.GetEnvironmentVariable("AVAILABILITY_ALERT_TEST_PG"));
             if (cs.Host != "127.0.0.1" || cs.Database?.StartsWith("movevn_availability_test_", StringComparison.Ordinal) != true)
                 throw new InvalidOperationException("Use only 127.0.0.1 / movevn_availability_test_* for availability tests.");
-            cs.SearchPath = schema; connectionString = cs.ConnectionString;
+            cs.SearchPath = schema + ",public"; connectionString = cs.ConnectionString;
         }
         public AppDbContext Context() => new(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(connectionString).Options);
         public VehicleAvailabilityAlertService Service(AppDbContext db) => new(new VehicleAvailabilityAlertRepository(db), new UnitOfWork(db), new VehicleAvailabilityAlertTests.Realtime(), NullLogger<VehicleAvailabilityAlertService>.Instance);
@@ -133,6 +133,7 @@ public class VehicleAvailabilityAlertPostgresTests
                 db.VehicleBrand.Add(new() { Id = 1, Name = "Honda", VehicleType = "Car" });
                 db.VehicleModel.Add(new() { Id = 1, BrandId = 1, Name = "City" });
                 db.Vehicles.Add(new() { Id = 10, OwnerId = 2, BrandId = 1, ModelId = 1, Status = VehicleStatus.Approved });
+                await db.SaveChangesAsync(); // The SQL admission guard must read a durable approved vehicle.
                 db.Bookings.Add(new() { Id = 1, BookingCode = "BUSY-1", VehicleId = 10, OwnerId = 2, CustomerId = 3, StartDate = f.Start, EndDate = f.End, Status = "Confirmed" });
                 await db.SaveChangesAsync(); return f;
             }
