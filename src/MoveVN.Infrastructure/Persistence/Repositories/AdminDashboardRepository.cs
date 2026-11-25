@@ -8,7 +8,7 @@ namespace MoveVN.Infrastructure.Persistence.Repositories;
 public sealed class AdminDashboardRepository(AppDbContext context, TimeProvider? clock = null) : IAdminDashboardRepository
 {
     private readonly AppDbContext _context = context;
-    public async Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, CancellationToken ct)
+    public async Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, bool promotionAllTime, CancellationToken ct)
     {
         var localToday = VietnamTime.Date((clock ?? TimeProvider.System).GetUtcNow().UtcDateTime);
         var today = VietnamTime.StartOfDayUtc(localToday);
@@ -124,28 +124,88 @@ public sealed class AdminDashboardRepository(AppDbContext context, TimeProvider?
             })
             .ToList();
 
-        // Promotion usage is read from persisted application rows. Released rows
-        // belong to cancelled bookings and must not be reported as completed use.
-        var promotionUsageRaw = await _context.PromotionUsages.AsNoTracking()
-            .Where(u => !u.IsReleased && u.CreatedAt >= trendStart && u.CreatedAt < trendEnd)
-            .GroupBy(u => u.CreatedAt.AddHours(7).Date)
-            .Select(g => new
-            {
-                Date = g.Key,
-                UsageCount = g.Count(),
-                DiscountAmount = g.Sum(u => u.DiscountAmount)
-            })
-            .ToListAsync(ct);
+        // Promotion analytics use the application date as the cohort date so the
+        // overview, trend and campaign table all describe the selected period.
+        // Released rows were cancelled/rejected and no longer consume a voucher.
+        var promotionStart = trendStart;
+        var promotionEnd = trendEnd;
+        var promotionFirstPeriod = DateOnly.FromDateTime(trendStart.AddHours(7));
+        var promotionGranularity = "Day";
+        if (promotionAllTime && !fromDate.HasValue)
+        {
+            var earliestPromotionUsage = await _context.PromotionUsages.AsNoTracking()
+                .Where(usage => !usage.IsReleased)
+                .Select(usage => (DateTime?)usage.CreatedAt)
+                .MinAsync(ct);
+            promotionFirstPeriod = earliestPromotionUsage.HasValue
+                ? new DateOnly(VietnamTime.Date(earliestPromotionUsage.Value).Year, VietnamTime.Date(earliestPromotionUsage.Value).Month, 1)
+                : localMonth;
+            promotionStart = VietnamTime.StartOfDayUtc(promotionFirstPeriod);
+            promotionEnd = VietnamTime.StartOfDayUtc(localMonth.AddMonths(1));
+            promotionGranularity = "Month";
+        }
 
-        var promotionUsageTrend = Enumerable.Range(0, trendDayCount)
-            .Select(index =>
+        var promotionUsageQuery =
+            from usage in _context.PromotionUsages.AsNoTracking()
+            join booking in _context.Bookings.AsNoTracking() on usage.BookingId equals booking.Id
+            where !usage.IsReleased && usage.CreatedAt >= promotionStart && usage.CreatedAt < promotionEnd
+            select new
             {
-                var date = trendStart.AddHours(7).Date.AddDays(index);
+                Usage = usage,
+                Date = usage.CreatedAt.AddHours(7).Date,
+                IsCompleted = booking.Status == "Completed",
+                IsHeld = booking.Status != "Completed" && booking.Status != "Cancelled" && booking.Status != "Rejected",
+            };
+
+        List<DashboardPromotionUsageTrend> promotionUsageTrend;
+        if (promotionGranularity == "Month")
+        {
+            var promotionLastMonth = localMonth;
+            var promotionUsageRaw = await promotionUsageQuery
+                .GroupBy(x => new { Year = x.Usage.CreatedAt.AddHours(7).Year, Month = x.Usage.CreatedAt.AddHours(7).Month })
+                .Select(g => new
+                {
+                    g.Key.Year,
+                    g.Key.Month,
+                    HeldUsageCount = g.Count(x => x.IsHeld),
+                    CompletedUsageCount = g.Count(x => x.IsCompleted),
+                    CompletedDiscountAmount = g.Sum(x => x.IsCompleted ? x.Usage.DiscountAmount : 0m),
+                    CompletedSystemAmount = g.Sum(x => x.IsCompleted ? x.Usage.SystemPaidAmount : 0m),
+                    CompletedOwnerAmount = g.Sum(x => x.IsCompleted ? x.Usage.OwnerPaidAmount : 0m),
+                }).ToListAsync(ct);
+            var monthCount = (promotionLastMonth.Year - promotionFirstPeriod.Year) * 12 + promotionLastMonth.Month - promotionFirstPeriod.Month + 1;
+            promotionUsageTrend = Enumerable.Range(0, Math.Max(0, monthCount)).Select(index =>
+            {
+                var period = promotionFirstPeriod.AddMonths(index);
+                var item = promotionUsageRaw.FirstOrDefault(x => x.Year == period.Year && x.Month == period.Month);
+                return new DashboardPromotionUsageTrend(period.ToString("yyyy-MM"), "Month",
+                    item?.HeldUsageCount ?? 0, item?.CompletedUsageCount ?? 0,
+                    item?.CompletedDiscountAmount ?? 0, item?.CompletedSystemAmount ?? 0, item?.CompletedOwnerAmount ?? 0);
+            }).ToList();
+        }
+        else
+        {
+            var promotionUsageRaw = await promotionUsageQuery
+                .GroupBy(x => x.Date)
+                .Select(g => new
+                {
+                    Date = g.Key,
+                    HeldUsageCount = g.Count(x => x.IsHeld),
+                    CompletedUsageCount = g.Count(x => x.IsCompleted),
+                    CompletedDiscountAmount = g.Sum(x => x.IsCompleted ? x.Usage.DiscountAmount : 0m),
+                    CompletedSystemAmount = g.Sum(x => x.IsCompleted ? x.Usage.SystemPaidAmount : 0m),
+                    CompletedOwnerAmount = g.Sum(x => x.IsCompleted ? x.Usage.OwnerPaidAmount : 0m),
+                }).ToListAsync(ct);
+            var dayCount = (promotionEnd.Date - promotionStart.Date).Days;
+            promotionUsageTrend = Enumerable.Range(0, Math.Max(0, dayCount)).Select(index =>
+            {
+                var date = promotionStart.AddDays(index).AddHours(7).Date;
                 var item = promotionUsageRaw.FirstOrDefault(x => x.Date == date);
-                return new DashboardPromotionUsageTrend(date.ToString("yyyy-MM-dd"),
-                    item?.UsageCount ?? 0, item?.DiscountAmount ?? 0);
-            })
-            .ToList();
+                return new DashboardPromotionUsageTrend(date.ToString("yyyy-MM-dd"), "Day",
+                    item?.HeldUsageCount ?? 0, item?.CompletedUsageCount ?? 0,
+                    item?.CompletedDiscountAmount ?? 0, item?.CompletedSystemAmount ?? 0, item?.CompletedOwnerAmount ?? 0);
+            }).ToList();
+        }
 
         var revenueTrendRaw = await _context.CompletedForDashboard()
             .Where(b => b.CompletedAt >= revenueTrendStart && b.CompletedAt < revenueTrendEnd)

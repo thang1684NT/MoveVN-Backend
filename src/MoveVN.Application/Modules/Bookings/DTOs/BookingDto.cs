@@ -23,6 +23,7 @@ public class CreateBookingRequest
     public decimal? ReturnLongitude { get; set; }
     public string? CustomerNote { get; set; }
     public string? PromotionCode { get; set; }
+    public long? VoucherClaimId { get; set; }
 }
 
 public class BookingResponse

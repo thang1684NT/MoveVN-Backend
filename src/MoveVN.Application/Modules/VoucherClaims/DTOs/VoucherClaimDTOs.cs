@@ -45,6 +45,32 @@ public class VoucherClaimResponse
 
     /// <summary>Human readable Vietnamese fallback for <see cref="AvailabilityReasonCode"/>.</summary>
     public string? AvailabilityReason { get; set; }
+
+    // --- Snapshot fields (immutable copy of promotion terms at claim time) ---
+    public string? SnapshotDiscountType { get; set; }
+    public decimal? SnapshotDiscountValue { get; set; }
+    public decimal? SnapshotMaxDiscountAmount { get; set; }
+    public string? SnapshotVehicleType { get; set; }
+    public string? SnapshotWhoBears { get; set; }
+    public decimal? SnapshotOwnerBearsPercent { get; set; }
+    public decimal? SnapshotMinOrderAmount { get; set; }
+    public DateTime? SnapshotStartAt { get; set; }
+    public DateTime? SnapshotEndAt { get; set; }
+
+    // NEW: Operational state snapshot at claim time
+    public string? SnapshotApprovalStatus { get; set; }
+    public bool? SnapshotIsActive { get; set; }
+    public long? SnapshotOwnerId { get; set; }
+    public long? SnapshotCreatedByUserId { get; set; }
+
+    // Legacy claim flag (pre-migration claims have NULL snapshots)
+    public bool IsLegacyClaim { get; set; } = false;
+
+    // --- Computed wallet status for UI ---
+    public string Status { get; set; } = "Available"; // Available, Upcoming, ExpiredUnused, Used
+    public string StatusLabel { get; set; } = "Sẵn sàng dùng";
+    public string? StatusReasonCode { get; set; }
+    public bool IsUsableNow => Status == "Available";
 }
 
 public class VoucherHuntItem
@@ -63,4 +89,6 @@ public class VoucherHuntItem
     public int MaxUsageCount { get; set; }
     public int UsageCount { get; set; }
     public bool IsClaimed { get; set; }
+    public string Status { get; set; } = "AvailableToClaim"; // AvailableToClaim, UpcomingToClaim
+    public string StatusLabel { get; set; } = "Có thể nhận";
 }

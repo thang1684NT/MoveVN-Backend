@@ -78,6 +78,7 @@ public class PromotionBookingIntegrityTests
             PromotionId = 1,
             UsedAt = DateTime.UtcNow,
             BookingId = 42,
+            IsLegacyClaim = true,
         });
         await ctx.SaveChangesAsync();
 
@@ -170,6 +171,7 @@ public class PromotionBookingIntegrityTests
             PromotionId = 1,
             UsedAt = DateTime.UtcNow,
             BookingId = 44,
+            IsLegacyClaim = true,
         });
         await ctx.SaveChangesAsync();
 
