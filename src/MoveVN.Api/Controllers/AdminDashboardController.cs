@@ -11,9 +11,9 @@ namespace MoveVN.Api.Controllers;
 public class AdminDashboardController(IAdminDashboardService service) : BaseApiController
 {
     [HttpGet("stats")]
-    public async Task<ActionResult<ApiResponse<DashboardStatsResponse>>> GetStats([FromQuery] DateOnly? fromDate, [FromQuery] DateOnly? toDate, CancellationToken ct)
+    public async Task<ActionResult<ApiResponse<DashboardStatsResponse>>> GetStats([FromQuery] DateOnly? fromDate, [FromQuery] DateOnly? toDate, [FromQuery] bool promotionAllTime, CancellationToken ct)
     {
-        try { return Success(await service.GetStatsAsync(fromDate, toDate, ct)); }
+        try { return Success(await service.GetStatsAsync(fromDate, toDate, promotionAllTime, ct)); }
         catch (DashboardValidationException ex) { return BadRequest(ApiResponse<object>.Failed(ex.Code, ex.Message)); }
     }
 }
