@@ -42,6 +42,30 @@ public class VoucherClaimRepository : IVoucherClaimRepository
         => await _ctx.VoucherClaims
             .FirstOrDefaultAsync(vc => vc.CustomerId == customerId && vc.PromotionId == promotionId, ct);
 
+    public async Task<VoucherClaim?> GetClaimByIdAsync(long claimId, CancellationToken ct = default)
+        => await _ctx.VoucherClaims
+            .FirstOrDefaultAsync(vc => vc.Id == claimId, ct);
+
+    public async Task<bool> TryMarkUsedAsync(long claimId, long customerId, long bookingId, DateTime usedAt, CancellationToken ct = default)
+    {
+        if (_ctx.Database.IsRelational())
+        {
+            var affected = await _ctx.VoucherClaims
+                .Where(vc => vc.Id == claimId && vc.CustomerId == customerId && vc.UsedAt == null)
+                .ExecuteUpdateAsync(setters => setters
+                    .SetProperty(vc => vc.UsedAt, usedAt)
+                    .SetProperty(vc => vc.BookingId, bookingId), ct);
+            return affected == 1;
+        }
+
+        var claim = await _ctx.VoucherClaims
+            .FirstOrDefaultAsync(vc => vc.Id == claimId && vc.CustomerId == customerId && vc.UsedAt == null, ct);
+        if (claim is null) return false;
+        claim.UsedAt = usedAt;
+        claim.BookingId = bookingId;
+        return true;
+    }
+
     public async Task AddClaimAsync(VoucherClaim claim, CancellationToken ct = default)
         => await _ctx.VoucherClaims.AddAsync(claim, ct);
 
@@ -58,6 +82,9 @@ public class VoucherClaimRepository : IVoucherClaimRepository
             .Where(p => promotionIds.Contains(p.Id))
             .ToListAsync(ct);
     }
+
+    public async Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
+        => await _ctx.Vehicles.FindAsync(new object[] { id }, ct);
 
     public async Task<int> SaveChangesAsync(CancellationToken ct = default)
         => await _ctx.SaveChangesAsync(ct);

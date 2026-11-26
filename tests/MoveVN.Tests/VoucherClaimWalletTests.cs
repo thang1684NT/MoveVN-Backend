@@ -17,6 +17,7 @@ public class VoucherClaimWalletTests
     {
         public readonly List<VoucherClaim> Claims = [];
         public readonly List<Promotion> Promotions = [];
+        public readonly List<Vehicle> Vehicles = [];
         public int BatchPromotionLoads;
 
         public Task<List<Promotion>> GetAvailablePromotionsAsync(long customerId, CancellationToken ct = default)
@@ -27,6 +28,18 @@ public class VoucherClaimWalletTests
 
         public Task<VoucherClaim?> GetClaimAsync(long customerId, long promotionId, CancellationToken ct = default)
             => Task.FromResult(Claims.FirstOrDefault(c => c.CustomerId == customerId && c.PromotionId == promotionId));
+
+        public Task<VoucherClaim?> GetClaimByIdAsync(long claimId, CancellationToken ct = default)
+            => Task.FromResult(Claims.FirstOrDefault(c => c.Id == claimId));
+
+        public Task<bool> TryMarkUsedAsync(long claimId, long customerId, long bookingId, DateTime usedAt, CancellationToken ct = default)
+        {
+            var claim = Claims.FirstOrDefault(c => c.Id == claimId && c.CustomerId == customerId && c.UsedAt is null);
+            if (claim is null) return Task.FromResult(false);
+            claim.UsedAt = usedAt;
+            claim.BookingId = bookingId;
+            return Task.FromResult(true);
+        }
 
         public Task AddClaimAsync(VoucherClaim claim, CancellationToken ct = default)
         {
@@ -43,6 +56,9 @@ public class VoucherClaimWalletTests
             var set = ids.ToHashSet();
             return Task.FromResult(Promotions.Where(p => set.Contains(p.Id)).ToList());
         }
+
+        public Task<Vehicle?> GetVehicleByIdAsync(long id, CancellationToken ct = default)
+            => Task.FromResult(Vehicles.FirstOrDefault(v => v.Id == id));
 
         public Task<int> SaveChangesAsync(CancellationToken ct = default) => Task.FromResult(1);
     }
@@ -113,6 +129,14 @@ public class VoucherClaimWalletTests
             PromotionId = promotionId,
             ClaimedAt = DateTime.UtcNow.AddDays(-2),
             UsedAt = usedAt,
+            SnapshotDiscountType = "Fixed",
+            SnapshotDiscountValue = 100_000m,
+            SnapshotVehicleType = "All",
+            SnapshotWhoBears = "Owner",
+            SnapshotOwnerBearsPercent = 50m,
+            SnapshotStartAt = DateTime.UtcNow.AddDays(-1),
+            SnapshotApprovalStatus = "Approved",
+            SnapshotIsActive = true,
         };
 
     private static (VoucherClaimService Service, FakeVoucherClaimRepository Repo, FakeParticipationRepository Participation)
@@ -127,7 +151,7 @@ public class VoucherClaimWalletTests
     public async Task Wallet_keeps_claimed_voucher_that_is_still_valid()
     {
         var (service, repo, _) = CreateService();
-        repo.Promotions.Add(CreatePromotion(1, endAt: DateTime.UtcNow.AddDays(5)));
+        repo.Promotions.Add(CreatePromotion(1, whoBears: "System", endAt: DateTime.UtcNow.AddDays(5)));
         repo.Claims.Add(CreateClaim(10, 1));
 
         var wallet = await service.GetMyWalletAsync(CustomerId);
@@ -154,7 +178,7 @@ public class VoucherClaimWalletTests
     public async Task Wallet_drops_voucher_that_was_never_claimed()
     {
         var (service, repo, _) = CreateService();
-        repo.Promotions.Add(CreatePromotion(1, endAt: DateTime.UtcNow.AddDays(5)));
+        repo.Promotions.Add(CreatePromotion(1, whoBears: "System", endAt: DateTime.UtcNow.AddDays(5)));
         repo.Promotions.Add(CreatePromotion(2, endAt: DateTime.UtcNow.AddDays(5)));
         repo.Claims.Add(CreateClaim(10, 1));
 
@@ -210,6 +234,106 @@ public class VoucherClaimWalletTests
         Assert.Single(wallet);
         Assert.Null(wallet[0].AvailabilityReasonCode);
         Assert.Equal(3, wallet[0].AcceptedOwnerCount);
+    }
+
+    [Fact]
+    public async Task Wallet_returns_the_claimed_snapshot_terms_after_promotion_edit()
+    {
+        var (service, repo, _) = CreateService();
+        var promo = CreatePromotion(1, endAt: DateTime.UtcNow.AddDays(5));
+        promo.DiscountValue = 10_000m;
+        repo.Promotions.Add(promo);
+        var claim = CreateClaim(10, 1);
+        claim.SnapshotDiscountType = "Percentage";
+        claim.SnapshotDiscountValue = 20m;
+        repo.Claims.Add(claim);
+
+        var wallet = await service.GetMyWalletAsync(CustomerId);
+
+        Assert.Equal("Percentage", wallet[0].DiscountType);
+        Assert.Equal(20m, wallet[0].DiscountValue);
+        Assert.Equal(20m, wallet[0].SnapshotDiscountValue);
+    }
+
+    [Fact]
+    public async Task Wallet_uses_live_pause_state_to_block_an_existing_snapshot()
+    {
+        var (service, repo, _) = CreateService();
+        repo.Promotions.Add(CreatePromotion(1, isActive: false, endAt: DateTime.UtcNow.AddDays(5)));
+        repo.Claims.Add(CreateClaim(10, 1));
+
+        var voucher = Assert.Single(await service.GetMyWalletAsync(CustomerId));
+
+        Assert.Equal("Blocked", voucher.Status);
+        Assert.Equal("CampaignPaused", voucher.StatusReasonCode);
+    }
+
+    [Fact]
+    public async Task Wallet_preserves_claim_when_promotion_record_is_missing()
+    {
+        var (service, repo, _) = CreateService();
+        repo.Claims.Add(CreateClaim(10, 404));
+
+        var voucher = Assert.Single(await service.GetMyWalletAsync(CustomerId));
+
+        Assert.Equal(404, voucher.PromotionId);
+        Assert.Equal("Blocked", voucher.Status);
+        Assert.Equal("PromotionMissing", voucher.StatusReasonCode);
+    }
+
+    [Fact]
+    public async Task Wallet_blocks_nonlegacy_claim_with_incomplete_snapshot()
+    {
+        var (service, repo, _) = CreateService();
+        repo.Promotions.Add(CreatePromotion(1, whoBears: "System", endAt: DateTime.UtcNow.AddDays(5)));
+        var claim = CreateClaim(10, 1);
+        claim.SnapshotWhoBears = "System";
+        claim.SnapshotDiscountValue = null;
+        repo.Claims.Add(claim);
+
+        var voucher = Assert.Single(await service.GetMyWalletAsync(CustomerId));
+
+        Assert.Equal("Blocked", voucher.Status);
+        Assert.Equal("SnapshotIncomplete", voucher.StatusReasonCode);
+    }
+
+    [Fact]
+    public async Task Claim_populates_snapshot_fields_and_marks_it_nonlegacy()
+    {
+        var (service, repo, _) = CreateService();
+        var promo = CreatePromotion(1, whoBears: "Shared", endAt: DateTime.UtcNow.AddDays(5));
+        promo.OwnerBearsPercent = 40m;
+        repo.Promotions.Add(promo);
+
+        var response = await service.ClaimVoucherAsync(CustomerId, 1);
+
+        var claim = Assert.Single(repo.Claims);
+        Assert.False(claim.IsLegacyClaim);
+        Assert.NotNull(claim.SnapshotDiscountType);
+        Assert.NotNull(claim.SnapshotDiscountValue);
+        Assert.NotNull(claim.SnapshotVehicleType);
+        Assert.NotNull(claim.SnapshotWhoBears);
+        Assert.Equal(40m, claim.SnapshotOwnerBearsPercent);
+        Assert.NotNull(claim.SnapshotStartAt);
+        Assert.NotNull(claim.SnapshotApprovalStatus);
+        Assert.NotNull(claim.SnapshotIsActive);
+        Assert.False(response.IsLegacyClaim);
+    }
+
+    [Fact]
+    public async Task TryMarkUsed_is_idempotent_and_sets_booking_reference_together()
+    {
+        var (service, repo, _) = CreateService();
+        var claim = CreateClaim(10, 1);
+        repo.Claims.Add(claim);
+
+        var first = await repo.TryMarkUsedAsync(claim.Id, CustomerId, 9001, DateTime.UtcNow);
+        var second = await repo.TryMarkUsedAsync(claim.Id, CustomerId, 9002, DateTime.UtcNow);
+
+        Assert.True(first);
+        Assert.False(second);
+        Assert.Equal(9001, claim.BookingId);
+        Assert.NotNull(claim.UsedAt);
     }
 
     [Fact]
@@ -334,7 +458,10 @@ public class VoucherClaimWalletTests
         var (service, repo, _) = CreateService();
         var startAt = DateTime.UtcNow.AddDays(2);
         repo.Promotions.Add(CreatePromotion(1, whoBears: "System", startAt: startAt, endAt: DateTime.UtcNow.AddDays(10)));
-        repo.Claims.Add(CreateClaim(10, 1));
+        var claim = CreateClaim(10, 1);
+        claim.SnapshotStartAt = startAt;
+        claim.SnapshotWhoBears = "System";
+        repo.Claims.Add(claim);
 
         var wallet = await service.GetMyWalletAsync(CustomerId);
 

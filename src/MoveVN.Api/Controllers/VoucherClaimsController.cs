@@ -37,6 +37,18 @@ public class VoucherClaimsController : ControllerBase
         return Ok(ApiResponse<List<VoucherClaimResponse>>.Succeeded(result));
     }
 
+    [HttpGet("eligible-for-booking")]
+    public async Task<ActionResult<ApiResponse<List<EligibleVoucherForBooking>>>> EligibleForBooking(
+        [FromQuery] long vehicleId,
+        [FromQuery] DateTime startDate,
+        [FromQuery] DateTime endDate,
+        CancellationToken ct)
+    {
+        var result = await _svc.GetEligibleForBookingAsync(
+            GetUserId(), vehicleId, startDate, endDate, ct);
+        return Ok(ApiResponse<List<EligibleVoucherForBooking>>.Succeeded(result));
+    }
+
     [HttpPost("{promotionId:long}/claim")]
     public async Task<ActionResult<ApiResponse<VoucherClaimResponse>>> Claim(long promotionId, CancellationToken ct)
     {

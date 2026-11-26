@@ -2,12 +2,12 @@ namespace MoveVN.Application.Modules.AdminDashboard;
 
 public interface IAdminDashboardRepository
 {
-    Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, CancellationToken ct);
+    Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, bool promotionAllTime, CancellationToken ct);
 }
 
 public interface IAdminDashboardService
 {
-    Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, CancellationToken ct);
+    Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, bool promotionAllTime, CancellationToken ct);
 }
 
 public sealed class DashboardValidationException(string code, string message) : Exception(message)
@@ -17,7 +17,7 @@ public sealed class DashboardValidationException(string code, string message) : 
 
 public sealed class AdminDashboardService(IAdminDashboardRepository repository) : IAdminDashboardService
 {
-    public Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, CancellationToken ct)
+    public Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, bool promotionAllTime, CancellationToken ct)
     {
         if (fromDate.HasValue != toDate.HasValue)
             throw new DashboardValidationException("DASHBOARD_DATE_RANGE_REQUIRED", "fromDate and toDate must be provided together.");
@@ -27,6 +27,6 @@ public sealed class AdminDashboardService(IAdminDashboardRepository repository) 
             throw new DashboardValidationException("DASHBOARD_DATE_RANGE_TOO_LARGE", "Dashboard date range must not exceed 62 days.");
         if (fromDate == DateOnly.MinValue || toDate == DateOnly.MaxValue)
             throw new DashboardValidationException("DASHBOARD_DATE_RANGE_INVALID", "toDate is outside the supported range.");
-        return repository.GetStatsAsync(fromDate, toDate, ct);
+        return repository.GetStatsAsync(fromDate, toDate, promotionAllTime, ct);
     }
 }
