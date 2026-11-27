@@ -12,7 +12,7 @@ public static class AssistantLanguage
         var text = AssistantInputPolicy.Fold(content);
         if (SwitchesTo(text, "tieng anh", "english")) return "en";
         if (SwitchesTo(text, "tieng viet", "vietnamese")) return "vi";
-        var english = Regex.Matches(text, @"\b(?:hello|hi|thanks|thank|please|want|need|looking|rent|rental|car|cars|seats?|automatic|manual|what|which|where|when|how|can|could|would|pickup|return|tomorrow|cheaper|cheapest|book|booking|documents|license|passport|weekend|budget|day|days)\b").Count;
+        var english = Regex.Matches(text, @"\b(?:hello|hi|thanks|thank|please|want|need|looking|rent|rental|car|cars|seats?|automatic|manual|what|which|where|when|how|can|could|would|pickup|return|tomorrow|cheaper|cheapest|book|booking|documents|license|passport|weekend|budget|day|days|comfortable|spacious|luggage|economical|quieter|electric|parking)\b").Count;
         if (Match(text, @"\b(?:can i|can you|do i|do you|is it|are there|i need|i want|i have|my booking|my payment)\b")) english += 2;
         var vietnamese = Regex.Matches(text, @"\b(?:chao|cam on|toi|minh|ban|thue|tim|xe|cho|ngay|nhan|tra|muon|can|dat|giay|bang lai|bao nhieu|cuoi tuan|tu dong|so san)\b").Count;
         if (english > vietnamese && english > 0) return "en";

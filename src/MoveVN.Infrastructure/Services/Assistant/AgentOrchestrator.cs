@@ -28,6 +28,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         var cache = new Dictionary<string, ToolEnvelope>();
         JsonObject? hardConstraints = null;
         AgentStep? final = null;
+        var finalUnavailable = false;
         AgentRepairFeedback? repairFeedback = null;
         var schemas = ToolRegistry.Schemas(role);
         if (state.Memory.BlockedFields.Count > 0) schemas = schemas.Where(schema => !schema.Name.StartsWith("booking.", StringComparison.Ordinal)
@@ -41,9 +42,12 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         {
             await PublishAsync("Thinking", token);
             AgentStep step;
-            using (var stepBudget = CancellationTokenSource.CreateLinkedTokenSource(token))
+            var prepared = iteration == 1 && AssistantCatalogReadResponse.IsSearchOnly(history[^1].Content)
+                ? AssistantReadPlan.Prepare(AssistantTurnExecution.Current, state, schemas, conversationId, messageId, userId) : null;
+            if (prepared != null) step = prepared;
+            else using (var stepBudget = CancellationTokenSource.CreateLinkedTokenSource(token))
             {
-                stepBudget.CancelAfter(TimeSpan.FromSeconds(Math.Min(10, Math.Max(0, reasoningSeconds - watch.Elapsed.TotalSeconds))));
+                stepBudget.CancelAfter(TimeSpan.FromSeconds(Math.Min(15, Math.Max(0, reasoningSeconds - watch.Elapsed.TotalSeconds))));
                 try { step = await AskAsync(iteration, false, stepBudget.Token); }
                 catch (OperationCanceledException) when (!token.IsCancellationRequested) { break; }
                 catch (AssistantProviderException ex) when (scratch.Count > 0
@@ -65,6 +69,9 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
                     activeTurn.MessageId, activeTurn.TurnSequence, acceptedAt: activeTurn.AcceptedAt);
                 AssistantConversationObligations.ResolveEvidencedFields(state, activeTurn.MessageId);
                 hardConstraints = AssistantConversationObligations.SearchFilters(state);
+                // An absent type is not a request to change the customer's filters;
+                // default to Car only when no vehicle class was evidenced this turn.
+                hardConstraints["type"] ??= "Car";
             }
             var batches = await Task.WhenAll(readCalls.GroupBy(x => x.Name + Canonical(x.Args)).Select(async group => {
                 await concurrency.WaitAsync(token);
@@ -74,6 +81,12 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             foreach (var entry in batches.SelectMany(x => x)) Fold(entry);
             // Persist reference state before draft validation; draft tools depend on preceding reads.
             await store.SaveAsync(conversationId, userId, state, token);
+            if (prepared != null && step.Calls.Count == 1 && scratch.Count == 1 && scratch[0].Tool == "vehicles.search"
+                && AssistantCatalogReadResponse.Content(scratch[0].Result, AssistantLanguage.Current) is { } catalogContent)
+            {
+                final = new() { Type = "final", Content = catalogContent, SuggestHandoff = !scratch[0].Result.Ok };
+                break;
+            }
             foreach (var call in step.Calls.Where(x => ToolRegistry.IsMutation(x.Name)))
             {
                 var entry = await ExecuteAsync(call, iteration, token);
@@ -92,6 +105,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             }
             catch (Exception ex) when (ex is AssistantProviderException or OperationCanceledException && !ct.IsCancellationRequested)
             {
+                finalUnavailable = true;
                 final = new() { Type = "final", Content = "Mình chưa tra cứu xong. Bạn xem thông tin đã xác thực bên dưới hoặc nhờ nhân viên hỗ trợ nhé.", SuggestHandoff = true };
             }
         }
@@ -150,10 +164,10 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         await db.SaveChangesAsync(ct);
         return AssistantBusinessNarrativeGuard.Apply(new(content, sources, cards, final.SuggestHandoff ? [new("RequestHandoff")] : []) {
             Blocks = blocks, QuickReplies = quick, PolicyVerified = true,
-            ReasonCode = !policyVerified ? "POLICY_UNVERIFIED" : rendered.Rejected ? "UNGROUNDED_OUTPUT"
+            ReasonCode = !policyVerified ? "POLICY_UNVERIFIED" : rendered.Rejected ? "UNGROUNDED_OUTPUT" : finalUnavailable ? "AI_FINAL_UNAVAILABLE"
                 : scratch.Any(x => !x.Result.Ok) ? "TOOL_LOOKUP_FAILED" : scratch.Any(x => x.Result.Unmet.Count > 0) ? "SEARCH_RELAXED" : null,
             BusinessEvidence = scratch.Where(x => x.Result.Ok).Select(x => new AssistantToolResult(x.Tool, x.Result.Data)).ToList(),
-            Outcome = rendered.Rejected || scratch.Any(x => !x.Result.Ok) ? "partial" : "answered" },
+            Outcome = rendered.Rejected || finalUnavailable || scratch.Any(x => !x.Result.Ok) ? "partial" : "answered" },
             scratch.Where(x => x.Result.Ok).Select(x => new AssistantToolResult(x.Tool, x.Result.Data)).ToList());
 
         async Task<AgentStep> AskAsync(int iteration, bool force, CancellationToken cancellation)
@@ -247,11 +261,16 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         if (cited.Count > 6 || cited.Any(x => !sources.Any(s => s.Id == x.Id && s.Version == x.Version))) throw new AssistantProviderException("AI_INVALID_SOURCE");
         if (sources.Count > 0 && cited.Count == 0) throw new AssistantProviderException("AI_MISSING_SOURCES");
         var used = sources.Where(s => cited.Any(c => c.Id == s.Id && c.Version == s.Version)).ToList();
-        foreach (var source in used)
-            if (!await db.CmsPages.AnyAsync(x => x.Id == source.Id && x.IsActive && x.Status == "PUBLISHED" && x.Version == source.Version && x.Content.Contains(source.Excerpt)
-                && (x.EffectiveFromUtc == null || x.EffectiveFromUtc <= DateTime.UtcNow)
-                && (x.EffectiveToUtc == null || x.EffectiveToUtc > DateTime.UtcNow), ct))
-                throw new AssistantProviderException("AI_INVALID_SOURCE");
+        if (used.Count == 0) return used;
+        var ids = used.Select(source => source.Id).Distinct().ToList();
+        var now = DateTime.UtcNow;
+        var pages = await db.CmsPages.AsNoTracking().Where(x => ids.Contains(x.Id) && x.IsActive && x.Status == "PUBLISHED"
+            && (x.EffectiveFromUtc == null || x.EffectiveFromUtc <= now)
+            && (x.EffectiveToUtc == null || x.EffectiveToUtc > now))
+            .Select(x => new { x.Id, x.Version, x.Content }).ToListAsync(ct);
+        if (used.Any(source => !pages.Any(page => page.Id == source.Id && page.Version == source.Version
+            && page.Content.Contains(source.Excerpt, StringComparison.Ordinal))))
+            throw new AssistantProviderException("AI_INVALID_SOURCE");
         return used;
     }
     private static List<AssistantBlock> Blocks(List<AgentScratch> scratch)

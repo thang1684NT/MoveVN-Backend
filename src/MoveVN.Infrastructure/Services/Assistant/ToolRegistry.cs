@@ -34,10 +34,10 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
     public static IReadOnlyList<AgentToolSchema> Schemas(string role)
     {
         var result = new List<AgentToolSchema> {
-            Schema("vehicles.search", "Find self-drive cars. Args PATCH activeFilters. Hard: dates, province, type, seatsMin. Soft relaxation is automatic and disclosed. priceTo=trip total; dailyPriceTo=per day.", new() {
-                ["keyword"] = Str(), ["district"] = Str(), ["province"] = Str(), ["type"] = Choice("Car"),
+            Schema("vehicles.search", "Find self-drive vehicles (Car or Motorbike). Args PATCH activeFilters. Hard: dates, province, type, seatsMin. Soft relaxation is automatic and disclosed. priceTo=trip total; dailyPriceTo=per day.", new() {
+                ["keyword"] = Str(), ["district"] = Str(), ["province"] = Str(), ["type"] = Choice("Car", "Motorbike"),
                 ["priceFrom"] = Num(), ["priceTo"] = Num(), ["dailyPriceTo"] = Num(), ["startAt"] = Date(), ["endAt"] = Date(),
-                ["seatsMin"] = new { type = "integer", minimum = 1, maximum = 50 }, ["transmission"] = Str(), ["fuelType"] = Str(), ["brandId"] = Id(),
+                ["seatsMin"] = new { type = "integer", minimum = 1, maximum = 50 }, ["transmission"] = Str(), ["fuelType"] = Str(), ["bodyType"] = Str(), ["brandId"] = Id(),
                 ["sortBy"] = Choice("price_asc", "price_desc"), ["page"] = new { type = "integer", minimum = 1, maximum = 1000 } }),
             Schema("vehicles.detail", "Public vehicle specification, optional dates check availability. Use vehicleIndex for shown order, omit ID for focus.", DatesArgs()),
             Schema("vehicles.availability", "Check dates without exposing other customers' bookings. Returns up to three available alternatives.", DatesArgs(), "startAt", "endAt"),
@@ -83,7 +83,8 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
             var args = JsonNode.Parse(call.Args.GetRawText())!.AsObject();
             switch (call.Name)
             {
-                case "vehicles.search": return await SearchAsync(AssistantConversationObligations.SearchFilters(state, MergeFilters(state.ActiveFilters, args)), ct);
+                case "vehicles.search": return await SearchAsync(AssistantConversationObligations.SearchFilters(state, MergeFilters(state.ActiveFilters, args)), ct,
+                    exactSeats: state.SlotEvidence.GetValueOrDefault("seatsMin")?.Precision == "ExactSeats");
                 case "vehicles.detail":
                 case "vehicles.reviews":
                 {
@@ -152,7 +153,7 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
                         if (page == null || string.IsNullOrWhiteSpace(hit.Excerpt) || !page.Content.Contains(hit.Excerpt, StringComparison.Ordinal))
                             throw new AssistantProviderException("AI_INVALID_SOURCE");
                         sources.Add(new(page.Id, page.Version, page.Title, page.Slug, hit.Excerpt) {
-                            PolicyKey = page.PolicyKey, PolicyScope = page.PolicyScope, EffectiveFromUtc = page.EffectiveFromUtc,
+                            ContentType = page.ContentType, PolicyKey = page.PolicyKey, PolicyScope = page.PolicyScope, EffectiveFromUtc = page.EffectiveFromUtc,
                             EffectiveToUtc = page.EffectiveToUtc, SupersedesPageId = page.SupersedesPageId,
                             ContentHash = MoveVN.Application.Modules.CmsPages.Services.CmsPolicyResolver.ContentHash(page.Content),
                             ChunkId = hit.ChunkId, RetrievedAt = DateTime.UtcNow });
@@ -216,21 +217,22 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
         if (patch.ContainsKey("province") && patch["province"]?.ToJsonString() != previous["province"]?.ToJsonString())
             foreach (var key in new[] { "district", "keyword" }) result.Remove(key);
         foreach (var p in patch) { if (p.Value == null) result.Remove(p.Key); else result[p.Key] = p.Value.DeepClone(); }
-        result["type"] = "Car";
+        result["type"] ??= "Car";
         if (!patch.ContainsKey("page")) result["page"] = 1;
         return result;
     }
 
-    private async Task<ToolEnvelope> SearchAsync(JsonObject requested, CancellationToken ct)
+    private async Task<ToolEnvelope> SearchAsync(JsonObject requested, CancellationToken ct, bool exactSeats = false)
     {
         var applied = requested.DeepClone().AsObject();
-        applied["type"] = "Car";
+        applied["type"] ??= "Car";
         if ((applied["startAt"] != null) != (applied["endAt"] != null)) return ToolEnvelope.Error("Cần cả ngày nhận và ngày trả.");
         if (applied["startAt"] != null) Dates(applied);
         if (Decimal(applied, "priceFrom") > Decimal(applied, "priceTo")) return ToolEnvelope.Error("Giá tối thiểu vượt giá tối đa.");
         var relaxations = new List<object>();
         var unmet = new List<string>();
         PublicVehicleAiSearchResponse result = null!;
+        string? lastSearchFilters = null;
         for (var attempt = 0; attempt < 4; attempt++)
         {
             if (attempt == 1)
@@ -249,29 +251,39 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
             if (attempt == 3)
                 foreach (var key in new[] { "transmission", "fuelType", "brandId" })
                     if (applied[key] != null) { relaxations.Add(new { dropped = key, from = applied[key]!.DeepClone() }); unmet.Add(key); applied.Remove(key); }
+            // Some relaxation stages have no applicable fields. Do not repeat the
+            // same embedding/database/ranking work when the search is unchanged.
+            var searchFilters = applied.ToJsonString();
+            if (searchFilters == lastSearchFilters) continue;
+            lastSearchFilters = searchFilters;
             var start = DateValue(applied, "startAt"); var end = DateValue(applied, "endAt");
             var days = start.HasValue && end.HasValue ? Math.Max(1, (int)Math.Ceiling((end.Value - start.Value).TotalDays)) : 1;
             var dailyCap = Decimal(applied, "dailyPriceTo");
             var totalCap = Decimal(applied, "priceTo");
             if (dailyCap.HasValue) totalCap = totalCap.HasValue ? Math.Min(totalCap.Value, dailyCap.Value * days) : dailyCap * days;
+            var keyword = Text(applied, "keyword") ?? "";
+            var semanticQuery = string.Join(" ", new[] { keyword, AssistantTurnExecution.Current?.LatestMessage }
+                .Where(x => !string.IsNullOrWhiteSpace(x)));
+            if (semanticQuery.Length > 1000) semanticQuery = semanticQuery[..1000];
             result = await vehicles.SearchWithAiAsync(new PublicVehicleAiSearchRequest {
-                Query = Text(applied, "keyword") ?? "", FiltersAreAuthoritative = true, Page = applied["page"]?.GetValue<int>() ?? 1, PageSize = 5,
+                Query = keyword, SemanticQuery = semanticQuery.Length > 0 ? semanticQuery : null,
+                FiltersAreAuthoritative = true, Page = applied["page"]?.GetValue<int>() ?? 1, PageSize = 5,
                 SortBy = Text(applied, "sortBy"), CurrentFilters = new() {
                     Type = Text(applied, "type"), Province = Text(applied, "province"), District = Text(applied, "district"),
                     StartDate = start, EndDate = end, PriceFrom = Decimal(applied, "priceFrom"), PriceTo = totalCap,
-                    SeatCount = applied["seatsMin"] == null ? null : ">=" + applied["seatsMin"], Transmission = Text(applied, "transmission"),
-                    FuelType = Text(applied, "fuelType"), BrandId = applied["brandId"]?.GetValue<int>() } }, ct);
+                    SeatCount = applied["seatsMin"] == null ? null : (exactSeats ? "" : ">=") + applied["seatsMin"], Transmission = Text(applied, "transmission"),
+                    FuelType = Text(applied, "fuelType"), BodyType = Text(applied, "bodyType"), BrandId = applied["brandId"]?.GetValue<int>() } }, ct);
             if (result.Result.Items.Count > 0) break;
         }
         var cards = new List<AssistantVehicleCard>();
         foreach (var v in result.Result.Items)
         {
-            var detail = await vehicles.GetVehicleDetailAsync(v.Id, null, ct);
-            var variant = detail.VariantId.HasValue ? await db.VehicleModelVariant.AsNoTracking().SingleOrDefaultAsync(x => x.Id == detail.VariantId, ct) : null;
             // Defense in depth: a parser/repository regression must not violate the minimum seats.
-            if (requested["seatsMin"] != null && (variant?.SeatCount ?? 0) < requested["seatsMin"]!.GetValue<int>()) continue;
+            // The list item already carries variant SeatCount/Transmission/FuelType, so no per-item
+            // detail round-trips are needed here.
+            if (requested["seatsMin"] != null && (v.SeatCount ?? 0) < requested["seatsMin"]!.GetValue<int>()) continue;
             cards.Add(new(v.Id, v.BrandName, v.ModelName, v.Year, v.VehicleType, v.PricePerDay, v.AreaName, v.FeaturedImage) {
-                SeatCount = variant?.SeatCount, Transmission = variant?.Transmission, FuelType = variant?.FuelType,
+                SeatCount = v.SeatCount, Transmission = v.Transmission, FuelType = v.FuelType,
                 TotalDynamicPrice = DateValue(applied, "startAt").HasValue ? v.TotalDynamicPrice : null,
                 RentalDays = DateValue(applied, "startAt").HasValue ? v.RentalDays : null });
         }

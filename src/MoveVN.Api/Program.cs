@@ -76,6 +76,7 @@ builder.Services.AddHangfireServer(options =>
     options.ServerName = $"{Environment.MachineName}:movevn";
     options.WorkerCount = 2;
 });
+builder.Services.AddHostedService<RecurringJobRegistrationService>();
 builder.Services.AddScoped<BookingAutoCancelJob>();
 builder.Services.AddScoped<InspectionAutoConfirmJob>();
 builder.Services.AddScoped<VehicleEmbeddingJob>();
@@ -312,30 +313,6 @@ if (string.IsNullOrWhiteSpace(googleOptions.ClientId))
 }
 
 await app.ApplyDatabaseMigrationsAsync();
-
-var recurringJobManager = app.Services.GetRequiredService<IRecurringJobManager>();
-
-recurringJobManager.RemoveIfExists("assistant-policy-index");
-
-recurringJobManager.RemoveIfExists("assistant-vehicle-index");
-
-recurringJobManager.AddOrUpdate<AssistantJob>(
-    "assistant-pending-work",
-    job => job.RunAsync(CancellationToken.None),
-    "* * * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
-
-recurringJobManager.AddOrUpdate<BookingAutoCancelJob>(
-    "booking-auto-cancel",
-    job => job.RunAsync(CancellationToken.None),
-    "*/5 * * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
-
-recurringJobManager.AddOrUpdate<InspectionAutoConfirmJob>(
-    "inspection-auto-confirm",
-    job => job.RunAsync(CancellationToken.None),
-    "* * * * *",
-    new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
 app.UseGlobalExceptionMiddleware();
 app.UseMiddleware<MoveVN.Api.Middleware.SecurityHeadersMiddleware>();

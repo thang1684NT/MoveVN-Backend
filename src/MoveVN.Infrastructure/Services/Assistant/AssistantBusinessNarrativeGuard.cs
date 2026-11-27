@@ -16,7 +16,11 @@ public static class AssistantBusinessNarrativeGuard
             && (Regex.IsMatch(text, @"\b(?:khong|chua)\s+(?:tim\s+thay|co|con)\s+(?:(?:bat\s+ky|chiec|mot\s+chiec)\s+)?xe\b|\bhet\s+xe\b", RegexOptions.None, TimeSpan.FromMilliseconds(100))
                 || Asserts(text, "no cars are available", "no cars available", "no matching cars found", "no cars found", "all cars are booked", "there are no cars", "no matching vehicles found")))
             return answer with { Content = "Phần tìm xe đang bị gián đoạn nên mình chưa thể kết luận xe còn hay hết. Bạn có thể xem nguồn thông tin đã tra được bên dưới hoặc nhờ nhân viên hỗ trợ nhé.", Outcome = "partial", ReasonCode = "AVAILABILITY_UNVERIFIED" };
-        if (Asserts(text, "available", "in stock", "free on those dates", "ready to rent", "con xe", "con trong", "san xe", "co san")
+        // A proposed check is not proof of availability. Strip only that scoped
+        // object so independent claims elsewhere still require live evidence.
+        var availabilityText = Regex.Replace(text, @"\b(?:de |se |co the )?kiem tra\s+(?:xem\s+|lieu\s+)?(?:xe\s+)?(?:con trong|co san)(?:\s+khong)?\b", "", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        availabilityText = Regex.Replace(availabilityText, @"\bcheck\s+(?:whether|if|which)\s+(?:(?:the|a|this|that|these|your)\s+)?(?:cars?|vehicles?)\s+(?:(?:is|are|still)\s+)?available\b", "", RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        if (Asserts(availabilityText, "available", "in stock", "free on those dates", "ready to rent", "con xe", "con trong", "san xe", "co san")
             && !facts.Any(PositiveAvailability))
             return answer with { Content = "Lịch trống chưa được xác minh cho xe này. Bạn cho mình biết ngày và giờ nhận/trả để kiểm tra chính xác nhé?", Outcome = "partial", ReasonCode = "AVAILABILITY_UNVERIFIED" };
         var claimsPaid = Asserts(text, "thanh toan thanh cong", "da thanh toan", "payment successful", "payment confirmed", "payment has been confirmed", "payment is confirmed", "payment was confirmed", "payment is successful", "paid successfully", "payment succeeded", "payment completed", "payment is complete", "payment has completed");

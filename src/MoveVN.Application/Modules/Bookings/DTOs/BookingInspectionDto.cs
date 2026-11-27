@@ -39,6 +39,7 @@ public class CreateInspectionReportRequest
 
 public class InspectionImageUpload
 {
+    public string? PhotoCategory { get; set; }
     public Stream Content { get; set; } = Stream.Null;
     public string FileName { get; set; } = string.Empty;
     /// <summary>
@@ -132,6 +133,7 @@ public class CheckoutAdjustmentRequest
 
 public class CheckInOutImageResponse
 {
+    public string? PhotoCategory { get; set; }
     public long Id { get; set; }
     public long BookingId { get; set; }
     public long? InspectionId { get; set; }

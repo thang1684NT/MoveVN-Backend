@@ -22,6 +22,9 @@ public sealed class AssistantBilingualTests
     [InlineData("700k", "en", "vi", "en")]
     [InlineData("OK", null, "en", "en")]
     [InlineData("OK", null, null, "vi")]
+    [InlineData("I'd like something comfortable with room for luggage", "vi", "vi", "en")]
+    [InlineData("Something spacious and quieter for the family", "vi", "vi", "en")]
+    [InlineData("Xe comfortable hơn nhưng vẫn giữ số tự động nhé", "en", "en", "vi")]
     public void Reply_language_has_deterministic_precedence(string text, string? previous, string? ui, string expected) =>
         Assert.Equal(expected, AssistantLanguage.Resolve(text, previous, ui));
 
@@ -32,6 +35,27 @@ public sealed class AssistantBilingualTests
         Assert.StartsWith("Hello!", AssistantInputPolicy.SmallTalk("hello")!.Content);
         Assert.Equal("en", AssistantInputPolicy.SmallTalk("thanks")!.ReplyLocale);
     }
+
+    [Theory]
+    [InlineData("Hello, how can you help?", "en")]
+    [InlineData("What can you help me with?", "en")]
+    [InlineData("Bạn có thể giúp gì cho mình?", "vi")]
+    public void Pure_capability_questions_need_no_model_round_trip(string content, string locale)
+    {
+        using var turn = new AssistantTurnExecution(Guid.NewGuid(), Guid.NewGuid(), 1, Guid.NewGuid(), 1,
+            DateTime.UtcNow, DateTime.UtcNow.AddSeconds(60), 0, null, 0) { ReplyLocale = locale };
+        var answer = AssistantInputPolicy.SmallTalk(content);
+        Assert.NotNull(answer);
+        Assert.Equal("small_talk", answer.Outcome);
+        Assert.Equal(locale, answer.ReplyLocale);
+    }
+
+    [Theory]
+    [InlineData("Hello, find me a car in Da Nang")]
+    [InlineData("How can you help me cancel my booking?")]
+    [InlineData("Bạn có thể giúp tìm xe 7 chỗ không?")]
+    public void Greetings_cannot_swallow_a_real_rental_request(string content) =>
+        Assert.Null(AssistantInputPolicy.SmallTalk(content));
 
     [Fact]
     public async Task Queued_turn_freezes_locale_and_replay_checks_ui_context()
@@ -694,6 +718,17 @@ public sealed class AssistantBilingualTests
         Assert.Equal("en", payloads["complete"].GetProperty("state").GetProperty("replyLocale").GetString());
         var root = new DirectoryInfo(AppContext.BaseDirectory);
         while (root != null && !File.Exists(Path.Combine(root.FullName, "MoveVN.sln"))) root = root.Parent;
+        // Isolated build artifacts may live outside the checkout.
+        if (root == null)
+        {
+            root = new DirectoryInfo(Directory.GetCurrentDirectory());
+            while (root != null && !File.Exists(Path.Combine(root.FullName, "MoveVN.sln"))) root = root.Parent;
+        }
+        if (root == null)
+        {
+            root = new DirectoryInfo(Path.GetDirectoryName(SourcePath())!);
+            while (root != null && !File.Exists(Path.Combine(root.FullName, "MoveVN.sln"))) root = root.Parent;
+        }
         Assert.NotNull(root);
         var directory = Path.Combine(root.FullName, "artifacts");
         Directory.CreateDirectory(directory);
@@ -704,6 +739,7 @@ public sealed class AssistantBilingualTests
     {
         public HttpClient CreateClient(string name) => new(new CaptureHandler(respond));
     }
+    private static string SourcePath([System.Runtime.CompilerServices.CallerFilePath] string source = "") => source;
     private sealed class CaptureHandler(Func<HttpRequestMessage, Task<HttpResponseMessage>> respond) : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) => respond(request);

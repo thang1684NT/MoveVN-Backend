@@ -273,7 +273,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                             results.Add(new(tool.Name, JsonSerializer.SerializeToElement(new { lookupStatus = "clarification_required", availabilityChecked = false, items = Array.Empty<object>() })));
                             continue;
                         }
-                        using var toolBudget = execution.Budget(token, 8, 18);
+                        using var toolBudget = execution.Budget(token, 20, 18);
                         try
                         {
                             var result = await tools.ExecuteAsync(receipt.ActorId, call, toolBudget.Token);
@@ -281,11 +281,23 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                             FoldPipelineReferences(state, result);
                         }
                         catch (AssistantProviderException ex) when (ex.Code is not ("AI_INVALID_TOOL" or "AI_INVALID_SOURCE" or "AI_POLICY_CONFLICT")) { results.Add(Unavailable(tool.Name)); }
+                        catch (OperationCanceledException) when (!token.IsCancellationRequested) { results.Add(Unavailable(tool.Name)); }
                         catch (HttpRequestException) { results.Add(Unavailable(tool.Name)); }
+                        catch (ValidationException ex)
+                        {
+                            results.Add(new(tool.Name, JsonSerializer.SerializeToElement(new {
+                                lookupStatus = "clarification_required", availabilityChecked = false, items = Array.Empty<object>(),
+                                clarificationQuestion = ex.Errors.FirstOrDefault() ?? "Bạn nói rõ điều kiện tìm xe giúp mình nhé?" })));
+                        }
                         catch (AppException) { results.Add(Unavailable(tool.Name)); }
                     }
                     if (contextStore != null) await contextStore.SaveAsync(conversationId, receipt.ActorId, state, token);
-                    if (sources.Count == 0 && AssistantConversationObligations.SearchNeedsClarification(state))
+                    var invalidFilter = results.FirstOrDefault(result => result.Data.ValueKind == JsonValueKind.Object
+                        && result.Data.TryGetProperty("lookupStatus", out var lookup) && lookup.GetString() == "clarification_required"
+                        && result.Data.TryGetProperty("clarificationQuestion", out _));
+                    if (invalidFilter != null)
+                        answer = new(invalidFilter.Data.GetProperty("clarificationQuestion").GetString()!, [], [], []) { Outcome = "clarification", ReasonCode = "CLARIFY_FILTER" };
+                    else if (sources.Count == 0 && AssistantConversationObligations.SearchNeedsClarification(state))
                         answer = new(AssistantLanguage.Pick("Mình cần làm rõ điều kiện tìm kiếm trước khi tìm xe tiếp.", "I need to clarify the search requirements before searching again."), [], [], []) { Outcome = "clarification" };
                     else if (sources.Count == 0 && results.Count > 0 && results.All(AssistantEvidenceGuard.LookupUnavailable)) answer = Partial(results, sources);
                     else if ((SelectedVehicleAnswer(plan, results, sources, FormPeriod(plan.RentalPeriod, history)) ?? CatalogAnswer(plan, results, sources)) is { } catalogAnswer) answer = catalogAnswer;
@@ -299,7 +311,8 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                             using var finalBudget = execution.Budget(token, 10, 8);
                             completion = await ai.CompleteAsync(new(history, sources, results), finalBudget.Token);
                         }
-                        catch (AssistantProviderException ex) when (ex.Code is "AI_TIMEOUT" or "AI_RATE_LIMITED" or "AI_PROVIDER_ERROR" or "AI_UNAVAILABLE" or "AI_INVALID_KEY")
+                        catch (AssistantProviderException ex) when (ex.Code is "AI_TIMEOUT" or "AI_RATE_LIMITED" or "AI_PROVIDER_ERROR" or "AI_UNAVAILABLE" or "AI_INVALID_KEY"
+                            or "AI_INVALID_RESPONSE" or "AI_REQUEST_REJECTED" or "AI_INPUT_TOO_LARGE")
                         {
                             await VerifySourcesAsync(hits, token);
                             answer = Partial(results, sources);
@@ -496,8 +509,9 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         foreach (var (key, value) in AssistantConversationObligations.SearchFilters(state))
         {
             var legacy = key switch { "startAt" => "startDate", "endAt" => "endDate", "seatsMin" => "seatCount", _ => key };
-            if (legacy is not ("keyword" or "type" or "province" or "priceFrom" or "priceTo" or "dailyPriceTo" or "startDate" or "endDate" or "page" or "seatCount" or "transmission" or "fuelType" or "sortBy")) continue;
-            filters[legacy] = legacy == "seatCount" ? System.Text.Json.Nodes.JsonValue.Create(value?.ToString()) : value?.DeepClone();
+            if (legacy is not ("keyword" or "type" or "province" or "district" or "priceFrom" or "priceTo" or "dailyPriceTo" or "startDate" or "endDate" or "page" or "seatCount" or "transmission" or "fuelType" or "bodyType" or "sortBy")) continue;
+            filters[legacy] = legacy == "seatCount" ? System.Text.Json.Nodes.JsonValue.Create(
+                (state.SlotEvidence.GetValueOrDefault("seatsMin")?.Precision == "MinimumSeats" ? ">=" : "") + value?.ToString()) : value?.DeepClone();
         }
         // A single browsing day is not an availability period; preserve it in state and ask for the other endpoint.
         if ((filters["startDate"] != null) != (filters["endDate"] != null)) { filters.Remove("startDate"); filters.Remove("endDate"); }
@@ -557,10 +571,11 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             || !data.TryGetProperty("lookupStatus", out var status) || status.GetString() is not ("success" or "empty")
             || !data.TryGetProperty("availabilityChecked", out var availability) || availability.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
         // A relaxed search needs an explanation of the changed constraints.
-        if (data.TryGetProperty("relaxedFilters", out var relaxed) && relaxed.ValueKind == JsonValueKind.Array && relaxed.GetArrayLength() > 0
-            || data.TryGetProperty("fallbackReason", out var reason) && reason.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(reason.GetString())) return null;
+        // Falling back from vector ranking to the same public filters does not
+        // change those constraints, so catalog results still support this answer.
+        if (data.TryGetProperty("relaxedFilters", out var relaxed) && relaxed.ValueKind == JsonValueKind.Array && relaxed.GetArrayLength() > 0) return null;
         var content = items.GetArrayLength() > 0
-            ? "Mình tìm được xe để bạn tham khảo bên dưới. Bạn bấm Đặt xe nhanh trên thẻ xe muốn thuê nhé."
+            ? AssistantCatalogCopy.Matches(data, AssistantLanguage.Current)
             : availability.GetBoolean()
                 ? "Mình chưa tìm thấy xe khớp đồng thời lịch thuê và các bộ lọc đã chọn (gồm ngân sách nếu có). Kết quả này không có nghĩa tất cả xe đều bận. Bạn muốn kiểm tra riêng chiếc xe vừa xem hay điều chỉnh ngân sách?"
                 : "Mình chưa tìm thấy xe khớp bộ lọc này trong danh sách hiện tại; lịch trống chưa được kiểm tra. Bạn muốn mở rộng số chỗ hoặc khu vực tìm xe không?";
@@ -620,7 +635,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             if (page == null || !page.Content.Contains(hit.Excerpt, StringComparison.Ordinal))
                 throw new AssistantProviderException("AI_INVALID_SOURCE");
             sources.Add(new(page.Id, page.Version, page.Title, page.Slug, hit.Excerpt) {
-                PolicyKey = page.PolicyKey, PolicyScope = page.PolicyScope, EffectiveFromUtc = page.EffectiveFromUtc,
+                ContentType = page.ContentType, PolicyKey = page.PolicyKey, PolicyScope = page.PolicyScope, EffectiveFromUtc = page.EffectiveFromUtc,
                 EffectiveToUtc = page.EffectiveToUtc, SupersedesPageId = page.SupersedesPageId,
                 ContentHash = MoveVN.Application.Modules.CmsPages.Services.CmsPolicyResolver.ContentHash(page.Content),
                 ChunkId = hit.ChunkId, RetrievedAt = DateTime.UtcNow });

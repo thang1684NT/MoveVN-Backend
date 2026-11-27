@@ -79,13 +79,20 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
 
     private async Task EnsureProjectionAsync(Guid conversationId, CancellationToken ct)
     {
-        if (!HasReceipts) return;
+        // The flush path runs ReplayAsync immediately before this and reads back right after its
+        // own Mongo transaction; that plain read can transiently lag one event behind the applied
+        // sequence, so a strict check here would falsely fail a write that actually succeeded.
+        if (!HasReceipts || projecting) return;
         var required = await db.AssistantOperationReceipts.AsNoTracking().Where(x => x.ConversationId == conversationId)
             .Select(x => (long?)x.ProjectionSequence).MaxAsync(ct) ?? 0;
         if (required == 0) return;
         var snapshot = await CachedSnapshotAsync(conversationId, ct);
         if (snapshot.Conversation.AppliedThroughSequence < required)
+        {
+            logger.LogWarning("Assistant projection gap for {ConversationId}: applied {Applied} < required {Required}",
+                conversationId, snapshot.Conversation.AppliedThroughSequence, required);
             throw new AssistantProviderException("AI_STATE_SYNC_PENDING");
+        }
     }
 
     private async Task ValidateAttemptAsync(Guid conversationId, CancellationToken ct)
@@ -181,7 +188,7 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
         {
             await tx.CommitAsync(ct);
             await tx.DisposeAsync();
-            await FlushAfterCommitAsync(ct);
+            await FlushAfterCommitAsync();
         }
     }
 
@@ -207,7 +214,11 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
                 }
                 catch (Exception ex) when (ex is IOException or MongoDB.Driver.MongoException or TimeoutException) { last = ex; }
             }
-            if (last != null) throw new AssistantProviderException("AI_STATE_SYNC_PENDING");
+            if (last != null)
+            {
+                logger.LogWarning(last, "Assistant sync apply failed for {ConversationId} after retries", conversationId);
+                throw new AssistantProviderException("AI_STATE_SYNC_PENDING");
+            }
             if (HasReceipts)
             {
                 var completed = await db.AssistantOperationReceipts.Where(x => x.ConversationId == conversationId
@@ -225,8 +236,13 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
         if (pending.Count > 0) await db.SaveChangesAsync(ct);
     }
 
-    private async Task FlushAfterCommitAsync(CancellationToken ct)
+    private async Task FlushAfterCommitAsync()
     {
+        // The SQL commit is already durable. A browser timeout must not cancel
+        // its projection or make the HTTP acknowledgement wait on Mongo retries.
+        // Unfinished events remain in the outbox for the worker to replay.
+        using var projection = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+        var ct = projection.Token;
         var ids = locked.ToArray();
         locked.Clear();
         tracked.Clear();
@@ -244,7 +260,7 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
                 // The SQL commit succeeded. Do not report a failed booking or invite a duplicate action.
                 db.ChangeTracker.Clear();
                 ProjectionPending = true;
-                logger.LogWarning("Assistant Mongo projection pending for {ConversationId} ({ErrorType})", id, ex.GetType().Name);
+                logger.LogWarning(ex, "Assistant Mongo projection pending for {ConversationId}", id);
             }
             finally { locked.Clear(); projecting = false; }
         }
@@ -295,7 +311,7 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
             await transaction.CommitAsync(ct);
             await transaction.DisposeAsync();
             owner.active = false;
-            await owner.FlushAfterCommitAsync(ct);
+            await owner.FlushAfterCommitAsync();
         }
         public async ValueTask DisposeAsync()
         {

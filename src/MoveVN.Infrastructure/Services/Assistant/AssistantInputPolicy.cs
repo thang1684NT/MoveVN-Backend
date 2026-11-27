@@ -9,7 +9,13 @@ public static class AssistantInputPolicy
 {
     public static string Normalize(string value)
     {
-        var text = value.Normalize(NormalizationForm.FormC).Replace("\r\n", "\n").Replace('\r', '\n');
+        string text;
+        try { text = value.Normalize(NormalizationForm.FormC); }
+        catch (ArgumentException)
+        {
+            throw new MoveVN.Application.Common.Exceptions.ValidationException(["Nội dung chứa ký tự Unicode không hợp lệ."]);
+        }
+        text = text.Replace("\r\n", "\n").Replace('\r', '\n');
         return new string(text.Where(c => (!char.IsControl(c) || c is '\n' or '\t')
             && c != '\u200b' && c is not (>= '\u202a' and <= '\u202e')
             && c is not (>= '\u2066' and <= '\u2069')).ToArray()).Trim();
@@ -24,7 +30,10 @@ public static class AssistantInputPolicy
         text = Regex.Replace(text, "\\s+", " ", RegexOptions.None, TimeSpan.FromMilliseconds(50)).Trim();
         var hello = Regex.IsMatch(text, "^(?:(?:xin )?chao|hello|hi|hey|alo)(?: (?:ban|anh|chi|em|movevn))?(?: (?:lai|lan nua|again))?(?: (?:a|nhe|nha))?$", RegexOptions.None, TimeSpan.FromMilliseconds(50));
         var thanks = Regex.IsMatch(text, "^(?:cam on(?: ban)?(?: nhieu)?|thank you(?: very much)?|thanks|thank)(?: (?:a|nhe|nha))?$", RegexOptions.None, TimeSpan.FromMilliseconds(50));
-        if (!hello && !thanks) return null;
+        var capabilities = Regex.IsMatch(text,
+            @"^(?:(?:hello|hi|hey|chao ban) )?(?:how can you help(?: me)?|what can you do|what can you help me with|ban (?:co the )?giup (?:gi|duoc gi)(?: cho (?:toi|minh))?|ban lam duoc gi)$",
+            RegexOptions.None, TimeSpan.FromMilliseconds(50));
+        if (!hello && !thanks && !capabilities) return null;
         var content = thanks
             ? "Rất vui được hỗ trợ bạn! Bạn cần tìm xe hay hỗ trợ thêm về chuyến thuê nào nhé?"
             : "Chào bạn! Mình có thể giúp tìm xe, xem đơn thuê hoặc giải đáp chính sách MoveVN. Bạn cần hỗ trợ gì nhé?";

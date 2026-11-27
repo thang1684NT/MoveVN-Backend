@@ -107,6 +107,25 @@ public class AssistantStateReducerV3Tests
         Assert.Null(state.ActiveFilters["endAt"]);
     }
 
+    [Theory]
+    [InlineData("dailyPriceTo", "max_price")]
+    [InlineData("priceFrom", "min_price")]
+    [InlineData("priceTo", "budget")]
+    public async Task Whole_vnd_amounts_with_decimal_storage_are_sent_as_integer_nlu_money(string filter, string slot)
+    {
+        var handler = new Stub(async request => {
+            using var sent = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            var amount = sent.RootElement.GetProperty("state").GetProperty(slot);
+            Assert.True(amount.TryGetInt32(out var money), "The strict Python Money contract requires an integer JSON token.");
+            Assert.Equal(1500000, money);
+            return new(HttpStatusCode.OK) { Content = new StringContent("""{"intent":"SEARCH_CAR","context_updates":{}}""", Encoding.UTF8, "application/json") };
+        });
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["Assistant:BaseUrl"] = "http://127.0.0.1:8001", ["Assistant:ApiKey"] = "test-internal" }).Build();
+        var state = new ConversationState { ActiveFilters = new() { [filter] = 1500000.0m } };
+        await new AssistantNluClient(new Factory(handler), config).UnderstandAsync(state, [new("user", "Tìm xe ở Đà Nẵng")], default);
+    }
+
     [Fact]
     public async Task Nlu_client_uses_isolated_internal_contract_and_independent_state_proof()
     {
@@ -245,6 +264,63 @@ public class AssistantStateReducerV3Tests
         Assert.Equal(11, execution.Tokens);
         Assert.False(execution.UsageComplete);
         Assert.Equal(2, execution.UsageResponses);
+    }
+
+    [Theory]
+    [InlineData("{\"detail\":\"AI_RATE_LIMITED\"}", "AI_RATE_LIMITED")]
+    [InlineData("{\"detail\":\"AI_REQUEST_REJECTED\"}", "AI_REQUEST_REJECTED")]
+    [InlineData("{\"detail\":\"AI_UNAVAILABLE\"}", "AI_UNAVAILABLE")]
+    [InlineData("{\"detail\":\"private provider response\"}", "AI_PROVIDER_ERROR")]
+    [InlineData("{\"detail\":[{\"message\":\"private validation\"}]}", "AI_PROVIDER_ERROR")]
+    [InlineData("invalid json", "AI_PROVIDER_ERROR")]
+    public async Task Internal_nlu_errors_preserve_only_known_machine_codes(string payload, string expected)
+    {
+        var handler = new Stub(_ => Task.FromResult(new HttpResponseMessage(HttpStatusCode.BadGateway) {
+            Content = new StringContent(payload, Encoding.UTF8, "application/json") }));
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> {
+            ["Assistant:BaseUrl"] = "http://127.0.0.1:8001", ["Assistant:ApiKey"] = "test-internal" }).Build();
+        var error = await Assert.ThrowsAsync<AssistantProviderException>(() =>
+            new AssistantNluClient(new Factory(handler), config).UnderstandAsync(new(), [new("user", "Tìm xe")], default));
+        Assert.Equal(expected, error.Code);
+    }
+
+    [Fact]
+    public void Restated_dates_refresh_stale_evidence_and_clear_weekend_block()
+    {
+        var oldMessage = Guid.NewGuid();
+        var state = new ConversationState
+        {
+            ActiveFilters = JsonNode.Parse("""{"province":"Da Nang","type":"Car","startAt":"2026-11-27T08:00:00+07:00","seatsMin":7,"endAt":"2026-11-30T08:00:00+07:00","dailyPriceTo":1000000.0}""")!.AsObject()
+        };
+        state.SlotEvidence["startAt"] = new("inferred", "Unconfirmed", oldMessage, 8, "Ngày mai nhận xe, trả sau 3 ngày nhé", DateTime.UtcNow, "DateOnly");
+        state.SlotEvidence["endAt"] = new("inferred", "Unconfirmed", oldMessage, 8, "Ngày mai nhận xe, trả sau 3 ngày nhé", DateTime.UtcNow, "DateOnly");
+        state.Memory.BlockedFields.Add(new("dates", "weekend", oldMessage));
+
+        var message = Guid.NewGuid();
+        AssistantStateReducer.Apply(state, JsonNode.Parse("""{"startDate":"2026-11-27T08:00:00+07:00","endDate":"2026-11-28T08:00:00+07:00"}""")!.AsObject(),
+            "ngày 27/11 đến 28/11", message, 12, acceptedAt: new DateTime(2026, 11, 26, 0, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal("2026-11-28T08:00:00+07:00", state.ActiveFilters["endAt"]!.GetValue<string>());
+        Assert.Equal(message, state.SlotEvidence["startAt"].SourceMessageId);
+        AssistantConversationObligations.ResolveEvidencedFields(state, message);
+        Assert.DoesNotContain(state.Memory.BlockedFields, field => field.Field == "dates");
+    }
+
+    [Fact]
+    public void Retargeting_province_drops_prior_budget()
+    {
+        var state = new ConversationState
+        {
+            ActiveFilters = JsonNode.Parse("""{"province":"Ha Noi","type":"Car","dailyPriceTo":1000000.0}""")!.AsObject()
+        };
+        state.SlotEvidence["dailyPriceTo"] = new("user_provided", "Confirmed", Guid.NewGuid(), 10, "dưới 1 triệu một ngày", DateTime.UtcNow);
+
+        AssistantStateReducer.Apply(state, new() { ["province"] = "Da Nang" }, "có xe 7 chỗ ở đà nẵng vào ngày mai không", Guid.NewGuid(), 11,
+            acceptedAt: new DateTime(2026, 11, 26, 0, 0, 0, DateTimeKind.Utc));
+
+        Assert.Equal("Da Nang", state.ActiveFilters["province"]!.GetValue<string>());
+        Assert.Null(state.ActiveFilters["dailyPriceTo"]);
+        Assert.False(state.SlotEvidence.ContainsKey("dailyPriceTo"));
     }
 
     private sealed class Factory(HttpMessageHandler handler) : IHttpClientFactory

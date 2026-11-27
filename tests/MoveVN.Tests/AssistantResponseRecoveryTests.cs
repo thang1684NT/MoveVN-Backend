@@ -9,6 +9,71 @@ namespace MoveVN.Tests;
 public sealed class AssistantResponseRecoveryTests
 {
     [Theory]
+    [InlineData("Tìm xe 7 chỗ", "7 chỗ")]
+    [InlineData("Find a car with 7 seats", "7 seats")]
+    public async Task Fast_catalog_response_mentions_applied_filters_in_the_customers_language(string messageText, string expected)
+    {
+        await using var f = await AssistantTestFixture.CreateAsync();
+        var conversation = await f.Service().CreateAsync(1, default);
+        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), messageText), default);
+        var provider = new SearchWithBrokenCompletion("AI_TIMEOUT", appliedFilters: JsonSerializer.SerializeToElement(new { seatCount = "7" }));
+        await new AssistantProcessor(f.Db, f.Session(), provider, f.Provider, provider, f.Notifications,
+            NullLogger<AssistantProcessor>.Instance).ProcessMessageAsync(message.Id, default);
+        var result = await f.Service().GetMessageAsync(conversation.Id, message.Id, 1, default);
+        result.Status.Should().Be("Completed");
+        result.Answer!.Content.Should().Contain(expected).And.NotContain("còn trống").And.NotContain("are available");
+        provider.CompletionCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Invalid_search_filters_ask_for_clarification_instead_of_claiming_no_cars()
+    {
+        await using var f = await AssistantTestFixture.CreateAsync();
+        var conversation = await f.Service().CreateAsync(1, default);
+        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "lọc xe giúp tôi"), default);
+        var provider = new InvalidFilterProvider();
+        await new AssistantProcessor(f.Db, f.Session(), provider, f.Provider, provider, f.Notifications,
+            NullLogger<AssistantProcessor>.Instance).ProcessMessageAsync(message.Id, default);
+        var result = await f.Service().GetMessageAsync(conversation.Id, message.Id, 1, default);
+        result.Status.Should().Be("Completed");
+        result.Answer!.Outcome.Should().Be("clarification");
+        result.Answer.Content.Should().Contain("hộp số").And.NotContain("không có xe");
+        result.Answer.Cards.Should().BeEmpty();
+    }
+
+    private sealed class InvalidFilterProvider : IAssistantAiClient, IAssistantTools
+    {
+        public Task<AssistantPlan> PlanAsync(IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct) =>
+            Task.FromResult(new AssistantPlan("car", [new("vehicles.search", JsonSerializer.SerializeToElement(new { type = "Car" }))]));
+        public Task<AssistantToolResult> ExecuteAsync(long userId, AssistantToolCall call, CancellationToken ct) =>
+            throw new MoveVN.Application.Common.Exceptions.ValidationException(["Bạn muốn hộp số nào?"]);
+        public Task<AssistantCompletion> CompleteAsync(AssistantGenerationRequest request, CancellationToken ct) =>
+            throw new InvalidOperationException("A validation error must not go through answer generation.");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Vector_ranking_fallback_keeps_catalog_evidence_and_does_not_invent_availability(bool empty)
+    {
+        await using var f = await AssistantTestFixture.CreateAsync();
+        var conversation = await f.Service().CreateAsync(1, default);
+        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "Gợi ý xe 7 chỗ"), default);
+        var provider = new SearchWithBrokenCompletion("AI_TIMEOUT", empty: empty,
+            fallbackReason: "No AI candidates matched the public vehicle filters.");
+        await new AssistantProcessor(f.Db, f.Session(), provider, f.Provider, provider, f.Notifications,
+            NullLogger<AssistantProcessor>.Instance).ProcessMessageAsync(message.Id, default);
+
+        var result = await f.Service().GetMessageAsync(conversation.Id, message.Id, 1, default);
+        result.Status.Should().Be("Completed");
+        provider.CompletionCalls.Should().Be(0);
+        result.Answer!.Cards.Should().ContainSingle();
+        if (empty) result.Answer.Content.Should().Contain("lịch trống chưa được kiểm tra");
+        else result.Answer.Content.Should().Contain("Mình tìm được xe");
+        result.Answer.Content.Should().NotContain("thời gian hiện tại").And.NotContain("ngày khác");
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public async Task A_catalog_outage_is_not_an_empty_search_even_when_generation_fails(bool withPolicy)
@@ -219,6 +284,9 @@ public sealed class AssistantResponseRecoveryTests
     [InlineData("AI_TIMEOUT")]
     [InlineData("AI_RATE_LIMITED")]
     [InlineData("AI_PROVIDER_ERROR")]
+    [InlineData("AI_INVALID_RESPONSE")]
+    [InlineData("AI_REQUEST_REJECTED")]
+    [InlineData("AI_INPUT_TOO_LARGE")]
     public async Task Verified_search_results_survive_a_generation_outage(string code)
     {
         await using var f = await AssistantTestFixture.CreateAsync();
@@ -250,7 +318,7 @@ public sealed class AssistantResponseRecoveryTests
         history.Items.Single(x => x.Role == "user").ErrorCode.Should().Be("AI_INVALID_SOURCE");
     }
 
-    private sealed class SearchWithBrokenCompletion(string code, bool empty = false, JsonElement? period = null, bool policy = false, bool unavailable = false) : IAssistantAiClient, IAssistantTools
+    private sealed class SearchWithBrokenCompletion(string code, bool empty = false, JsonElement? period = null, bool policy = false, bool unavailable = false, string? fallbackReason = null, JsonElement? appliedFilters = null) : IAssistantAiClient, IAssistantTools
     {
         public int CompletionCalls { get; private set; }
         public IReadOnlyList<AssistantHistoryItem>? LastHistory { get; private set; }
@@ -265,7 +333,7 @@ public sealed class AssistantResponseRecoveryTests
             throw new AssistantProviderException(code);
         }
         public Task<AssistantToolResult> ExecuteAsync(long userId, AssistantToolCall call, CancellationToken ct) =>
-            Task.FromResult(new AssistantToolResult(call.Name, JsonSerializer.SerializeToElement(new { lookupStatus = unavailable ? "unavailable" : "success", availabilityChecked = false,
+            Task.FromResult(new AssistantToolResult(call.Name, JsonSerializer.SerializeToElement(new { lookupStatus = unavailable ? "unavailable" : "success", availabilityChecked = false, fallbackReason, appliedFilters,
                 items = new[] { new { id = 71, brandName = "Toyota", modelName = "Veloz", seatCount = 7, pricePerDay = 900000 } }.Take(empty ? 0 : 1).ToArray() })));
     }
 }

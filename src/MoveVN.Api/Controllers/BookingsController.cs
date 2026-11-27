@@ -5,6 +5,7 @@ using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Disputes.DTOs;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 
@@ -77,6 +78,8 @@ public class BookingsController : BaseApiController
 
     [Authorize(Roles = "Owner")]
     [HttpPost("{id:long}/check-in")]
+    [RequestSizeLimit(105 * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 105 * 1024 * 1024)]
     public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> CreateCheckInReport(
         long id,
         [FromForm] int expectedVersion,
@@ -86,9 +89,10 @@ public class BookingsController : BaseApiController
         [FromForm] string? damageDescription,
         [FromForm] List<IFormFile> images,
         [FromForm] List<string>? capturedAts,
+        [FromForm] List<string>? photoCategories,
         CancellationToken cancellationToken)
     {
-        var validationError = ValidateInspectionImages(images);
+        var validationError = ValidateInspectionImages(images) ?? ValidatePhotoCategories(images.Count, photoCategories);
         if (validationError is not null)
         {
             return BadRequest(ApiResponse<InspectionReportResponse>.Failed("BOOKING_CHECKIN_9001", validationError));
@@ -114,6 +118,7 @@ public class BookingsController : BaseApiController
                     Content = streams[index],
                     FileName = image.FileName,
                     CapturedAt = ParseCapturedAt(capturedAts, index),
+                    PhotoCategory = photoCategories is { Count: > 0 } ? photoCategories[index] : null,
                 }).ToList(),
             };
 
@@ -132,6 +137,8 @@ public class BookingsController : BaseApiController
 
     [Authorize(Roles = "Owner")]
     [HttpPost("{id:long}/check-out")]
+    [RequestSizeLimit(105 * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 105 * 1024 * 1024)]
     public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> CreateCheckOutReport(
         long id,
         [FromForm] DateTime? actualReturnAt,
@@ -142,9 +149,10 @@ public class BookingsController : BaseApiController
         [FromForm] List<CheckoutSurchargeSelection>? additionalSurcharges,
         [FromForm] List<IFormFile> images,
         [FromForm] List<string>? capturedAts,
+        [FromForm] List<string>? photoCategories,
         CancellationToken cancellationToken)
     {
-        var validationError = ValidateInspectionImages(images);
+        var validationError = ValidateInspectionImages(images) ?? ValidatePhotoCategories(images.Count, photoCategories);
         if (validationError is not null)
         {
             return BadRequest(ApiResponse<InspectionReportResponse>.Failed("BOOKING_CHECKOUT_9001", validationError));
@@ -171,6 +179,7 @@ public class BookingsController : BaseApiController
                     Content = streams[index],
                     FileName = image.FileName,
                     CapturedAt = ParseCapturedAt(capturedAts, index),
+                    PhotoCategory = photoCategories is { Count: > 0 } ? photoCategories[index] : null,
                 }).ToList(),
             };
 
@@ -421,12 +430,12 @@ public class BookingsController : BaseApiController
     {
         if (images is null || images.Count == 0)
         {
-            return "Cần tải lên ít nhất 1 ảnh check-in.";
+            return "Cần tải lên ít nhất 1 ảnh bàn giao.";
         }
 
-        if (images.Count > 12)
+        if (images.Count > InspectionPhotoRules.MaxPhotos)
         {
-            return "Chỉ được tải tối đa 12 ảnh check-in.";
+            return "Chỉ được tải tối đa 20 ảnh bàn giao.";
         }
 
         var allowedExtensions = new[] { ".jpg", ".jpeg", ".png", ".webp" };
@@ -436,12 +445,12 @@ public class BookingsController : BaseApiController
         {
             if (image.Length == 0)
             {
-                return "Ảnh check-in không được rỗng.";
+                return "Ảnh bàn giao không được rỗng.";
             }
 
             if (image.Length > maxSize)
             {
-                return "Mỗi ảnh check-in phải dưới 5MB.";
+                return "Mỗi ảnh bàn giao phải dưới 5MB.";
             }
 
             var extension = Path.GetExtension(image.FileName).ToLowerInvariant();
@@ -452,6 +461,14 @@ public class BookingsController : BaseApiController
         }
 
         return null;
+    }
+
+    private static string? ValidatePhotoCategories(int imageCount, List<string>? categories)
+    {
+        if (categories is null || categories.Count == 0) return null;
+        if (categories.Count != imageCount) return "Nhãn góc chụp phải khớp số lượng ảnh.";
+        return categories.Any(category => !InspectionPhotoRules.PhotoCategories.Contains(category))
+            ? "Góc chụp ảnh không hợp lệ." : null;
     }
 
     private static DateTime? ParseCapturedAt(List<string>? values, int index)

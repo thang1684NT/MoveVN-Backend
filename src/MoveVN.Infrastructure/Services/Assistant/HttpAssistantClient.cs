@@ -49,7 +49,7 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
         client.BaseAddress = new Uri(baseUrl!.TrimEnd('/') + "/");
         var totalRemaining = AssistantTurnExecution.Current?.RemainingMs ?? 40000;
         var cap = path switch { "assistant/plan" => 18000, "assistant/retrieve" => 6000,
-            "assistant/step" => 10000, "assistant/complete" => 10000, "assistant/verify" => 3000, _ => 40000 };
+            "assistant/step" => 15000, "assistant/complete" => 10000, "assistant/verify" => 3000, _ => 40000 };
         var reserve = path switch { "assistant/plan" or "assistant/retrieve" => 18000,
             "assistant/step" when body is AgentStepRequest { ForceFinal: false } => 18000,
             "assistant/step" or "assistant/complete" => 8000, "assistant/verify" => 5000, _ => 0 };

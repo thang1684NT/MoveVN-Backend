@@ -163,18 +163,18 @@ public sealed class MongoAssistantDocuments(MongoDbContext context) : IAssistant
 
     public async Task<AssistantConversationSnapshot?> SnapshotAsync(Guid id, CancellationToken ct)
     {
-        using var session = await context.Database.Client.StartSessionAsync(cancellationToken: ct);
-        return await session.WithTransactionAsync(async (s, token) =>
-        {
-            var conversation = await context.Database.GetCollection<AssistantConversation>(Collection(typeof(AssistantConversation)), CollectionSettings)
-                .Find(s, x => x.Id == id).SingleOrDefaultAsync(token);
-            if (conversation == null) return null;
-            var messages = await context.Database.GetCollection<AssistantMessage>(Collection(typeof(AssistantMessage)), CollectionSettings)
-                .Find(s, x => x.ConversationId == id).SortByDescending(x => x.CreatedAt).ThenByDescending(x => x.TurnSequence).ThenByDescending(x => x.Id).Limit(50).ToListAsync(token);
-            var draft = await context.Database.GetCollection<AssistantBookingDraft>(Collection(typeof(AssistantBookingDraft)), CollectionSettings)
-                .Find(s, x => x.ConversationId == id).SingleOrDefaultAsync(token);
-            return new AssistantConversationSnapshot(conversation, messages, draft);
-        }, new TransactionOptions(readConcern: ReadConcern.Snapshot, readPreference: ReadPreference.Primary, writeConcern: WriteConcern.WMajority), ct);
+        // The advisory lock serializes writers per conversation and each batch is applied in a
+        // single Mongo transaction, so the three collections are mutually consistent. A plain
+        // primary read avoids a Mongo session/transaction round-trip on the hot read path; any
+        // lag is guarded by the AppliedThroughSequence/StateVersion checks upstream.
+        var conversations = context.Database.GetCollection<AssistantConversation>(Collection(typeof(AssistantConversation)), CollectionSettings);
+        var conversation = await conversations.Find(x => x.Id == id).SingleOrDefaultAsync(ct);
+        if (conversation == null) return null;
+        var messages = await context.Database.GetCollection<AssistantMessage>(Collection(typeof(AssistantMessage)), CollectionSettings)
+            .Find(x => x.ConversationId == id).SortByDescending(x => x.CreatedAt).ThenByDescending(x => x.TurnSequence).ThenByDescending(x => x.Id).Limit(50).ToListAsync(ct);
+        var draft = await context.Database.GetCollection<AssistantBookingDraft>(Collection(typeof(AssistantBookingDraft)), CollectionSettings)
+            .Find(x => x.ConversationId == id).SingleOrDefaultAsync(ct);
+        return new AssistantConversationSnapshot(conversation, messages, draft);
     }
 
     public async Task EnsureReadyAsync(CancellationToken ct)

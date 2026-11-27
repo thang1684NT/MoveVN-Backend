@@ -88,7 +88,7 @@ public static class ApplicationBuilderExtensions
         }
         catch (Exception ex)
         {
-            app.Logger.LogWarning(ex, "Skipped MongoDB index creation: MongoDB is unavailable.");
+            app.Logger.LogWarning(ex, "MongoDB index initialization failed; some indexes may not have been created.");
         }
 
         if (!app.Configuration.GetValue<bool>("Assistant:StorageMaintenance"))
