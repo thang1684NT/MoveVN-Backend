@@ -17,6 +17,7 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
         AssistantStateReducer.Normalize(state);
         var latest = history[^1].Content;
         var turn = AssistantTurnExecution.Current;
+        if (turn != null) turn.UnderstoodSearchMessageId = null;
         var acceptedAt = turn?.AcceptedAt ?? DateTime.UtcNow;
         var remainingMs = Math.Min(6000, turn?.ReasoningRemainingMs ?? 6000);
         if (remainingMs <= 0) throw new AssistantProviderException("AI_TIMEOUT");
@@ -63,9 +64,26 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
                 if (buffer.Length + read > 128 * 1024) throw new AssistantProviderException("AI_INVALID_RESPONSE");
                 buffer.Write(chunk, 0, read);
             }
-            if (!response.IsSuccessStatusCode) throw new AssistantProviderException(response.StatusCode switch {
-                HttpStatusCode.TooManyRequests => "AI_RATE_LIMITED", HttpStatusCode.GatewayTimeout => "AI_TIMEOUT",
-                HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "AI_INVALID_KEY", _ => "AI_PROVIDER_ERROR" });
+            if (!response.IsSuccessStatusCode)
+            {
+                var code = response.StatusCode switch {
+                    HttpStatusCode.TooManyRequests => "AI_RATE_LIMITED", HttpStatusCode.GatewayTimeout => "AI_TIMEOUT",
+                    HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden => "AI_INVALID_KEY", _ => "AI_PROVIDER_ERROR" };
+                // Preserve machine diagnostics from the bounded internal response;
+                // provider prose and arbitrary codes must never reach the client.
+                try
+                {
+                    using var error = JsonDocument.Parse(buffer.ToArray());
+                    if (error.RootElement.ValueKind == JsonValueKind.Object
+                        && error.RootElement.TryGetProperty("detail", out var detail) && detail.ValueKind == JsonValueKind.String
+                        && detail.GetString() is string known
+                        && new[] { "AI_UNAVAILABLE", "AI_INVALID_KEY", "AI_RATE_LIMITED", "AI_TIMEOUT", "AI_PROVIDER_ERROR",
+                            "AI_INPUT_TOO_LARGE", "AI_INVALID_RESPONSE", "AI_REQUEST_REJECTED", "AI_TOOLS_UNSUPPORTED" }.Contains(known))
+                        code = known;
+                }
+                catch (JsonException) { }
+                throw new AssistantProviderException(code);
+            }
             buffer.Position = 0;
             var result = (await JsonNode.ParseAsync(buffer, cancellationToken: budget.Token))?.AsObject()
                 ?? throw new AssistantProviderException("AI_INVALID_RESPONSE");
@@ -76,6 +94,8 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
             foreach (var (slot, value) in updates)
             {
                 var mapped = Map(slot, latest, state);
+                if (slot == "car_type" && Text(value) is string carType
+                    && (carType.Equals("Car", StringComparison.OrdinalIgnoreCase) || carType.Equals("Motorbike", StringComparison.OrdinalIgnoreCase))) continue;
                 if (mapped == null) continue; // Identity/contact and booking mutations are not filter state.
                 JsonNode? converted = value?.DeepClone();
                 if (value != null)
@@ -112,6 +132,7 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
             var intent = Text(result["intent"]);
             if (intent is { Length: > 0 and <= 80 } && intent.All(character => char.IsAsciiLetterUpper(character) || character is '_' || char.IsDigit(character)))
                 state.LastIntent = intent;
+            AssistantReadPlan.Observe(turn, history, result);
             return state;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { throw new AssistantProviderException("AI_TIMEOUT"); }
@@ -130,9 +151,18 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
         var filters = state.ActiveFilters;
         var result = new JsonObject();
         foreach (var (filter, slot) in new Dictionary<string, string> {
-            ["province"] = "pickup_location", ["keyword"] = "car_name", ["fuelType"] = "fuel_type",
+            ["province"] = "pickup_location", ["keyword"] = "car_name", ["fuelType"] = "fuel_type", ["bodyType"] = "car_type",
             ["priceFrom"] = "min_price", ["dailyPriceTo"] = "max_price", ["priceTo"] = "budget" })
-            if (filters[filter] != null) result[slot] = filters[filter]!.DeepClone();
+            if (filters[filter] != null)
+            {
+                // Monetary filters can be stored as decimal JSON (1500000.0).
+                // Python's strict Money contract expects an integer token.
+                if (slot is "min_price" or "max_price" or "budget"
+                    && decimal.TryParse(Text(filters[filter]), NumberStyles.Number, CultureInfo.InvariantCulture, out var money)
+                    && money is >= 0 and <= 1_000_000_000 && decimal.Truncate(money) == money)
+                    result[slot] = decimal.ToInt32(money);
+                else result[slot] = filters[filter]!.DeepClone();
+            }
         if (int.TryParse(Text(filters["seatsMin"]), out var seats)) result["seat_count"] = seats;
         if (Text(filters["transmission"]) is string transmission) result["transmission"] = transmission.ToLowerInvariant() switch {
             "automatic" or "at" => "automatic", "manual" or "mt" => "manual", _ => null };
@@ -150,7 +180,7 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
     }
 
     private static string? Map(string slot, string latest, ConversationState state) => slot switch {
-        "seat_count" => "seatsMin", "pickup_location" => "province", "transmission" => "transmission", "fuel_type" => "fuelType",
+        "seat_count" => "seatsMin", "pickup_location" => "province", "transmission" => "transmission", "fuel_type" => "fuelType", "car_type" => "bodyType",
         "min_price" => "priceFrom", "car_id" => "focusVehicleId",
         "start_date" or "start_time" => "startAt", "end_date" or "end_time" => "endAt",
         "max_price" or "budget" => Daily(latest) ? "dailyPriceTo" : state.ActiveFilters["dailyPriceTo"] != null && state.ActiveFilters["priceTo"] == null

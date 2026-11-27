@@ -93,7 +93,7 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
                   SeatCount = variant?.SeatCount, Transmission = variant?.Transmission, FuelType = variant?.FuelType };
                 break;
             case "vehicles.search":
-                Allow(call.Arguments, "keyword", "type", "province", "priceFrom", "priceTo", "dailyPriceTo", "startDate", "endDate", "page", "seatCount", "transmission", "fuelType", "sortBy");
+                Allow(call.Arguments, "keyword", "type", "province", "district", "priceFrom", "priceTo", "dailyPriceTo", "startDate", "endDate", "page", "seatCount", "transmission", "fuelType", "bodyType", "sortBy");
                 var from = Money(call.Arguments, "priceFrom");
                 var to = Money(call.Arguments, "priceTo");
                 var dailyTo = Money(call.Arguments, "dailyPriceTo");
@@ -114,25 +114,41 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
                 if (searchPage is < 1 or > 1000) throw Invalid();
                 var sort = Text(call.Arguments, "sortBy");
                 if (sort is not (null or "price_asc" or "price_desc")) throw Invalid();
-                if (Text(call.Arguments, "type") is not (null or "Car")) throw Invalid();
-                var filters = new PublicVehicleAiSearchFilters { Type = "Car",
+                var vehicleType = Text(call.Arguments, "type");
+                if (vehicleType is not (null or "Car" or "Motorbike")) throw Invalid();
+                var filters = new PublicVehicleAiSearchFilters { Type = vehicleType ?? "Car",
                     Province = Text(call.Arguments, "province"), PriceFrom = from, PriceTo = to,
                     StartDate = start, EndDate = end, SeatCount = Text(call.Arguments, "seatCount"),
-                    Transmission = Text(call.Arguments, "transmission"), FuelType = Text(call.Arguments, "fuelType") };
+                    Transmission = Text(call.Arguments, "transmission"), FuelType = Text(call.Arguments, "fuelType"),
+                    District = Text(call.Arguments, "district"), BodyType = Text(call.Arguments, "bodyType") };
+                var keyword = Text(call.Arguments, "keyword") ?? "";
+                var semanticQuery = string.Join(" ", new[] { keyword, AssistantTurnExecution.Current?.LatestMessage }
+                    .Where(x => !string.IsNullOrWhiteSpace(x)));
+                if (semanticQuery.Length > 1000) semanticQuery = semanticQuery[..1000];
                 var search = await vehicles.SearchWithAiAsync(new PublicVehicleAiSearchRequest {
-                    Query = Text(call.Arguments, "keyword") ?? "", CurrentFilters = filters, FiltersAreAuthoritative = true,
+                    Query = keyword, SemanticQuery = semanticQuery.Length > 0 ? semanticQuery : null,
+                    CurrentFilters = filters, FiltersAreAuthoritative = true,
                     Page = (int)searchPage, PageSize = 5, SortBy = sort }, ct);
-                var cards = new List<AssistantVehicleCard>();
-                foreach (var x in search.Result.Items.Take(5))
+                var items = search.Result.Items.Take(5).ToList();
+                var isEnglish = AssistantLanguage.Current == "en";
+                var featureNames = new Dictionary<long, List<string>>();
+                if (items.Count > 0)
                 {
-                    // Recheck publication and hydrate only public specifications.
-                    var detail = await vehicles.GetVehicleDetailAsync(x.Id, AssistantLanguage.Current, ct);
-                    var spec = detail.VariantId.HasValue ? await db.VehicleModelVariant.AsNoTracking().SingleOrDefaultAsync(v => v.Id == detail.VariantId, ct) : null;
+                    var ids = items.Select(x => x.Id).ToList();
+                    var rows = await db.VehicleFeatureMapping.AsNoTracking()
+                        .Where(fm => ids.Contains(fm.VehicleId))
+                        .Select(fm => new { fm.VehicleId, Name = isEnglish && fm.Feature!.NameEn != null ? fm.Feature!.NameEn : fm.Feature!.Name })
+                        .ToListAsync(ct);
+                    featureNames = rows.GroupBy(r => r.VehicleId).ToDictionary(g => g.Key, g => g.Select(r => r.Name ?? "").ToList());
+                }
+                var cards = new List<AssistantVehicleCard>();
+                foreach (var x in items)
+                {
                     cards.Add(new(x.Id, x.BrandName, x.ModelName, x.Year, x.VehicleType, x.PricePerDay, x.AreaName, x.FeaturedImage) {
                         TotalDynamicPrice = search.AppliedFilters.StartDate.HasValue ? x.TotalDynamicPrice : null,
                         RentalDays = search.AppliedFilters.StartDate.HasValue ? x.RentalDays : null,
-                        SeatCount = spec?.SeatCount, Transmission = spec?.Transmission, FuelType = spec?.FuelType,
-                        Features = detail.Features.Select(f => f.Name).ToList() });
+                        SeatCount = x.SeatCount, Transmission = x.Transmission, FuelType = x.FuelType,
+                        Features = featureNames.TryGetValue(x.Id, out var names) ? names : [] });
                 }
                 result = new AssistantVehicleSearchResult(cards, search.Result.TotalCount, (int)searchPage,
                     searchPage * 5 < search.Result.TotalCount, cards.Count == 0 ? "empty" : "success",

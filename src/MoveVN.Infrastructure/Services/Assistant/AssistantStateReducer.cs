@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Modules.Assistant;
+using MoveVN.Application.Common.Helpers;
 
 namespace MoveVN.Infrastructure.Services.Assistant;
 
@@ -11,7 +12,7 @@ namespace MoveVN.Infrastructure.Services.Assistant;
 public static class AssistantStateReducer
 {
     private static readonly HashSet<string> allowed = ["keyword", "type", "province", "district", "priceFrom", "priceTo", "dailyPriceTo",
-        "startAt", "endAt", "page", "seatsMin", "transmission", "fuelType", "sortBy", "brandId", "focusVehicleId"];
+        "startAt", "endAt", "page", "seatsMin", "transmission", "fuelType", "bodyType", "sortBy", "brandId", "focusVehicleId"];
     private static readonly JsonElement searchProperties = ToolRegistry.Schemas("Customer").Single(schema => schema.Name == "vehicles.search").Parameters.GetProperty("properties");
     private static readonly Dictionary<string, string> legacyAliases = new() {
         ["startDate"] = "startAt", ["endDate"] = "endAt", ["seatCount"] = "seatsMin" };
@@ -39,6 +40,18 @@ public static class AssistantStateReducer
             if (!allowed.Contains(key) || key == "focusVehicleId") { state.ActiveFilters.Remove(key); continue; }
             var value = state.ActiveFilters[key];
             if (value == null) { state.ActiveFilters.Remove(key); continue; }
+            if (CategoryField(key) is { } category)
+            {
+                try { state.ActiveFilters[key] = VehicleSearchValues.Category(Text(value), category); }
+                catch (ValidationException)
+                {
+                    state.InferredCandidates[key] = value.DeepClone();
+                    state.ActiveFilters.Remove(key);
+                    state.Memory.BlockedFields.RemoveAll(field => field.Field == key);
+                    state.Memory.BlockedFields.Add(new(key, "filter_value", state.SlotEvidence.GetValueOrDefault(key)?.SourceMessageId ?? Guid.Empty));
+                    continue;
+                }
+            }
             if (key is "seatsMin" or "page" or "brandId")
             {
                 if (int.TryParse(Text(value), out var integer) && integer > 0) state.ActiveFilters[key] = integer;
@@ -62,9 +75,22 @@ public static class AssistantStateReducer
             if (!result.ContainsKey(native) && result.ContainsKey(legacy)) result[native] = result[legacy]?.DeepClone();
             result.Remove(legacy);
         }
-        if (!evidence && result["seatsMin"] != null && int.TryParse(Text(result["seatsMin"]), out var seats)) result["seatsMin"] = seats;
+        if (!evidence && result["seatsMin"] != null)
+            try
+            {
+                var seats = VehicleSearchValues.Seats(Text(result["seatsMin"]));
+                if (seats != null) result["seatsMin"] = int.Parse(seats.TrimStart('>', '='), CultureInfo.InvariantCulture);
+            }
+            catch (ValidationException) { /* Invalid explicit counts must be clarified, not silently widened. */ }
+        if (!evidence)
+            foreach (var key in result.Select(x => x.Key).ToArray())
+                if (result[key] != null && CategoryField(key) is { } category)
+                    try { result[key] = VehicleSearchValues.Category(Text(result[key]), category); }
+                    catch (ValidationException) { /* Keep the proposal for explicit clarification below. */ }
         return result;
     }
+
+    private static string? CategoryField(string key) => key switch { "type" => "type", "fuelType" => "fuel", "transmission" => "transmission", "bodyType" => "body", _ => null };
 
     public static ConversationState Apply(ConversationState state, JsonObject patch, string latest,
         Guid? messageId = null, long? turnSequence = null, JsonObject? evidence = null, DateTime? acceptedAt = null)
@@ -76,6 +102,8 @@ public static class AssistantStateReducer
         var accepted = acceptedAt ?? AssistantTurnExecution.Current?.AcceptedAt ?? DateTime.UtcNow;
         var oldDates = new[] { "startAt", "endAt" }.ToDictionary(key => key, key => state.ActiveFilters[key]?.DeepClone());
         var oldDateEvidence = new[] { "startAt", "endAt" }.ToDictionary(key => key, key => state.SlotEvidence.GetValueOrDefault(key));
+        var oldProvince = state.ActiveFilters.ContainsKey("province") ? Text(state.ActiveFilters["province"]) : null;
+        var provinceChanged = false;
         foreach (var (key, value) in patch)
         {
             if (!allowed.Contains(key)) continue;
@@ -83,6 +111,24 @@ public static class AssistantStateReducer
             var origin = Text(proof?["origin"]);
             var span = Text(proof?["evidence_text"]) ?? Text(proof?["evidenceText"]);
             var validSpan = span == null || latest.Normalize().Contains(span.Normalize(), StringComparison.Ordinal);
+            if (value != null && (CategoryField(key) != null || key == "seatsMin"))
+            {
+                try
+                {
+                    if (key == "seatsMin") VehicleSearchValues.Seats(Text(value));
+                    else VehicleSearchValues.Category(Text(value), CategoryField(key)!);
+                }
+                catch (ValidationException)
+                {
+                    state.InferredCandidates[key] = value.DeepClone();
+                    if (validSpan && origin is not ("assumed" or "legacy_unverified"))
+                    {
+                        state.Memory.BlockedFields.RemoveAll(field => field.Field == key);
+                        state.Memory.BlockedFields.Add(new(key, "filter_value", messageId ?? Guid.Empty));
+                    }
+                    continue;
+                }
+            }
             var current = key == "focusVehicleId" ? JsonValue.Create(state.FocusVehicleId) : state.ActiveFilters[key];
             if (key is "startAt" or "endAt" && state.SlotEvidence.TryGetValue(key, out var acceptedProof)
                 && acceptedProof.Origin is "inferred" or "derived"
@@ -90,13 +136,16 @@ public static class AssistantStateReducer
                     || turnSequence is > 0 && acceptedProof.SourceTurnSequence == turnSequence))
                 continue; // The same user's relative instruction is applied once across NLU/planner/agent passes.
             if (JsonNode.DeepEquals(current, value)
-                && !(value != null && (key is "startAt" or "endAt") && ExplicitTime(text, Text(value)!))) continue;
+                && !(value != null && (key is "startAt" or "endAt")
+                    && (ExplicitTime(text, Text(value)!) || ProvesValue(state, key, value, text, accepted, out _)))
+                && !(value != null && key == "seatsMin" && ProvesValue(state, key, value, text, accepted, out _))) continue;
             if (value == null)
             {
                 if (!validSpan || !ClearRequested(key, text, current)) continue;
                 if (key == "focusVehicleId") state.FocusVehicleId = null;
                 else state.ActiveFilters.Remove(key);
                 state.InferredCandidates.Remove(key);
+                state.Memory.BlockedFields.RemoveAll(field => field.Field == key && field.Reason == "filter_value");
                 state.SlotEvidence[key] = new("user_provided", "Confirmed", messageId, turnSequence,
                     AssistantInputPolicy.Redact(span ?? latest), DateTime.UtcNow);
                 continue;
@@ -108,16 +157,38 @@ public static class AssistantStateReducer
             if (!verified)
             {
                 state.InferredCandidates[key] = value.DeepClone();
+                if (key is "fuelType" or "transmission" or "bodyType" && current != null && !JsonNode.DeepEquals(current, value)
+                    && validSpan && origin is not ("assumed" or "legacy_unverified"))
+                {
+                    state.Memory.BlockedFields.RemoveAll(field => field.Field == key);
+                    state.Memory.BlockedFields.Add(new(key, "filter_value", messageId ?? Guid.Empty));
+                }
                 continue;
             }
             if (key == "focusVehicleId") state.FocusVehicleId = long.Parse(Text(value)!, CultureInfo.InvariantCulture);
             else state.ActiveFilters[key] = value.DeepClone();
-            var precision = key is "startAt" or "endAt" && !ExplicitTime(text, Text(value)!) ? "DateOnly" : null;
-            var confirmation = derived || precision != null ? "Unconfirmed" : "Confirmed";
+            if (key == "province") provinceChanged = oldProvince != null && !string.Equals(oldProvince, Text(value), StringComparison.Ordinal);
+            state.Memory.BlockedFields.RemoveAll(field => field.Field == key && field.Reason == "filter_value");
+            var precision = key == "seatsMin"
+                ? (Regex.IsMatch(text, @"\b(?:it nhat|toi thieu|at least|minimum(?: of)?|tu)\s+(?:\d{1,2}|mot|hai|ba|bon|nam|sau|bay|tam|chin|muoi)\s*(?:cho|ghe|seats?|seaters?|nguoi|people)\b") ? "MinimumSeats" : "ExactSeats")
+                : key is "startAt" or "endAt" && !ExplicitTime(text, Text(value)!) ? "DateOnly" : null;
+            var confirmation = derived || precision == "DateOnly" ? "Unconfirmed" : "Confirmed";
             var verifiedOrigin = key == "type" ? "system_verified" : derived ? "inferred" : "user_provided";
             state.SlotEvidence[key] = new(verifiedOrigin, confirmation,
                 messageId, turnSequence, AssistantInputPolicy.Redact(span ?? latest), DateTime.UtcNow, precision);
             state.InferredCandidates.Remove(key);
+        }
+        // A budget stated for one market must not silently constrain a different
+        // city the customer has just re-targeted.
+        if (provinceChanged && !patch.Any(pair => pair.Key is "priceFrom" or "priceTo" or "dailyPriceTo" && pair.Value != null))
+        {
+            foreach (var priceKey in new[] { "priceFrom", "priceTo", "dailyPriceTo" })
+            {
+                state.ActiveFilters.Remove(priceKey);
+                state.InferredCandidates.Remove(priceKey);
+                state.SlotEvidence.Remove(priceKey);
+                state.Memory.BlockedFields.RemoveAll(field => field.Field == priceKey);
+            }
         }
         if (DateTimeOffset.TryParse(Text(state.ActiveFilters["startAt"]), out var start)
             && DateTimeOffset.TryParse(Text(state.ActiveFilters["endAt"]), out var end) && end <= start)
@@ -139,16 +210,30 @@ public static class AssistantStateReducer
         var folded = AssistantInputPolicy.Fold(raw);
         switch (key)
         {
-            case "type": return raw == "Car"; // Fixed product boundary, never a customer authorization.
+            case "type": return raw == "Car" // The default browsing class needs no customer evidence.
+                || raw == "Motorbike" && (PositiveMatch(text, VehicleSearchValues.EvidencePattern("type", raw))
+                    || PositiveMatch(text, @"\b(?:xe so(?!\s+san)|xe ga|tay ga|xe tay ga|scooter|underbone|mo to|xe mo to)\b"));
             case "seatsMin":
-                return int.TryParse(raw, out var seats) && seats is >= 1 and <= 50 && PositiveMatch(text, $@"(?<!\d){seats}[\s-]*(?:cho\b|c\b|seats?\b|seaters?\b)");
+                if (!int.TryParse(raw, out var seats) || seats is < 1 or > 50) return false;
+                var spoken = seats switch { 1 => "mot", 2 => "hai", 3 => "ba", 4 => "bon|tu", 5 => "nam", 6 => "sau", 7 => "bay", 8 => "tam", 9 => "chin", 10 => "muoi", _ => "(?!)" };
+                return PositiveMatch(text, $@"(?<!\w)(?:{seats}|{spoken})[\s-]*(?:cho\b|ghe\b|c\b|seats?\b|seaters?\b|nguoi\b|people\b|passengers?\b)");
             case "transmission":
                 if (AssistantNaturalInput.RejectsTransmission(text, raw)) return false;
-                return folded is "automatic" or "at" ? PositiveMatch(text, @"\b(?:tu dong|automatic)\b") || PositiveMatch(text, @"\b(?:transmission|hop so)\s+at\b")
-                    : folded is "manual" or "mt" && PositiveMatch(text, @"\b(?:so san|manual|mt)\b");
+                if (raw.Contains(','))
+                {
+                    var alternatives = raw.Split(',');
+                    if (alternatives.ToHashSet().SetEquals(new[] { "Automatic", "CVT", "DCT" })
+                        && PositiveMatch(text, VehicleSearchValues.EvidencePattern("transmission", "Automatic", "at", "san"))) return true;
+                    return alternatives.All(value => ProvesValue(state, key, JsonValue.Create(value)!, text, accepted, out _));
+                }
+                return PositiveMatch(text, VehicleSearchValues.EvidencePattern("transmission", raw, "at", "san"))
+                    || folded == "automatic" && PositiveMatch(text, @"\b(?:transmission|hop so)\s+at\b");
             case "fuelType":
-                var term = folded switch { "electric" => "dien|electric|ev", "gasoline" => "xang|gasoline|petrol", "diesel" => "dau|diesel", "hybrid" => "hybrid", _ => null };
-                return term != null && PositiveMatch(text, $@"\b(?:{term})\b");
+                if (raw.Contains(',')) return raw.Split(',').All(fuel => ProvesValue(state, key, JsonValue.Create(fuel)!, text, accepted, out _));
+                return PositiveMatch(text, VehicleSearchValues.EvidencePattern("fuel", raw));
+            case "bodyType": return raw.Contains(',')
+                ? raw.Split(',').All(value => ProvesValue(state, key, JsonValue.Create(value)!, text, accepted, out _))
+                : PositiveMatch(text, VehicleSearchValues.EvidencePattern("body", raw));
             case "province":
                 folded = Regex.Replace(folded, @"^(?:thanh pho|tinh|tp[.]?)\s*", "", RegexOptions.None, TimeSpan.FromMilliseconds(50));
                 return ContainsWords(text, folded) || folded == "ho chi minh" && Match(text, @"\b(?:hcm|hcmc|sai gon|saigon|tphcm)\b")
@@ -269,7 +354,7 @@ public static class AssistantStateReducer
             || Match(text, @"\b(?:any transmission|either transmission|hop so nao cung duoc|khong yeu cau hop so)\b"))) return true;
         var target = key switch { "priceFrom" or "priceTo" or "dailyPriceTo" => "gia|ngan sach|budget|price", "seatsMin" => "cho|seats?",
             "province" or "district" => "khu vuc|dia diem|tinh|thanh pho|location", "transmission" => "hop so|tu dong|so san|transmission",
-            "fuelType" => "nhien lieu|dien|xang|dau|fuel", "startAt" or "endAt" => "ngay|thoi gian|date",
+            "fuelType" => "nhien lieu|dien|xang|dau|fuel", "bodyType" => "kieu dang|dang xe|body type|body style", "startAt" or "endAt" => "ngay|thoi gian|date",
             "keyword" => "tu khoa|hang xe|dong xe|keyword", "focusVehicleId" => "xe da chon|lua chon|selected", _ => null };
         return target != null && Match(text, $@"\b(?:bo|xoa|khong gioi han|khong can(?: loc)?|khong con|clear|remove|no limit on)\s+(?:(?:gioi han|dieu kien|rang buoc|loc|yeu cau|muc|ve|theo|so|the|a|limit|on|filter|for)\s+){{0,4}}(?:{target})\b");
     }
@@ -279,11 +364,18 @@ public static class AssistantStateReducer
         text = Regex.Replace(text, @"\b\d{1,3}(?:[.,]\d{3})+\b", match => match.Value.Replace(",", "").Replace(".", ""));
         foreach (Match match in Regex.Matches(text, @"(?<![\d/])(\d+(?:[.,]\d+)?)\s*(trieu|million|thousand|tr|cu|k|nghin|ngan|vnd|dong)?(?:\s*(\d{1,3}))?", RegexOptions.None, TimeSpan.FromMilliseconds(50)))
         {
-            if (Match(text[Math.Max(0, match.Index - 25)..match.Index], @"\b(?:not|khong|dung)\s*$")) continue;
+            var prefix = text[Math.Max(0, match.Index - 40)..match.Index];
+            if (Match(prefix, @"\b(?:not|khong|dung|am|negative)\s*$")) continue;
+            var minus = Regex.Match(prefix, @"[-−]\s*$", RegexOptions.None, TimeSpan.FromMilliseconds(50));
+            // Preserve range separators (500k - 1500k), but never drop a unary
+            // minus and treat an impossible negative budget as positive evidence.
+            if (minus.Success && !Match(prefix[..minus.Index], @"\d\s*(?:trieu|million|thousand|tr|cu|k|nghin|ngan|vnd|dong)?\s*$")) continue;
             var unit = match.Groups[2].Value;
             if (unit.Length == 0 && !Match(text, @"\b(?:gia|ngan sach|budget|vnd|dong)\b")) continue;
             if (!decimal.TryParse(match.Groups[1].Value.Replace(',', '.'), NumberStyles.Number, CultureInfo.InvariantCulture, out var number)) continue;
-            number *= unit is "trieu" or "tr" or "cu" or "million" ? 1000000 : unit is "k" or "nghin" or "ngan" or "thousand" ? 1000 : 1;
+            var multiplier = unit is "trieu" or "tr" or "cu" or "million" ? 1000000 : unit is "k" or "nghin" or "ngan" or "thousand" ? 1000 : 1;
+            if (number > 1_000_000_000m / multiplier) continue;
+            number *= multiplier;
             if (unit is "trieu" or "tr" && match.Groups[3].Success)
                 number += decimal.Parse("0." + match.Groups[3].Value, CultureInfo.InvariantCulture) * 1000000;
             if (number == value) return true;

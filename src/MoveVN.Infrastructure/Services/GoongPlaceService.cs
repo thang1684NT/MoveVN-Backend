@@ -33,7 +33,7 @@ public class GoongPlaceService : IGoongPlaceService
             return new GoongPlaceAutocompleteResponse();
         }
 
-        var uri = BuildUri("/v2/place/autocomplete", new Dictionary<string, string?>
+        var uri = BuildUri("/Place/AutoComplete", new Dictionary<string, string?>
         {
             ["input"] = input.Trim(),
             ["limit"] = Math.Clamp(limit, 1, 10).ToString(),
@@ -79,7 +79,7 @@ public class GoongPlaceService : IGoongPlaceService
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["placeId is required."]);
         }
 
-        var uri = BuildUri("/v2/place/detail", new Dictionary<string, string?>
+        var uri = BuildUri("/Place/Detail", new Dictionary<string, string?>
         {
             ["place_id"] = placeId.Trim(),
             ["has_deprecated_administrative_unit"] = "true"

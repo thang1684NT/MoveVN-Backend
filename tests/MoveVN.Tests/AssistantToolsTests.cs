@@ -23,6 +23,9 @@ public class AssistantToolsTests
     public async Task Search_uses_ai_pipeline_preserves_filters_and_authoritative_prices(bool dated)
     {
         await using var db = Db();
+        db.VehicleFeature.Add(new() { Id = 1, Name = "ABS", NameEn = "ABS", VehicleType = "Car" });
+        db.VehicleFeatureMapping.Add(new() { VehicleId = 42, FeatureId = 1 });
+        await db.SaveChangesAsync();
         var start = dated ? (DateTime?)new DateTime(2026, 10, 1, 1, 0, 0, DateTimeKind.Utc) : null;
         var end = start?.AddDays(2);
         var vehicles = Proxy<IPublicVehicleService>((method, args) =>

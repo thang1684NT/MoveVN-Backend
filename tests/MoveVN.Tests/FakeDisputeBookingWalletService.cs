@@ -9,7 +9,10 @@ internal sealed class FakeDisputeBookingWalletService : IBookingWalletService
     public decimal PayerWalletBalance { get; set; }
     public int SurchargeCollectionCalls { get; private set; }
     public int EscrowReleaseCalls { get; private set; }
+    public int TransferCalls { get; private set; }
+    public bool ForceTransferFailure { get; set; }
     public Dictionary<string, decimal> TransfersByKey { get; } = new();
+    public HashSet<string> CompletedTransferKeys { get; } = [];
 
     public Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default) => throw new NotImplementedException();
     public Task<decimal> GetOutstandingBalanceAsync(Booking booking, CancellationToken ct = default) => Task.FromResult(0m);
@@ -44,13 +47,25 @@ internal sealed class FakeDisputeBookingWalletService : IBookingWalletService
         DateTime occurredAt,
         CancellationToken ct = default)
     {
+        TransferCalls++;
+        if (CompletedTransferKeys.Contains(idempotencyKey))
+        {
+            return Task.FromResult(0m);
+        }
+        if (ForceTransferFailure)
+        {
+            ForceTransferFailure = false;
+            TransfersByKey[idempotencyKey] = 0m;
+            return Task.FromResult(0m);
+        }
         var requested = Math.Max(amount, 0m);
         var transferred = PayerWalletBalance >= requested ? requested : 0m;
         TransfersByKey[idempotencyKey] = transferred;
-        if (PayerWalletBalance >= requested)
+        if (transferred > 0m)
         {
             // Idempotency: lần chạy lại sau khi đã chuyển đủ sẽ trả 0.
-            PayerWalletBalance -= requested;
+            PayerWalletBalance -= transferred;
+            CompletedTransferKeys.Add(idempotencyKey);
         }
         return Task.FromResult(transferred);
     }

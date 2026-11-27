@@ -9,6 +9,14 @@ namespace MoveVN.Infrastructure.Services;
 
 public sealed class InspectionPdfGenerator : IInspectionPdfGenerator
 {
+    private static string PhotoLabel(string? category) => category switch
+    {
+        "Front" => "Mặt trước", "Rear" => "Mặt sau", "Left" => "Bên trái", "Right" => "Bên phải",
+        "FrontLeft" => "Góc trước trái", "FrontRight" => "Góc trước phải",
+        "RearLeft" => "Góc sau trái", "RearRight" => "Góc sau phải",
+        "Dashboard" => "Đồng hồ km / nhiên liệu / pin", "Interior" => "Tổng quan nội thất",
+        "Damage" => "Trầy xước / hư hỏng", _ => "Ảnh bổ sung"
+    };
     private static string Money(decimal amount) => amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " đ";
     private static string Date(DateTime value) => (value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime()).AddHours(7).ToString("dd/MM/yyyy HH:mm") + " (GMT+7)";
     public byte[] Generate(BookingResponse booking, InspectionReportResponse report, IReadOnlyDictionary<long, byte[]>? images = null)
@@ -91,6 +99,7 @@ public sealed class InspectionPdfGenerator : IInspectionPdfGenerator
                 {
                     c.Item().Text($"MoveVN - ẢNH BIÊN BẢN {(checkout ? "TRẢ" : "NHẬN")} XE").Bold().FontSize(15);
                     c.Item().Text($"Đơn {booking.BookingCode} | Phiên bản {report.Version} | Ảnh {number}/{report.Images.Count}");
+                    if (photo.PhotoCategory is not null) c.Item().Text(PhotoLabel(photo.PhotoCategory));
                 });
                 page.Content().Column(c =>
                 {

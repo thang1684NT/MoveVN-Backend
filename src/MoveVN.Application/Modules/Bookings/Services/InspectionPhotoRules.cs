@@ -15,6 +15,18 @@ namespace MoveVN.Application.Modules.Bookings.Services;
 /// </summary>
 public static class InspectionPhotoRules
 {
+    public const int MaxPhotos = 20;
+    public static readonly IReadOnlySet<string> PhotoCategories = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "Front", "Rear", "Left", "Right", "FrontLeft", "FrontRight", "RearLeft", "RearRight",
+        "Dashboard", "Interior", "Damage", "Other"
+    };
+
+    // Categories describe the user's choice; they never make a camera angle mandatory.
+    public static string? ValidateCategories(IReadOnlyCollection<InspectionImageUpload> images)
+        => images.Any(image => image.PhotoCategory is not null && !PhotoCategories.Contains(image.PhotoCategory))
+            ? "Góc chụp ảnh không hợp lệ." : null;
+
     /// <summary>Anh chup qua han nay thi bat buoc chup lai.</summary>
     public static readonly TimeSpan MaxPhotoAge = TimeSpan.FromHours(24);
 

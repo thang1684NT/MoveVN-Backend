@@ -136,7 +136,8 @@ public class DisputeService : IDisputeService
             return await GetDetailOrThrowAsync(dispute.Id, cancellationToken);
         }
         await NotifyStaffAsync(dispute, "Tranh chấp mới", $"Booking {booking.BookingCode} vừa có tranh chấp mới.", cancellationToken);
-        await NotifyUserAsync(OtherPartyId(booking, userId), dispute, "Booking có tranh chấp mới", $"Booking {booking.BookingCode} vừa được mở tranh chấp.", cancellationToken);
+        var newDisputeOtherParty = OtherPartyId(booking, userId);
+        await NotifyUserAsync(newDisputeOtherParty, dispute, "Booking có tranh chấp mới", $"Booking {booking.BookingCode} vừa được mở tranh chấp.", newDisputeOtherParty == booking.CustomerId ? "customer" : "owner", cancellationToken);
 
         return await GetDetailOrThrowAsync(dispute.Id, cancellationToken);
     }
@@ -289,7 +290,8 @@ public class DisputeService : IDisputeService
         }, cancellationToken);
 
         await NotifyStaffAsync(dispute, "Đã bổ sung bằng chứng", "Hồ sơ có bằng chứng mới.", cancellationToken);
-        await NotifyUserAsync(OtherPartyId(booking, userId), dispute, "Đã bổ sung bằng chứng", "Bên còn lại đã gửi phản hồi bằng chứng. Mở hồ sơ để xem trạng thái mới.", cancellationToken);
+        var evidenceOtherParty = OtherPartyId(booking, userId);
+        await NotifyUserAsync(evidenceOtherParty, dispute, "Đã bổ sung bằng chứng", "Bên còn lại đã gửi phản hồi bằng chứng. Mở hồ sơ để xem trạng thái mới.", evidenceOtherParty == booking.CustomerId ? "customer" : "owner", cancellationToken);
         return await GetDetailOrThrowAsync(dispute.Id, cancellationToken);
     }
 
@@ -396,6 +398,13 @@ public class DisputeService : IDisputeService
             return await GetDetailOrThrowAsync(id, cancellationToken);
         EnsureStatus(dispute, ["DecisionIssued"], "Tranh chấp hiện không chờ xác nhận kết quả.");
         EnsureFresh(dispute, request.UpdatedAt);
+        // Chỉ kiểm tra khi lượt chấp nhận này là lượt cuối và không còn phần trả ngoài
+        // (lúc đó settle mới thực sự chuyển tiền từ ví).
+        var completesAcceptance = booking.CustomerId == userId ? dispute.OwnerAccepted : dispute.CustomerAccepted;
+        if (completesAcceptance && dispute.ExternalSettlementAmount <= 0m)
+        {
+            await EnsurePayerCanSettleAsync(dispute, booking, cancellationToken);
+        }
         var now = DateTime.UtcNow;
         if (booking.CustomerId == userId) { dispute.CustomerAccepted = true; dispute.CustomerAcceptedAt = now; }
         else { dispute.OwnerAccepted = true; dispute.OwnerAcceptedAt = now; }
@@ -422,11 +431,6 @@ public class DisputeService : IDisputeService
     {
         var dispute = await GetMutableOrThrowAsync(id, cancellationToken);
         await EnsureNotTrafficFineAsync(dispute, cancellationToken);
-        if (dispute.Status != "AwaitingExternalSettlement")
-        {
-            throw new ValidationException(["Tranh chấp hiện không chờ xác nhận quyết toán."]);
-        }
-
         var booking = await _repository.GetBookingByIdAsync(dispute.BookingId, cancellationToken)
             ?? throw new NotFoundException("Booking not found.");
         var confirmationRole = actorRole;
@@ -451,7 +455,15 @@ public class DisputeService : IDisputeService
             throw new AppException(ErrorCode.FORBIDDEN);
         }
 
+        EnsureStatus(dispute, ["AwaitingExternalSettlement"], "Tranh chấp hiện không chờ xác nhận quyết toán.");
         EnsureFresh(dispute, request.UpdatedAt);
+        // Lượt xác nhận cuối sẽ chốt hồ sơ và chuyển tiền ví ngay sau đó, nên phải
+        // kiểm tra số dư trước khi ghi cờ — tránh rollback làm mất xác nhận đã lưu.
+        var completesExternalSettlement = confirmationRole == "Customer" ? dispute.OwnerExternalConfirmed : dispute.CustomerExternalConfirmed;
+        if (completesExternalSettlement)
+        {
+            await EnsurePayerCanSettleAsync(dispute, booking, cancellationToken);
+        }
         var now = DateTime.UtcNow;
         if (confirmationRole == "Customer")
         {
@@ -495,6 +507,9 @@ public class DisputeService : IDisputeService
         var oldStatus = dispute.Status;
         await _repository.ExecuteInTransactionAsync(async ct =>
         {
+            // Admin đóng hồ sơ vẫn phải tất toán phần ví đã quyết. Thiếu tiền thì báo lỗi
+            // rõ ràng và rollback, thay vì đóng xong rồi bị settle ghi đè trạng thái.
+            await EnsurePayerCanSettleAsync(dispute, booking, ct);
             var now = DateTime.UtcNow;
             CloseDispute(dispute, adminId, reason, now);
             await SettleResolvedDisputeAsync(dispute, booking, ct);
@@ -555,8 +570,8 @@ public class DisputeService : IDisputeService
             return;
         }
 
-        await NotifyUserAsync(booking.CustomerId, dispute, title, body, cancellationToken);
-        await NotifyUserAsync(booking.OwnerId, dispute, title, body, cancellationToken);
+        await NotifyUserAsync(booking.CustomerId, dispute, title, body, "customer", cancellationToken);
+        await NotifyUserAsync(booking.OwnerId, dispute, title, body, "owner", cancellationToken);
     }
 
     private async Task NotifyEvidenceTargetsAsync(Dispute dispute, string requestedFrom, string title, string body, CancellationToken cancellationToken)
@@ -569,24 +584,28 @@ public class DisputeService : IDisputeService
 
         if (requestedFrom is "Customer" or "Both")
         {
-            await NotifyUserAsync(booking.CustomerId, dispute, title, body, cancellationToken);
+            await NotifyUserAsync(booking.CustomerId, dispute, title, body, "customer", cancellationToken);
         }
 
         if (requestedFrom is "Owner" or "Both")
         {
-            await NotifyUserAsync(booking.OwnerId, dispute, title, body, cancellationToken);
+            await NotifyUserAsync(booking.OwnerId, dispute, title, body, "owner", cancellationToken);
         }
     }
 
     private async Task NotifyStaffAsync(Dispute dispute, string title, string body, CancellationToken cancellationToken)
     {
-        var staffIds = (await _repository.GetStaffUserIdsAsync(cancellationToken))
-            .Concat(await _repository.GetAdminUserIdsAsync(cancellationToken))
-            .Distinct();
+        var staffIds = (await _repository.GetStaffUserIdsAsync(cancellationToken)).Distinct().ToList();
+        var adminIds = (await _repository.GetAdminUserIdsAsync(cancellationToken)).Distinct().ToList();
 
-        foreach (var userId in staffIds)
+        foreach (var userId in staffIds.Except(adminIds))
         {
-            await NotifyUserAsync(userId, dispute, title, body, cancellationToken);
+            await NotifyUserAsync(userId, dispute, title, body, "staff", cancellationToken);
+        }
+
+        foreach (var userId in adminIds)
+        {
+            await NotifyUserAsync(userId, dispute, title, body, "admin", cancellationToken);
         }
     }
 
@@ -594,11 +613,11 @@ public class DisputeService : IDisputeService
     {
         foreach (var userId in await _repository.GetAdminUserIdsAsync(cancellationToken))
         {
-            await NotifyUserAsync(userId, dispute, title, body, cancellationToken);
+            await NotifyUserAsync(userId, dispute, title, body, "admin", cancellationToken);
         }
     }
 
-    private async Task NotifyUserAsync(long userId, Dispute dispute, string title, string body, CancellationToken cancellationToken)
+    private async Task NotifyUserAsync(long userId, Dispute dispute, string title, string body, string prefix, CancellationToken cancellationToken)
     {
         await _notificationService.CreateAsync(new CreateNotificationRequest
         {
@@ -610,7 +629,9 @@ public class DisputeService : IDisputeService
             {
                 disputeId = dispute.Id,
                 bookingId = dispute.BookingId,
-                status = dispute.Status
+                status = dispute.Status,
+                // Web đọc targetPath để điều hướng; mobile đọc disputeId trực tiếp.
+                targetPath = $"/{prefix}/disputes?disputeId={dispute.Id}"
             }),
             Channel = "InApp"
         }, cancellationToken);
@@ -643,6 +664,28 @@ public class DisputeService : IDisputeService
         return DisputeSettlementCalculator.Calculate(direction, settlementMethod, decisionAmount, payerWalletBalance);
     }
 
+    // Kiểm tra số dư ví TRƯỚC khi ghi nhận chấp nhận/xác nhận. Nhờ vậy không bao giờ
+    // rơi vào cảnh đã set cờ rồi mới phát hiện ví thiếu => rollback mất cờ của người dùng.
+    private async Task EnsurePayerCanSettleAsync(Dispute dispute, Booking booking, CancellationToken cancellationToken)
+    {
+        if (dispute.PlatformSettledAmount <= 0m || dispute.PlatformSettlementCompletedAt.HasValue)
+        {
+            return;
+        }
+
+        var payerUserId = dispute.CompensationDirection == "CustomerPaysOwner" ? booking.CustomerId : booking.OwnerId;
+        var balance = await _walletService.GetUserWalletBalanceAsync(payerUserId, cancellationToken);
+        if (balance >= dispute.PlatformSettledAmount)
+        {
+            return;
+        }
+
+        var missing = dispute.PlatformSettledAmount - balance;
+        throw new ValidationException([
+            $"Ví bên phải trả còn thiếu {missing:N0}đ để tất toán phần nội bộ. Vui lòng nạp thêm rồi xác nhận lại."
+        ]);
+    }
+
     private async Task SettleResolvedDisputeAsync(Dispute dispute, Booking booking, CancellationToken cancellationToken)
     {
         if (dispute.Status != "Resolved")
@@ -664,6 +707,12 @@ public class DisputeService : IDisputeService
             await CloseReportIfResolvedAsync(dispute, cancellationToken);
             return;
         }
+        // Đã chuyển phần ví ở lần settle trước (vd. hồ sơ được xác nhận lại) => không chuyển lần 2.
+        if (dispute.PlatformSettlementCompletedAt.HasValue)
+        {
+            await CloseReportIfResolvedAsync(dispute, cancellationToken);
+            return;
+        }
 
         var payerUserId = dispute.CompensationDirection == "CustomerPaysOwner" ? booking.CustomerId : booking.OwnerId;
         var payeeUserId = dispute.CompensationDirection == "CustomerPaysOwner" ? booking.OwnerId : booking.CustomerId;
@@ -679,23 +728,16 @@ public class DisputeService : IDisputeService
             now,
             cancellationToken);
 
-        // Ví đổi giữa lúc ra quyết định và lúc quyết toán: phần thiếu chuyển thành thanh toán
-        // ngoài, đưa hồ sơ về chờ xác nhận ngoài để không "in tiền" vào ví người thắng.
-        if (transferred < dispute.PlatformSettledAmount)
+        // Không tự đổi phần ví sang "trả ngoài": EnsurePayerCanSettleAsync đã chặn trước khi
+        // ghi nhận xác nhận, nên tới đây chỉ còn race hiếm. Fail to thay vì âm thầm đổi nghĩa vụ.
+        if (transferred != dispute.PlatformSettledAmount)
         {
-            if (dispute.CustomerExternalConfirmed || dispute.OwnerExternalConfirmed)
-                throw new ValidationException(["Ví bên phải trả chưa đủ phần bồi thường qua ví. Vui lòng nạp đủ ví rồi xác nhận lại; không cộng lại khoản đã thanh toán trực tiếp."]);
-            var shortfall = dispute.PlatformSettledAmount - transferred;
-            dispute.PlatformSettledAmount = transferred;
-            dispute.ExternalSettlementAmount = Math.Max(dispute.ExternalSettlementAmount + shortfall, 0m);
-            dispute.PlatformSettlementCompletedAt = transferred > 0m ? now : null;
-            dispute.Status = "AwaitingExternalSettlement";
-            dispute.ResolvedAt = null; dispute.ClosedAt = null; dispute.ClosedBy = null;
-            dispute.CustomerExternalConfirmed = dispute.OwnerExternalConfirmed = false;
-            dispute.CustomerExternalConfirmedAt = dispute.OwnerExternalConfirmedAt = null;
-            dispute.UpdatedAt = now;
-            _repository.Update(dispute);
+            throw new ValidationException([
+                "Không thể chuyển phần bồi thường qua ví. Vui lòng kiểm tra lại số dư ví của bên phải trả."
+            ]);
         }
+
+        dispute.PlatformSettlementCompletedAt = now;
         await CloseReportIfResolvedAsync(dispute, cancellationToken);
     }
 
@@ -719,6 +761,7 @@ public class DisputeService : IDisputeService
         dispute.AdminApprovedAmount = isAdmin ? dispute.CompensationAmount : null;
         dispute.PlatformSettledAmount = settlementBreakdown.PlatformAmount;
         dispute.ExternalSettlementAmount = settlementBreakdown.ExternalAmount;
+        dispute.PlatformSettlementCompletedAt = null;
         dispute.CustomerAccepted = dispute.OwnerAccepted = false;
         dispute.CustomerAcceptedAt = dispute.OwnerAcceptedAt = null;
         dispute.CustomerExternalConfirmed = dispute.OwnerExternalConfirmed = false;
@@ -755,10 +798,8 @@ public class DisputeService : IDisputeService
         dispute.ClosedBy = actorId;
         dispute.AdminCloseReason = adminReason;
         dispute.UpdatedAt = now;
-        if (dispute.PlatformSettledAmount > 0m && !dispute.PlatformSettlementCompletedAt.HasValue)
-        {
-            dispute.PlatformSettlementCompletedAt = now;
-        }
+        // PlatformSettlementCompletedAt chỉ được set sau khi chuyển ví thành công
+        // (xem SettleResolvedDisputeAsync) để dùng làm guard idempotency.
     }
 
     private static void EnsureNotResolved(Dispute dispute)

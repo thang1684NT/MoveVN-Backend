@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using MoveVN.Application.Modules.Assistant;
+using MoveVN.Application.Common.Helpers;
 
 namespace MoveVN.Infrastructure.Services.Assistant;
 
@@ -13,6 +14,8 @@ public static class AssistantConversationObligations
         state.Memory.BlockedFields ??= [];
         state.Memory.UnresolvedTopics ??= [];
         var text = AssistantNaturalInput.Normalize(content);
+        foreach (var (field, category) in new[] { ("fuelType", "fuel"), ("bodyType", "body") })
+            if (VehicleSearchValues.HasNegatedValue(text, category)) AddField(field, "filter_value");
         var dailyMinimum = AssistantNaturalInput.MinimumBudget(text) && Regex.IsMatch(text, @"per day|/day|daily|moi ngay|/ngay|mot ngay");
         if (dailyMinimum) AddField("dailyPriceFrom", "daily_minimum");
         if (AssistantLanguage.HasForeignCurrency(text)) AddField(Regex.IsMatch(text, @"per day|/day|daily|moi ngay|/ngay") ? "dailyPriceTo" : "priceTo", "currency");
@@ -52,9 +55,11 @@ public static class AssistantConversationObligations
             {
                 var number = money.Groups[1].Value;
                 number = Regex.IsMatch(number, @"^\d{1,3}(?:[.,]\d{3})+$") ? number.Replace(",", "").Replace(".", "") : number.Replace(',', '.');
-                if (decimal.TryParse(number, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount))
+                var multiplier = money.Groups[2].Value is "k" ? 1000 : money.Groups[2].Value is "trieu" or "tr" or "million" ? 1000000 : 1;
+                if (decimal.TryParse(number, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount)
+                    && amount <= 1_000_000_000m / multiplier)
                 {
-                    amount *= money.Groups[2].Value is "k" ? 1000 : money.Groups[2].Value is "trieu" or "tr" or "million" ? 1000000 : 1;
+                    amount *= multiplier;
                     var daily = Regex.IsMatch(text, @"per day|/day|daily|moi ngay|/ngay") || state.Memory.BlockedFields.Any(field => field.Field == "dailyPriceTo" && field.Reason == "currency");
                     var minimum = AssistantNaturalInput.MinimumBudget(text);
                     patch[minimum ? "priceFrom" : daily ? "dailyPriceTo" : "priceTo"] = amount;
@@ -86,7 +91,7 @@ public static class AssistantConversationObligations
     }
     public static string? PolicyQuery(ConversationState state) => state.Memory.UnresolvedTopics.Any(topic => topic.Key == "foreign_documents")
         ? "foreign visitor driving licence passport IDP international driving permit giấy phép lái xe nước ngoài " + string.Join(" ", state.Memory.UnresolvedTopics.Select(topic => topic.CountryHint).OfType<string>().Distinct()) : null;
-    public static bool SearchNeedsClarification(ConversationState state) => state.Memory.BlockedFields.Any(field => field.Reason is "preference" or "daily_minimum");
+    public static bool SearchNeedsClarification(ConversationState state) => state.Memory.BlockedFields.Any(field => field.Reason is "preference" or "daily_minimum" or "filter_value");
     public static JsonObject SearchFilters(ConversationState state, JsonObject? proposed = null)
     {
         var filters = (proposed ?? state.ActiveFilters).DeepClone().AsObject();
@@ -112,6 +117,7 @@ public static class AssistantConversationObligations
             "date" or "weekend" => locale == "en" ? "Which pickup and return dates do you mean (write both dates with the month in words or as YYYY-MM-DD)?" : "Bạn muốn nhận và trả xe vào hai ngày cụ thể nào?",
             "preference" => locale == "en" ? "Which transmission would you prefer, or should I leave it unrestricted?" : "Bạn muốn chọn hộp số nào, hay bỏ giới hạn hộp số?",
             "daily_minimum" => locale == "en" ? "Would you like to set a maximum daily budget, or a minimum budget for the whole trip?" : "Bạn muốn đặt ngân sách tối đa mỗi ngày, hay ngân sách tối thiểu cho cả chuyến?",
+            "filter_value" => locale == "en" ? "Could you clarify the filter you want, such as seats, fuel or transmission? I haven't confirmed that requirement yet." : "Bạn nói rõ tiêu chí muốn lọc giúp mình nhé, ví dụ số chỗ, nhiên liệu hoặc hộp số? Mình chưa xác định được điều kiện này.",
             _ => null };
         if (question == null && state.Memory.UnresolvedTopics.Count > 0)
             question = locale == "en" ? "Would you like staff to check your foreign driving-document eligibility?" : "Bạn muốn nhân viên kiểm tra điều kiện giấy phép lái xe nước ngoài giúp không?";
