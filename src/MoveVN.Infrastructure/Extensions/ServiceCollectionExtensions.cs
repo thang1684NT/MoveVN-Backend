@@ -225,6 +225,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<IAiSystemRepository, AiSystemRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionRepository, MoveVN.Infrastructure.Persistence.Repositories.PromotionRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionReportReader, MoveVN.Infrastructure.Persistence.Repositories.PromotionReportReader>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IOwnerPromotionParticipationRepository, MoveVN.Infrastructure.Persistence.Repositories.OwnerPromotionParticipationRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.ISponsorObligationRepository, MoveVN.Infrastructure.Persistence.Repositories.SponsorObligationRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IFeeReceivableRepository, MoveVN.Infrastructure.Persistence.Repositories.FeeReceivableRepository>();

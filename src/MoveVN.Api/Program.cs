@@ -338,6 +338,7 @@ recurringJobManager.AddOrUpdate<InspectionAutoConfirmJob>(
     new RecurringJobOptions { TimeZone = TimeZoneInfo.Utc });
 
 app.UseGlobalExceptionMiddleware();
+app.UseMiddleware<MoveVN.Api.Middleware.SecurityHeadersMiddleware>();
 app.Use(async (context, next) =>
 {
     if (app.Configuration.GetValue<bool>("Assistant:StorageMaintenance") &&
