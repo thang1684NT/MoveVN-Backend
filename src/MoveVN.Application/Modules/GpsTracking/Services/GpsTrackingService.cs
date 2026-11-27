@@ -11,6 +11,8 @@ using MoveVN.Application.Modules.GpsTracking.Interfaces;
 using MoveVN.Application.Modules.Locations.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
+using MoveVN.Application.Modules.SystemConfigs.DTOs;
+using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Documents;
 using MoveVN.Domain.Entities;
 
@@ -90,6 +92,7 @@ public class GpsTrackingService : IGpsTrackingService
     private readonly IOsrmMapMatcher _osrmMapMatcher;
     private readonly IMemoryCache _memoryCache;
     private readonly IConfiguration _configuration;
+    private readonly ISystemConfigService _systemConfigService;
     private readonly ILogger<GpsTrackingService> _logger;
 
     public GpsTrackingService(
@@ -105,6 +108,7 @@ public class GpsTrackingService : IGpsTrackingService
         IOsrmMapMatcher osrmMapMatcher,
         IMemoryCache memoryCache,
         IConfiguration configuration,
+        ISystemConfigService systemConfigService,
         ILogger<GpsTrackingService> logger)
     {
         _currentUserContext = currentUserContext;
@@ -119,12 +123,21 @@ public class GpsTrackingService : IGpsTrackingService
         _osrmMapMatcher = osrmMapMatcher;
         _memoryCache = memoryCache;
         _configuration = configuration;
+        _systemConfigService = systemConfigService;
         _logger = logger;
     }
+
+    /// <summary>Cờ admin bật/tắt toàn bộ chức năng chia sẻ vị trí (mặc định tắt).</summary>
+    private Task<bool> IsGpsTrackingEnabledAsync(CancellationToken cancellationToken)
+        => _systemConfigService.GetBoolAsync(SystemConfigKeys.GpsTrackingEnabled, false, cancellationToken);
 
     public async Task<GpsPointsAcceptedResponse> AddPointsAsync(long bookingId, CreateGpsPointsRequest request, CancellationToken cancellationToken = default)
     {
         var userId = _currentUserContext.UserId ?? throw new AppException(ErrorCode.UNAUTHORIZED);
+        if (!await IsGpsTrackingEnabledAsync(cancellationToken))
+        {
+            throw new AppException(ErrorCode.GPS_FEATURE_DISABLED);
+        }
         if (request.Points is not { Count: > 0 })
         {
             throw new AppException(ErrorCode.GPS_POINTS_INVALID, ["Danh sách điểm vị trí không được để trống."]);
@@ -334,6 +347,16 @@ public class GpsTrackingService : IGpsTrackingService
     public async Task<GpsLivePositionResponse> GetLivePositionAsync(long bookingId, CancellationToken cancellationToken = default)
     {
         var booking = await GetAccessibleBookingAsync(bookingId, cancellationToken);
+        if (!await IsGpsTrackingEnabledAsync(cancellationToken))
+        {
+            return new GpsLivePositionResponse
+            {
+                BookingId = booking.Id,
+                TrackingActive = false,
+                SharingState = SharingStateNotShared,
+                State = "none",
+            };
+        }
         var session = await _trackingSessionRepository.GetByBookingIdAsync(bookingId, cancellationToken);
         return await BuildLivePositionAsync(booking, session, cancellationToken);
     }
@@ -356,6 +379,21 @@ public class GpsTrackingService : IGpsTrackingService
     public async Task<GpsTrackingSessionResponse> GetSessionAsync(long bookingId, CancellationToken cancellationToken = default)
     {
         var booking = await GetAccessibleBookingAsync(bookingId, cancellationToken);
+        if (!await IsGpsTrackingEnabledAsync(cancellationToken))
+        {
+            // Tính năng đang tắt: coi như không có phiên chia sẻ, không tạo lỗi cho client.
+            return new GpsTrackingSessionResponse
+            {
+                Id = 0,
+                BookingId = booking.Id,
+                VehicleId = booking.VehicleId,
+                ConsentGiven = false,
+                StartedAt = DateTime.UtcNow,
+                State = "Ended",
+                SharingState = SharingStateNotShared,
+                TrackingActive = false,
+            };
+        }
         var session = await _trackingSessionRepository.GetByBookingIdAsync(bookingId, cancellationToken)
             ?? throw new AppException(ErrorCode.GPS_TRACKING_NOT_FOUND);
         return new GpsTrackingSessionResponse
@@ -378,6 +416,10 @@ public class GpsTrackingService : IGpsTrackingService
     public async Task<RequestGpsEnableResponse> RequestGpsEnableAsync(long bookingId, CancellationToken cancellationToken = default)
     {
         var userId = _currentUserContext.UserId ?? throw new AppException(ErrorCode.UNAUTHORIZED);
+        if (!await IsGpsTrackingEnabledAsync(cancellationToken))
+        {
+            throw new AppException(ErrorCode.GPS_FEATURE_DISABLED);
+        }
         var booking = await GetAccessibleBookingAsync(bookingId, cancellationToken);
         if (booking.OwnerId != userId)
         {
@@ -419,6 +461,10 @@ public class GpsTrackingService : IGpsTrackingService
     public async Task<GpsSharingConsentResponse> SetSharingConsentAsync(long bookingId, GpsSharingConsentRequest request, CancellationToken cancellationToken = default)
     {
         var userId = _currentUserContext.UserId ?? throw new AppException(ErrorCode.UNAUTHORIZED);
+        if (!await IsGpsTrackingEnabledAsync(cancellationToken))
+        {
+            throw new AppException(ErrorCode.GPS_FEATURE_DISABLED);
+        }
         var booking = await GetAccessibleBookingAsync(bookingId, cancellationToken);
         // Chỉ khách thuê (người cầm thiết bị) mới quyết định chia sẻ vị trí.
         if (booking.CustomerId != userId)
@@ -494,6 +540,10 @@ public class GpsTrackingService : IGpsTrackingService
     public async Task<OwnerTrackingOverviewResponse> GetOwnerActiveVehiclesAsync(CancellationToken cancellationToken = default)
     {
         var userId = _currentUserContext.UserId ?? throw new AppException(ErrorCode.UNAUTHORIZED);
+        if (!await IsGpsTrackingEnabledAsync(cancellationToken))
+        {
+            return new OwnerTrackingOverviewResponse { ServerTimestamp = DateTime.UtcNow };
+        }
         var bookings = await _bookingRepository.FindAsync(
             booking => booking.OwnerId == userId && ActiveBookingStatuses.Contains(booking.Status),
             cancellationToken);

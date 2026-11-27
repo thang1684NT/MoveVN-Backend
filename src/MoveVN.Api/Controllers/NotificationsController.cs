@@ -23,10 +23,11 @@ public class NotificationsController : BaseApiController
         [FromQuery] bool? unreadOnly,
         [FromQuery] int page = 1,
         [FromQuery] int pageSize = 10,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        [FromQuery] string? category = null)
     {
         var lang = LanguageResolver.Normalize(Request.Headers.AcceptLanguage.ToString());
-        return Success(await _notificationService.GetMineAsync(unreadOnly, page, pageSize, cancellationToken, lang));
+        return Success(await _notificationService.GetMineAsync(unreadOnly, page, pageSize, cancellationToken, lang, category));
     }
 
     [HttpGet("unread-count")]

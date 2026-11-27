@@ -39,6 +39,13 @@ public sealed class DashboardStatsResponse
 public sealed record DashboardStatusCount(string Status, int Count);
 public sealed record DashboardBookingTrend(string Date, int Count);
 public sealed record DashboardRevenueTrend(string Month, decimal Revenue, decimal BookingValue);
-public sealed record DashboardPromotionUsageTrend(string Date, int UsageCount, decimal DiscountAmount);
+public sealed record DashboardPromotionUsageTrend(
+    string Period,
+    string Granularity,
+    int HeldUsageCount,
+    int CompletedUsageCount,
+    decimal CompletedDiscountAmount,
+    decimal CompletedSystemAmount,
+    decimal CompletedOwnerAmount);
 public sealed record DashboardRecentBooking(long Id, string BookingCode, string Status,
     decimal DepositAmount, decimal PlatformFee, decimal TotalAmount, DateTime UpdatedAt);

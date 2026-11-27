@@ -4,6 +4,7 @@ using MoveVN.Domain.Enums;
 using MoveVN.Infrastructure.Identity;
 using Microsoft.AspNetCore.Identity.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage;
 using System.Linq.Expressions;
 using System.Text;
 using System.Text.Json;
@@ -16,10 +17,12 @@ namespace MoveVN.Infrastructure.Persistence;
 public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>
 {
     private readonly AuditExecutionContext? _auditContext;
-    public AppDbContext(DbContextOptions<AppDbContext> options, AuditExecutionContext? auditContext = null)
+    private readonly OperationsChanges? _operationsChanges;
+    public AppDbContext(DbContextOptions<AppDbContext> options, AuditExecutionContext? auditContext = null, OperationsChanges? operationsChanges = null)
         : base(options)
     {
         _auditContext = auditContext;
+        _operationsChanges = operationsChanges;
     }
 
     public DbSet<Area> Area => Set<Area>();
@@ -377,8 +380,27 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasIndex(w => w.UserId)
             .IsUnique()
             .HasFilter("status IN ('Pending','Approved','NeedsManualReview')");
-        builder.Entity<VoucherClaim>().HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
-        builder.Entity<VoucherClaim>().ToTable("voucher_claims");
+        builder.Entity<VoucherClaim>(entity =>
+        {
+            entity.HasIndex(vc => new { vc.CustomerId, vc.PromotionId }).IsUnique();
+            entity.ToTable("voucher_claims", table => table.HasCheckConstraint(
+                "ck_voucher_claim_snapshot_complete",
+                "is_legacy_claim OR (snapshot_discount_type IS NOT NULL AND snapshot_discount_value IS NOT NULL AND snapshot_vehicle_type IS NOT NULL AND snapshot_who_bears IS NOT NULL AND snapshot_start_at IS NOT NULL AND snapshot_approval_status IS NOT NULL AND snapshot_is_active IS NOT NULL AND (snapshot_who_bears <> 'Shared' OR snapshot_owner_bears_percent IS NOT NULL))"));
+            entity.Property(vc => vc.SnapshotDiscountType).HasMaxLength(32).HasColumnName("snapshot_discount_type");
+            entity.Property(vc => vc.SnapshotDiscountValue).HasPrecision(18, 2).HasColumnName("snapshot_discount_value");
+            entity.Property(vc => vc.SnapshotMaxDiscountAmount).HasPrecision(18, 2).HasColumnName("snapshot_max_discount_amount");
+            entity.Property(vc => vc.SnapshotVehicleType).HasMaxLength(32).HasColumnName("snapshot_vehicle_type");
+            entity.Property(vc => vc.SnapshotWhoBears).HasMaxLength(32).HasColumnName("snapshot_who_bears");
+            entity.Property(vc => vc.SnapshotOwnerBearsPercent).HasPrecision(18, 2).HasColumnName("snapshot_owner_bears_percent");
+            entity.Property(vc => vc.SnapshotMinOrderAmount).HasPrecision(18, 2).HasColumnName("snapshot_min_order_amount");
+            entity.Property(vc => vc.SnapshotStartAt).HasColumnName("snapshot_start_at");
+            entity.Property(vc => vc.SnapshotEndAt).HasColumnName("snapshot_end_at");
+            entity.Property(vc => vc.SnapshotApprovalStatus).HasMaxLength(32).HasColumnName("snapshot_approval_status");
+            entity.Property(vc => vc.SnapshotIsActive).HasColumnName("snapshot_is_active");
+            entity.Property(vc => vc.SnapshotOwnerId).HasColumnName("snapshot_owner_id");
+            entity.Property(vc => vc.SnapshotCreatedByUserId).HasColumnName("snapshot_created_by_user_id");
+            entity.Property(vc => vc.IsLegacyClaim).HasDefaultValue(false).HasColumnName("is_legacy_claim");
+        });
         // Promotion usage rows are kept forever for reconciliation. Release only
         // flips IsReleased and returns quota; rows are never deleted.
         builder.Entity<PromotionUsage>().Property(u => u.ReleaseReason).HasMaxLength(200);
@@ -699,6 +721,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             ? await Database.BeginTransactionAsync(cancellationToken) : null;
         if (Database.IsNpgsql()) await BookingWriteGuard.ApplyAsync(this, cancellationToken);
         var policyPages = await PreparePolicyRevisionsAsync(cancellationToken);
+        var operationsAreas = _operationsChanges is null ? OperationsArea.None : OperationsChanges.Capture(ChangeTracker);
         int result;
         try { result = await SaveAuditedAsync(acceptAllChangesOnSuccess, cancellationToken); }
         catch (DbUpdateConcurrencyException) when (ChangeTracker.Entries<CmsPage>().Any(e => e.State is EntityState.Modified or EntityState.Deleted))
@@ -714,6 +737,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
                 CmsPolicyRevisions.Add(PolicyRevision(page));
         if (ChangeTracker.Entries<CmsPolicyRevision>().Any(e => e.State == EntityState.Added))
             await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+        if (operationsAreas != OperationsArea.None)
+            _operationsChanges!.Record(Database.CurrentTransaction?.GetDbTransaction(), operationsAreas);
         if (guardTransaction != null) await guardTransaction.CommitAsync(cancellationToken);
         return result;
     }

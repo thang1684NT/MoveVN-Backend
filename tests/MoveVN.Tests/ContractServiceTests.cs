@@ -85,7 +85,7 @@ public partial class ContractServiceTests
     {
         public List<CreateNotificationRequest> Created { get; } = [];
 
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null, string? category = null)
             => Task.FromResult(new PagedResult<NotificationResponse>());
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default)
             => Task.FromResult(new NotificationUnreadCountResponse());
@@ -854,7 +854,7 @@ public partial class ContractServiceTests
         public Task<PaymentLinkInfo> GetPaymentLinkInfoAsync(long orderCode) => throw new NotSupportedException();
         public Task<decimal> GetPayoutBalanceAsync() => throw new NotSupportedException();
         public Task<PayoutInfo> GetPayoutInfoAsync(string payoutId) => throw new NotSupportedException();
-        public bool VerifyWebhookSignature(string rawBody, string signature) => false;
+        public Task<bool> VerifyWebhookSignatureAsync(string rawBody) => Task.FromResult(false);
     }
 
     [Fact]

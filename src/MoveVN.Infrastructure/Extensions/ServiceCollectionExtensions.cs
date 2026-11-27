@@ -44,6 +44,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.IRemotePushRepository, RemotePushRepository>();
         services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.IRemotePushSender, ExpoPushSender>();
         services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IAdminDashboardRepository, MoveVN.Infrastructure.Persistence.Repositories.AdminDashboardRepository>();
+        services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IOperationsWorkspaceRepository, OperationsWorkspaceRepository>();
         services.AddScoped<MoveVN.Application.Modules.Owner.Interfaces.IOwnerDashboardRepository, OwnerDashboardRepository>();
         services.AddScoped<MoveVN.Application.Modules.Vehicles.Interfaces.IFavoriteVehicleRepository, FavoriteVehicleRepository>();
         services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.INotificationLogRepository, MoveVN.Infrastructure.Persistence.Repositories.NotificationLogRepository>();
@@ -53,9 +54,11 @@ public static class ServiceCollectionExtensions
             ?? throw new InvalidOperationException("DefaultConnection is not configured.");
         connectionString = PostgresConnectionSettings.Normalize(connectionString);
 
-        services.AddDbContext<AppDbContext>(options =>
+        services.AddSingleton<OperationsChanges>();
+        services.AddDbContext<AppDbContext>((provider, options) =>
             options.UseNpgsql(connectionString, npgsqlOptions =>
-                npgsqlOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName)));
+                npgsqlOptions.MigrationsAssembly(typeof(AppDbContext).Assembly.FullName))
+                .AddInterceptors(provider.GetRequiredService<OperationsChanges>()));
         services.AddMemoryCache();
         services.AddScoped<MoveVN.Application.Modules.ViolationReports.IViolationReportService, ViolationReportService>();
         services.AddScoped<MoveVN.Application.Modules.Reporting.Interfaces.IStatisticalReportService, StatisticalReportService>();
@@ -222,6 +225,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAuditLogRepository, AuditLogRepository>();
         services.AddScoped<IAiSystemRepository, AiSystemRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionRepository, MoveVN.Infrastructure.Persistence.Repositories.PromotionRepository>();
+        services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IPromotionReportReader, MoveVN.Infrastructure.Persistence.Repositories.PromotionReportReader>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IOwnerPromotionParticipationRepository, MoveVN.Infrastructure.Persistence.Repositories.OwnerPromotionParticipationRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.ISponsorObligationRepository, MoveVN.Infrastructure.Persistence.Repositories.SponsorObligationRepository>();
         services.AddScoped<MoveVN.Application.Modules.Promotions.Interfaces.IFeeReceivableRepository, MoveVN.Infrastructure.Persistence.Repositories.FeeReceivableRepository>();

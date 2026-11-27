@@ -22,9 +22,10 @@ public class PostManagementController : BaseApiController
     }
 
     [HttpGet("stats")]
-    public async Task<ActionResult<ApiResponse<AdminPostStatsResponse>>> GetStats(CancellationToken cancellationToken = default)
+    public async Task<ActionResult<ApiResponse<AdminPostStatsResponse>>> GetStats([FromQuery] int days = 30,
+        [FromQuery] string? vehicleType = null, CancellationToken cancellationToken = default)
     {
-        var result = await _postManagementService.GetPostStatsAsync(cancellationToken);
+        var result = await _postManagementService.GetPostStatsAsync(cancellationToken, days, vehicleType);
         return Success(result);
     }
 

@@ -4,6 +4,7 @@ public class NotificationResponse
 {
     public long Id { get; set; }
     public string Type { get; set; } = string.Empty;
+    public string Category { get; set; } = "system";
     public string Title { get; set; } = string.Empty;
     public string Body { get; set; } = string.Empty;
     public string? DataJson { get; set; }

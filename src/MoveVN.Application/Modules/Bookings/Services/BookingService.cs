@@ -123,6 +123,30 @@ public partial class BookingService : IBookingService
             throw new ValidationException([failure]);
     }
 
+    private static Promotion CreateClaimPromotionTerms(VoucherClaim claim, Promotion current)
+        => new()
+        {
+            Id = current.Id,
+            Code = current.Code,
+            Name = current.Name,
+            Description = current.Description,
+            DiscountType = claim.SnapshotDiscountType!,
+            DiscountValue = claim.SnapshotDiscountValue!.Value,
+            MaxDiscountAmount = claim.SnapshotMaxDiscountAmount,
+            MinOrderAmount = claim.SnapshotMinOrderAmount,
+            VehicleType = claim.SnapshotVehicleType!,
+            WhoBears = claim.SnapshotWhoBears!,
+            OwnerBearsPercent = claim.SnapshotOwnerBearsPercent,
+            OwnerId = claim.SnapshotOwnerId,
+            StartAt = claim.SnapshotStartAt!.Value,
+            EndAt = claim.SnapshotEndAt,
+            MaxUsageCount = current.MaxUsageCount,
+            UsageCount = current.UsageCount,
+            IsActive = current.IsActive,
+            ApprovalStatus = current.ApprovalStatus,
+            CreatedByUserId = current.CreatedByUserId,
+        };
+
     public async Task<BookingResponse> CreateAsync(CreateBookingRequest request, long customerId, CancellationToken cancellationToken = default)
     {
         // Use the same Vietnam wall-time interpretation as search and the calendar.
@@ -271,20 +295,108 @@ public partial class BookingService : IBookingService
         long? promoId = null;
         string? promoCode = null;
         decimal promoDiscount = 0;
-        if (!string.IsNullOrWhiteSpace(request.PromotionCode))
+        VoucherClaim? voucherClaim = null;
+
+        // If VoucherClaimId is provided, use the claim's snapshot for all calculations
+        if (request.VoucherClaimId.HasValue)
+        {
+            if (_voucherClaimRepo is null)
+                throw new InvalidOperationException("Voucher claims are not configured.");
+
+            voucherClaim = await _voucherClaimRepo.GetClaimByIdAsync(request.VoucherClaimId.Value, cancellationToken);
+            if (voucherClaim == null)
+                throw new ValidationException(["Voucher claim không tồn tại."]);
+
+            if (voucherClaim.CustomerId != customerId)
+                throw new ValidationException(["Voucher claim này không thuộc về bạn."]);
+
+            if (voucherClaim.UsedAt.HasValue)
+                throw new ValidationException(["Voucher này đã được sử dụng."]);
+            if (voucherClaim.IsLegacyClaim)
+                throw new ValidationException(["Voucher nhận trước cập nhật không thể dùng trực tiếp."]);
+            if (voucherClaim.SnapshotDiscountType is null
+                || !voucherClaim.SnapshotDiscountValue.HasValue
+                || voucherClaim.SnapshotVehicleType is null
+                || voucherClaim.SnapshotWhoBears is null
+                || !voucherClaim.SnapshotStartAt.HasValue
+                || voucherClaim.SnapshotApprovalStatus is null
+                || !voucherClaim.SnapshotIsActive.HasValue
+                || (voucherClaim.SnapshotWhoBears == SponsorType.Shared && !voucherClaim.SnapshotOwnerBearsPercent.HasValue))
+                throw new ValidationException(["Voucher chưa đủ dữ liệu quyền lợi để áp dụng."]);
+
+            promoId = voucherClaim.PromotionId;
+            var promo = await _promoRepo.GetByIdAsync(promoId.Value, cancellationToken);
+            if (promo == null)
+                throw new ValidationException(["Khuyến mãi liên kết không còn tồn tại."]);
+
+            promoCode = promo.Code;
+            var promoTerms = CreateClaimPromotionTerms(voucherClaim, promo);
+            var participationStatus = (string?)null;
+            var enforceParticipation = PromotionEligibility.RequiresOwnerOptIn(promoTerms);
+            if (enforceParticipation && _participationRepo is not null)
+            {
+                var participation = await _participationRepo.GetAsync(promo.Id, vehicle.OwnerId, cancellationToken);
+                participationStatus = participation?.Status ?? OwnerPromotionParticipationStatuses.Pending;
+            }
+            var eligibilityFailure = PromotionEligibility.Check(
+                promoTerms,
+                DateTime.UtcNow,
+                vehicle,
+                totalAmount,
+                participationStatus,
+                enforceParticipation);
+            if (eligibilityFailure is not null)
+                throw new ValidationException([eligibilityFailure]);
+
+            promoDiscount = PromotionDiscountCalculator.Calculate(
+                totalAmount, promoTerms.DiscountType, promoTerms.DiscountValue, promoTerms.MaxDiscountAmount);
+
+            // Guard: voucher không được ăn hết giá trị đơn thuê
+            if (promoDiscount >= totalAmount)
+                throw new ValidationException(["Mã giảm giá vượt quá giá trị đơn thuê; vui lòng chọn đơn có giá trị lớn hơn."]);
+
+            if (promoTerms.WhoBears != SponsorType.Owner)
+                await ValidateSponsorVoucherAsync(promoTerms, promoDiscount, cancellationToken);
+
+            totalAmount -= promoDiscount;
+            depositAmount = Math.Round(totalAmount * effectiveDepositPercent / 100, 0);
+        }
+        else if (!string.IsNullOrWhiteSpace(request.PromotionCode))
         {
             var promoCodeTrimmed = request.PromotionCode.Trim().ToUpperInvariant();
             var promo = await _promoRepo.GetByCodeAsync(promoCodeTrimmed, cancellationToken);
             if (promo is null)
                 throw new ValidationException(["Mã khuyến mãi không tồn tại."]);
+            voucherClaim = _voucherClaimRepo is null
+                ? null
+                : await _voucherClaimRepo.GetClaimAsync(customerId, promo.Id, cancellationToken);
+            if (voucherClaim is not null)
+            {
+                if (voucherClaim.UsedAt.HasValue)
+                    throw new ValidationException(["Voucher này đã được sử dụng."]);
+                if (voucherClaim.IsLegacyClaim)
+                    throw new ValidationException(["Voucher nhận trước cập nhật không thể dùng trực tiếp."]);
+                if (voucherClaim.SnapshotDiscountType is null
+                    || !voucherClaim.SnapshotDiscountValue.HasValue
+                    || voucherClaim.SnapshotVehicleType is null
+                    || voucherClaim.SnapshotWhoBears is null
+                    || !voucherClaim.SnapshotStartAt.HasValue
+                    || voucherClaim.SnapshotApprovalStatus is null
+                    || !voucherClaim.SnapshotIsActive.HasValue
+                    || (voucherClaim.SnapshotWhoBears == SponsorType.Shared && !voucherClaim.SnapshotOwnerBearsPercent.HasValue))
+                    throw new ValidationException(["Voucher chưa đủ dữ liệu quyền lợi để áp dụng."]);
+            }
+            var promoForValidation = voucherClaim is null
+                ? promo
+                : CreateClaimPromotionTerms(voucherClaim, promo);
             // Same shared rule as the preview endpoint. Owner scope is independent of
             // WhoBears, and Admin-published global campaigns require this vehicle's
             // owner to have opted in. Without this check a customer could spend an
             // owner-funded discount on a vehicle outside the campaign scope.
             // The authoritative quota consumption below stays inside the transaction.
-            var enforceParticipation = _participationRepo is not null;
+            var enforceParticipation = PromotionEligibility.RequiresOwnerOptIn(promoForValidation);
             var participationStatus = (string?)null;
-            if (enforceParticipation && PromotionEligibility.RequiresOwnerOptIn(promo))
+            if (enforceParticipation)
             {
                 var participation = await _participationRepo!.GetAsync(
                     promo.Id, vehicle.OwnerId, cancellationToken);
@@ -293,7 +405,7 @@ public partial class BookingService : IBookingService
             }
 
             if (PromotionEligibility.Check(
-                    promo,
+                    promoForValidation,
                     DateTime.UtcNow,
                     vehicle,
                     totalAmount,
@@ -305,11 +417,11 @@ public partial class BookingService : IBookingService
 
             // OWNER và SHARED có gắn chủ xe (voucher bù trừ trả muộn) chỉ dùng được
             // cho xe của chính chủ xe đó — chủ xe là người chịu phần chia 50% của SHARED.
-            if (promo.OwnerId.HasValue && promo.WhoBears is "Owner" or "Shared" && vehicle.OwnerId != promo.OwnerId.Value)
+            if (promoForValidation.OwnerId.HasValue && vehicle.OwnerId != promoForValidation.OwnerId.Value)
                 throw new ValidationException(["Mã này không áp dụng cho xe này."]);
 
             promoDiscount = PromotionDiscountCalculator.Calculate(
-                totalAmount, promo.DiscountType, promo.DiscountValue, promo.MaxDiscountAmount);
+                totalAmount, promoForValidation.DiscountType, promoForValidation.DiscountValue, promoForValidation.MaxDiscountAmount);
 
             // Guard: voucher không được ăn hết giá trị đơn thuê (tổng sau giảm
             // phải > 0). Nếu không, đơn sẽ về 0đ và bị chặn ở kiểm tra tổng bên dưới.
@@ -318,8 +430,8 @@ public partial class BookingService : IBookingService
 
             // D4-A: SYSTEM/SHARED chỉ được áp dụng khi feature flag bật + Admin duyệt
             // + nằm trong trần mỗi voucher và ngân sách kỳ.
-            if (promo.WhoBears != "Owner")
-                await ValidateSponsorVoucherAsync(promo, promoDiscount, cancellationToken);
+            if (promoForValidation.WhoBears != "Owner")
+                await ValidateSponsorVoucherAsync(promoForValidation, promoDiscount, cancellationToken);
 
             promoId = promo.Id;
             promoCode = promo.Code;
@@ -440,32 +552,33 @@ public partial class BookingService : IBookingService
 
             if (promoId.HasValue)
             {
-                var promo2 = await _promoRepo.GetByIdAsync(promoId.Value, ct);
+                var promo2 = await _promoRepo.GetByIdAsync(promoId.Value, ct)
+                    ?? throw new ValidationException(["Khuyến mãi liên kết không còn tồn tại."]);
+                var promoForBooking = voucherClaim is null
+                    ? promo2
+                    : CreateClaimPromotionTerms(voucherClaim, promo2);
 
-                // Re-check opt-in inside the booking transaction: the owner could have
-                // rejected/withdrawn between preview and checkout. No booking may be
-                // created against a campaign the owner is no longer participating in.
-                if (promo2 is not null
-                    && _participationRepo is not null
-                    && PromotionEligibility.RequiresOwnerOptIn(promo2))
+                var requiresParticipation = PromotionEligibility.RequiresOwnerOptIn(promoForBooking);
+                var participationStatus = (string?)null;
+                if (requiresParticipation && _participationRepo is not null)
                 {
-                    var participation = await _participationRepo.GetAsync(
-                        promo2.Id, vehicle.OwnerId, ct);
-                    if (participation?.Status != OwnerPromotionParticipationStatuses.Accepted)
-                    {
-                        throw new ValidationException([
-                            "Chủ xe của xe bạn chọn chưa đăng ký tham gia chiến dịch này. Mã chỉ áp dụng cho xe của chủ xe đã tham gia."]);
-                    }
+                    var participation = await _participationRepo.GetAsync(promo2.Id, vehicle.OwnerId, ct);
+                    participationStatus = participation?.Status ?? OwnerPromotionParticipationStatuses.Pending;
                 }
+                var eligibilityFailure = PromotionEligibility.Check(
+                    promoForBooking, DateTime.UtcNow, vehicle, totalAmount,
+                    participationStatus, requiresParticipation);
+                if (eligibilityFailure is not null)
+                    throw new ValidationException([eligibilityFailure]);
 
-                // Re-check the sponsor gate inside the booking transaction. The config
-                // (flag, approval, strictly positive limits, remaining budget) may have
-                // changed after the pre-check; no quota, reservation or obligation may
-                // be written when the current configuration is not valid.
-                if (promo2 is not null && promo2.WhoBears != SponsorType.Owner)
+                var whoBears = promoForBooking.WhoBears;
+                var ownerBearsPercent = promoForBooking.OwnerBearsPercent;
+                var snapshotOwnerId = promoForBooking.OwnerId;
+
+                if (whoBears != SponsorType.Owner)
                 {
                     var recheck = await SponsorVoucherGate.CheckAsync(
-                        promo2, promoDiscount, _systemConfigService, _sponsorBudgetRepo, _sponsorObligationRepo, ct);
+                        promoForBooking, promoDiscount, _systemConfigService, _sponsorBudgetRepo, _sponsorObligationRepo, ct);
                     if (recheck is not null)
                         throw new ValidationException([recheck]);
                 }
@@ -492,15 +605,13 @@ public partial class BookingService : IBookingService
 
                 // Attribution only — see VoucherSponsorshipCalculator: systemPaid is an
                 // annotation for PromotionUsage, not evidence of an actual transfer.
-                var (ownerPaid, systemPaid) = promo2 is not null
-                    ? VoucherSponsorshipCalculator.Split(promoDiscount, promo2.WhoBears, promo2.OwnerBearsPercent)
-                    : (0m, 0m);
+                // Use snapshot WhoBears and OwnerBearsPercent for cost allocation
+                var (ownerPaid, systemPaid) = VoucherSponsorshipCalculator.Split(promoDiscount, whoBears, ownerBearsPercent ?? 0);
 
                 // P1: atomically reserve platform budget before any sponsored side effect.
                 // Runs inside this transaction (counter row-lock) so concurrent bookings can
                 // never overshoot the period budget; rollback here frees the reservation.
-                if (promo2 is not null
-                    && promo2.WhoBears != SponsorType.Owner
+                if (whoBears != SponsorType.Owner
                     && systemPaid > 0m
                     && _sponsorBudgetRepo is not null
                     && await _systemConfigService.GetBoolAsync(SystemConfigKeys.SponsorSystemSharedEnabled, false, ct))
@@ -537,29 +648,21 @@ public partial class BookingService : IBookingService
                     SystemPaidAmount = systemPaid,
                     OwnerPaidAmount = ownerPaid,
                     // Immutable snapshot: who bore the discount and which owner the
-                    // OwnerShare belongs to. For global campaigns this is the owner of
-                    // the booked vehicle (the only owner allowed to participate); for
-                    // System-only vouchers it stays null even when the code is scoped
-                    // to one owner, because that owner pays nothing.
-                    WhoBears = promo2?.WhoBears,
-                    PromotionOwnerId = promo2 is null || promo2.WhoBears == "System"
-                        ? null
-                        : promo2.OwnerId ?? vehicle.OwnerId,
+                    // OwnerShare belongs to. Use snapshot values.
+                    // For System vouchers, there is no owner share, so PromotionOwnerId is null.
+                    WhoBears = whoBears,
+                    PromotionOwnerId = whoBears == "System" ? null : (snapshotOwnerId ?? vehicle.OwnerId),
                 }, ct);
                 await _promoRepo.SaveChangesAsync(ct);
 
-                // A voucher claimed in the customer's wallet is spent by this booking.
-                // Claiming stays optional (any public code can still be used), but when
-                // the claim exists it must reflect reality instead of staying "unused".
-                if (_voucherClaimRepo is not null)
+                // Claim redemption is a conditional write inside this transaction.
+                // Two concurrent bookings cannot both turn the same claim into Used.
+                if (voucherClaim is not null && _voucherClaimRepo is not null)
                 {
-                    var claim = await _voucherClaimRepo.GetClaimAsync(customerId, promoId.Value, ct);
-                    if (claim is not null && claim.UsedAt is null)
-                    {
-                        claim.UsedAt = DateTime.UtcNow;
-                        claim.BookingId = booking.Id;
-                        await _voucherClaimRepo.SaveChangesAsync(ct);
-                    }
+                    var marked = await _voucherClaimRepo.TryMarkUsedAsync(
+                        voucherClaim.Id, customerId, booking.Id, DateTime.UtcNow, ct);
+                    if (!marked)
+                        throw new ValidationException(["Voucher này vừa được dùng ở một booking khác."]);
                 }
 
                 // Sponsor obligation recording: dormant unless the
@@ -568,17 +671,16 @@ public partial class BookingService : IBookingService
                 // vouchers remain blocked above, so only OWNER (zero sponsor
                 // share) flows can reach this point today. Records Pending only;
                 // never pays. Unknown sponsor types keep prior behavior (usage only).
-                if (promo2 is not null
-                    && _sponsorObligationService is not null
-                    && promo2.WhoBears is SponsorType.Owner or SponsorType.System or SponsorType.Shared
+                if (_sponsorObligationService is not null
+                    && whoBears is SponsorType.Owner or SponsorType.System or SponsorType.Shared
                     && (await _systemConfigService.GetBoolAsync(SystemConfigKeys.SponsorObligationRecording, false, ct)
-                        || (promo2.WhoBears != SponsorType.Owner
+                        || (whoBears != SponsorType.Owner
                             && await _systemConfigService.GetBoolAsync(SystemConfigKeys.SponsorSystemSharedEnabled, false, ct))))
                 {
                     await _sponsorObligationService.RecordObligationAsync(
                         booking.Id,
                         promoId.Value,
-                        promo2.WhoBears,
+                        whoBears,
                         promoDiscount,
                         systemPaid,
                         $"sponsor_obligation_{booking.Id}",

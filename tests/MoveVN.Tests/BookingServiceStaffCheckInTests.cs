@@ -36,7 +36,7 @@ public partial class BookingServiceStaffCheckInTests
 
     private sealed class FakeNotificationService : INotificationService
     {
-        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
+        public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null, string? category = null)
             => throw new NotSupportedException();
         public Task<NotificationUnreadCountResponse> GetUnreadCountAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();

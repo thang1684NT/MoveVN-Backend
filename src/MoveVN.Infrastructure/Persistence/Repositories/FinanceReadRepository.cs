@@ -50,9 +50,14 @@ public sealed class FinanceReadRepository(AppDbContext db) : IFinanceReadReposit
             TransactionCount = g.Count(), TransactionVolume = g.Sum(t => Math.Abs(t.Amount)),
         }).SingleOrDefaultAsync(ct) ?? new FinanceOverviewResponse();
         var held = await Held(fromUtc, toExclusiveUtc).GroupBy(b => 1)
-            .Select(g => new { Amount = g.Sum(b => b.EscrowAmount), Count = g.Count() }).SingleOrDefaultAsync(ct);
+            .Select(g => new {
+                Amount = g.Sum(b => b.EscrowAmount), Count = g.Count(),
+                PlannedFee = g.Sum(b => b.PlatformFee < b.EscrowAmount ? b.PlatformFee : b.EscrowAmount),
+            }).SingleOrDefaultAsync(ct);
         result.HeldAmount = held?.Amount ?? 0m;
         result.HeldCount = held?.Count ?? 0;
+        result.PlannedPlatformFeeAmount = held?.PlannedFee ?? 0m;
+        result.PlannedOwnerAmount = Math.Max((held?.Amount ?? 0m) - (held?.PlannedFee ?? 0m), 0m);
         result.AllHeldAmount = await Held(null, null).SumAsync(b => (decimal?)b.EscrowAmount, ct) ?? 0m;
         result.PaidOutAmount = await Payouts(fromUtc, toExclusiveUtc).SumAsync(w => (decimal?)w.Amount, ct) ?? 0m;
         result.CancellationCount = await Cancellations(fromUtc, toExclusiveUtc).CountAsync(ct);
@@ -83,10 +88,13 @@ public sealed class FinanceReadRepository(AppDbContext db) : IFinanceReadReposit
             .Select(g => new { Date = g.Key, Amount = g.Sum(t => t.Amount) }).ToListAsync(ct);
         var payouts = await Payouts(fromUtc, toExclusiveUtc).GroupBy(w => (w.ProcessedAt ?? w.CreatedAt).AddHours(7).Date)
             .Select(g => new { Date = g.Key, Amount = g.Sum(w => w.Amount) }).ToListAsync(ct);
+        var planned = await Held(fromUtc, toExclusiveUtc).GroupBy(b => (b.EscrowHeldAt ?? b.CreatedAt).AddHours(7).Date)
+            .Select(g => new { Date = g.Key, Amount = g.Sum(b => b.PlatformFee < b.EscrowAmount ? b.PlatformFee : b.EscrowAmount) }).ToListAsync(ct);
         var feeMap = fees.ToDictionary(f => f.Date, f => f.Amount);
         var payoutMap = payouts.ToDictionary(p => p.Date, p => p.Amount);
-        return feeMap.Keys.Union(payoutMap.Keys).OrderBy(d => d)
-            .Select(d => new RevenueDailyTotal(d, feeMap.GetValueOrDefault(d), payoutMap.GetValueOrDefault(d))).ToList();
+        var plannedMap = planned.ToDictionary(p => p.Date, p => p.Amount);
+        return feeMap.Keys.Union(payoutMap.Keys).Union(plannedMap.Keys).OrderBy(d => d)
+            .Select(d => new RevenueDailyTotal(d, feeMap.GetValueOrDefault(d), payoutMap.GetValueOrDefault(d), plannedMap.GetValueOrDefault(d))).ToList();
     }
 
     public async Task<FinanceDetailResponse> GetDetailsAsync(FinanceDetailRequest request, DateTime? fromUtc, DateTime? toExclusiveUtc, CancellationToken ct)
@@ -99,6 +107,7 @@ public sealed class FinanceReadRepository(AppDbContext db) : IFinanceReadReposit
             Kind = request.Kind, Page = request.Page, PageSize = request.PageSize, Items = items,
             TotalCount = totals?.Count ?? 0, TotalAmount = totals?.Amount ?? 0m,
             TotalPlatformFee = totals?.Fee ?? 0m, TotalOwnerAmount = totals?.Owner ?? 0m, TotalRefundAmount = totals?.Refund ?? 0m,
+            TotalPaidAmount = totals?.Paid ?? 0m, TotalPendingAmount = totals?.Pending ?? 0m, TotalOutstandingAmount = totals?.Outstanding ?? 0m,
         };
     }
 
@@ -151,6 +160,11 @@ public sealed class FinanceReadRepository(AppDbContext db) : IFinanceReadReposit
                 from owner in owners.DefaultIfEmpty()
                 join customer in db.Users on b.CustomerId equals customer.Id into customers
                 from customer in customers.DefaultIfEmpty()
+                let checkOutAt = db.InspectionReports
+                    .Where(r => r.BookingId == b.Id && r.Type == "CheckOut")
+                    .OrderBy(r => r.CreatedAt)
+                    .Select(r => (DateTime?)r.CreatedAt)
+                    .FirstOrDefault()
                 select new FinanceEntryResponse {
                     // Bind absent fields explicitly so EF can translate shared searches and totals.
                     Id = b.Id, BookingId = b.Id, BookingCode = b.BookingCode,
@@ -160,10 +174,39 @@ public sealed class FinanceReadRepository(AppDbContext db) : IFinanceReadReposit
                     OwnerId = b.OwnerId, OwnerName = owner == null ? null : owner.FullName,
                     CustomerId = b.CustomerId, CustomerName = customer == null ? null : customer.FullName,
                     Amount = isHeld ? b.EscrowAmount : b.CancellationRefundAmount + b.CancellationForfeitedAmount,
-                    PlatformFee = isHeld ? 0m : b.CancellationPlatformFee,
-                    OwnerAmount = isHeld ? 0m : b.CancellationOwnerCompensation,
+                    // Held: phí sẽ trích khi giải ngân = min(phí, cọc); phần còn lại về chủ xe.
+                    PlatformFee = isHeld ? (b.PlatformFee < b.EscrowAmount ? b.PlatformFee : b.EscrowAmount) : b.CancellationPlatformFee,
+                    OwnerAmount = isHeld ? (b.PlatformFee < b.EscrowAmount ? b.EscrowAmount - b.PlatformFee : 0m) : b.CancellationOwnerCompensation,
                     RefundAmount = isHeld ? 0m : b.CancellationRefundAmount,
                     Note = isHeld ? null : b.CancelReason,
+                    BookingStatus = isHeld ? b.Status : null,
+                    BookingEndDate = isHeld ? b.EndDate : null,
+                    // Mốc giữ 48h = CompletedAt ?? biên bản check-out (cùng quy tắc với BookingWalletService).
+                    EscrowHoldBaseAt = isHeld ? (b.CompletedAt ?? checkOutAt) : null,
+                    HasCheckOutReport = isHeld && checkOutAt != null,
+                };
+        }
+        else if (request.Kind == "surcharges")
+        {
+            var surcharges = db.BookingSurcharges.AsNoTracking().Where(f => f.Status != "Cancelled");
+            if (fromUtc.HasValue) surcharges = surcharges.Where(f => f.CreatedAt >= fromUtc.Value);
+            if (toExclusiveUtc.HasValue) surcharges = surcharges.Where(f => f.CreatedAt < toExclusiveUtc.Value);
+            query = from f in surcharges
+                join b in db.Bookings on f.BookingId equals b.Id
+                join owner in db.Users on b.OwnerId equals owner.Id into owners
+                from owner in owners.DefaultIfEmpty()
+                join customer in db.Users on b.CustomerId equals customer.Id into customers
+                from customer in customers.DefaultIfEmpty()
+                select new FinanceEntryResponse {
+                    Id = f.Id, OccurredAt = f.CreatedAt, Status = f.Status,
+                    TransactionType = null, Source = f.FeeType,
+                    BookingId = f.BookingId, BookingCode = b.BookingCode,
+                    WalletId = null, WithdrawalId = null,
+                    UserId = null, UserName = null,
+                    OwnerId = b.OwnerId, OwnerName = owner == null ? null : owner.FullName,
+                    CustomerId = b.CustomerId, CustomerName = customer == null ? null : customer.FullName,
+                    Amount = f.Amount, PlatformFee = 0m, OwnerAmount = 0m, RefundAmount = 0m,
+                    Note = f.Name,
                 };
         }
         else if (request.Kind == "payouts")
@@ -230,6 +273,9 @@ public sealed class FinanceReadRepository(AppDbContext db) : IFinanceReadReposit
         => query.GroupBy(e => 1).Select(g => new DetailTotals {
             Count = g.Count(), Amount = kind == "transactions" ? g.Sum(e => Math.Abs(e.Amount)) : g.Sum(e => e.Amount),
             Fee = g.Sum(e => e.PlatformFee), Owner = g.Sum(e => e.OwnerAmount), Refund = g.Sum(e => e.RefundAmount),
+            Paid = g.Sum(e => e.Status == "Charged" || e.Status == "PaidExternal" ? e.Amount : 0m),
+            Pending = g.Sum(e => e.Status == "ExternalPending" || e.Status == "PendingConfirmation" ? e.Amount : 0m),
+            Outstanding = g.Sum(e => e.Status == "Unpaid" ? e.Amount : 0m),
         });
 
     internal sealed class DetailTotals
@@ -239,5 +285,8 @@ public sealed class FinanceReadRepository(AppDbContext db) : IFinanceReadReposit
         public decimal Fee { get; init; }
         public decimal Owner { get; init; }
         public decimal Refund { get; init; }
+        public decimal Paid { get; init; }
+        public decimal Pending { get; init; }
+        public decimal Outstanding { get; init; }
     }
 }

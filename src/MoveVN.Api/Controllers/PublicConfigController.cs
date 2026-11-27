@@ -29,6 +29,7 @@ public class PublicConfigController : BaseApiController
             DeliveryMaxRadiusKm = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.DeliveryMaxRadiusKm, 50m, cancellationToken),
             WithdrawalMinAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMinAmount, 5000m, cancellationToken),
             WithdrawalMaxAmount = await _systemConfigService.GetDecimalAsync(SystemConfigKeys.WithdrawalMaxAmount, 100_000_000m, cancellationToken),
+            GpsTrackingEnabled = await _systemConfigService.GetBoolAsync(SystemConfigKeys.GpsTrackingEnabled, false, cancellationToken),
         };
         return Success(response);
     }
@@ -43,4 +44,5 @@ public class PublicConfigResponse
     public decimal DeliveryMaxRadiusKm { get; set; }
     public decimal WithdrawalMinAmount { get; set; }
     public decimal WithdrawalMaxAmount { get; set; }
+    public bool GpsTrackingEnabled { get; set; }
 }

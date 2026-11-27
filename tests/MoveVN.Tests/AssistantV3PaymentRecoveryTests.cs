@@ -29,7 +29,12 @@ public class AssistantV3PaymentRecoveryTests
             Proxy<IBookingRepository>((m,a) => m.Name == "GetByIdAsync" ? Task.FromResult<Booking?>(booking) : Task.FromResult(false)),
             Proxy<IPayOsService>((m,a) => { providerCalls++; throw new HttpRequestException("Response lost after provider accepted request"); }),
             Proxy<IUnitOfWork>((m,a) => Task.FromResult(1)), NullLogger<PaymentService>.Instance,
-            Proxy<IRedisLockService>(), Proxy<INotificationService>(), Proxy<IDisputeRepository>());
+            Proxy<IRedisLockService>((m,a) => m.Name switch
+            {
+                "AcquireLockAsync" => Task.FromResult<RedisLock?>(new RedisLock((string)a![0]!, "test", DateTime.UtcNow)),
+                "ReleaseLockAsync" => Task.CompletedTask,
+                _ => throw new InvalidOperationException("Unexpected external action: " + m.Name)
+            }), Proxy<INotificationService>(), Proxy<IDisputeRepository>());
         var operation = Guid.NewGuid();
         await FluentActions.Awaiting(() => service.CreatePaymentLinkForOperationAsync(71,1,operation)).Should().ThrowAsync<HttpRequestException>();
         var order = payments.Single().OrderCode;

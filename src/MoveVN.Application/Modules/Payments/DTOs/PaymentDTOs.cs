@@ -4,10 +4,15 @@ public record CreatePaymentLinkResponse(
     string CheckoutUrl,
     string QrCode,
     long OrderCode,
-    string PaymentLinkId
+    string PaymentLinkId,
+    decimal Amount,
+    string Bin,
+    string AccountNumber,
+    string AccountName
 )
 {
     public string Status { get; init; } = "Ready";
+    public long? ExpiredAt { get; init; }
 }
 
 public record WebhookPaymentData(

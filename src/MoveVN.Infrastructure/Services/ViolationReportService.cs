@@ -282,7 +282,7 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
             try
             {
                 var count = await db.Notifications.CountAsync(x => x.UserId == n.UserId && !x.IsRead && (x.Channel == "InApp" || x.Channel == "Both"), ct);
-                await realtime.SendCreatedAsync(n.UserId, new NotificationResponse { Id = n.Id, Type = n.Type,
+                await realtime.SendCreatedAsync(n.UserId, new NotificationResponse { Id = n.Id, Type = n.Type, Category = MoveVN.Application.Modules.Notifications.NotificationCategories.Resolve(n),
                     Title = n.Title, Body = n.Body, DataJson = n.DataJson, Channel = n.Channel, SentAt = n.SentAt, CreatedAt = n.CreatedAt }, count, ct);
             }
             catch (Exception ex) { logger?.LogWarning(ex, "Violation notification {NotificationId} is persisted; realtime delivery failed", n.Id); }

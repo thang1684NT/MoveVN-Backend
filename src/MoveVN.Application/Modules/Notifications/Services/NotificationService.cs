@@ -48,12 +48,15 @@ public class NotificationService : INotificationService
         _emailAccountResolver = emailAccountResolver;
     }
 
-    public async Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null)
+    public async Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null, string? category = null)
     {
         var userId = GetCurrentUserId();
+        category = string.IsNullOrWhiteSpace(category) ? null : category.Trim().ToLowerInvariant();
+        if (category is not null && !NotificationCategories.Values.Contains(category))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Invalid notification category."]);
         pageSize = Math.Clamp(pageSize, 1, MaxPageSize);
         page = Math.Clamp(page, 1, int.MaxValue / pageSize);
-        var result = await _notificationRepository.GetMineAsync(userId, unreadOnly == true, page, pageSize, cancellationToken);
+        var result = await _notificationRepository.GetMineAsync(userId, unreadOnly == true, page, pageSize, cancellationToken, category);
 
         return new PagedResult<NotificationResponse>
         {
@@ -365,6 +368,7 @@ public class NotificationService : INotificationService
         {
             Id = notification.Id,
             Type = notification.Type,
+            Category = NotificationCategories.Resolve(notification),
             Title = text.Title,
             Body = text.Body,
             DataJson = notification.DataJson,

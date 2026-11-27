@@ -6649,9 +6649,70 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("customer_id");
 
+                    b.Property<bool>("IsLegacyClaim")
+                        .HasDefaultValue(false)
+                        .HasColumnType("boolean")
+                        .HasColumnName("is_legacy_claim");
+
                     b.Property<long>("PromotionId")
                         .HasColumnType("bigint")
                         .HasColumnName("promotion_id");
+
+                    b.Property<long?>("SnapshotCreatedByUserId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("snapshot_created_by_user_id");
+
+                    b.Property<DateTime?>("SnapshotEndAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("snapshot_end_at");
+
+                    b.Property<decimal?>("SnapshotMaxDiscountAmount")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("snapshot_max_discount_amount");
+
+                    b.Property<decimal?>("SnapshotMinOrderAmount")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("snapshot_min_order_amount");
+
+                    b.Property<decimal?>("SnapshotOwnerBearsPercent")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("snapshot_owner_bears_percent");
+
+                    b.Property<long?>("SnapshotOwnerId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("snapshot_owner_id");
+
+                    b.Property<string>("SnapshotApprovalStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("snapshot_approval_status");
+
+                    b.Property<bool?>("SnapshotIsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("snapshot_is_active");
+
+                    b.Property<DateTime?>("SnapshotStartAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("snapshot_start_at");
+
+                    b.Property<decimal?>("SnapshotDiscountValue")
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("snapshot_discount_value");
+
+                    b.Property<string>("SnapshotDiscountType")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("snapshot_discount_type");
+
+                    b.Property<string>("SnapshotVehicleType")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("snapshot_vehicle_type");
+
+                    b.Property<string>("SnapshotWhoBears")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("snapshot_who_bears");
 
                     b.Property<DateTime?>("UsedAt")
                         .HasColumnType("timestamp with time zone")
@@ -6662,7 +6723,9 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasIndex("CustomerId", "PromotionId")
                         .IsUnique();
 
-                    b.ToTable("voucher_claims", (string)null);
+                    b.ToTable("voucher_claims", t => t.HasCheckConstraint(
+                        "ck_voucher_claim_snapshot_complete",
+                        "is_legacy_claim OR (snapshot_discount_type IS NOT NULL AND snapshot_discount_value IS NOT NULL AND snapshot_vehicle_type IS NOT NULL AND snapshot_who_bears IS NOT NULL AND snapshot_start_at IS NOT NULL AND snapshot_approval_status IS NOT NULL AND snapshot_is_active IS NOT NULL AND (snapshot_who_bears <> 'Shared' OR snapshot_owner_bears_percent IS NOT NULL))"));
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Wallet", b =>
