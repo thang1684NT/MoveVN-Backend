@@ -22,6 +22,7 @@ public sealed class StatisticalReportService(AppDbContext db) : IStatisticalRepo
         var snapshot = await SnapshotAsync(ct);
         var trend = await TrendAsync(period, ct);
         var bookings = Bookings(period);
+        var financials = await new BookingFinancialReportReader(db).TotalsAsync(bookings, ct);
         var tickets = Tickets(period);
         var bookingStatuses = await bookings.GroupBy(x => x.Status)
             .OrderByDescending(g => g.Count()).ThenBy(g => g.Key).Select(g => new ReportBreakdown(g.Key, g.Count())).ToListAsync(ct);
@@ -57,6 +58,7 @@ public sealed class StatisticalReportService(AppDbContext db) : IStatisticalRepo
         {
             Period = period, ComparisonPeriod = period.Previous, GeneratedAt = generatedAt,
             Summary = summary, PreviousSummary = previous, Snapshot = snapshot, Trend = trend,
+            BookingFinancials = financials,
             BookingStatuses = bookingStatuses, VehicleTypes = vehicleTypes,
             TicketStatuses = ticketStatuses, TicketCategories = ticketCategories, TicketPriorities = ticketPriorities,
             DisputeStatuses = disputeStatuses, StaffPerformance = staff,

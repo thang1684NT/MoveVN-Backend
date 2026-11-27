@@ -25,13 +25,19 @@ public sealed class ReportExplorerRequest
 
 public sealed record ReportPage<T>(List<T> Items, int TotalCount, int Page, int PageSize);
 public sealed record BookingReportRow(long Id, string BookingCode, long VehicleId, string VehicleName,
-    string CustomerName, string OwnerName, string Status, DateTime CreatedAt, DateTime StartDate, DateTime EndDate, decimal TotalAmount);
+    string CustomerName, string OwnerName, string Status, DateTime CreatedAt, DateTime StartDate, DateTime EndDate, decimal TotalAmount)
+{
+    public BookingFinancialAmounts Financials { get; init; } = new();
+}
 public sealed record BookingStatusMetric(string Status, int Count, decimal Percentage);
 public sealed record BookingReportSummary(int TotalCreated, List<BookingStatusMetric> StatusesInPeriod)
 {
-    public static readonly string[] Statuses = ["Pending", "Approved", "DepositPaid", "Confirmed", "InProgress", "Completed", "Cancelled", "Rejected"];
+    public static readonly string[] Statuses = ["Pending", "Approved", "DepositPaid", "Confirmed", "InProgress", "Returning", "Returned", "Completed", "Cancelled", "Rejected"];
 }
-public sealed record BookingExplorerReport(BookingReportSummary Summary, ReportPage<BookingReportRow> History);
+public sealed record BookingExplorerReport(BookingReportSummary Summary, ReportPage<BookingReportRow> History)
+{
+    public BookingFinancialAmounts Financials { get; init; } = new();
+}
 public sealed record VehicleUsageRow(long VehicleId, string VehicleName, string LicensePlate,
     string VehicleType, string Status, int Bookings, int BookedDays);
 public sealed record VehicleUsageDay(string Date, int VehiclesWithBookings, int Bookings);

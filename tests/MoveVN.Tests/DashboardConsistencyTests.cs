@@ -28,7 +28,7 @@ public class DashboardConsistencyTests
             new Booking { Id = 3, Status = "Completed", CompletedAt = Utc(11, 3), PlatformFee = 30, TotalAmount = 300 },
             new Booking { Id = 4, Status = "Completed", CompletedAt = Utc(11, 7, 17), PlatformFee = 800 });
         await db.SaveChangesAsync();
-        var result = await new AdminDashboardRepository(db).GetStatsAsync(new(2026, 10, 20), new(2026, 11, 7), default);
+        var result = await new AdminDashboardRepository(db).GetStatsAsync(new(2026, 10, 20), new(2026, 11, 7), false, default);
         Assert.Equal(new[] { "10/2026", "11/2026" }, result.RevenueTrend.Select(x => x.Month));
         Assert.Equal(new decimal[] { 20, 30 }, result.RevenueTrend.Select(x => x.Revenue));
         Assert.Equal(50, result.TotalRevenue);
@@ -49,7 +49,7 @@ public class DashboardConsistencyTests
             new Booking { Id = 5, CreatedAt = start.AddDays(1), Status = "Pending" });
         await db.SaveChangesAsync();
         var result = await new AdminDashboardRepository(db, new Clock(start.AddHours(1)))
-            .GetStatsAsync(new(2026, 11, 7), new(2026, 11, 7), default);
+            .GetStatsAsync(new(2026, 11, 7), new(2026, 11, 7), false, default);
         Assert.Equal(3, result.TotalBookings);
         Assert.Equal(3, result.TodayBookings);
         Assert.Equal(3, result.ActiveBookings);
@@ -71,10 +71,10 @@ public class DashboardConsistencyTests
             new BookingStatusHistory { BookingId = 2, ToStatus = "Completed", CreatedAt = Utc(11, 6) });
         await db.SaveChangesAsync();
         var repo = new AdminDashboardRepository(db);
-        var october = await repo.GetStatsAsync(new(2026, 10, 10), new(2026, 10, 10), default);
+        var october = await repo.GetStatsAsync(new(2026, 10, 10), new(2026, 10, 10), false, default);
         Assert.Equal(30, october.TotalRevenue);
         Assert.Equal(2, october.TotalCompletedBookings);
-        var november = await repo.GetStatsAsync(new(2026, 11, 6), new(2026, 11, 6), default);
+        var november = await repo.GetStatsAsync(new(2026, 11, 6), new(2026, 11, 6), false, default);
         Assert.Equal(0, november.TotalRevenue);
     }
 
