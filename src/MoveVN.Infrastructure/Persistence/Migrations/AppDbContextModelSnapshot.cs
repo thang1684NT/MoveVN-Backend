@@ -1828,6 +1828,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("inspection_id");
 
+                    b.Property<string>("PhotoCategory")
+                        .HasColumnType("text")
+                        .HasColumnName("photo_category");
+
                     b.Property<long>("UploadedBy")
                         .HasColumnType("bigint")
                         .HasColumnName("uploaded_by");

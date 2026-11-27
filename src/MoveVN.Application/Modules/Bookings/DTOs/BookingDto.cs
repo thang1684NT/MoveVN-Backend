@@ -38,6 +38,7 @@ public class BookingResponse
     public string? CustomerName { get; set; }
     public long VehicleId { get; set; }
     public string? VehicleName { get; set; }
+    public string? VehicleType { get; set; }
     public string? VehicleImage { get; set; }
     public long OwnerId { get; set; }
     public string? OwnerName { get; set; }

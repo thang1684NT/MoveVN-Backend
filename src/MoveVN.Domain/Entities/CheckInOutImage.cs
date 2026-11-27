@@ -7,6 +7,7 @@ public class CheckInOutImage
     public long? InspectionId { get; set; }
     public string ImageUrl { get; set; } = string.Empty;
     public string ImageType { get; set; } = string.Empty;
+    public string? PhotoCategory { get; set; }
     public long UploadedBy { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }

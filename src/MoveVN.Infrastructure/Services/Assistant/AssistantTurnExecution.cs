@@ -25,6 +25,7 @@ public sealed class AssistantTurnExecution : IDisposable
     public object? StateContext { get; set; }
     public string WorkClass { get; set; } = "business";
     public bool IsV3 { get; set; }
+    public Guid? UnderstoodSearchMessageId { get; set; }
     public bool V3Disabled { get; set; }
     public long Tokens { get; private set; }
     public int UsageResponses { get; private set; }

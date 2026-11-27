@@ -9,6 +9,44 @@ namespace MoveVN.Tests;
 public partial class BookingServiceStaffCheckInTests
 {
     [Fact]
+    public async Task CheckInConfirmation_RetryReturnsCommittedHandoverWithoutAnotherHistoryEntry()
+    {
+        var (service, db, _) = CreateService("DepositPaid", true, true);
+        (await service.ConfirmCheckInVersionAsync(BookingId, CustomerId, 1)).Status.Should().Be("InProgress");
+        var count = await db.Set<BookingStatusHistory>().CountAsync();
+        (await service.ConfirmCheckInVersionAsync(BookingId, CustomerId, 1)).Status.Should().Be("InProgress");
+        (await db.InspectionReports.SingleAsync()).Version.Should().Be(2);
+        (await db.Set<BookingStatusHistory>().CountAsync()).Should().Be(count);
+        await Assert.ThrowsAsync<ValidationException>(() => service.ConfirmCheckInVersionAsync(BookingId, OwnerId, 1));
+    }
+
+    [Fact]
+    public async Task CheckInConfirmation_LegacyEndpointCannotAcceptARewrittenReport()
+    {
+        var (service, db, _) = CreateService("DepositPaid", true, true);
+        var report = await db.InspectionReports.SingleAsync();
+        report.Version = 3;
+        await db.SaveChangesAsync();
+        await Assert.ThrowsAsync<ValidationException>(() => service.ConfirmCheckInAsync(BookingId, CustomerId));
+        (await db.Bookings.SingleAsync()).Status.Should().Be("DepositPaid");
+        (await service.ConfirmCheckInVersionAsync(BookingId, CustomerId, 3)).Status.Should().Be("InProgress");
+        (await service.ConfirmCheckInVersionAsync(BookingId, CustomerId, 3)).Status.Should().Be("InProgress");
+        await Assert.ThrowsAsync<ValidationException>(() => service.ConfirmCheckInVersionAsync(BookingId, CustomerId, 1));
+    }
+
+    [Fact]
+    public async Task CheckInReport_DamageWithoutDescriptionIsRejectedBeforeSaving()
+    {
+        var (service, db, _) = CreateService("DepositPaid", false, true);
+        using var image = new MemoryStream([1, 2, 3]);
+        await Assert.ThrowsAsync<ValidationException>(() => service.CreateCheckInReportAsync(BookingId, OwnerId, new() {
+            DamageNoted = true, DamageDescription = " ",
+            Images = [new() { FileName = "car.jpg", Content = image }]
+        }));
+        (await db.InspectionReports.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
     public async Task CheckInReview_RejectResubmitAndConfirm_PreservesHistoryAndUsesLatestVersion()
     {
         var (service, db, _) = CreateService("DepositPaid", true, true);

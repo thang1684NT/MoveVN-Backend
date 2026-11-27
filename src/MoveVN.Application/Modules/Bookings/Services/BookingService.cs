@@ -1679,17 +1679,21 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (request.Images.Count == 0)
             throw new ValidationException(new[] { "Cần tải lên ít nhất 1 ảnh check-in." });
 
-        if (request.Images.Count > 12)
-            throw new ValidationException(new[] { "Chỉ được tải tối đa 12 ảnh check-in." });
+        if (request.Images.Count > InspectionPhotoRules.MaxPhotos)
+            throw new ValidationException(new[] { "Chỉ được tải tối đa 20 ảnh check-in." });
 
         if (request.OdometerKm < 0 || (!request.OdometerKm.HasValue &&
             (await _repo.GetSurchargeTermsAsync(bookingId, cancellationToken)).Any(t => t.FeeType == "ExcessMileage")))
             throw new ValidationException(["Cần số km nhận xe hợp lệ để đối chiếu hạn mức khi trả xe."]);
 
+        CheckoutReportService.ValidateDetails(request.OdometerKm, request.DamageNoted, request.DamageDescription, null);
+
+        var categoryError = InspectionPhotoRules.ValidateCategories(request.Images);
+        if (categoryError is not null) throw new ValidationException([categoryError]);
         var captureError = InspectionPhotoRules.ValidateCaptureTimes(request.Images, DateTime.UtcNow, requireRecentCapture: false);
         if (captureError is not null) throw new ValidationException([captureError]);
 
-        var uploadedUrls = new List<string>();
+        var uploadedUrls = new List<(string Url, string? Category)>();
         foreach (var image in request.Images)
         {
             var upload = await _cloudinaryService.UploadAsync(
@@ -1697,7 +1701,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 image.FileName,
                 $"movevn/bookings/{bookingId}/check-in",
                 cancellationToken);
-            uploadedUrls.Add(upload.Url);
+            uploadedUrls.Add((upload.Url, image.PhotoCategory));
         }
 
         var report = existing ?? new InspectionReport
@@ -1744,7 +1748,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 {
                     BookingId = bookingId,
                     InspectionId = report.Id,
-                    ImageUrl = url,
+                    ImageUrl = url.Url,
+                    PhotoCategory = url.Category,
                     ImageType = "Before",
                     UploadedBy = ownerId,
                     CreatedAt = DateTime.UtcNow,
@@ -1806,20 +1811,22 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var actualReturnAt = RentalAvailabilityRules.InputToUtc(request.ActualReturnAt.Value);
         if (actualReturnAt < await CheckoutReportService.CheckoutStartAsync(_repo, booking, cancellationToken) || actualReturnAt > now)
             throw new ValidationException(["Giờ bàn giao phải nằm từ lúc bắt đầu thuê đến hiện tại."]);
-        if (request.Images.Count is < 1 or > 12)
-            throw new ValidationException(["Cần từ 1 đến 12 ảnh trả xe."]);
+        if (request.Images.Count is < 1 or > InspectionPhotoRules.MaxPhotos)
+            throw new ValidationException(["Cần từ 1 đến 20 ảnh trả xe."]);
 
+        var categoryError = InspectionPhotoRules.ValidateCategories(request.Images);
+        if (categoryError is not null) throw new ValidationException([categoryError]);
         var checkOutCaptureError = InspectionPhotoRules.ValidateCaptureTimes(request.Images, DateTime.UtcNow, requireRecentCapture: false);
         if (checkOutCaptureError is not null) throw new ValidationException([checkOutCaptureError]);
 
         var checkoutService = new CheckoutReportService(_repo, _walletService);
         var additional = await checkoutService.PrepareAdditionalAsync(booking, request.AdditionalSurcharges, ownerId, cancellationToken);
-        var uploadedUrls = new List<string>();
+        var uploadedUrls = new List<(string Url, string? Category)>();
         foreach (var image in request.Images)
         {
             var upload = await _cloudinaryService.UploadAsync(image.Content, image.FileName,
                 $"movevn/bookings/{bookingId}/check-out", cancellationToken);
-            uploadedUrls.Add(upload.Url);
+            uploadedUrls.Add((upload.Url, image.PhotoCategory));
         }
 
         var report = new InspectionReport
@@ -1843,7 +1850,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             foreach (var url in uploadedUrls)
                 await _repo.AddCheckInOutImageAsync(new CheckInOutImage
                 {
-                    BookingId = bookingId, InspectionId = report.Id, ImageUrl = url,
+                    BookingId = bookingId, InspectionId = report.Id, ImageUrl = url.Url,
+                    PhotoCategory = url.Category,
                     ImageType = "After", UploadedBy = ownerId, CreatedAt = now
                 }, ct);
             await _repo.AddStatusHistoryAsync(new BookingStatusHistory
@@ -1985,15 +1993,13 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         return MapInspectionReport(report, await _repo.GetCheckInOutImagesAsync(id, ct), false);
     }
 
-    public async Task<BookingResponse> ConfirmCheckInVersionAsync(long id, long customerId, int expectedVersion, CancellationToken ct = default)
-    {
-        var report = await _repo.GetInspectionReportAsync(id, "CheckIn", ct);
-        if (report is null || report.Version != expectedVersion)
-            throw new ValidationException(["Biên bản đã thay đổi. Hãy tải lại và kiểm tra trước khi nhận xe."]);
-        return await ConfirmCheckInAsync(id, customerId, ct);
-    }
+    public Task<BookingResponse> ConfirmCheckInVersionAsync(long id, long customerId, int expectedVersion, CancellationToken ct = default)
+        => ConfirmCheckInCoreAsync(id, customerId, expectedVersion, ct);
 
-    public async Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
+    public Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default)
+        => ConfirmCheckInCoreAsync(bookingId, customerId, 1, cancellationToken);
+
+    private async Task<BookingResponse> ConfirmCheckInCoreAsync(long bookingId, long customerId, int expectedVersion, CancellationToken cancellationToken)
     {
         var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)
             ?? throw new NotFoundException("Booking không tồn tại.");
@@ -2001,12 +2007,19 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (booking.CustomerId != customerId)
             throw new ValidationException(new[] { "Bạn không có quyền xác nhận check-in cho booking này." });
 
-        if (booking.Status != "DepositPaid")
-            throw new ValidationException(new[] { "Booking không ở trạng thái chờ xác nhận check-in." });
-
         var report = await _repo.GetInspectionReportAsync(bookingId, "CheckIn", cancellationToken);
         if (report is null)
             throw new ValidationException(new[] { "Chưa có biên bản check-in để xác nhận." });
+
+        // Confirmation advances the version once. A lost response may be retried
+        // with the version the customer reviewed, without repeating the handover.
+        if (expectedVersion > 0 && report.Version - 1 == expectedVersion
+            && booking.Status is "InProgress" or "Returning" or "Returned" or "Completed")
+            return await MapAsync(booking, cancellationToken);
+        if (booking.Status != "DepositPaid")
+            throw new ValidationException(new[] { "Booking không ở trạng thái chờ xác nhận check-in." });
+        if (expectedVersion <= 0 || report.Version != expectedVersion)
+            throw new ValidationException(["Biên bản đã thay đổi. Hãy tải lại và kiểm tra trước khi nhận xe."]);
 
         var hasActiveContract = await _contractService.HasActiveContractAsync(bookingId, cancellationToken);
         if (!hasActiveContract)
@@ -2647,6 +2660,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                     InspectionId = image.InspectionId,
                     ImageUrl = image.ImageUrl,
                     ImageType = image.ImageType,
+                    PhotoCategory = image.PhotoCategory,
                     UploadedBy = image.UploadedBy,
                     CreatedAt = image.CreatedAt,
                 })
@@ -2703,6 +2717,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             CustomerId = b.CustomerId,
             CustomerName = customer?.FullName,
             VehicleId = b.VehicleId,
+            VehicleType = vehicle?.VehicleType,
             VehicleName = vehicle is null ? null : await ResolveVehicleNameAsync(vehicle, cancellationToken),
             OwnerId = b.OwnerId,
             OwnerName = owner?.FullName,

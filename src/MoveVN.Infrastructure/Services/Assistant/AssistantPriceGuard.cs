@@ -43,7 +43,9 @@ public static class AssistantPriceGuard
                 if (Regex.IsMatch(numeric, @"^\d{1,3}(?:[.,]\d{3})+$")) numeric = numeric.Replace(",", "").Replace(".", "");
                 else numeric = numeric.Replace(',', '.');
                 if (!decimal.TryParse(numeric, NumberStyles.AllowDecimalPoint, CultureInfo.InvariantCulture, out var amount)) return true;
-                amount *= match.Groups[2].Value is "k" ? 1000 : match.Groups[2].Value is "trieu" or "million" ? 1000000 : 1;
+                var multiplier = match.Groups[2].Value is "k" ? 1000 : match.Groups[2].Value is "trieu" or "million" ? 1000000 : 1;
+                if (amount > decimal.MaxValue / multiplier) return true;
+                amount *= multiplier;
                 var perDay = Regex.IsMatch(sentence, @"per day|/day|/ngay|moi ngay|daily rate");
                 if (!(perDay ? daily.Contains(amount) : daily.Contains(amount) || totals.Contains(amount))) return true;
             }

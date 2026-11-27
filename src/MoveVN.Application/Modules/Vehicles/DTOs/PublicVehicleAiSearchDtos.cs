@@ -6,6 +6,8 @@ public class PublicVehicleAiSearchRequest
 {
     [System.Text.Json.Serialization.JsonIgnore]
     public bool FiltersAreAuthoritative { get; set; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? SemanticQuery { get; set; }
     public string Query { get; set; } = string.Empty;
     public PublicVehicleAiSearchFilters CurrentFilters { get; set; } = new();
     public string? SortBy { get; set; }

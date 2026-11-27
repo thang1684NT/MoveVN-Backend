@@ -48,6 +48,20 @@ public class PublicVehicleService : IPublicVehicleService
         double? customerLatitude = null, double? customerLongitude = null, double? radiusKm = null,
         CancellationToken cancellationToken = default)
     {
+        type = VehicleSearchValues.Category(type, "type");
+        fuelType = VehicleSearchValues.Category(fuelType, "fuel");
+        transmission = VehicleSearchValues.Category(transmission, "transmission", expandAutomatic: true);
+        bodyType = VehicleSearchValues.Category(bodyType, "body");
+        bikeType = VehicleSearchValues.Category(bikeType, "bike");
+        fuelTypes = VehicleSearchValues.Category(fuelTypes, "fuel");
+        transmissions = VehicleSearchValues.Category(transmissions, "transmission", expandAutomatic: true);
+        bodyTypes = VehicleSearchValues.Category(bodyTypes, "body");
+        bikeTypes = VehicleSearchValues.Category(bikeTypes, "bike");
+        seatCount = VehicleSearchValues.Seats(seatCount);
+        brandIds = VehicleSearchValues.Ids(brandIds);
+        featureIds = VehicleSearchValues.Ids(featureIds);
+        sortBy = VehicleSearchValues.Sort(sortBy);
+        VehicleSearchValues.ValidateRange(priceFrom, priceTo, searchStartDate, searchEndDate);
         // Values from <input type="datetime-local"> do not contain an offset and
         // ASP.NET binds them as DateTimeKind.Unspecified. Npgsql rejects that kind
         // when it is used against the timestamptz booking columns, so normalize the
@@ -227,20 +241,26 @@ PlatformFeeType = feeRule?.FeeType,
     {
         var page = Math.Max(1, request.Page);
         var pageSize = Math.Clamp(request.PageSize, 1, Math.Clamp(maxPageSize, 1, 300));
+        request.SortBy = VehicleSearchValues.Sort(request.SortBy);
         var current = request.CurrentFilters ?? new PublicVehicleAiSearchFilters();
 
+        // The assistant marks its structured filters as authoritative (the 120b planner
+        // already extracted them), but still needs semantic ranking so the list is not a
+        // generic filter dump. SemanticQuery lets callers supply the customer's intent
+        // (keyword + latest message) for embedding without polluting the SQL keyword filter.
+        var semanticQuery = (string.IsNullOrWhiteSpace(request.SemanticQuery) ? request.Query : request.SemanticQuery).Trim();
         MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery parsed;
         try
         {
             parsed = request.FiltersAreAuthoritative
-                ? new MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery { SemanticQuery = request.Query.Trim() }
+                ? new MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery { SemanticQuery = semanticQuery }
                 : await _aiVehicleSearchClient.ParseVehicleQueryAsync(request.Query.Trim(), cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception)
         {
             _logger.LogWarning("AI query parsing unavailable; using explicit public filters.");
-            parsed = new MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery { SemanticQuery = request.Query.Trim() };
+            parsed = new MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery { SemanticQuery = semanticQuery };
         }
         var applied = MergeAiFilters(current, parsed.Filters);
 
@@ -248,36 +268,50 @@ PlatformFeeType = feeRule?.FeeType,
         var aiSearchSucceeded = false;
         var aiMatched = false;
         string? fallbackReason = null;
-        // Luôn chạy vector search cho ai-filter (kể cả khi đã đủ province/dates/type),
-        // để mobile/web có hành vi giống nhau và aiMatched phản ánh đúng semantic match.
-        // Chỉ bỏ qua khi caller khẳng định filter là cuối cùng (assistant tool).
+        var vectorQuery = request.FiltersAreAuthoritative
+            ? semanticQuery
+            : (string.IsNullOrWhiteSpace(parsed.SemanticQuery) ? request.Query : parsed.SemanticQuery);
+        var rankingFilters = new Dictionary<string, JsonElement>();
+        void RankFilter(string key, object? value)
+        {
+            if (value != null) rankingFilters[key] = JsonSerializer.SerializeToElement(value);
+        }
+        RankFilter("vehicle_type", applied.Type);
+        RankFilter("fuel_type", applied.FuelType);
+        RankFilter("transmission", applied.Transmission);
+        RankFilter("body_type", applied.BodyType);
+        RankFilter("bike_type", applied.BikeType);
+        RankFilter("engine_capacity", applied.EngineCapacity);
+        if (applied.SeatCount != null)
+            RankFilter(applied.SeatCount.StartsWith(">=") ? "seats_min" : "seat_count",
+                int.Parse(applied.SeatCount.TrimStart('>', '='), System.Globalization.CultureInfo.InvariantCulture));
+        // Public search owns availability and dated dynamic pricing. The vector
+        // stage ranks only with the exact same normalized catalog constraints.
+        var rankingParsed = new MoveVN.Application.Modules.Ai.DTOs.AiParsedVehicleQuery { SemanticQuery = vectorQuery, Filters = rankingFilters };
         try
         {
-            if (!request.FiltersAreAuthoritative)
+            if (!string.IsNullOrWhiteSpace(vectorQuery))
             {
-            var semanticQuery = string.IsNullOrWhiteSpace(parsed.SemanticQuery)
-                ? request.Query
-                : parsed.SemanticQuery;
-            var aiCandidates = await _aiVehicleSearchClient.SearchVehiclesAsync(
-                new MoveVN.Application.Modules.Ai.DTOs.AiVehicleSearchRequest
-                {
-                    Query = semanticQuery,
-                    Limit = 20,
-                    Parsed = parsed,
-                    Filters = new MoveVN.Application.Modules.Ai.DTOs.AiVehicleSearchFilters
+                var aiCandidates = await _aiVehicleSearchClient.SearchVehiclesAsync(
+                    new MoveVN.Application.Modules.Ai.DTOs.AiVehicleSearchRequest
                     {
-                        Province = applied.Province,
-                        District = applied.District,
-                        FromDate = applied.StartDate,
-                        ToDate = applied.EndDate,
-                        CustomerLat = applied.CustomerLat,
-                        CustomerLng = applied.CustomerLng,
-                        RadiusKm = applied.RadiusKm
-                    }
-                },
-                cancellationToken);
-            candidateIds = aiCandidates.Items.Select(item => item.VehicleId).Distinct().ToList();
-            aiSearchSucceeded = true;
+                        Query = vectorQuery,
+                        Limit = 20,
+                        Parsed = rankingParsed,
+                        Filters = new MoveVN.Application.Modules.Ai.DTOs.AiVehicleSearchFilters
+                        {
+                            Province = applied.Province,
+                            District = applied.District,
+                            FromDate = applied.StartDate,
+                            ToDate = applied.EndDate,
+                            CustomerLat = applied.CustomerLat,
+                            CustomerLng = applied.CustomerLng,
+                            RadiusKm = applied.RadiusKm
+                        }
+                    },
+                    cancellationToken);
+                candidateIds = aiCandidates.Items.Select(item => item.VehicleId).Distinct().ToList();
+                aiSearchSucceeded = true;
             }
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
@@ -291,7 +325,10 @@ PlatformFeeType = feeRule?.FeeType,
         var fetchPageSize = candidateIds.Count > 0 ? 500 : pageSize;
         var result = await GetAvailableVehiclesAsync(
             applied.Type,
-            keyword: request.FiltersAreAuthoritative ? request.Query : null,
+            // The assistant's raw keyword is a semantic concept (e.g. "xe sang trọng")
+            // already embedded into SemanticQuery for vector ranking; applying it as a
+            // literal SQL Contains filter would wipe out all vector candidates.
+            keyword: null,
             request.SortBy,
             fetchPage,
             fetchPageSize,
@@ -448,19 +485,19 @@ PlatformFeeType = feeRule?.FeeType,
     {
         var parsedProvince = NormalizeProvince(GetString(parsed, "province") ?? GetString(parsed, "pickup_city"));
         var hasParsedProvince = !string.IsNullOrWhiteSpace(parsedProvince);
-        var hasParsedDistrict = parsed.ContainsKey("district");
+        var hasParsedDistrict = TryParsedValue(parsed, "district", out _);
         var parsedDistrict = GetString(parsed, "district");
         var hasParsedLocation = hasParsedProvince || hasParsedDistrict;
 
         var applied = new PublicVehicleAiSearchFilters
         {
-            Type = NormalizeVehicleType(GetString(parsed, "vehicle_type")) ?? current.Type,
+            Type = GetString(parsed, "vehicle_type") ?? current.Type,
             BrandId = current.BrandId,
             ModelId = current.ModelId,
-            FuelType = NormalizeFuelType(GetString(parsed, "fuel_type")) ?? current.FuelType,
-            SeatCount = GetInt(parsed, "seats_min")?.ToString() ?? current.SeatCount,
-            Transmission = NormalizeTransmission(GetString(parsed, "transmission")) ?? current.Transmission,
-            BodyType = current.BodyType,
+            FuelType = GetString(parsed, "fuel_type") ?? current.FuelType,
+            SeatCount = GetInt(parsed, "seat_count")?.ToString() ?? GetInt(parsed, "seats_min")?.ToString() ?? current.SeatCount,
+            Transmission = GetString(parsed, "transmission") ?? current.Transmission,
+            BodyType = GetString(parsed, "body_type") ?? current.BodyType,
             BikeType = GetString(parsed, "bike_type") ?? current.BikeType,
             EngineCapacity = GetString(parsed, "engine_capacity") ?? current.EngineCapacity,
             PriceFrom = GetDecimal(parsed, "price_min") ?? GetDecimal(parsed, "price_from") ?? current.PriceFrom,
@@ -474,93 +511,75 @@ PlatformFeeType = feeRule?.FeeType,
             BodyTypes = current.BodyTypes,
             BikeTypes = current.BikeTypes,
             AreaId = hasParsedLocation ? null : current.AreaId,
-            Province = parsedProvince ?? current.Province,
+            Province = parsedProvince ?? NormalizeProvince(current.Province),
             District = hasParsedDistrict ? parsedDistrict : hasParsedProvince ? null : current.District,
             CustomerLat = hasParsedLocation ? null : current.CustomerLat,
             CustomerLng = hasParsedLocation ? null : current.CustomerLng,
             RadiusKm = hasParsedLocation ? null : current.RadiusKm
         };
 
-        return applied;
+        return VehicleSearchValues.Normalize(applied);
     }
 
     private static DateTime? MergeDate(DateTime? current, string? parsedDate)
     {
         if (string.IsNullOrWhiteSpace(parsedDate))
             return current;
-        if (!DateTime.TryParse(parsedDate, out var parsed))
-            return current;
-
-        var time = current?.TimeOfDay ?? new TimeSpan(8, 0, 0);
-        return DateTime.SpecifyKind(parsed.Date.Add(time), DateTimeKind.Utc);
+        if (DateOnly.TryParseExact(parsedDate, "yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture,
+            System.Globalization.DateTimeStyles.None, out var day))
+        {
+            var time = current.HasValue ? RentalAvailabilityRules.InputToUtc(current.Value).AddHours(7).TimeOfDay : TimeSpan.FromHours(8);
+            return RentalAvailabilityRules.InputToUtc(day.ToDateTime(TimeOnly.FromTimeSpan(time)));
+        }
+        if (System.Text.RegularExpressions.Regex.IsMatch(parsedDate, @"(?:Z|[+-]\d{2}:\d{2})$", System.Text.RegularExpressions.RegexOptions.IgnoreCase)
+            && DateTimeOffset.TryParse(parsedDate, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var offset))
+            return offset.UtcDateTime;
+        if (DateTime.TryParse(parsedDate, System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.None, out var local))
+            return RentalAvailabilityRules.InputToUtc(DateTime.SpecifyKind(local, DateTimeKind.Unspecified));
+        throw new ValidationException(["Ngày thuê chưa hợp lệ; vui lòng cung cấp ngày nhận và trả rõ ràng."]);
     }
 
     private static string? GetString(Dictionary<string, JsonElement> parsed, string key)
     {
-        if (!parsed.TryGetValue(key, out var value))
+        if (!TryParsedValue(parsed, key, out var value))
             return null;
         return value.ValueKind switch
         {
             JsonValueKind.String => value.GetString(),
             JsonValueKind.Number => value.ToString(),
-            _ => null
+            JsonValueKind.Null or JsonValueKind.Undefined => null,
+            _ => throw new ValidationException([$"Giá trị bộ lọc {key} chưa hợp lệ."])
         };
+    }
+
+    private static bool TryParsedValue(Dictionary<string, JsonElement> parsed, string key, out JsonElement value)
+    {
+        if (parsed.TryGetValue(key, out value)) return true;
+        static string Name(string text) => text.Replace("_", "").Replace("-", "").ToLowerInvariant();
+        foreach (var item in parsed)
+            if (Name(item.Key) == Name(key)) { value = item.Value; return true; }
+        value = default;
+        return false;
     }
 
     private static int? GetInt(Dictionary<string, JsonElement> parsed, string key)
     {
-        if (!parsed.TryGetValue(key, out var value))
+        if (!TryParsedValue(parsed, key, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             return null;
         if (value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number))
             return number;
-        return int.TryParse(GetString(parsed, key), out var parsedNumber) ? parsedNumber : null;
+        if (int.TryParse(GetString(parsed, key), System.Globalization.NumberStyles.Integer, System.Globalization.CultureInfo.InvariantCulture, out var parsedNumber)) return parsedNumber;
+        throw new ValidationException([$"Bộ lọc {key} phải là số nguyên hợp lệ."]);
     }
 
     private static decimal? GetDecimal(Dictionary<string, JsonElement> parsed, string key)
     {
-        if (!parsed.TryGetValue(key, out var value))
+        if (!TryParsedValue(parsed, key, out var value) || value.ValueKind is JsonValueKind.Null or JsonValueKind.Undefined)
             return null;
         if (value.ValueKind == JsonValueKind.Number && value.TryGetDecimal(out var number))
             return number;
-        return decimal.TryParse(GetString(parsed, key), out var parsedNumber) ? parsedNumber : null;
-    }
-
-    private static string? NormalizeVehicleType(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-        return value.Equals("car", StringComparison.OrdinalIgnoreCase) || value.Contains("ô tô", StringComparison.OrdinalIgnoreCase)
-            ? "Car"
-            : value.Equals("motorbike", StringComparison.OrdinalIgnoreCase) || value.Contains("xe máy", StringComparison.OrdinalIgnoreCase)
-                ? "Motorbike"
-                : null;
-    }
-
-    private static string? NormalizeTransmission(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-        if (value.Contains("auto", StringComparison.OrdinalIgnoreCase) || value.Contains("tự động", StringComparison.OrdinalIgnoreCase)
-            || value.Equals("cvt", StringComparison.OrdinalIgnoreCase) || value.Equals("dct", StringComparison.OrdinalIgnoreCase))
-            return "Automatic,CVT,DCT";
-        if (value.Contains("manual", StringComparison.OrdinalIgnoreCase) || value.Contains("sàn", StringComparison.OrdinalIgnoreCase))
-            return "Manual";
-        return value;
-    }
-
-    private static string? NormalizeFuelType(string? value)
-    {
-        if (string.IsNullOrWhiteSpace(value))
-            return null;
-        if (value.Contains("xăng", StringComparison.OrdinalIgnoreCase) || value.Contains("gas", StringComparison.OrdinalIgnoreCase))
-            return "Gasoline";
-        if (value.Contains("dầu", StringComparison.OrdinalIgnoreCase) || value.Contains("diesel", StringComparison.OrdinalIgnoreCase))
-            return "Diesel";
-        if (value.Contains("điện", StringComparison.OrdinalIgnoreCase) || value.Contains("electric", StringComparison.OrdinalIgnoreCase))
-            return "Electric";
-        if (value.Contains("hybrid", StringComparison.OrdinalIgnoreCase))
-            return "Hybrid";
-        return value;
+        if (decimal.TryParse(GetString(parsed, key), System.Globalization.NumberStyles.Number, System.Globalization.CultureInfo.InvariantCulture, out var parsedNumber)) return parsedNumber;
+        throw new ValidationException([$"Bộ lọc giá {key} phải là số tiền VND hợp lệ."]);
     }
 
     private static string? NormalizeProvince(string? value)

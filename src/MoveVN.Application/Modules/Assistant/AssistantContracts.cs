@@ -49,6 +49,7 @@ public record AssistantHistoryItem(string Role, string Content)
 }
 public record AssistantSource(int Id, int Version, string Title, string Slug, string Excerpt)
 {
+    public string? ContentType { get; init; }
     public string? PolicyKey { get; init; }
     public string? PolicyScope { get; init; }
     public DateTime? EffectiveFromUtc { get; init; }

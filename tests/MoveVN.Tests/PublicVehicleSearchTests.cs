@@ -16,6 +16,95 @@ namespace MoveVN.Tests;
 public class PublicVehicleSearchTests
 {
     [Fact]
+    public async Task Catalog_and_vector_search_receive_the_same_normalized_constraints()
+    {
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        context.Area.Add(new() { Id = 1, Province = "Thành phố Hồ Chí Minh", District = "Quận 1" });
+        context.VehicleModelVariant.Add(new() { Id = 1, ModelId = 1, SeatCount = 5, FuelType = "Gasoline", Transmission = "CVT", BodyType = "SUV" });
+        var car = CreateVehicle(1, 1); car.VariantId = 1;
+        context.Vehicles.Add(car);
+        await context.SaveChangesAsync();
+        var ai = new FakeAiVehicleSearchClient();
+        var service = new PublicVehicleService(new VehicleCatalogRepository(context), null!,
+            new CapturingDynamicPricingService(), ai, NullLogger<PublicVehicleService>.Instance);
+        var response = await service.SearchWithAiAsync(new() { Query = "comfortable family car", FiltersAreAuthoritative = true,
+            CurrentFilters = new() { Type = "ô tô", FuelType = "xăng", Transmission = "số tự động", BodyType = "suv", SeatCount = "5 chỗ", Province = "HCM", District = "Quận 1" } });
+        response.Result.Items.Should().ContainSingle(x => x.Id == 1);
+        response.AppliedFilters.FuelType.Should().Be("Gasoline");
+        response.AppliedFilters.Transmission.Should().Be("Automatic,CVT,DCT");
+        var ranked = ai.LastSearch!.Parsed!.Filters;
+        ranked["fuel_type"].GetString().Should().Be(response.AppliedFilters.FuelType);
+        ranked["transmission"].GetString().Should().Be(response.AppliedFilters.Transmission);
+        ranked["seat_count"].GetInt32().Should().Be(5);
+        ranked["body_type"].GetString().Should().Be("SUV");
+        response.RelaxedFilters.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("2026-12-03", "2026-12-03T01:00:00Z")]
+    [InlineData("2026-12-03T14:30:00+07:00", "2026-12-03T07:30:00Z")]
+    public async Task Parsed_dates_respect_Vietnam_wall_time_and_explicit_offsets(string raw, string expected)
+    {
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        context.Vehicles.Add(CreateVehicle(1, 1));
+        await context.SaveChangesAsync();
+        var ai = new FakeAiVehicleSearchClient { Parsed = new() { SemanticQuery = "car", Filters = new() {
+            ["startDate"] = System.Text.Json.JsonSerializer.SerializeToElement(raw) } } };
+        var service = new PublicVehicleService(new VehicleCatalogRepository(context), null!,
+            new CapturingDynamicPricingService(), ai, NullLogger<PublicVehicleService>.Instance);
+        var response = await service.SearchWithAiAsync(new() { Query = "car", CurrentFilters = new() { Type = "Car" } });
+        response.AppliedFilters.StartDate.Should().Be(DateTimeOffset.Parse(expected).UtcDateTime);
+        response.AppliedFilters.EndDate.Should().BeNull();
+        response.Result.Items.Should().ContainSingle();
+    }
+
+    [Theory]
+    [InlineData("electric", "Electric", 1)]
+    [InlineData(" ELECTRIC ", "Electric", 1)]
+    [InlineData("điện", "Electric", 1)]
+    [InlineData("gasoline", "Gasoline", 2)]
+    [InlineData("petrol", "Gasoline", 2)]
+    [InlineData("xăng", "Gasoline", 2)]
+    [InlineData("plug-in hybrid", "Plug-in Hybrid", 4)]
+    [InlineData("PHEV", "Plug-in Hybrid", 4)]
+    public async Task Authoritative_chat_filters_match_catalog_fuel_values_without_relaxing_seats(
+        string requestedFuel, string canonicalFuel, long expectedId)
+    {
+        await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+        context.VehicleModelVariant.AddRange(
+            new VehicleModelVariant { Id = 1, ModelId = 1, SeatCount = 5, FuelType = "Electric" },
+            new VehicleModelVariant { Id = 2, ModelId = 1, SeatCount = 5, FuelType = "Gasoline" },
+            new VehicleModelVariant { Id = 3, ModelId = 1, SeatCount = 7, FuelType = "Electric" },
+            new VehicleModelVariant { Id = 4, ModelId = 1, SeatCount = 5, FuelType = "Plug-in Hybrid" });
+        for (var id = 1; id <= 4; id++)
+        {
+            var vehicle = CreateVehicle(id, 1);
+            vehicle.VariantId = id;
+            context.Vehicles.Add(vehicle);
+        }
+        var hidden = CreateVehicle(5, 1);
+        hidden.VariantId = 1;
+        hidden.Status = VehicleStatus.Hidden;
+        context.Vehicles.Add(hidden);
+        await context.SaveChangesAsync();
+        var service = new PublicVehicleService(new VehicleCatalogRepository(context), null!,
+            new CapturingDynamicPricingService(), new FakeAiVehicleSearchClient(), NullLogger<PublicVehicleService>.Instance);
+
+        var result = await service.SearchWithAiAsync(new() { Query = "5 seats", FiltersAreAuthoritative = true,
+            CurrentFilters = new() { Type = "Car", SeatCount = "5", FuelType = requestedFuel } });
+
+        result.AppliedFilters.FuelType.Should().Be(canonicalFuel);
+        result.AppliedFilters.SeatCount.Should().Be("5");
+        result.Result.Items.Should().ContainSingle().Which.Id.Should().Be(expectedId);
+        result.AppliedFilters.StartDate.Should().BeNull();
+        result.AppliedFilters.EndDate.Should().BeNull();
+        result.RelaxedFilters.Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Chatbot_Da_Nang_and_calendar_Da_Nang_return_identical_cars_for_October_3_to_4()
     {
         await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
@@ -368,11 +457,16 @@ public class PublicVehicleSearchTests
 
     private sealed class FakeAiVehicleSearchClient : IAiVehicleSearchClient
     {
+        public AiVehicleSearchRequest? LastSearch { get; private set; }
+        public AiParsedVehicleQuery? Parsed { get; init; }
         public Task<AiParsedVehicleQuery> ParseVehicleQueryAsync(string query, CancellationToken cancellationToken = default)
-            => Task.FromResult(new AiParsedVehicleQuery { SemanticQuery = query });
+            => Task.FromResult(Parsed ?? new AiParsedVehicleQuery { SemanticQuery = query });
 
         public Task<AiVehicleSearchResponse> SearchVehiclesAsync(AiVehicleSearchRequest request, CancellationToken cancellationToken = default)
-            => Task.FromResult(new AiVehicleSearchResponse());
+        {
+            LastSearch = request;
+            return Task.FromResult(new AiVehicleSearchResponse());
+        }
 
         public Task<AiModelTestResponse> TestModelAsync(AiModelTestRequest request, CancellationToken cancellationToken = default)
             => throw new NotImplementedException();

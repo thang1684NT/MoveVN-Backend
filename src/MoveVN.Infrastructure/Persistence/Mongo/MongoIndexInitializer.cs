@@ -18,7 +18,8 @@ public class MongoIndexInitializer
     public async Task CreateIndexesAsync(int gpsRetentionDays, CancellationToken cancellationToken = default)
     {
         await _context.PushTokens.Indexes.CreateManyAsync([
-            new CreateIndexModel<PushTokenDocument>(Builders<PushTokenDocument>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.DeviceId)),
+            new CreateIndexModel<PushTokenDocument>(Builders<PushTokenDocument>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.DeviceId), new CreateIndexOptions { Unique = true }),
+            new CreateIndexModel<PushTokenDocument>(Builders<PushTokenDocument>.IndexKeys.Ascending(x => x.LastUsedAt), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(90) }),
             new CreateIndexModel<PushTokenDocument>(Builders<PushTokenDocument>.IndexKeys.Ascending(x => x.FcmToken).Ascending(x => x.IsActive))
         ], cancellationToken);
         await _context.PushDeliveries.Indexes.CreateManyAsync([
@@ -43,11 +44,6 @@ public class MongoIndexInitializer
         await _context.NotificationQueue.Indexes.CreateManyAsync([
             new CreateIndexModel<NotificationQueueDocument>(Builders<NotificationQueueDocument>.IndexKeys.Ascending(x => x.Status).Ascending(x => x.ScheduledAt)),
             new CreateIndexModel<NotificationQueueDocument>(Builders<NotificationQueueDocument>.IndexKeys.Ascending(x => x.SentAt), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(7) })
-        ], cancellationToken);
-
-        await _context.PushTokens.Indexes.CreateManyAsync([
-            new CreateIndexModel<PushTokenDocument>(Builders<PushTokenDocument>.IndexKeys.Ascending(x => x.UserId).Ascending(x => x.DeviceId), new CreateIndexOptions { Unique = true }),
-            new CreateIndexModel<PushTokenDocument>(Builders<PushTokenDocument>.IndexKeys.Ascending(x => x.LastUsedAt), new CreateIndexOptions { ExpireAfter = TimeSpan.FromDays(90) })
         ], cancellationToken);
 
         await _context.PushDeliveries.Indexes.CreateManyAsync([

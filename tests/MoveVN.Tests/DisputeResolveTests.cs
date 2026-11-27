@@ -1,4 +1,5 @@
 using FluentAssertions;
+using System.Text.Json;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Models;
@@ -341,5 +342,231 @@ public class DisputeResolveTests
 
         result.PlatformSettledAmount.Should().Be(100_000m);
         result.ExternalSettlementAmount.Should().Be(0m);
+    }
+
+    // --- Phase 1: chặn dead-end trước khi ghi nhận xác nhận ---
+
+    [Fact]
+    public async Task UTCID24_ConfirmExternal_WhenPayerWalletShort_ThrowsAndKeepsPendingConfirmation()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "AwaitingExternalSettlement";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.PlatformSettledAmount = 100_000m;
+        dispute.ExternalSettlementAmount = 0m;
+        dispute.CustomerExternalConfirmed = true;
+        dispute.UpdatedAt = DateTime.UtcNow;
+        fx.Wallet.PayerWalletBalance = 40_000m;
+
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            fx.Service.ConfirmExternalSettlementAsync(44, 20, "Owner", new ConfirmExternalSettlementRequest(), CancellationToken.None));
+
+        dispute.OwnerExternalConfirmed.Should().BeFalse();
+        dispute.Status.Should().Be("AwaitingExternalSettlement");
+        fx.Wallet.TransferCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task UTCID25_ConfirmExternal_WhenPayerWalletSufficient_ClosesAndTransfersOnce()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "AwaitingExternalSettlement";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.PlatformSettledAmount = 100_000m;
+        dispute.ExternalSettlementAmount = 0m;
+        dispute.CustomerExternalConfirmed = true;
+        dispute.UpdatedAt = DateTime.UtcNow;
+        fx.Wallet.PayerWalletBalance = 100_000m;
+
+        var result = await fx.Service.ConfirmExternalSettlementAsync(
+            44, 20, "Owner", new ConfirmExternalSettlementRequest(), CancellationToken.None);
+
+        result.Status.Should().Be("Resolved");
+        dispute.OwnerExternalConfirmed.Should().BeTrue();
+        fx.Wallet.TransferCalls.Should().Be(1);
+        fx.Wallet.PayerWalletBalance.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task UTCID26_AcceptResolution_WhenPayerWalletShort_ThrowsAndKeepsBothAcceptFlags()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "DecisionIssued";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.PlatformSettledAmount = 100_000m;
+        dispute.ExternalSettlementAmount = 0m;
+        dispute.CustomerAccepted = true;
+        dispute.UpdatedAt = DateTime.UtcNow;
+        fx.Wallet.PayerWalletBalance = 0m;
+
+        await Assert.ThrowsAsync<ValidationException>(() =>
+            fx.Service.AcceptResolutionAsync(44, 20, "Owner", new ConfirmExternalSettlementRequest(), CancellationToken.None));
+
+        dispute.OwnerAccepted.Should().BeFalse();
+        dispute.Status.Should().Be("DecisionIssued");
+        fx.Wallet.TransferCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task UTCID27_AcceptResolution_FirstPartyStillRecordsAccept_WhenPayerWalletShort()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "DecisionIssued";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.PlatformSettledAmount = 100_000m;
+        dispute.ExternalSettlementAmount = 0m;
+        dispute.UpdatedAt = DateTime.UtcNow;
+        fx.Wallet.PayerWalletBalance = 0m;
+
+        await fx.Service.AcceptResolutionAsync(44, 10, "Customer", new ConfirmExternalSettlementRequest(), CancellationToken.None);
+
+        dispute.CustomerAccepted.Should().BeTrue();
+        dispute.OwnerAccepted.Should().BeFalse();
+        fx.Wallet.TransferCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task UTCID28_AdminClose_WhenPayerWalletShort_ThrowsAndDoesNotClose()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "Investigating";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.PlatformSettledAmount = 100_000m;
+        dispute.ExternalSettlementAmount = 0m;
+        fx.Wallet.PayerWalletBalance = 0m;
+
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.AdminCloseAsync(
+            44, 601, new AdminCloseDisputeRequest { Reason = "Đóng hồ sơ" }, CancellationToken.None));
+
+        dispute.Status.Should().Be("Investigating");
+        dispute.ClosedAt.Should().BeNull();
+        fx.Wallet.TransferCalls.Should().Be(0);
+    }
+
+    // --- Phase 2: idempotency quyết toán + ý nghĩa cờ ---
+
+    [Fact]
+    public async Task UTCID29_ConfirmExternal_WhenPlatformAlreadySettled_DoesNotTransferAgain()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "AwaitingExternalSettlement";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.PlatformSettledAmount = 100_000m;
+        dispute.ExternalSettlementAmount = 0m;
+        dispute.PlatformSettlementCompletedAt = DateTime.UtcNow.AddMinutes(-1);
+        dispute.CustomerExternalConfirmed = true;
+        dispute.UpdatedAt = DateTime.UtcNow;
+        fx.Wallet.PayerWalletBalance = 0m;
+
+        var result = await fx.Service.ConfirmExternalSettlementAsync(
+            44, 20, "Owner", new ConfirmExternalSettlementRequest(), CancellationToken.None);
+
+        result.Status.Should().Be("Resolved");
+        fx.Wallet.TransferCalls.Should().Be(0);
+        dispute.OwnerExternalConfirmed.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task UTCID30_AdminClose_WhenTransferFails_DoesNotSilentlyMoveAmountToExternal()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "Investigating";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.PlatformSettledAmount = 100_000m;
+        dispute.ExternalSettlementAmount = 0m;
+        fx.Wallet.PayerWalletBalance = 100_000m;
+        fx.Wallet.ForceTransferFailure = true;
+
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.AdminCloseAsync(
+            44, 601, new AdminCloseDisputeRequest { Reason = "Đóng hồ sơ" }, CancellationToken.None));
+
+        dispute.PlatformSettledAmount.Should().Be(100_000m);
+        dispute.ExternalSettlementAmount.Should().Be(0m);
+        dispute.PlatformSettlementCompletedAt.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task UTCID31_AdminClose_WhenTransferSucceeds_SetsSettlementCompletedFlag()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "Investigating";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.PlatformSettledAmount = 100_000m;
+        dispute.ExternalSettlementAmount = 0m;
+        fx.Wallet.PayerWalletBalance = 100_000m;
+
+        var result = await fx.Service.AdminCloseAsync(
+            44, 601, new AdminCloseDisputeRequest { Reason = "Đóng hồ sơ" }, CancellationToken.None);
+
+        result.Status.Should().Be("Resolved");
+        dispute.PlatformSettlementCompletedAt.Should().NotBeNull();
+        fx.Wallet.TransferCalls.Should().Be(1);
+        fx.Wallet.PayerWalletBalance.Should().Be(0m);
+    }
+
+    [Fact]
+    public async Task UTCID32_AdminClose_WhenNoPlatformAmount_ClosesWithoutTransfer()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "Investigating";
+        dispute.PlatformSettledAmount = 0m;
+        dispute.ExternalSettlementAmount = 0m;
+        fx.Wallet.PayerWalletBalance = 0m;
+
+        var result = await fx.Service.AdminCloseAsync(
+            44, 601, new AdminCloseDisputeRequest { Reason = "Đóng hồ sơ" }, CancellationToken.None);
+
+        result.Status.Should().Be("Resolved");
+        dispute.PlatformSettlementCompletedAt.Should().BeNull();
+        fx.Wallet.TransferCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task ConfirmExternal_RetryAfterResolutionDoesNotTransferOrNotifyAgain()
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = "AwaitingExternalSettlement";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.PlatformSettledAmount = 100_000m;
+        dispute.ExternalSettlementAmount = 50_000m;
+        dispute.CustomerExternalConfirmed = true;
+        fx.Wallet.PayerWalletBalance = 100_000m;
+        var request = new ConfirmExternalSettlementRequest { UpdatedAt = dispute.UpdatedAt };
+        await fx.Service.ConfirmExternalSettlementAsync(44, 20, "Owner", request);
+        var notifications = fx.Notifications.Created.Count;
+
+        (await fx.Service.ConfirmExternalSettlementAsync(44, 20, "Owner", request)).Status.Should().Be("Resolved");
+        fx.Wallet.TransferCalls.Should().Be(1);
+        fx.Notifications.Created.Count.Should().Be(notifications);
+        await Assert.ThrowsAsync<AppException>(() => fx.Service.ConfirmExternalSettlementAsync(44, 999, "Customer", request));
+    }
+
+    // --- Phase 5a: deep link theo vai trò ---
+
+    [Fact]
+    public async Task UTCID33_Notifications_CarryRoleSpecificDisputeTargetPath()
+    {
+        var fx = new Fixture();
+
+        await fx.Service.ResolveAsync(44, 601, "Admin", Request("OwnerRefundsCustomer", 50_000m), CancellationToken.None);
+
+        var paths = fx.Notifications.Created.ToDictionary(
+            notification => notification.UserId,
+            notification => JsonDocument.Parse(notification.DataJson!).RootElement.GetProperty("targetPath").GetString());
+
+        paths[10].Should().Be("/customer/disputes?disputeId=44");
+        paths[20].Should().Be("/owner/disputes?disputeId=44");
+        paths[501].Should().Be("/staff/disputes?disputeId=44");
+        paths[601].Should().Be("/admin/disputes?disputeId=44");
     }
 }
