@@ -39,6 +39,10 @@ public static class StatisticalReportCsv
         Row("Thời gian xử lý TB (giờ)", s.AverageResolutionHours, p.AverageResolutionHours);
         Row("Tranh chấp tạo mới", s.DisputesCreated, p.DisputesCreated);
         Row("Tranh chấp xử lý trong kỳ", s.DisputesResolved, p.DisputesResolved);
+        Row(); Row("DÒNG TIỀN CỦA ĐƠN TẠO TRONG KỲ");
+        Row("Phạm vi", BookingFinancialExport.Scope);
+        Row("Chỉ số", "Giá trị (VND)");
+        foreach (var item in BookingFinancialExport.Rows(report.BookingFinancials)) Row(item);
         Row(); Row("XU HƯỚNG");
         Row("Đầu kỳ nhóm", "Nhãn", "Đơn mới", "Lần đầu hoàn tất", "Doanh thu (VND)", "Người dùng mới", "Xe mới", "Ticket mới");
         foreach (var t in report.Trend) Row(t.Period, t.Label, t.BookingsCreated, t.CompletionEvents, t.RecordedRevenue, t.NewUsers, t.NewVehicles, t.TicketsCreated);

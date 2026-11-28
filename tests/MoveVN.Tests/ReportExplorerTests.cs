@@ -69,6 +69,33 @@ public class ReportExplorerTests
     }
 
     [Fact]
+    public async Task FinancialTotalsFollowSearchAndStatusAcrossAllPagesAndKeepOutOfPeriodTransactions()
+    {
+        await using var db = Context(); await Seed(db);
+        var first = Booking(1, "Completed"); first.DepositAmount = 30;
+        var second = Booking(2, "Completed"); second.DepositAmount = 60;
+        var cancelled = Booking(3, "Cancelled"); cancelled.DepositAmount = 90;
+        db.Bookings.AddRange(first, second, cancelled, Booking(4, "Completed", Period.EndUtc));
+        db.Payments.AddRange(new Payment { Id = 1, BookingId = 1, Type = "BookingDeposit", Amount = 30, Status = "Paid", PaidAt = Period.EndUtc.AddDays(1) },
+            new Payment { Id = 2, BookingId = 3, Type = "BookingDeposit", Amount = 90, Status = "Refunded" },
+            new Payment { Id = 3, BookingId = 4, Type = "BookingDeposit", Amount = 9999, Status = "Paid" });
+        await db.SaveChangesAsync(); db.ChangeTracker.Clear();
+        var report = await Service(db).BookingsAsync(Period, new() { Status = "Completed", Keyword = "KHÁCH AN", PageSize = 1 });
+        report.History.Items.Should().HaveCount(1); report.History.TotalCount.Should().Be(2);
+        report.Financials.BookingValue.Should().Be(300); report.Financials.DepositRequired.Should().Be(90);
+        report.Financials.DirectPaymentPlanned.Should().Be(210); report.Financials.OnlineCollected.Should().Be(30);
+        var next = await Service(db).BookingsAsync(Period, new() { Status = "Completed", Keyword = "KHÁCH AN", PageSize = 1, Page = 2 });
+        next.Financials.Should().BeEquivalentTo(report.Financials);
+        next.History.Items.Single().Financials.OnlineCollected.Should().Be(30);
+        var cancelledReport = await Service(db).BookingsAsync(Period, new() { Status = "Cancelled" });
+        cancelledReport.Financials.BookingValue.Should().Be(0);
+        cancelledReport.Financials.OnlineRefunded.Should().Be(90);
+        var empty = await Service(db).BookingsAsync(Period, new() { Keyword = "missing" });
+        empty.Financials.Should().BeEquivalentTo(new BookingFinancialAmounts());
+        db.ChangeTracker.Entries().Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task VehicleUsageUsesRentalOverlapDeduplicatesVehiclesAndClipsExclusiveMidnight()
     {
         await using var db = Context(); await Seed(db);

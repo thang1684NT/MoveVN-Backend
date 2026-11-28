@@ -28,12 +28,17 @@ public sealed class ReportExplorerService(AppDbContext db, IReportActivityReader
         if (!string.IsNullOrEmpty(keyword)) query = query.Where(x => x.b.BookingCode.ToLower().Contains(keyword)
             || x.VehicleName.ToLower().Contains(keyword) || x.CustomerName.ToLower().Contains(keyword) || x.OwnerName.ToLower().Contains(keyword));
         var filtered = await query.CountAsync(ct);
+        var financialReader = new BookingFinancialReportReader(db);
+        var financials = await financialReader.TotalsAsync(query.Select(x => x.b), ct);
         var items = await query.OrderByDescending(x => x.b.CreatedAt).ThenByDescending(x => x.b.Id)
             .Skip((request.Page - 1) * request.PageSize).Take(request.PageSize)
             .Select(x => new BookingReportRow(x.b.Id, x.b.BookingCode, x.b.VehicleId, x.VehicleName, x.CustomerName, x.OwnerName,
                 x.b.Status, x.b.CreatedAt, x.b.StartDate, x.b.EndDate, x.b.TotalAmount)).ToListAsync(ct);
+        var ids = items.Select(x => x.Id).ToArray();
+        var rowFinancials = await financialReader.RowsAsync(cohort.Where(b => ids.Contains(b.Id)), ct);
+        items = items.Select(x => x with { Financials = rowFinancials[x.Id] }).ToList();
         if (tx is not null) await tx.CommitAsync(ct);
-        return new(new(total, statuses), new(items, filtered, request.Page, request.PageSize));
+        return new(new(total, statuses), new(items, filtered, request.Page, request.PageSize)) { Financials = financials };
     }
 
     public async Task<VehicleExplorerReport> VehiclesAsync(ReportPeriod p, ReportExplorerRequest request, CancellationToken ct = default)

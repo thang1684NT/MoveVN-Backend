@@ -50,14 +50,14 @@ public class DashboardAndNotificationLogServiceTests
             new Booking { Id = 3, Status = "Completed", CreatedAt = start.AddDays(-1), UpdatedAt = start.AddDays(-1), CompletedAt = start.AddDays(-1), PlatformFee = 80, TotalAmount = 800 });
         await db.SaveChangesAsync();
         var repo = new AdminDashboardRepository(db);
-        var result = JsonSerializer.SerializeToElement(await repo.GetStatsAsync(DateOnly.FromDateTime(start), DateOnly.FromDateTime(start), default));
+        var result = JsonSerializer.SerializeToElement(await repo.GetStatsAsync(DateOnly.FromDateTime(start), DateOnly.FromDateTime(start), false, default));
         Assert.Equal(2, result.GetProperty("TotalBookings").GetInt32());
         Assert.Equal(1, result.GetProperty("PendingBookings").GetInt32());
         Assert.Equal(1, result.GetProperty("TotalCompletedBookings").GetInt32());
         Assert.Equal(50, result.GetProperty("TotalRevenue").GetDecimal());
         Assert.Equal(500, result.GetProperty("TotalBookingValue").GetDecimal());
         Assert.Equal(100, result.GetProperty("TotalDeposit").GetDecimal());
-        var empty = JsonSerializer.SerializeToElement(await repo.GetStatsAsync(new DateOnly(2026, 10, 12), new DateOnly(2026, 10, 12), default));
+        var empty = JsonSerializer.SerializeToElement(await repo.GetStatsAsync(new DateOnly(2026, 10, 12), new DateOnly(2026, 10, 12), false, default));
         Assert.Equal(0, empty.GetProperty("TotalBookings").GetInt32());
         Assert.Equal(0, empty.GetProperty("TotalRevenue").GetDecimal());
     }
@@ -68,11 +68,11 @@ public class DashboardAndNotificationLogServiceTests
         var repo = new DashboardRepositoryFake();
         var service = new AdminDashboardService(repo);
         var day = new DateOnly(2026, 10, 1);
-        Assert.Equal("DASHBOARD_DATE_RANGE_REQUIRED", (await Assert.ThrowsAsync<DashboardValidationException>(() => service.GetStatsAsync(day, null, default))).Code);
-        Assert.Equal("DASHBOARD_DATE_RANGE_INVALID", (await Assert.ThrowsAsync<DashboardValidationException>(() => service.GetStatsAsync(day, day.AddDays(-1), default))).Code);
-        Assert.Equal("DASHBOARD_DATE_RANGE_TOO_LARGE", (await Assert.ThrowsAsync<DashboardValidationException>(() => service.GetStatsAsync(day, day.AddDays(62), default))).Code);
+        Assert.Equal("DASHBOARD_DATE_RANGE_REQUIRED", (await Assert.ThrowsAsync<DashboardValidationException>(() => service.GetStatsAsync(day, null, false, default))).Code);
+        Assert.Equal("DASHBOARD_DATE_RANGE_INVALID", (await Assert.ThrowsAsync<DashboardValidationException>(() => service.GetStatsAsync(day, day.AddDays(-1), false, default))).Code);
+        Assert.Equal("DASHBOARD_DATE_RANGE_TOO_LARGE", (await Assert.ThrowsAsync<DashboardValidationException>(() => service.GetStatsAsync(day, day.AddDays(62), false, default))).Code);
         Assert.False(repo.Called);
-        await service.GetStatsAsync(day, day.AddDays(61), default);
+        await service.GetStatsAsync(day, day.AddDays(61), false, default);
         Assert.True(repo.Called);
     }
 
@@ -129,7 +129,7 @@ public class DashboardAndNotificationLogServiceTests
     private sealed class DashboardRepositoryFake : IAdminDashboardRepository
     {
         public bool Called { get; private set; }
-        public Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, CancellationToken ct) { Called = true; return Task.FromResult(new DashboardStatsResponse()); }
+        public Task<DashboardStatsResponse> GetStatsAsync(DateOnly? fromDate, DateOnly? toDate, bool promotionAllTime, CancellationToken ct) { Called = true; return Task.FromResult(new DashboardStatsResponse()); }
     }
 
     private sealed class NotificationRepositoryFake : INotificationLogRepository

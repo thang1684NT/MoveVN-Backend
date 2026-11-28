@@ -3,6 +3,7 @@ using ClosedXML.Excel;
 using MoveVN.Application.Modules.ReportCenter;
 using MoveVN.Application.Modules.Reporting.DTOs;
 using MoveVN.Application.Modules.Reporting.Interfaces;
+using MoveVN.Application.Modules.Reporting.Services;
 
 namespace MoveVN.Infrastructure.Services.ReportCenter;
 
@@ -44,13 +45,22 @@ public sealed class ReportWorkbookBuilder(IReportExplorerService explorer, IStat
                 {
                     ["bookingCode"] = x.BookingCode, ["vehicleName"] = x.VehicleName, ["customerName"] = x.CustomerName,
                     ["ownerName"] = x.OwnerName, ["status"] = Label(x.Status), ["createdAt"] = Local(x.CreatedAt),
-                    ["startDate"] = Local(x.StartDate), ["endDate"] = Local(x.EndDate), ["totalAmount"] = x.TotalAmount
+                    ["startDate"] = Local(x.StartDate), ["endDate"] = Local(x.EndDate), ["totalAmount"] = x.TotalAmount,
+                    ["depositRequired"] = x.Financials.DepositRequired, ["directPaymentPlanned"] = x.Financials.DirectPaymentPlanned,
+                    ["securityDeposit"] = x.Financials.SecurityDeposit, ["platformFeePlanned"] = x.Financials.PlatformFeePlanned,
+                    ["deliveryFee"] = x.Financials.DeliveryFee, ["promotionDiscount"] = x.Financials.PromotionDiscount,
+                    ["onlineCollected"] = x.Financials.OnlineCollected, ["onlineRefunded"] = x.Financials.OnlineRefunded,
+                    ["onlineNet"] = x.Financials.OnlineNet, ["escrowHeld"] = x.Financials.EscrowHeld,
+                    ["platformFeeRecorded"] = x.Financials.PlatformFeeRecorded, ["ownerWalletNet"] = x.Financials.OwnerWalletNet,
+                    ["sponsorSubsidy"] = x.Financials.SponsorSubsidy, ["surcharges"] = x.Financials.Surcharges,
+                    ["surchargesPaid"] = x.Financials.SurchargesPaid, ["surchargesOutstanding"] = x.Financials.SurchargesOutstanding
                 }));
                 AddSheet(book, "Tổng hợp", ["Chỉ số theo bộ lọc", "Giá trị"], [
                     ["Số booking", rowCount], ["Giá trị booking (VND)", data.History.Items.Sum(x => x.TotalAmount)]
                 ]);
                 AddSheet(book, "Trạng thái", ["Trạng thái hiện tại", "Số booking theo bộ lọc"],
                     data.History.Items.GroupBy(x => x.Status).OrderBy(x => x.Key).Select(g => new object?[] { Label(g.Key), g.Count() }));
+                AddFinancials(book, data.Financials);
                 break;
             }
             case "vehicles":
@@ -92,6 +102,7 @@ public sealed class ReportWorkbookBuilder(IReportExplorerService explorer, IStat
             {
                 var data = await statistics.GetAsync(period, ct);
                 var s = data.Summary;
+                AddFinancials(book, data.BookingFinancials);
                 AddSheet(book, "Tổng hợp", ["Chỉ số", "Giá trị"], [
                     ["Booking tạo trong kỳ", s.BookingsCreated], ["Booking hiện hoàn tất", s.CompletedBookings],
                     ["Booking hiện hủy", s.CancelledBookings], ["Booking hiện từ chối", s.RejectedBookings],
@@ -135,6 +146,16 @@ public sealed class ReportWorkbookBuilder(IReportExplorerService explorer, IStat
     {
         if (count > ReportCenterRules.MaxRows)
             throw new ReportCenterException(400, "Có hơn 20.000 bản ghi phù hợp. Hãy thu hẹp bộ lọc; hệ thống không xuất file thiếu dữ liệu.");
+    }
+    private static void AddFinancials(XLWorkbook book, BookingFinancialAmounts amounts)
+    {
+        AddSheet(book, "Dòng tiền đặt xe", ["Chỉ số", "Giá trị"],
+            new object?[][] { ["Phạm vi", BookingFinancialExport.Scope] }.Concat(BookingFinancialExport.Rows(amounts)));
+        var sheet = book.Worksheet("Dòng tiền đặt xe");
+        sheet.Column(1).Width = 58;
+        sheet.Column(2).Width = 65;
+        sheet.Cell(2, 2).Style.Alignment.WrapText = true;
+        sheet.Row(2).Height = 120;
     }
     private static void AddSelected(XLWorkbook book, string name, ReportDefinition definition, IEnumerable<Dictionary<string, object?>> rows)
     {

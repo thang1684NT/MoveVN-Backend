@@ -33,6 +33,26 @@ public class ReportWorkbookTests
     }
 
     [Fact]
+    public async Task FinancialColumnsAndTotalsAreExportedAsNumbersWithCollectionScope()
+    {
+        var data = new WorkbookData();
+        var file = await new ReportWorkbookBuilder(data, data).BuildAsync(new() {
+            Kind = "bookings", Columns = ["bookingCode", "depositRequired", "directPaymentPlanned", "securityDeposit", "platformFeeRecorded"]
+        }, Period, "Financial detail", Now, default);
+        using var book = new XLWorkbook(new MemoryStream(file.Content));
+        var sheet = book.Worksheet("Booking");
+        Assert.Equal(30000m, sheet.Cell(2, 2).GetValue<decimal>());
+        Assert.Equal(70000.50m, sheet.Cell(2, 3).GetValue<decimal>());
+        Assert.Equal(1000000m, sheet.Cell(2, 4).GetValue<decimal>());
+        Assert.Equal(5000m, sheet.Cell(2, 5).GetValue<decimal>());
+        var totals = book.Worksheet("Dòng tiền đặt xe");
+        Assert.Contains("chưa được xác nhận đã thu", totals.Cell(2, 2).GetString());
+        Assert.Equal(4270030.50m, totals.Cell(5, 2).GetValue<decimal>());
+        using var document = SpreadsheetDocument.Open(new MemoryStream(file.Content), false);
+        Assert.Empty(new OpenXmlValidator().Validate(document));
+    }
+
+    [Fact]
     public async Task Too_many_rows_is_an_error_instead_of_silent_truncation()
     {
         var data = new WorkbookData { Count = 20001 };
@@ -86,7 +106,9 @@ public class ReportWorkbookTests
         {
             Query = request;
             return Task.FromResult(new BookingExplorerReport(new(1000, []), new(
-                Enumerable.Range(0, 61).Select(i => new BookingReportRow(i, $"BK{i}", 1, "Honda", "=1+1", "Owner", "Completed", Now, Now, Now.AddDays(1), 100000.50m)).ToList(), Count, 1, request.PageSize)));
+                Enumerable.Range(0, 61).Select(i => new BookingReportRow(i, $"BK{i}", 1, "Honda", "=1+1", "Owner", "Completed", Now, Now, Now.AddDays(1), 100000.50m)
+                { Financials = new() { DepositRequired = 30000, DirectPaymentPlanned = 70000.50m, SecurityDeposit = 1000000, PlatformFeeRecorded = 5000 } }).ToList(), Count, 1, request.PageSize))
+                { Financials = new() { DirectPaymentPlanned = 4270030.50m } });
         }
         public Task<VehicleExplorerReport> VehiclesAsync(ReportPeriod period, ReportExplorerRequest request, CancellationToken ct)
         {
