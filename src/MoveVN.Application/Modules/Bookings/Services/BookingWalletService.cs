@@ -741,6 +741,9 @@ public class BookingWalletService : IBookingWalletService
         payerWallet.TotalSpent += transferAmount;
         payerWallet.UpdatedAt = occurredAt;
         _walletRepo.Update(payerWallet);
+        // Ghi tên đối tác thay vì userId nội bộ để sổ giao dịch của người dùng dễ hiểu.
+        var payerName = (await _userRepo.GetByIdAsync(payerUserId, ct))?.FullName?.Trim();
+        var payeeName = (await _userRepo.GetByIdAsync(payeeUserId, ct))?.FullName?.Trim();
         await _walletRepo.AddTransactionAsync(new WalletTransaction
         {
             WalletId = payerWallet.Id,
@@ -749,7 +752,7 @@ public class BookingWalletService : IBookingWalletService
             BalanceAfter = payerWallet.Balance,
             ReferenceId = booking.Id,
             IdempotencyKey = debitKey,
-            Note = $"{note} (trừ của {payerUserId})",
+            Note = string.IsNullOrWhiteSpace(payeeName) ? note : $"{note} (chuyển cho {payeeName})",
             Status = "Completed",
             CreatedAt = occurredAt,
         }, ct);
@@ -766,7 +769,7 @@ public class BookingWalletService : IBookingWalletService
             BalanceAfter = payeeWallet.Balance,
             ReferenceId = booking.Id,
             IdempotencyKey = creditKey,
-            Note = $"{note} (nhận của {payeeUserId})",
+            Note = string.IsNullOrWhiteSpace(payerName) ? note : $"{note} (nhận từ {payerName})",
             Status = "Completed",
             CreatedAt = occurredAt,
         }, ct);
@@ -827,7 +830,7 @@ public class BookingWalletService : IBookingWalletService
             var transferred = await TransferBetweenUsersAsync(
                 booking, surcharge.Amount, payerId, payeeId,
                 WalletTransactionType.Penalty, key,
-                $"Thu phụ phí {surcharge.Name} {booking.BookingCode} (surcharge #{surcharge.Id})",
+                $"Thu phụ phí {surcharge.Name} {booking.BookingCode}",
                 now, ct);
             if (transferred >= surcharge.Amount && transferred > 0m)
             {

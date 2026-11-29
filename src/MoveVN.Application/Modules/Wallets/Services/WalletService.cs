@@ -59,7 +59,7 @@ public class WalletService : IWalletService
             return (new List<WalletTransactionDto>(), 0);
         }
 
-        var (items, totalCount) = await _walletRepo.GetTransactionsPagedAsync(wallet.Id, request.Page, request.PageSize, request.Type, cancellationToken);
+        var (items, totalCount) = await _walletRepo.GetTransactionsPagedAsync(wallet.Id, request.Page, request.PageSize, request.Type, request.Direction, cancellationToken);
 
         var dtos = items.Select(t => new WalletTransactionDto(
             t.Id,

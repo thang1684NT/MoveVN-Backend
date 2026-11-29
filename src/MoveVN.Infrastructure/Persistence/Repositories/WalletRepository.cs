@@ -48,13 +48,22 @@ public class WalletRepository : IWalletRepository
         _context.Wallets.Update(wallet);
     }
 
-    public async Task<(IReadOnlyList<WalletTransaction> Items, int TotalCount)> GetTransactionsPagedAsync(long walletId, int page, int pageSize, string? type = null, CancellationToken cancellationToken = default)
+    public async Task<(IReadOnlyList<WalletTransaction> Items, int TotalCount)> GetTransactionsPagedAsync(long walletId, int page, int pageSize, string? type = null, string? direction = null, CancellationToken cancellationToken = default)
     {
         var query = _context.WalletTransactions.Where(t => t.WalletId == walletId);
         
         if (!string.IsNullOrEmpty(type))
         {
             query = query.Where(t => t.Type == type);
+        }
+
+        if (direction == "credit")
+        {
+            query = query.Where(t => t.Amount > 0m);
+        }
+        else if (direction == "debit")
+        {
+            query = query.Where(t => t.Amount < 0m);
         }
 
         var totalCount = await query.CountAsync(cancellationToken);
