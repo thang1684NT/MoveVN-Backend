@@ -10,6 +10,7 @@ public class Notification
     public string? DataJson { get; set; }
     public string Channel { get; set; } = string.Empty;
     public string? DeduplicationKey { get; set; }
+    public bool EmailQueuePending { get; set; }
     public bool IsRead { get; set; }
     public DateTime? ReadAt { get; set; }
     public DateTime? SentAt { get; set; }

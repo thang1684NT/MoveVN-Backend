@@ -2826,6 +2826,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("next_attempt_at");
 
+                    b.Property<long?>("NotificationId")
+                        .HasColumnType("bigint")
+                        .HasColumnName("notification_id");
+
                     b.Property<string>("PayloadJson")
                         .HasColumnType("text")
                         .HasColumnName("payload_json");
@@ -2868,6 +2872,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasKey("Id");
 
                     b.HasIndex("EmailAccountId");
+
+                    b.HasIndex("NotificationId")
+                        .IsUnique()
+                        .HasFilter("notification_id IS NOT NULL");
 
                     b.HasIndex("Status", "NextAttemptAt");
 
@@ -3194,6 +3202,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("deduplication_key");
 
+                    b.Property<bool>("EmailQueuePending")
+                        .HasColumnType("boolean")
+                        .HasColumnName("email_queue_pending");
+
                     b.Property<bool>("IsRead")
                         .HasColumnType("boolean")
                         .HasColumnName("is_read");
@@ -3221,6 +3233,9 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("user_id");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("EmailQueuePending", "Id")
+                        .HasFilter("email_queue_pending = TRUE");
 
                     b.HasIndex("UserId", "DeduplicationKey")
                         .IsUnique()
@@ -6654,31 +6669,54 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnName("customer_id");
 
                     b.Property<bool>("IsLegacyClaim")
-                        .HasDefaultValue(false)
+                        .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
+                        .HasDefaultValue(false)
                         .HasColumnName("is_legacy_claim");
 
                     b.Property<long>("PromotionId")
                         .HasColumnType("bigint")
                         .HasColumnName("promotion_id");
 
+                    b.Property<string>("SnapshotApprovalStatus")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("snapshot_approval_status");
+
                     b.Property<long?>("SnapshotCreatedByUserId")
                         .HasColumnType("bigint")
                         .HasColumnName("snapshot_created_by_user_id");
+
+                    b.Property<string>("SnapshotDiscountType")
+                        .HasMaxLength(32)
+                        .HasColumnType("character varying(32)")
+                        .HasColumnName("snapshot_discount_type");
+
+                    b.Property<decimal?>("SnapshotDiscountValue")
+                        .HasPrecision(18, 2)
+                        .HasColumnType("numeric(18,2)")
+                        .HasColumnName("snapshot_discount_value");
 
                     b.Property<DateTime?>("SnapshotEndAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("snapshot_end_at");
 
+                    b.Property<bool?>("SnapshotIsActive")
+                        .HasColumnType("boolean")
+                        .HasColumnName("snapshot_is_active");
+
                     b.Property<decimal?>("SnapshotMaxDiscountAmount")
+                        .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)")
                         .HasColumnName("snapshot_max_discount_amount");
 
                     b.Property<decimal?>("SnapshotMinOrderAmount")
+                        .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)")
                         .HasColumnName("snapshot_min_order_amount");
 
                     b.Property<decimal?>("SnapshotOwnerBearsPercent")
+                        .HasPrecision(18, 2)
                         .HasColumnType("numeric(18,2)")
                         .HasColumnName("snapshot_owner_bears_percent");
 
@@ -6686,27 +6724,9 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("snapshot_owner_id");
 
-                    b.Property<string>("SnapshotApprovalStatus")
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)")
-                        .HasColumnName("snapshot_approval_status");
-
-                    b.Property<bool?>("SnapshotIsActive")
-                        .HasColumnType("boolean")
-                        .HasColumnName("snapshot_is_active");
-
                     b.Property<DateTime?>("SnapshotStartAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("snapshot_start_at");
-
-                    b.Property<decimal?>("SnapshotDiscountValue")
-                        .HasColumnType("numeric(18,2)")
-                        .HasColumnName("snapshot_discount_value");
-
-                    b.Property<string>("SnapshotDiscountType")
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)")
-                        .HasColumnName("snapshot_discount_type");
 
                     b.Property<string>("SnapshotVehicleType")
                         .HasMaxLength(32)
@@ -6727,9 +6747,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.HasIndex("CustomerId", "PromotionId")
                         .IsUnique();
 
-                    b.ToTable("voucher_claims", t => t.HasCheckConstraint(
-                        "ck_voucher_claim_snapshot_complete",
-                        "is_legacy_claim OR (snapshot_discount_type IS NOT NULL AND snapshot_discount_value IS NOT NULL AND snapshot_vehicle_type IS NOT NULL AND snapshot_who_bears IS NOT NULL AND snapshot_start_at IS NOT NULL AND snapshot_approval_status IS NOT NULL AND snapshot_is_active IS NOT NULL AND (snapshot_who_bears <> 'Shared' OR snapshot_owner_bears_percent IS NOT NULL))"));
+                    b.ToTable("voucher_claims", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_voucher_claim_snapshot_complete", "is_legacy_claim OR (snapshot_discount_type IS NOT NULL AND snapshot_discount_value IS NOT NULL AND snapshot_vehicle_type IS NOT NULL AND snapshot_who_bears IS NOT NULL AND snapshot_start_at IS NOT NULL AND snapshot_approval_status IS NOT NULL AND snapshot_is_active IS NOT NULL AND (snapshot_who_bears <> 'Shared' OR snapshot_owner_bears_percent IS NOT NULL))");
+                        });
                 });
 
             modelBuilder.Entity("MoveVN.Domain.Entities.Wallet", b =>

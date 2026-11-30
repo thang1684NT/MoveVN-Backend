@@ -106,6 +106,28 @@ public class ChatRepository : IChatRepository
             room,
             cancellationToken: cancellationToken);
 
+    public async Task<ChatRoomDocument> ApplyMessageActivityAsync(ChatMessageDocument message, IReadOnlyCollection<string> recipientIds, CancellationToken cancellationToken = default)
+    {
+        var set = new BsonDocument();
+        foreach (var id in recipientIds.Distinct())
+        {
+            if (!long.TryParse(id, out var userId) || userId <= 0) throw new ArgumentException("Invalid chat participant.");
+            set[$"UnreadCount.{id}"] = new BsonDocument("$add", new BsonArray {
+                new BsonDocument("$ifNull", new BsonArray { $"$UnreadCount.{id}", 0 }), 1 });
+        }
+        var preview = !string.IsNullOrEmpty(message.Content) ? message.Content : $"Đã gửi {message.Attachments.Count} ảnh";
+        var latest = new BsonDocument { { "Text", preview }, { "SenderId", message.SenderId }, { "SentAt", new BsonDateTime(message.SentAt) } };
+        set["LastMessage"] = new BsonDocument("$cond", new BsonArray {
+            new BsonDocument("$lte", new BsonArray { new BsonDocument("$ifNull", new BsonArray { "$LastMessage.SentAt", new BsonDateTime(DateTime.MinValue) }), new BsonDateTime(message.SentAt) }),
+            new BsonDocument("$literal", latest), "$LastMessage" });
+        set["UpdatedAt"] = new BsonDocument("$max", new BsonArray { "$UpdatedAt", new BsonDateTime(message.SentAt) });
+        var pipeline = PipelineDefinition<ChatRoomDocument, ChatRoomDocument>.Create([new BsonDocument("$set", set)]);
+        return await _context.ChatRooms.FindOneAndUpdateAsync(
+            Builders<ChatRoomDocument>.Filter.Eq(room => room.Id, message.RoomId), Builders<ChatRoomDocument>.Update.Pipeline(pipeline),
+            new FindOneAndUpdateOptions<ChatRoomDocument> { ReturnDocument = ReturnDocument.After }, cancellationToken)
+            ?? throw new InvalidOperationException("Chat room disappeared while saving message activity.");
+    }
+
     public async Task AddMessageAsync(ChatMessageDocument message, CancellationToken cancellationToken = default)
         => await _context.ChatMessages.InsertOneAsync(message, cancellationToken: cancellationToken);
 

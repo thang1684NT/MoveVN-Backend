@@ -274,7 +274,7 @@ public class SubmitOwnerApplicationTests
         BankName = "Vietcombank", BankAccountNumber = "3213134324", BankAccountHolderName = "DUY",
     };
 
-    private static CustomerProfile VerifiedProfile() => new() { UserId = 2, NationalIdVerified = true };
+    private static CustomerProfile VerifiedProfile() => new() { UserId = 2, NationalIdVerified = true, DriverLicenseVerified = true };
 
     private static Harness ValidHarness(
         OwnerApplication? app = null,
@@ -379,10 +379,20 @@ public class SubmitOwnerApplicationTests
     public async Task StatusNotReady_ThrowsNotReady()
     {
         var app = ReadyApp();
-        app.Status = "WaitingBankInfo";
+        app.Status = "Rejected";
         var h = new Harness(userId: 2, app: app, user: ActiveUser(), profile: VerifiedProfile());
         var act = () => h.Submit();
         Assert.Same(ErrorCode.OWNER_NOT_READY_TO_SUBMIT, (await Assert.ThrowsAsync<AppException>(act)).ErrorCode);
+    }
+
+    [Fact]
+    public async Task DriverLicenseNotVerified_PreventsOwnerUpgradeBeforeAnyTransaction()
+    {
+        var h = ValidHarness();
+        h.Repos.Profile!.DriverLicenseVerified = false;
+        var error = await Assert.ThrowsAsync<AppException>(() => h.Submit());
+        Assert.Same(ErrorCode.OWNER_DRIVER_LICENSE_NOT_VERIFIED, error.ErrorCode);
+        h.UnitOfWork.TransactionCount.Should().Be(0);
     }
 
     [Fact] // UTCID11
@@ -494,6 +504,7 @@ public class SubmitOwnerApplicationTests
             BankAccountNumber = "3213134324",
             BankAccountHolderName = null,
             CustomerNationalIdVerified = true,
+            DriverLicenseVerified = true,
             CreatedAt = DateTime.UtcNow
         };
 
@@ -515,6 +526,7 @@ public class SubmitOwnerApplicationTests
             BankAccountNumber = "3213134324",
             BankAccountHolderName = "DUY",
             CustomerNationalIdVerified = true,
+            DriverLicenseVerified = true,
             IsOwner = false,
             CreatedAt = DateTime.UtcNow
         };

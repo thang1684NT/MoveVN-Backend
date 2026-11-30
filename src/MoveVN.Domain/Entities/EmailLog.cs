@@ -3,6 +3,7 @@ namespace MoveVN.Domain.Entities;
 public class EmailLog
 {
     public long Id { get; set; }
+    public long? NotificationId { get; set; }
     public string EmailType { get; set; } = string.Empty;
     public string RecipientEmail { get; set; } = string.Empty;
     public string? RecipientName { get; set; }
