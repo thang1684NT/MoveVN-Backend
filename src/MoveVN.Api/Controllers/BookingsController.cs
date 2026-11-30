@@ -77,6 +77,11 @@ public class BookingsController : BaseApiController
     }
 
     [Authorize(Roles = "Owner")]
+    [HttpGet("owner/financial-alerts")]
+    public async Task<ActionResult<ApiResponse<OwnerFinancialAlerts>>> GetOwnerFinancialAlerts(CancellationToken ct)
+        => Success(await _bookingService.GetOwnerFinancialAlertsAsync(_currentUser.UserId!.Value, ct));
+
+    [Authorize(Roles = "Owner")]
     [HttpPost("{id:long}/check-in")]
     [RequestSizeLimit(105 * 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = 105 * 1024 * 1024)]

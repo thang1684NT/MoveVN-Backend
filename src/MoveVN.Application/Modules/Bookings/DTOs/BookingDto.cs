@@ -157,6 +157,7 @@ public class RejectBookingRequest
 
 public class BookingListRequest
 {
+    public string? FinancialStatus { get; set; }
     public string? Status { get; set; }
     public string? Keyword { get; set; }
     public DateOnly? FromDate { get; set; }
@@ -164,6 +165,8 @@ public class BookingListRequest
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 10;
 }
+
+public sealed record OwnerFinancialAlerts(int HeldBookings, int OutstandingSurchargeBookings, int PendingWithdrawals);
 
 public class CancelBookingRequest
 {

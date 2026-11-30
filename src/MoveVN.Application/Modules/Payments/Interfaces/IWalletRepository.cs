@@ -5,6 +5,8 @@ namespace MoveVN.Application.Modules.Payments.Interfaces;
 
 public interface IWalletRepository
 {
+    Task<MoveVN.Application.Modules.Wallets.DTOs.WalletFinancialTotals> GetFinancialTotalsAsync(long userId, CancellationToken ct = default)
+        => Task.FromResult(new MoveVN.Application.Modules.Wallets.DTOs.WalletFinancialTotals(0, 0, 0));
     Task<Wallet?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Wallet>> FindAsync(Expression<Func<Wallet, bool>> predicate, CancellationToken cancellationToken = default);
     Task AddAsync(Wallet wallet, CancellationToken cancellationToken = default);
