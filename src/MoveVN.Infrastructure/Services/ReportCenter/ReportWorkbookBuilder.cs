@@ -28,10 +28,16 @@ public sealed class ReportWorkbookBuilder(IReportExplorerService explorer, IStat
                 : "Doanh thu theo giao dịch đã ghi nhận; số liệu hiện trạng tại thời điểm tạo file."],
             ["Lưu ý", "Dữ liệu được đọc khi xử lý báo cáo. Những thay đổi sau đó không làm thay đổi file đã lưu."]
         ];
+        if (definition.Kind == "vehicles") info.AddRange([
+            ["Loại xe", definition.VehicleType == "Car" ? "Ô tô" : definition.VehicleType == "Motorbike" ? "Xe máy" : "Tất cả"],
+            ["Mã hãng xe", definition.BrandId?.ToString() ?? "Tất cả"], ["Mã dòng xe", definition.ModelId?.ToString() ?? "Tất cả"],
+            ["Tỉnh / Thành phố", definition.City ?? "Tất cả"]
+        ]);
         AddSheet(book, "Thông tin", ["Thông tin", "Giá trị"], info);
         // This is an internal bounded read, not a public pagination request: one consistent query retrieves all matching rows.
         var query = new ReportExplorerRequest { FromDate = period.FromDate, ToDate = period.ToDate, Granularity = period.Granularity,
             Keyword = definition.Keyword, Status = definition.Status, OnlyWithoutBookings = definition.OnlyWithoutBookings,
+            VehicleType = definition.VehicleType, BrandId = definition.BrandId, ModelId = definition.ModelId, City = definition.City,
             Page = 1, PageSize = ReportCenterRules.MaxRows + 1 };
         int rowCount;
         switch (definition.Kind)
