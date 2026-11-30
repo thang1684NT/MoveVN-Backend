@@ -40,7 +40,22 @@ public sealed class ReportExplorerService(AppDbContext db, IReportActivityReader
     {
         await using var tx = db.Database.IsRelational() ? await db.Database.BeginTransactionAsync(IsolationLevel.RepeatableRead, ct) : null;
         // Fleet existing by the end of the selected period, including pending/hidden vehicles.
-        var fleet = db.Vehicles.AsNoTracking().Where(v => v.CreatedAt < p.EndUtc);
+        var fleetInPeriod = db.Vehicles.AsNoTracking().Where(v => v.CreatedAt < p.EndUtc);
+        // Keep choices available when filters produce no results, so users can change or clear them.
+        var catalog = await fleetInPeriod.Select(v => new { v.BrandId, BrandName = v.Brand.Name,
+            BrandType = v.Brand.VehicleType, v.ModelId, ModelName = v.Model.Name, v.VehicleType,
+            City = v.Area != null ? v.Area.Province : null }).Distinct().ToListAsync(ct);
+        var options = new VehicleReportFilterOptions(
+            catalog.Select(v => v.VehicleType).Distinct().Order().ToList(),
+            catalog.Select(v => new VehicleReportBrand(v.BrandId, v.BrandName, v.BrandType)).Distinct().OrderBy(v => v.Name).ThenBy(v => v.Id).ToList(),
+            catalog.Select(v => new VehicleReportModel(v.ModelId, v.BrandId, v.ModelName)).Distinct().OrderBy(v => v.Name).ThenBy(v => v.Id).ToList(),
+            catalog.Where(v => !string.IsNullOrWhiteSpace(v.City)).Select(v => v.City!).Distinct().Order().ToList());
+        var fleet = fleetInPeriod;
+        if (!string.IsNullOrEmpty(request.VehicleType)) fleet = fleet.Where(v => v.VehicleType == request.VehicleType);
+        if (request.BrandId.HasValue) fleet = fleet.Where(v => v.BrandId == request.BrandId.Value);
+        if (request.ModelId.HasValue) fleet = fleet.Where(v => v.ModelId == request.ModelId.Value);
+        var city = request.City?.Trim();
+        if (!string.IsNullOrEmpty(city)) fleet = fleet.Where(v => v.Area != null && v.Area.Province == city);
         var eligible = db.Bookings.AsNoTracking().Where(b => (b.Status == "Approved" || b.Status == "DepositPaid"
             || b.Status == "Confirmed" || b.Status == "InProgress" || b.Status == "Completed")
             && b.StartDate < p.EndUtc && b.EndDate > p.StartUtc && b.EndDate > b.StartDate && b.CreatedAt < p.EndUtc
@@ -48,7 +63,7 @@ public sealed class ReportExplorerService(AppDbContext db, IReportActivityReader
         var total = await fleet.CountAsync(ct);
         var withBookings = await eligible.Select(b => b.VehicleId).Distinct().CountAsync(ct);
         // Compact rental intervals only, no booking/customer payload. Daily sets deduplicate overlapping rentals per vehicle.
-        var intervals = await eligible.Select(b => new { b.VehicleId, b.StartDate, b.EndDate }).ToListAsync(ct);
+        var intervals = await eligible.Select(b => new { b.VehicleId, b.StartDate, b.EndDate, b.TotalAmount }).ToListAsync(ct);
         var dailySets = Enumerable.Range(0, p.Days).Select(_ => new HashSet<long>()).ToArray();
         var dailyCounts = new int[p.Days];
         var vehicleDays = new Dictionary<long, HashSet<int>>();
@@ -69,9 +84,40 @@ public sealed class ReportExplorerService(AppDbContext db, IReportActivityReader
         var page = await query.OrderByDescending(v => v.Count).ThenBy(v => v.Id).Skip((request.Page - 1) * request.PageSize).Take(request.PageSize).ToListAsync(ct);
         var items = page.Select(v => new VehicleUsageRow(v.Id, v.Name, v.LicensePlate, v.VehicleType, v.Status, v.Count,
             vehicleDays.TryGetValue(v.Id, out var days) ? days.Count : 0)).ToList();
+        // Group the complete period, independent of the individual-vehicle table's search and pagination.
+        // Only compact fleet/booking projections are read; no booking or payment workflows are invoked.
+        var fleetGroups = await fleet.Select(v => new { v.Id, v.BrandId, BrandName = v.Brand.Name, v.VehicleType,
+            v.ModelId, ModelName = v.Model.Name, v.VariantId, VariantName = v.Variant != null ? v.Variant.Name : null }).ToListAsync(ct);
+        var bookingsByVehicle = intervals.GroupBy(b => b.VehicleId)
+            .ToDictionary(g => g.Key, g => new { Count = g.Count(), Value = g.Sum(b => b.TotalAmount) });
+        var summaryRows = fleetGroups.Select(v => new { v.Id, v.BrandId, v.BrandName, v.VehicleType,
+            v.ModelId, v.ModelName, v.VariantId, v.VariantName,
+            Bookings = bookingsByVehicle.GetValueOrDefault(v.Id)?.Count ?? 0,
+            BookingValue = bookingsByVehicle.GetValueOrDefault(v.Id)?.Value ?? 0m,
+            BookedDays = vehicleDays.TryGetValue(v.Id, out var days) ? days.Count : 0 }).ToList();
+        var brands = summaryRows.GroupBy(v => new { v.BrandId, v.BrandName })
+            .Select(g => new VehicleUsageSummary(g.Key.BrandId.ToString(), g.Key.BrandName, g.Count(), g.Count(v => v.Bookings > 0),
+                g.Sum(v => v.Bookings), g.Sum(v => v.BookedDays), g.Sum(v => v.BookingValue)))
+            .OrderByDescending(g => g.Bookings).ThenBy(g => g.Key).ToList();
+        var models = summaryRows.GroupBy(v => new { v.BrandId, v.BrandName, v.ModelId, v.ModelName })
+            .Select(g => new VehicleUsageSummary(g.Key.ModelId.ToString(), g.Key.ModelName, g.Count(), g.Count(v => v.Bookings > 0),
+                g.Sum(v => v.Bookings), g.Sum(v => v.BookedDays), g.Sum(v => v.BookingValue)) { BrandName = g.Key.BrandName })
+            .OrderByDescending(g => g.Bookings).ThenBy(g => g.Key).ToList();
+        // Vehicles without a variant remain visible in a separate bucket for each model.
+        var variants = summaryRows.GroupBy(v => new { v.BrandId, v.BrandName, v.ModelId, v.ModelName, v.VariantId, v.VariantName })
+            .Select(g => new VehicleUsageSummary(g.Key.VariantId.HasValue ? $"variant-{g.Key.VariantId}" : $"model-{g.Key.ModelId}-unspecified",
+                g.Key.VariantName ?? "", g.Count(), g.Count(v => v.Bookings > 0), g.Sum(v => v.Bookings),
+                g.Sum(v => v.BookedDays), g.Sum(v => v.BookingValue)) { BrandName = g.Key.BrandName, ModelName = g.Key.ModelName })
+            .OrderByDescending(g => g.Bookings).ThenBy(g => g.Key).ToList();
+        var types = summaryRows.GroupBy(v => v.VehicleType)
+            .Select(g => new VehicleUsageSummary(g.Key, g.Key, g.Count(), g.Count(v => v.Bookings > 0),
+                g.Sum(v => v.Bookings), g.Sum(v => v.BookedDays), g.Sum(v => v.BookingValue)))
+            .OrderByDescending(g => g.Bookings).ThenBy(g => g.Key).ToList();
         var daily = Enumerable.Range(0, p.Days).Select(i => new VehicleUsageDay(p.FromDate.AddDays(i).ToString("yyyy-MM-dd"), dailySets[i].Count, dailyCounts[i])).ToList();
         if (tx is not null) await tx.CommitAsync(ct);
-        return new(total, withBookings, total - withBookings, daily, new(items, filtered, request.Page, request.PageSize));
+        return new(total, withBookings, total - withBookings, daily, new(items, filtered, request.Page, request.PageSize)) {
+            Brands = brands, Models = models, Variants = variants, Types = types, FilterOptions = options,
+        };
     }
 
     public async Task<UserExplorerReport> UsersAsync(ReportPeriod p, ReportExplorerRequest request, CancellationToken ct = default)

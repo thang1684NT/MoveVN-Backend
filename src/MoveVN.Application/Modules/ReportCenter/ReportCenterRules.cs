@@ -43,6 +43,12 @@ public static class ReportCenterRules
             throw new ReportCenterException(400, "Trạng thái chỉ áp dụng cho báo cáo booking và phải hợp lệ.");
         if (definition.OnlyWithoutBookings && definition.Kind != "vehicles")
             throw new ReportCenterException(400, "Lọc xe chưa có booking chỉ áp dụng cho báo cáo xe.");
+        if (definition.Kind != "vehicles" && (!string.IsNullOrEmpty(definition.VehicleType)
+            || definition.BrandId.HasValue || definition.ModelId.HasValue || !string.IsNullOrWhiteSpace(definition.City)))
+            throw new ReportCenterException(400, "Bộ lọc loại, hãng, dòng xe và thành phố chỉ áp dụng cho báo cáo xe.");
+        try { new ReportExplorerRequest { VehicleType = definition.VehicleType, BrandId = definition.BrandId,
+            ModelId = definition.ModelId, City = definition.City }.ValidateVehicleFilters(); }
+        catch (ArgumentException ex) { throw new ReportCenterException(400, ex.Message); }
         if (!string.IsNullOrWhiteSpace(definition.Keyword) && definition.Kind is not ("bookings" or "vehicles" or "users"))
             throw new ReportCenterException(400, "Loại báo cáo này không hỗ trợ lọc từ khóa.");
         var columns = Kinds.Single(k => k.Id == definition.Kind).Columns.Select(c => c.Id).ToHashSet();

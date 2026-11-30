@@ -46,13 +46,18 @@ public class ReportWorkbookTests
     {
         var data = new WorkbookData();
         var file = await new ReportWorkbookBuilder(data, data).BuildAsync(new() {
-            Kind = "vehicles", Keyword = "Honda", OnlyWithoutBookings = true, Columns = ["vehicleId", "bookings"]
+            Kind = "vehicles", Keyword = "Honda", OnlyWithoutBookings = true, VehicleType = "Car", BrandId = 7,
+            ModelId = 19, City = "Hà Nội", Columns = ["vehicleId", "bookings"]
         }, Period, "Test", Now, CancellationToken.None);
         using var book = new XLWorkbook(new MemoryStream(file.Content));
         var sheet = book.Worksheets.ElementAt(1);
         Assert.Equal("9007199254740999", sheet.Cell(2, 1).GetString());
         Assert.Equal(XLDataType.Text, sheet.Cell(2, 1).DataType); Assert.True(data.Query!.OnlyWithoutBookings);
         Assert.Equal("Honda", data.Query.Keyword);
+        Assert.Equal("Car", data.Query.VehicleType); Assert.Equal(7, data.Query.BrandId);
+        Assert.Equal(19, data.Query.ModelId); Assert.Equal("Hà Nội", data.Query.City);
+        var info = book.Worksheet("Thông tin");
+        Assert.Equal("Hà Nội", info.RowsUsed().Single(row => row.Cell(1).GetString() == "Tỉnh / Thành phố").Cell(2).GetString());
     }
 
     [Fact]
