@@ -26,7 +26,9 @@ public record WalletTransactionDto(
 public record WalletTransactionListRequest(
     int Page = 1,
     int PageSize = 10,
-    string? Type = null
+    string? Type = null,
+    // "credit" = tiền vào (amount > 0), "debit" = tiền ra (amount < 0); null = tất cả.
+    string? Direction = null
 );
 
 public record AdminWalletListItem(
