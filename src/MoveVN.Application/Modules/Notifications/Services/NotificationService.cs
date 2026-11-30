@@ -11,10 +11,12 @@ using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Documents;
 using MoveVN.Domain.Entities;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace MoveVN.Application.Modules.Notifications.Services;
 
-public class NotificationService : INotificationService
+public class NotificationService : INotificationService, INotificationEmailRecovery
 {
     private const int MaxPageSize = 50;
     private static readonly HashSet<string> ValidTargetTypes = new(StringComparer.OrdinalIgnoreCase) { "All", "ByRole", "ByUser" };
@@ -27,6 +29,7 @@ public class NotificationService : INotificationService
     private readonly ISystemConfigService _systemConfigService;
     private readonly IBroadcastNotificationLogService _broadcastLogService;
     private readonly IEmailAccountResolver _emailAccountResolver;
+    private readonly ILogger<NotificationService> _logger;
 
     public NotificationService(
         ICurrentUserContext currentUserContext,
@@ -36,7 +39,8 @@ public class NotificationService : INotificationService
         IEmailSender emailSender,
         ISystemConfigService systemConfigService,
         IBroadcastNotificationLogService broadcastLogService,
-        IEmailAccountResolver emailAccountResolver)
+        IEmailAccountResolver emailAccountResolver,
+        ILogger<NotificationService>? logger = null)
     {
         _currentUserContext = currentUserContext;
         _userRepository = userRepository;
@@ -46,6 +50,7 @@ public class NotificationService : INotificationService
         _systemConfigService = systemConfigService;
         _broadcastLogService = broadcastLogService;
         _emailAccountResolver = emailAccountResolver;
+        _logger = logger ?? NullLogger<NotificationService>.Instance;
     }
 
     public async Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null, string? category = null)
@@ -122,6 +127,7 @@ public class NotificationService : INotificationService
             var existing = await _notificationRepository.GetByDeduplicationKeyAsync(user.Id, deduplicationKey, cancellationToken);
             if (existing is not null)
             {
+                // Pending email is recovered by the worker after the notification transaction commits.
                 return Map(existing);
             }
         }
@@ -135,6 +141,7 @@ public class NotificationService : INotificationService
             Body = request.Body.Trim(),
             DataJson = string.IsNullOrWhiteSpace(request.DataJson) ? null : request.DataJson.Trim(),
             Channel = channel,
+            EmailQueuePending = sendsEmail,
             DeduplicationKey = deduplicationKey,
             IsRead = !sendsInApp,
             ReadAt = sendsInApp ? null : now,
@@ -148,12 +155,7 @@ public class NotificationService : INotificationService
         var response = Map(notification);
         if (sendsInApp)
         {
-            await _realtimeDispatcher.SendCreatedAsync(user.Id, response, await GetUnreadCountAsync(user.Id, cancellationToken), cancellationToken);
-        }
-
-        if (sendsEmail)
-        {
-            await SendEmailNotificationIfAllowedAsync(user, notification, cancellationToken);
+            await TryPublishCreatedAsync(user.Id, response, cancellationToken);
         }
 
         return response;
@@ -161,18 +163,26 @@ public class NotificationService : INotificationService
 
     public async Task<BroadcastNotificationResponse> BroadcastAsync(BroadcastNotificationRequest request, CancellationToken cancellationToken = default)
     {
-        var title = request.Title.Trim();
-        var body = request.Body.Trim();
-        if (string.IsNullOrWhiteSpace(title) || string.IsNullOrWhiteSpace(body))
+        var title = request.Title?.Trim() ?? "";
+        var body = request.Body?.Trim() ?? "";
+        if (title.Length is < 1 or > 200 || body.Length is < 1 or > 2000)
         {
-            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Tiêu đề và nội dung thông báo không được để trống."]);
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Tiêu đề phải có 1–200 ký tự; nội dung phải có 1–2.000 ký tự."]);
         }
 
-        var channel = NormalizeChannel(request.Channel);
+        if (request.Channel is not ("InApp" or "Email" or "Both"))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Kênh thông báo không hợp lệ."]);
+        var channel = request.Channel;
         var targetType = ValidTargetTypes.FirstOrDefault(value =>
-            string.Equals(value, request.TargetType, StringComparison.OrdinalIgnoreCase)) ?? "All";
-        var targetRoles = request.TargetRoles ?? [];
-        var targetUserIds = request.TargetUserIds ?? [];
+            string.Equals(value, request.TargetType?.Trim(), StringComparison.OrdinalIgnoreCase));
+        var suppliedRoles = request.TargetRoles ?? [];
+        var targetRoles = suppliedRoles.Select(role => ValidRoles.FirstOrDefault(valid =>
+            string.Equals(valid, role?.Trim(), StringComparison.OrdinalIgnoreCase))).ToList();
+        var targetUserIds = (request.TargetUserIds ?? []).Distinct().ToList();
+        if (targetType is null || targetType == "ByRole" && (targetRoles.Count == 0 || targetRoles.Any(role => role is null))
+            || targetType == "ByUser" && (targetUserIds.Count == 0 || targetUserIds.Any(id => id <= 0)))
+            throw new AppException(ErrorCode.VALIDATION_ERROR, ["Vui lòng chọn đúng nhóm hoặc người nhận thông báo."]);
+        var selectedRoles = targetRoles.OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToList();
         var sendInApp = channel is "InApp" or "Both";
         var sendEmail = channel is "Email" or "Both";
 
@@ -212,28 +222,29 @@ public class NotificationService : INotificationService
             SenderId = currentUserId,
             SenderName = senderUser?.FullName ?? "Unknown",
             SenderRole = senderRole,
-            Title = request.Title,
-            Body = request.Body,
-            Channel = request.Channel,
+            Title = title,
+            Body = body,
+            Channel = channel,
             EmailAccountId = broadcastEmailAccount?.Id,
             EmailAccountCode = broadcastEmailAccount?.Code,
             FromEmail = broadcastEmailAccount?.FromEmail,
-            TargetType = request.TargetType,
-            TargetRoles = targetRoles.ToList(),
+            TargetType = targetType,
+            TargetRoles = selectedRoles,
             TargetUserIds = targetUserIds.ToList(),
             IpAddress = null, // Can inject IHttpContextAccessor if needed
             Timestamp = DateTime.UtcNow
         };
         List<User> targetUsers = targetType switch
         {
-            "ByRole" when targetRoles.Count > 0 =>
+            "ByRole" =>
                 await _userRepository.GetUsersByRoleAsync(
-                    targetRoles.Where(r => ValidRoles.Contains(r)),
+                    selectedRoles,
                     cancellationToken),
-            "ByUser" when targetUserIds.Count > 0 =>
+            "ByUser" =>
                 await _userRepository.GetUsersByIdsAsync(targetUserIds, cancellationToken),
             _ => await _userRepository.GetAllActiveUsersAsync(cancellationToken)
         };
+        targetUsers = targetUsers.Where(user => user.Status == "Active").DistinctBy(user => user.Id).ToList();
 
         var result = new BroadcastNotificationResponse { TotalTargeted = targetUsers.Count };
         var now = DateTime.UtcNow;
@@ -258,8 +269,7 @@ public class NotificationService : INotificationService
                         CreatedAt = now
                     };
                     await _notificationRepository.AddOrGetAsync(notification, cancellationToken);
-                    var unread = await GetUnreadCountAsync(user.Id, cancellationToken);
-                    await _realtimeDispatcher.SendCreatedAsync(user.Id, Map(notification), unread, cancellationToken);
+                    await TryPublishCreatedAsync(user.Id, Map(notification), cancellationToken);
                 }
 
                 if (sendEmail && !string.IsNullOrWhiteSpace(user.Email))
@@ -323,6 +333,28 @@ public class NotificationService : INotificationService
             ?? throw new AppException(ErrorCode.UNAUTHORIZED);
     }
 
+    private async Task TryPublishCreatedAsync(long userId, NotificationResponse response, CancellationToken ct)
+    {
+        try { await _realtimeDispatcher.SendCreatedAsync(userId, response, await GetUnreadCountAsync(userId, ct), ct); }
+        catch (Exception error)
+        {
+            // The inbox is durable. A transient realtime failure must not block another delivery channel.
+            _logger.LogWarning(error, "Realtime notification {NotificationId} could not be published", response.Id);
+        }
+    }
+
+    private Task SendEmailIfRequiredAsync(User user, Notification notification, CancellationToken ct)
+        => notification.Channel is "Email" or "Both"
+            ? SendEmailNotificationIfAllowedAsync(user, notification, ct) : Task.CompletedTask;
+
+    public async Task EnsureEmailQueuedAsync(long userId, long notificationId, CancellationToken cancellationToken = default)
+    {
+        var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
+        var notification = await _notificationRepository.GetByUserAsync(notificationId, userId, cancellationToken);
+        if (user is not null && notification is { EmailQueuePending: true })
+            await SendEmailIfRequiredAsync(user, notification, cancellationToken);
+    }
+
     private Task<int> GetUnreadCountAsync(long userId, CancellationToken cancellationToken)
         => _notificationRepository.GetUnreadCountAsync(userId, cancellationToken);
 
@@ -352,7 +384,8 @@ public class NotificationService : INotificationService
             return;
         }
 
-        await _emailSender.SendNotificationAsync(
+        await _emailSender.SendNotificationOnceAsync(
+            notification.Id,
             user.Email,
             user.FullName,
             notification.Title,

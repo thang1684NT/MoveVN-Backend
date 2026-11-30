@@ -4,6 +4,7 @@ using MoveVN.Application.Common;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Services;
+using MoveVN.Application.Modules.Notifications.Interfaces;
 
 namespace MoveVN.Api.Services;
 
@@ -47,6 +48,7 @@ public class EmailDeliveryBackgroundService : BackgroundService
     {
         try
         {
+            await RecoverPendingNotificationsAsync(cancellationToken);
             await RecoverStaleJobsAsync(cancellationToken);
 
             // Keep draining while the queue is full so a backlog does not add a poll
@@ -89,6 +91,27 @@ public class EmailDeliveryBackgroundService : BackgroundService
                 .SetProperty(log => log.NextAttemptAt, DateTime.UtcNow)
                 .SetProperty(log => log.ProcessingStartedAt, (DateTime?)null)
                 .SetProperty(log => log.UpdatedAt, DateTime.UtcNow), cancellationToken);
+    }
+
+    internal async Task RecoverPendingNotificationsAsync(CancellationToken ct)
+    {
+        using var scope = _scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        var recovery = scope.ServiceProvider.GetRequiredService<INotificationEmailRecovery>();
+        // Only newly-created notifications opt in. Never resend historical email after deployment.
+        var pending = await db.Notifications.AsNoTracking().Where(item => item.EmailQueuePending)
+            .OrderBy(item => item.Id).Select(item => new { item.Id, item.UserId }).Take(BatchSize).ToListAsync(ct);
+        foreach (var item in pending)
+        {
+            try
+            {
+                await recovery.EnsureEmailQueuedAsync(item.UserId, item.Id, ct);
+                await db.Notifications.Where(notification => notification.Id == item.Id)
+                    .ExecuteUpdateAsync(setters => setters.SetProperty(notification => notification.EmailQueuePending, false), ct);
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception error) { _logger.LogWarning(error, "Notification {NotificationId} email enqueue will be retried", item.Id); }
+        }
     }
 
     private async Task<List<long>> ClaimBatchAsync(CancellationToken cancellationToken)
@@ -146,7 +169,7 @@ public class EmailDeliveryBackgroundService : BackgroundService
                 }
             });
 
-    private async Task DeliverAsync(long emailLogId, CancellationToken cancellationToken)
+    internal async Task DeliverAsync(long emailLogId, CancellationToken cancellationToken)
     {
         using var scope = _scopeFactory.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -164,19 +187,42 @@ public class EmailDeliveryBackgroundService : BackgroundService
         var emailAccount = emailLog.EmailAccountId is long accountId
             ? await accountResolver.GetByIdAsync(accountId, cancellationToken)
             : await accountResolver.ResolveAsync(emailLog.EmailType, cancellationToken);
+        DateTime? reservedWindow = null;
+        var delivered = false;
 
         try
         {
-            if (emailAccount is not null && !EmailAccountQuota.HasAvailable(emailAccount, now))
+            if (emailAccount is null && emailLog.EmailAccountId.HasValue)
+                throw new EmailDeliverySkippedException("Configured email sender account no longer exists.");
+            if (emailAccount is null && await dbContext.EmailAccounts.AnyAsync(cancellationToken))
             {
-                throw new EmailDeliverySkippedException(
-                    $"Email account '{emailAccount.Code}' is inactive or has reached its daily quota.");
+                // A routing miss must not bypass configured quotas through the legacy SMTP settings.
+                emailLog.Status = "Retry";
+                emailLog.NextAttemptAt = await dbContext.EmailAccounts.AnyAsync(account => account.IsActive, cancellationToken)
+                    ? EmailAccountQuota.NextResetAt(now) : now.AddMinutes(5);
+                emailLog.LastError = "No configured email sender is currently available.";
+                return;
+            }
+            if (emailAccount is not null)
+            {
+                if (!emailAccount.IsActive) throw new EmailDeliverySkippedException("Email sender account is inactive.");
+                reservedWindow = await EmailQuotaReservations.TryReserveAsync(dbContext, emailAccount.Id, now, cancellationToken);
+                if (reservedWindow is null)
+                {
+                    // Another worker may have claimed the last slot after account resolution.
+                    // Keep the payload and retry in the next quota window without burning SMTP attempts.
+                    emailLog.Status = "Retry";
+                    emailLog.NextAttemptAt = EmailAccountQuota.NextResetAt(now);
+                    emailLog.LastError = "Daily sender quota exhausted; waiting for the next quota window.";
+                    return;
+                }
             }
 
             emailLog.AttemptCount++;
             emailLog.EmailAccountId = emailAccount?.Id ?? emailLog.EmailAccountId;
             var otpPurpose = emailLog.EmailType == "Otp" ? ReadOtpPurpose(emailLog.PayloadJson) : null;
             await smtpSender.DeliverQueuedAsync(emailLog, emailAccount, cancellationToken);
+            delivered = true;
             emailLog.Status = "Sent";
             emailLog.SentAt = DateTime.UtcNow;
             emailLog.LastError = null;
@@ -195,18 +241,6 @@ public class EmailDeliveryBackgroundService : BackgroundService
                 }
             }
 
-            if (emailAccount is not null)
-            {
-                var nextResetAt = EmailAccountQuota.NextResetAt(now);
-                await dbContext.EmailAccounts
-                    .Where(account => account.Id == emailAccount.Id)
-                    .ExecuteUpdateAsync(setters => setters
-                        .SetProperty(account => account.SentToday, account =>
-                            account.QuotaResetAt <= now ? 1 : account.SentToday + 1)
-                        .SetProperty(account => account.QuotaResetAt, account =>
-                            account.QuotaResetAt <= now ? nextResetAt : account.QuotaResetAt)
-                        .SetProperty(account => account.UpdatedAt, now), CancellationToken.None);
-            }
         }
         catch (EmailDeliverySkippedException exception)
         {
@@ -243,6 +277,11 @@ public class EmailDeliveryBackgroundService : BackgroundService
         }
         finally
         {
+            if (!delivered && reservedWindow.HasValue && emailAccount is not null)
+            {
+                try { await EmailQuotaReservations.ReleaseAsync(dbContext, emailAccount.Id, reservedWindow.Value, CancellationToken.None); }
+                catch (Exception error) { _logger.LogWarning(error, "Could not release email quota reservation for sender {AccountId}", emailAccount.Id); }
+            }
             emailLog.ProcessingStartedAt = null;
             emailLog.UpdatedAt = DateTime.UtcNow;
             await dbContext.SaveChangesAsync(CancellationToken.None);

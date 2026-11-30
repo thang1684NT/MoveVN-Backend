@@ -23,6 +23,11 @@ public partial class ChatSendMessageTests
     private sealed class FakeChatRepository : IChatRepository
     {
         public bool FailAdd { get; set; }
+        public bool DetachedReads { get; set; }
+        public int WaitForReaders { get; set; }
+        private int _readers;
+        private readonly TaskCompletionSource _readsReady = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private readonly object _activityLock = new();
         public Task<ChatMessageDocument?> GetMessageAsync(string roomId, string messageId, CancellationToken cancellationToken = default)
             => Task.FromResult(Messages.FirstOrDefault(message => message.RoomId == roomId && message.Id == messageId && !message.IsDeleted));
         public Task<List<ChatMessageDocument>> GetMessagesByIdsAsync(string roomId, IEnumerable<string> ids, CancellationToken cancellationToken = default)
@@ -43,14 +48,38 @@ public partial class ChatSendMessageTests
         public DateTime? ReadThrough { get; private set; }
         public Action? BeforeMarkRead { get; set; }
 
-        public Task<ChatRoomDocument?> GetRoomByIdAsync(string roomId, CancellationToken cancellationToken = default)
-            => Task.FromResult(Room is not null && Room.Id == roomId ? Room : null);
+        public async Task<ChatRoomDocument?> GetRoomByIdAsync(string roomId, CancellationToken cancellationToken = default)
+        {
+            var result = Room is not null && Room.Id == roomId ? Room : null;
+            if (DetachedReads && result is not null)
+                result = System.Text.Json.JsonSerializer.Deserialize<ChatRoomDocument>(System.Text.Json.JsonSerializer.Serialize(result));
+            if (WaitForReaders > 0)
+            {
+                if (Interlocked.Increment(ref _readers) >= WaitForReaders) _readsReady.TrySetResult();
+                await _readsReady.Task.WaitAsync(cancellationToken);
+            }
+            return result;
+        }
+
+        public Task<ChatRoomDocument> ApplyMessageActivityAsync(ChatMessageDocument message, IReadOnlyCollection<string> recipientIds, CancellationToken cancellationToken = default)
+        {
+            lock (_activityLock)
+            {
+                var room = Room!;
+                foreach (var id in recipientIds.Distinct()) room.UnreadCount[id] = room.UnreadCount.GetValueOrDefault(id) + 1;
+                if (room.LastMessage is null || room.LastMessage.SentAt <= message.SentAt)
+                    room.LastMessage = new LastMessageDocument { Text = !string.IsNullOrEmpty(message.Content) ? message.Content : $"Đã gửi {message.Attachments.Count} ảnh", SenderId = message.SenderId, SentAt = message.SentAt };
+                if (room.UpdatedAt < message.SentAt) room.UpdatedAt = message.SentAt;
+                ReplacedRoom = room;
+                return Task.FromResult(room);
+            }
+        }
 
         public Task AddMessageAsync(ChatMessageDocument message, CancellationToken cancellationToken = default)
         {
             if (FailAdd) throw new InvalidOperationException("Database unavailable");
             message.Id ??= $"msg-{Messages.Count + 1}";
-            Messages.Add(message);
+            lock (_activityLock) Messages.Add(message);
             return Task.CompletedTask;
         }
 
@@ -87,10 +116,12 @@ public partial class ChatSendMessageTests
 
     private sealed class FakeRealtimeDispatcher : IChatRealtimeDispatcher
     {
+        public bool Fail { get; set; }
         public List<(string RoomId, List<long> ParticipantIds, ChatMessageCreatedPayload Payload)> Calls { get; } = [];
         public Task SendMessageCreatedAsync(string roomId, IEnumerable<long> participantUserIds, ChatMessageCreatedPayload payload, CancellationToken cancellationToken = default)
         {
-            Calls.Add((roomId, participantUserIds.ToList(), payload));
+            if (Fail) throw new InvalidOperationException("Realtime unavailable");
+            lock (Calls) Calls.Add((roomId, participantUserIds.ToList(), payload));
             return Task.CompletedTask;
         }
         public Task SendRoomUpdatedAsync(string roomId, IEnumerable<long> participantUserIds, ChatRoomResponse room, CancellationToken cancellationToken = default) => Task.CompletedTask;
@@ -98,10 +129,14 @@ public partial class ChatSendMessageTests
 
     private sealed class CapturingNotificationService : INotificationService
     {
+        public bool Fail { get; set; }
         public List<CreateNotificationRequest> Created { get; } = [];
         public Task<NotificationResponse> CreateAsync(CreateNotificationRequest request, CancellationToken cancellationToken = default)
         {
-            Created.Add(request);
+            if (Fail) throw new InvalidOperationException("Notification unavailable");
+            lock (Created)
+                if (request.DeduplicationKey is null || !Created.Any(item => item.UserId == request.UserId && item.DeduplicationKey == request.DeduplicationKey))
+                    Created.Add(request);
             return Task.FromResult(new NotificationResponse());
         }
         public Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null, string? category = null) => throw new NotImplementedException();

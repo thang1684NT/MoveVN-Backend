@@ -81,9 +81,24 @@ public class BookingReminderEmailTests
             Db.SaveChanges();
         }
 
-        public Task Scan(string type, DateTime? now = null) => type == "CheckIn"
-            ? Worker.SendCheckInRemindersAsync(Db, Notifications, Config, now ?? Now, default)
-            : Worker.SendCheckOutRemindersAsync(Db, Notifications, Config, now ?? Now, default);
+        public async Task Scan(string type, DateTime? now = null, bool drainEmails = true)
+        {
+            if (type == "CheckIn") await Worker.SendCheckInRemindersAsync(Db, Notifications, Config, now ?? Now, default);
+            else await Worker.SendCheckOutRemindersAsync(Db, Notifications, Config, now ?? Now, default);
+            if (drainEmails) await DrainEmails();
+        }
+
+        public async Task DrainEmails()
+        {
+            // Simulate the independent email worker tick. Relational claim/clear behavior is
+            // covered by EmailDeliveryStorageTests; this fixture uses EF InMemory.
+            foreach (var notification in await Db.Notifications.Where(item => item.EmailQueuePending).ToListAsync())
+            {
+                await ((INotificationEmailRecovery)Notifications).EnsureEmailQueuedAsync(notification.UserId, notification.Id);
+                notification.EmailQueuePending = false;
+            }
+            await Db.SaveChangesAsync();
+        }
         public void Dispose() { scope.Dispose(); provider.Dispose(); }
     }
 
@@ -123,6 +138,21 @@ public class BookingReminderEmailTests
         if (type == "CheckIn") booking.StartDate = Now.AddMinutes(90); else booking.EndDate = Now.AddMinutes(90);
         await f.Db.SaveChangesAsync(); await f.Scan(type);
         (await f.Db.EmailLogs.CountAsync()).Should().Be(4); // A changed schedule receives its own reminder.
+    }
+
+    [Fact]
+    public async Task Reminder_producer_persists_email_intent_for_an_independent_worker()
+    {
+        using var f = new Fixture();
+        f.Db.Bookings.Add(Booking(1, "CheckIn"));
+        await f.Db.SaveChangesAsync();
+        await f.Scan("CheckIn", drainEmails: false);
+        (await f.Db.EmailLogs.CountAsync()).Should().Be(0);
+        (await f.Db.Notifications.CountAsync(item => item.EmailQueuePending)).Should().Be(2);
+        await f.DrainEmails();
+        await f.DrainEmails();
+        (await f.Db.EmailLogs.CountAsync()).Should().Be(2);
+        (await f.Db.Notifications.AnyAsync(item => item.EmailQueuePending)).Should().BeFalse();
     }
 
     [Theory]

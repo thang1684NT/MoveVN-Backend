@@ -99,6 +99,7 @@ public static class DependencyInjection
         services.AddScoped<IStaffOwnerApplicationService, StaffOwnerApplicationService>();
         services.AddScoped<INationalIdReviewService, NationalIdReviewService>();
         services.AddScoped<INotificationService, NotificationService>();
+        services.AddScoped<INotificationEmailRecovery>(provider => (NotificationService)provider.GetRequiredService<INotificationService>());
         services.AddScoped<IRemotePushService, RemotePushService>();
         services.AddScoped<MoveVN.Application.Modules.Notifications.Interfaces.INotificationLogService, MoveVN.Application.Modules.Notifications.Services.NotificationLogService>();
         services.AddScoped<MoveVN.Application.Modules.AdminDashboard.IAdminDashboardService, MoveVN.Application.Modules.AdminDashboard.AdminDashboardService>();

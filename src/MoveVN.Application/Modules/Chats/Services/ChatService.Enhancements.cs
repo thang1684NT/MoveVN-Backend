@@ -54,7 +54,7 @@ public partial class ChatService
         var room = await GetAccessibleRoomAsync(roomId, userId, ct);
         var key = ChatMessageRules.ClientKey(request.ClientMessageId);
         var previous = key is null ? null : await _chatRepository.GetMessageByClientIdAsync(room.Id!, userId.ToString(), key, ct);
-        if (previous is not null) return (await MapMessagesAsync(room, [previous], ct)).Single();
+        if (previous is not null) return await DispatchSavedMessageAsync(room, previous, userId, ct, publishRealtime: false);
         if (images.Count is < 1 or > ChatMessageRules.MaxImages) throw ChatMessageRules.Invalid("Mỗi tin nhắn được gửi từ 1 đến 4 ảnh.");
         var content = (request.Content ?? "").Trim();
         if (content.Length > MaxMessageLength) throw ChatMessageRules.Invalid("Nội dung tối đa 2.000 ký tự.");

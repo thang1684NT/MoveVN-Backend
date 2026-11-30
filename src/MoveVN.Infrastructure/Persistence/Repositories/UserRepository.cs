@@ -500,20 +500,20 @@ public class UserRepository : IUserRepository
             from user in _context.Users
             join userRole in _context.UserRoles on user.Id equals userRole.UserId
             join role in _context.Roles on userRole.RoleId equals role.Id
-            where roleList.Contains(role.Name.ToLower())
+            where user.Status == "Active" && roleList.Contains(role.Name.ToLower())
             select user)
             .Distinct()
             .ToListAsync(cancellationToken);
     }
 
     public async Task<List<User>> GetAllActiveUsersAsync(CancellationToken cancellationToken = default)
-        => await _context.Users.ToListAsync(cancellationToken);
+        => await _context.Users.Where(user => user.Status == "Active").ToListAsync(cancellationToken);
 
     public async Task<List<User>> GetUsersByIdsAsync(IEnumerable<long> ids, CancellationToken cancellationToken = default)
     {
         var idList = ids.ToList();
         return await _context.Users
-            .Where(u => idList.Contains(u.Id))
+            .Where(u => u.Status == "Active" && idList.Contains(u.Id))
             .ToListAsync(cancellationToken);
     }
 }

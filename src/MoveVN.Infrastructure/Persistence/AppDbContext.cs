@@ -203,6 +203,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         builder.Entity<AiTaskConfig>().HasOne(entity => entity.ProviderKey).WithMany().HasForeignKey(entity => entity.ProviderKeyId).OnDelete(DeleteBehavior.SetNull);
         builder.Entity<AiTaskConfig>().HasOne(entity => entity.PromptTemplate).WithMany().HasForeignKey(entity => entity.PromptTemplateId).OnDelete(DeleteBehavior.SetNull);
         builder.Entity<WalletTransaction>().HasIndex(entity => entity.IdempotencyKey).IsUnique();
+        builder.Entity<Notification>().HasIndex(notification => new { notification.EmailQueuePending, notification.Id })
+            .HasFilter("email_queue_pending = TRUE");
         builder.Entity<Notification>()
             .HasIndex(entity => new { entity.UserId, entity.DeduplicationKey })
             .IsUnique()
@@ -317,6 +319,8 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasForeignKey(entity => entity.FallbackEmailAccountId)
             .OnDelete(DeleteBehavior.Restrict);
         builder.Entity<EmailLog>().HasIndex(entity => new { entity.Status, entity.NextAttemptAt });
+        builder.Entity<EmailLog>().HasIndex(entity => entity.NotificationId)
+            .IsUnique().HasFilter("notification_id IS NOT NULL");
         builder.Entity<EmailLog>().HasIndex(entity => entity.EmailAccountId);
         builder.Entity<EmailLog>()
             .HasOne(entity => entity.EmailAccount)

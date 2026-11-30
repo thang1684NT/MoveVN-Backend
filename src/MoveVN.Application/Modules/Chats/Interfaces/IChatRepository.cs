@@ -13,6 +13,7 @@ public interface IChatRepository
     Task<ChatRoomDocument> GetOrCreateRoomAsync(ChatRoomDocument room, CancellationToken cancellationToken = default);
     Task AddRoomAsync(ChatRoomDocument room, CancellationToken cancellationToken = default);
     Task ReplaceRoomAsync(ChatRoomDocument room, CancellationToken cancellationToken = default);
+    Task<ChatRoomDocument> ApplyMessageActivityAsync(ChatMessageDocument message, IReadOnlyCollection<string> recipientIds, CancellationToken cancellationToken = default);
     Task AddMessageAsync(ChatMessageDocument message, CancellationToken cancellationToken = default);
     Task<List<ChatMessageDocument>> GetMessagesAsync(string roomId, int page, int pageSize, CancellationToken cancellationToken = default);
     Task<int> CountMessagesAsync(string roomId, CancellationToken cancellationToken = default);

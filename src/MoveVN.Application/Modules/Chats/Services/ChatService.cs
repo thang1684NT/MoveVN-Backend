@@ -11,6 +11,8 @@ using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Domain.Documents;
 using MoveVN.Domain.Entities;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace MoveVN.Application.Modules.Chats.Services;
 
@@ -24,6 +26,7 @@ public partial class ChatService : IChatService
     private readonly IChatRealtimeDispatcher _realtimeDispatcher;
     private readonly INotificationService _notificationService;
     private readonly IChatImageStorage? _images;
+    private readonly ILogger<ChatService> _logger;
 
     public ChatService(
         IBookingRepository bookingRepository,
@@ -31,7 +34,8 @@ public partial class ChatService : IChatService
         IChatRepository chatRepository,
         IChatRealtimeDispatcher realtimeDispatcher,
         INotificationService notificationService,
-        IChatImageStorage? images = null)
+        IChatImageStorage? images = null,
+        ILogger<ChatService>? logger = null)
     {
         _bookingRepository = bookingRepository;
         _userRepository = userRepository;
@@ -39,6 +43,7 @@ public partial class ChatService : IChatService
         _realtimeDispatcher = realtimeDispatcher;
         _notificationService = notificationService;
         _images = images;
+        _logger = logger ?? NullLogger<ChatService>.Instance;
     }
 
     public async Task<PagedResult<ChatRoomResponse>> GetRoomsAsync(long userId, ChatRoomListRequest request, CancellationToken cancellationToken = default)
@@ -149,7 +154,7 @@ public partial class ChatService : IChatService
 
         var clientKey = ChatMessageRules.ClientKey(request.ClientMessageId);
         var existing = clientKey is null ? null : await _chatRepository.GetMessageByClientIdAsync(room.Id!, senderId.ToString(), clientKey, cancellationToken);
-        if (existing is not null) return (await MapMessagesAsync(room, [existing], cancellationToken)).Single();
+        if (existing is not null) return await DispatchSavedMessageAsync(room, existing, senderId, cancellationToken, publishRealtime: false);
         await ValidateReplyAsync(room.Id!, request.ReplyToId, cancellationToken);
         return await SaveMessageAsync(room, senderId, content, [], request.ReplyToId, clientKey, () => { }, cancellationToken);
     }
@@ -178,37 +183,35 @@ public partial class ChatService : IChatService
         {
             var existing = await _chatRepository.GetMessageByClientIdAsync(room.Id!, senderId.ToString(), clientKey, cancellationToken);
             if (existing is null) throw;
-            return (await MapMessagesAsync(room, [existing], cancellationToken)).Single();
+            return await DispatchSavedMessageAsync(room, existing, senderId, cancellationToken, publishRealtime: false);
         }
         persisted();
-        var preview = content.Length > 0 ? content : $"Đã gửi {attachments.Count} ảnh";
+        room = await _chatRepository.ApplyMessageActivityAsync(message,
+            room.Participants.Where(participant => participant.UserId != senderId.ToString()).Select(participant => participant.UserId).ToList(), cancellationToken);
+        return await DispatchSavedMessageAsync(room, message, senderId, cancellationToken);
+    }
 
-        room.LastMessage = new LastMessageDocument
-        {
-            Text = preview,
-            SenderId = senderId.ToString(),
-            SentAt = now
-        };
-        foreach (var participant in room.Participants.Where(participant => participant.UserId != senderId.ToString()))
-        {
-            room.UnreadCount.TryGetValue(participant.UserId, out var unread);
-            room.UnreadCount[participant.UserId] = unread + 1;
-        }
-        room.UpdatedAt = now;
-        await _chatRepository.ReplaceRoomAsync(room, cancellationToken);
-
+    private async Task<ChatMessageResponse> DispatchSavedMessageAsync(ChatRoomDocument room, ChatMessageDocument message, long senderId, CancellationToken cancellationToken, bool publishRealtime = true)
+    {
         var messageResponse = (await MapMessagesAsync(room, [message], cancellationToken)).Single();
-        var roomResponse = await MapRoomAsync(room, senderId, cancellationToken);
-        var participantIds = GetParticipantIds(room);
-
-        await _realtimeDispatcher.SendMessageCreatedAsync(room.Id!, participantIds, new ChatMessageCreatedPayload
+        try
         {
-            Message = messageResponse,
-            Room = roomResponse,
-            RecipientUnreadCounts = new Dictionary<string, int>(room.UnreadCount)
-        }, cancellationToken);
+            if (publishRealtime)
+            {
+                var roomResponse = await MapRoomAsync(room, senderId, cancellationToken);
+                await _realtimeDispatcher.SendMessageCreatedAsync(room.Id!, GetParticipantIds(room), new ChatMessageCreatedPayload
+                {
+                    Message = messageResponse,
+                    Room = roomResponse,
+                    RecipientUnreadCounts = new Dictionary<string, int>(room.UnreadCount)
+                }, cancellationToken);
+            }
+        }
+        catch (Exception error) { _logger.LogWarning(error, "Saved chat message {MessageId} could not be published", message.Id); }
 
-        await NotifyRecipientsAsync(room, message.Id!, senderId, preview, cancellationToken);
+        var preview = !string.IsNullOrEmpty(message.Content) ? message.Content : $"Đã gửi {message.Attachments.Count} ảnh";
+        try { await NotifyRecipientsAsync(room, message.Id!, senderId, preview, cancellationToken); }
+        catch (Exception error) { _logger.LogWarning(error, "Saved chat message {MessageId} recipient notification lookup failed", message.Id); }
         return messageResponse;
     }
 
@@ -365,22 +368,26 @@ public partial class ChatService : IChatService
 
         foreach (var recipientId in GetParticipantIds(room).Where(id => id != senderId))
         {
-            await _notificationService.CreateAsync(new CreateNotificationRequest
+            try
             {
-                UserId = recipientId,
-                Type = "Chat",
-                Title = $"Tin nhắn mới từ {senderName}",
-                Body = content.Length > 120 ? content[..117] + "..." : content,
-                DataJson = JsonSerializer.Serialize(new
+                await _notificationService.CreateAsync(new CreateNotificationRequest
                 {
-                    roomId = room.Id,
-                    bookingId,
-                    targetPath = $"/chat/booking/{bookingId}",
-                    action = "OpenChat"
-                }),
-                Channel = "InApp",
-                DeduplicationKey = $"chat:{messageId}:{recipientId}"
-            }, cancellationToken);
+                    UserId = recipientId,
+                    Type = "Chat",
+                    Title = $"Tin nhắn mới từ {senderName}",
+                    Body = content.Length > 120 ? content[..117] + "..." : content,
+                    DataJson = JsonSerializer.Serialize(new
+                    {
+                        roomId = room.Id,
+                        bookingId,
+                        targetPath = $"/chat/booking/{bookingId}",
+                        action = "OpenChat"
+                    }),
+                    Channel = "InApp",
+                    DeduplicationKey = $"chat:{messageId}:{recipientId}"
+                }, cancellationToken);
+            }
+            catch (Exception error) { _logger.LogWarning(error, "Saved chat message {MessageId} notification for {UserId} failed", messageId, recipientId); }
         }
     }
 
