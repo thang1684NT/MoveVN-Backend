@@ -2803,6 +2803,10 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var discountPercent = GetDiscountPercent(b.TotalDays);
         var discountAmount = Math.Round(basePrice * discountPercent / 100, 0);
         var checkInUnavailableReason = await GetCheckInUnavailableReasonAsync(b, cancellationToken);
+        var now = DateTime.UtcNow;
+        var hasLatePickupRisk = (b.Status is "Approved" or "DepositPaid")
+            && now >= b.StartDate.AddHours(-LatePickupAcceptWindowHours)
+            && await BookingReturnRules.HasLatePickupRiskAsync(_repo, b, now, cancellationToken);
         var paidAmount = b.EscrowStatus == "None" ? 0m : Math.Max(b.EscrowAmount, 0m);
         var remainingAmount = Math.Max(b.TotalAmount - paidAmount, 0m);
         // Hệ thống chỉ thu cọc; phần còn lại khách trả trực tiếp cho chủ xe nên không
@@ -2866,6 +2870,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             PromotionId = b.PromotionId,
             PromotionCode = b.PromotionCode,
             PromotionDiscount = b.PromotionDiscount,
+            HasLatePickupRisk = hasLatePickupRisk,
             LatePickupAcceptedAt = b.LatePickupAcceptedAt,
             LatePickupCompensatedAt = b.LatePickupCompensatedAt,
             LatePickupCompensationHours = b.LatePickupCompensationHours,
