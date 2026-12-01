@@ -88,6 +88,7 @@ public class BookingResponse
     public long? PromotionId { get; set; }
     public string? PromotionCode { get; set; }
     public decimal PromotionDiscount { get; set; }
+    public bool HasLatePickupRisk { get; set; }
     /// <summary>Khách đã chấp nhận chờ nếu chuyến trước trả muộn; hệ thống sẽ tự bù giờ thuê.</summary>
     public DateTime? LatePickupAcceptedAt { get; set; }
     public DateTime? LatePickupCompensatedAt { get; set; }

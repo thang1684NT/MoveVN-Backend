@@ -7,6 +7,13 @@ namespace MoveVN.Application.Modules.Bookings.Services;
 
 public static class BookingReturnRules
 {
+    public static async Task<bool> HasLatePickupRiskAsync(IBookingRepository repo, Booking next, DateTime now, CancellationToken ct)
+    {
+        var delaying = await FindDelayingPreviousAsync(repo, next, ct);
+        // An ongoing trip is normal until its return deadline has actually passed.
+        return delaying is not null && (delaying.Value.ActualReturnAt.HasValue || delaying.Value.Previous.EndDate < now);
+    }
+
     public static async Task EnsureVehicleReturnedAsync(IBookingRepository repo, Booking next, CancellationToken ct)
     {
         var active = await repo.FindAsync(b => b.VehicleId == next.VehicleId && b.Id != next.Id

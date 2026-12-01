@@ -31,10 +31,13 @@ public static class LateReturnSurchargeCalculator
         decimal quantity;
         string calculationMethod;
 
-        if (term.LateDailyRate.HasValue && term.LateDayThresholdHours is > 0m)
+        // The threshold uses total lateness; grace only discounts hourly charges.
+        // Once exceeded, charge whole 24-hour days, including any partial day.
+        if (term.LateDailyRate.HasValue && term.LateDayThresholdHours is > 0m
+            && lateHours > (double)term.LateDayThresholdHours.Value)
         {
             unitPrice = term.LateDailyRate.Value;
-            quantity = Math.Max(Math.Ceiling((decimal)excessHours / term.LateDayThresholdHours.Value), 1m);
+            quantity = Math.Max(Math.Ceiling((decimal)lateHours / 24m), 1m);
             calculationMethod = "PerDayLate";
         }
         else if (term.CalculationMethod.Equals("PerHour", StringComparison.OrdinalIgnoreCase) && term.UnitPrice > 0m)
