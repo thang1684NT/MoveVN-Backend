@@ -12,6 +12,10 @@ public sealed class ReportDefinition
     public string? Keyword { get; set; }
     public string? Status { get; set; }
     public bool OnlyWithoutBookings { get; set; }
+    public string? VehicleType { get; set; }
+    public int? BrandId { get; set; }
+    public int? ModelId { get; set; }
+    public string? City { get; set; }
     public List<string> Columns { get; set; } = [];
 }
 

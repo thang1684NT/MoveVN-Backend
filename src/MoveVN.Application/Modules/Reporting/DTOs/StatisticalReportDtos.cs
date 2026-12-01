@@ -52,6 +52,7 @@ public sealed class StatisticalReportResponse
     public string TimeZone { get; init; } = "Asia/Ho_Chi_Minh (UTC+7)";
     public required ReportMetrics Summary { get; init; }
     public required ReportMetrics PreviousSummary { get; init; }
+    public BookingFinancialAmounts BookingFinancials { get; init; } = new();
     public required ReportSnapshot Snapshot { get; init; }
     public List<ReportTrendPoint> Trend { get; init; } = [];
     public List<ReportBreakdown> BookingStatuses { get; init; } = [];

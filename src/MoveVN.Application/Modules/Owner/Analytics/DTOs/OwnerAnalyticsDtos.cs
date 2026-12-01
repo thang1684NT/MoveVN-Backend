@@ -15,6 +15,10 @@ public sealed class OwnerAnalyticsRequest
     public int PageSize { get; set; } = 10;
     public int BookingPage { get; set; } = 1;
     public int DisputePage { get; set; } = 1;
+    public string? Section { get; set; }
+    public string? BookingKeyword { get; set; }
+    public string? BookingStatus { get; set; }
+    public long? PromotionId { get; set; }
 
     public ReportPeriod Validate(DateTime now)
     {
@@ -43,6 +47,7 @@ public sealed class OwnerAnalyticsResponse
     public List<OwnerVehicleAnalytics> TopIncomeVehicles { get; init; } = [];
     public PagedResult<OwnerVehicleAnalytics> Vehicles { get; init; } = new();
     public PagedResult<VehicleAnalyticsBooking> BookingHistory { get; init; } = new();
+    public IReadOnlyList<OwnerRecentBooking> RecentBookings { get; init; } = [];
     public PagedResult<VehicleAnalyticsDispute> Disputes { get; init; } = new();
     public List<OwnerAnalyticsDefinition> Definitions { get; init; } = [];
     [JsonIgnore] public List<OwnerVehicleAnalytics> AllVehicles { get; init; } = [];
@@ -57,7 +62,15 @@ public class OwnerAnalyticsMetrics
     public int RejectedBookings { get; init; }
     public int CompletedTrips { get; init; }
     public decimal CompletedTripValue { get; init; }
+    public OwnerTripRevenue? Revenue { get; init; }
+    public decimal CancellationIncome { get; init; }
+    public decimal? TotalOwnerIncome => Revenue is null ? null : Revenue.AfterFee + CancellationIncome;
     public decimal WalletIncome { get; init; }
+    public decimal WalletSurchargeIncome { get; init; }
+    public decimal DirectRentalIncome { get; init; }
+    public decimal DirectRentalPlanned { get; init; }
+    public decimal ExternalSurchargeIncome { get; init; }
+    public decimal TotalReceived => WalletIncome + DirectRentalIncome + ExternalSurchargeIncome;
     public decimal BookingEarnings { get; init; }
     public decimal SponsorIncome { get; init; }
     public decimal IncomeReversals { get; init; }
@@ -88,8 +101,20 @@ public sealed class OwnerVehicleAnalytics : OwnerAnalyticsMetrics
 
 public sealed record OwnerVehicleOption(long VehicleId, string Name, string LicensePlate);
 public sealed record OwnerTrendPoint(string Period, string Label, int BookingsCreated, int ConfirmedBookings,
-    int CompletedTrips, decimal CompletedTripValue, decimal WalletIncome);
+    int CompletedTrips, decimal CompletedTripValue, decimal WalletIncome)
+{
+    public OwnerTripRevenue? Revenue { get; init; }
+    public decimal CancellationIncome { get; init; }
+    public decimal? TotalOwnerIncome => Revenue is null ? null : Revenue.AfterFee + CancellationIncome;
+    public decimal WalletSurchargeIncome { get; init; }
+    public decimal DirectRentalIncome { get; init; }
+    public decimal DirectRentalPlanned { get; init; }
+    public decimal ExternalSurchargeIncome { get; init; }
+    public decimal TotalReceived => WalletIncome + DirectRentalIncome + ExternalSurchargeIncome;
+}
 public sealed record OwnerAnalyticsDefinition(string Key, string Label, string Description);
+public sealed record OwnerRecentBooking(long Id, long VehicleId, string BookingCode, DateTime CreatedAt, string Status,
+    decimal TotalAmount, decimal DepositRequired, decimal DirectPlanned);
 public sealed record VehicleAnalyticsBooking(long Id, string BookingCode, DateTime CreatedAt,
     DateTime StartDate, DateTime EndDate, string Status, decimal TotalAmount);
 public sealed record VehicleAnalyticsDispute(long Id, long BookingId, string BookingCode,

@@ -3,6 +3,11 @@ using MoveVN.Application.Modules.Notifications.DTOs;
 
 namespace MoveVN.Application.Modules.Notifications.Interfaces;
 
+public interface INotificationEmailRecovery
+{
+    Task EnsureEmailQueuedAsync(long userId, long notificationId, CancellationToken cancellationToken = default);
+}
+
 public interface INotificationService
 {
     Task<PagedResult<NotificationResponse>> GetMineAsync(bool? unreadOnly, int page, int pageSize, CancellationToken cancellationToken = default, string? lang = null, string? category = null);

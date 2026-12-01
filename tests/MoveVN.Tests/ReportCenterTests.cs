@@ -9,6 +9,33 @@ public class ReportCenterTests
 {
     private static readonly CancellationToken Ct = CancellationToken.None;
 
+    [Fact]
+    public async Task VehicleScopeSurvivesTemplateAndExportSerialization()
+    {
+        await using var f = new ReportCenterFixture(); await f.InitializeAsync();
+        var request = ReportCenterFixture.Request();
+        request.Definition.Kind = "vehicles"; request.Definition.VehicleType = "Car";
+        request.Definition.BrandId = 1; request.Definition.ModelId = 2; request.Definition.City = "Hà Nội";
+        var template = await f.Service.SaveTemplateAsync(1, null, request, Ct);
+        Assert.Equal("Car", template.Definition.VehicleType); Assert.Equal(1, template.Definition.BrandId);
+        Assert.Equal(2, template.Definition.ModelId); Assert.Equal("Hà Nội", template.Definition.City);
+        var job = await f.Service.CreateExportAsync(1, request, Ct);
+        Assert.Equal("Hà Nội", job.Definition.City); Assert.Equal(2, job.Definition.ModelId);
+    }
+
+    [Theory]
+    [InlineData("bookings", "Car", null, null, null)]
+    [InlineData("users", null, 1, null, null)]
+    [InlineData("overview", null, null, 1, null)]
+    [InlineData("operations", null, null, null, "Hà Nội")]
+    [InlineData("vehicles", "Truck", null, null, null)]
+    [InlineData("vehicles", null, -1, null, null)]
+    public void InvalidVehicleExportScopeIsRejected(string kind, string? type, int? brandId, int? modelId, string? city)
+    {
+        var definition = new ReportDefinition { Kind = kind, VehicleType = type, BrandId = brandId, ModelId = modelId, City = city };
+        Assert.Throws<ReportCenterException>(() => ReportCenterRules.Validate(definition, new(2026, 10, 8)));
+    }
+
     [Theory]
     [InlineData("2026-10-04T17:30:00Z", "previousWeek", "2026-09-28", "2026-10-04")]
     [InlineData("2024-03-01T00:00:00Z", "previousMonth", "2024-02-01", "2024-02-29")]

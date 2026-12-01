@@ -11,7 +11,9 @@ public static class BookingListFilter
 {
     public static IQueryable<Booking> Apply(IQueryable<Booking> query, BookingListRequest request)
     {
-        if (!string.IsNullOrWhiteSpace(request.Status))
+        if (request.Status == "ReturnQueue")
+            query = query.Where(b => b.Status == "Returning" || b.Status == "Returned");
+        else if (!string.IsNullOrWhiteSpace(request.Status))
             query = query.Where(b => b.Status == request.Status);
 
         if (!string.IsNullOrWhiteSpace(request.Keyword))
@@ -46,5 +48,15 @@ public static class BookingListFilter
         }
 
         return query;
+    }
+
+    public static Task<IQueryable<Booking>> ApplyFinanceAsync(IQueryable<Booking> query, string? status, AppDbContext db, CancellationToken ct = default)
+    {
+        return Task.FromResult(status switch {
+            null or "" => query,
+            "EscrowHeld" => query.Where(b => b.Status == "Completed" && b.EscrowStatus == "Held"),
+            "SurchargeOutstanding" => query.Where(b => db.BookingSurcharges.Any(s => s.BookingId == b.Id && (s.Status == "Unpaid" || s.Status == "ExternalPending"))),
+            _ => throw new MoveVN.Application.Common.Exceptions.ValidationException(["Bộ lọc đối soát tiền không hợp lệ."])
+        });
     }
 }

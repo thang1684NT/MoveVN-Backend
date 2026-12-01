@@ -108,6 +108,80 @@ public partial class OwnerAnalyticsTests
     }
 
     [Fact]
+    public async Task Breakdown_UsesCapturedPaymentsAndVoucherSnapshots_AndScopesEveryTabToTheOwner()
+    {
+        await using var fx = await Fixture.Create();
+        var booking = await fx.Db.Bookings.FindAsync(1L);
+        booking!.BasePrice = 1100;
+        booking.DepositAmount = 300;
+        booking.EscrowAmount = 320;
+        booking.EscrowStatus = "Settled";
+        booking.PlatformFee = 100;
+        booking.PromotionCode = "MOVE";
+        booking.PromotionDiscount = 100;
+        fx.Db.Promotions.Add(new() { Id = 7, Code = "MOVE", Name = "MoveVN" });
+        fx.Db.PromotionUsages.AddRange(
+            new() { PromotionId = 7, BookingId = 1, UserId = 20, DiscountAmount = 100, OwnerPaidAmount = 40, SystemPaidAmount = 60 },
+            new() { PromotionId = 7, BookingId = 2, UserId = 20, DiscountAmount = 200, IsReleased = true },
+            new() { PromotionId = 7, BookingId = 99, UserId = 20, DiscountAmount = 500 });
+        fx.Db.Payments.AddRange(
+            new() { BookingId = 1, PayerId = 20, Type = "BookingDeposit", Amount = 300, Status = PaymentStatus.Paid, PaidAt = Utc("2026-10-01"), IdempotencyKey = "deposit-1" },
+            new() { BookingId = 1, PayerId = 20, Type = "BookingDepositTopUp", Amount = 20, Status = PaymentStatus.PartiallyRefunded, PaidAt = Utc("2026-10-02"), IdempotencyKey = "topup-1" },
+            new() { BookingId = 99, PayerId = 20, Type = "BookingDeposit", Amount = 900, Status = PaymentStatus.Paid, PaidAt = Utc("2026-10-01"), IdempotencyKey = "deposit-99" });
+        fx.Db.WalletTransactions.Add(new() { WalletId = 1, ReferenceId = 1, Type = WalletTransactionType.Penalty,
+            Status = "Completed", Amount = 350, CreatedAt = Utc("2026-10-08"), IdempotencyKey = "owner-wallet-surcharge" });
+        fx.Db.BookingSurcharges.Add(new() { BookingId = 1, Status = "PaidExternal", Amount = 100, UpdatedAt = Utc("2026-10-09"),
+            BookingSurchargeTerm = new() { BookingId = 1, VehicleId = booking.VehicleId, FeeType = "Cleaning", Name = "Vệ sinh", CalculationMethod = "Fixed", UnitPrice = 100 } });
+        await fx.Db.SaveChangesAsync();
+
+        var request = Query();
+        var overview = await fx.Service.GetAsync(10, request);
+        overview.Summary.DirectRentalPlanned.Should().Be(700);
+        overview.Summary.DirectRentalIncome.Should().Be(0);
+        overview.Trend.Sum(p => p.DirectRentalPlanned).Should().Be(700);
+        var revenue = overview.Summary.Revenue!;
+        revenue.Surcharge.Should().Be(450);
+        revenue.Direct.Should().Be(800);
+        revenue.BeforeFee.Should().Be(6450);
+        revenue.PlatformFee.Should().Be(100);
+        revenue.AfterFee.Should().Be(6350);
+        overview.Trend.Sum(p => p.Revenue!.AfterFee).Should().Be(revenue.AfterFee);
+        // The activity-date view excludes these October 8/9 payments from October 1–7.
+        overview.Summary.WalletSurchargeIncome.Should().Be(0);
+        overview.Summary.ExternalSurchargeIncome.Should().Be(0);
+        overview.RecentBookings.Should().HaveCount(3).And.NotContain(b => b.VehicleId == 99);
+
+        request.Section = "cash";
+        var cash = (await fx.Service.GetBreakdownAsync(10, request)).Cash!;
+        cash.BaseRental.Should().Be(1100);
+        cash.DepositPaid.Should().Be(320);
+        cash.Trend.Sum(p => p.DepositPaid).Should().Be(320);
+
+        request.Section = "promotions";
+        var promotion = (await fx.Service.GetBreakdownAsync(10, request)).Promotions!.Should().ContainSingle().Which;
+        promotion.Trips.Should().Be(1);
+        promotion.OwnerShare.Should().Be(40);
+        promotion.PlatformShare.Should().Be(60);
+
+        request.Section = "bookings";
+        request.PromotionId = 7;
+        request.BookingKeyword = "43A-1";
+        var row = (await fx.Service.GetBreakdownAsync(10, request)).Bookings!.Items.Should().ContainSingle().Which;
+        row.Id.Should().Be(1);
+        row.DepositPaid.Should().Be(320);
+        row.DirectPlanned.Should().Be(700);
+        row.TripRevenue.Should().Be(1450);
+        row.Revenue.AfterFee.Should().Be(1350);
+        row.Revenue.Direct.Should().Be(800);
+        row.DirectTotalReceived.Should().Be(100);
+        row.DirectReceived.Should().BeNull(); // A planned balance or completed trip cannot prove receipt.
+        row.SponsorIncome.Should().Be(50);
+        row.PlatformShare.Should().Be(60);
+        request.VehicleId = 99;
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => fx.Service.GetBreakdownAsync(10, request));
+    }
+
+    [Fact]
     public async Task EmptyOwnerAndNegativeCorrections_ReturnHonestEmptyAndNegativeValues()
     {
         await using var fx = await Fixture.Create();
@@ -122,7 +196,9 @@ public partial class OwnerAnalyticsTests
         await fx.Db.SaveChangesAsync();
         var adjusted = await fx.Service.GetAsync(10, Query());
         adjusted.Summary.WalletIncome.Should().Be(-325);
-        adjusted.TopIncomeVehicles.Should().BeEmpty();
+        adjusted.TopIncomeVehicles.Should().ContainSingle().Which.VehicleId.Should().Be(1);
+        adjusted.Summary.Revenue!.AfterFee.Should().Be(6000); // Ledger corrections do not move completed-trip revenue.
+        (await fx.Service.GetAsync(Query())).TopIncomeVehicles.Should().BeEmpty(); // System reporting still uses the ledger.
     }
 
     [Theory]
@@ -150,8 +226,8 @@ public partial class OwnerAnalyticsTests
         book.Worksheets.Select(x => x.Name).Should().Equal("Thông tin", "Tổng quan", "Xu hướng", "Hiệu quả xe");
         var sheet = book.Worksheet("Hiệu quả xe");
         sheet.LastRowUsed()!.RowNumber().Should().Be(4);
-        sheet.Cell(2, 9).GetValue<decimal>().Should().Be(675);
-        sheet.Cell(2, 9).DataType.Should().Be(XLDataType.Number);
+        sheet.Cell(2, 16).GetValue<decimal>().Should().Be(6000);
+        sheet.Cell(2, 16).DataType.Should().Be(XLDataType.Number);
         sheet.Cell(2, 2).GetString().Should().StartWith("=1+1");
         sheet.Cell(2, 2).HasFormula.Should().BeFalse();
         book.Worksheet("Thông tin").CellsUsed().Any(c => c.GetString().Contains("không phải lợi nhuận")).Should().BeTrue();
@@ -181,6 +257,7 @@ public partial class OwnerAnalyticsTests
         var response = await client.GetAsync("/api/owner/analytics" + query);
         response.StatusCode.Should().Be(expected);
         (await client.GetAsync("/api/owner/analytics/export" + query)).StatusCode.Should().Be(expected);
+        (await client.GetAsync("/api/owner/analytics/breakdown" + query + "&section=bookings")).StatusCode.Should().Be(expected);
         if (role == "Owner")
         {
             var data = (await response.Content.ReadFromJsonAsync<ApiResponse<OwnerAnalyticsResponse>>())!.Data!;

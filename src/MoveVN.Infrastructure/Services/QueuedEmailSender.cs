@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
@@ -77,6 +78,12 @@ public class QueuedEmailSender : IEmailSender
             cancellationToken,
             emailAccountId);
 
+    public Task SendNotificationOnceAsync(long notificationId, string email, string recipientName, string title, string body,
+        CancellationToken cancellationToken = default, string? emailType = null)
+        => EnqueueAsync(string.IsNullOrWhiteSpace(emailType) ? "Notification" : emailType.Trim(), email, recipientName,
+            $"MoveVN - {NormalizeSubject(title)}", new NotificationEmailPayload(recipientName, title, body),
+            cancellationToken, notificationId: notificationId);
+
     private async Task EnqueueAsync<TPayload>(
         string emailType,
         string email,
@@ -84,13 +91,17 @@ public class QueuedEmailSender : IEmailSender
         string subject,
         TPayload payload,
         CancellationToken cancellationToken,
-        long? emailAccountId = null)
+        long? emailAccountId = null,
+        long? notificationId = null)
     {
         using var scope = _scopeFactory.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+        if (notificationId.HasValue && await dbContext.EmailLogs.AnyAsync(log => log.NotificationId == notificationId, cancellationToken))
+            return;
         var now = DateTime.UtcNow;
         dbContext.EmailLogs.Add(new EmailLog
         {
+            NotificationId = notificationId,
             EmailType = emailType,
             RecipientEmail = email.Trim(),
             RecipientName = recipientName?.Trim(),
@@ -105,7 +116,13 @@ public class QueuedEmailSender : IEmailSender
             CreatedAt = now,
             UpdatedAt = now
         });
-        await dbContext.SaveChangesAsync(cancellationToken);
+        try { await dbContext.SaveChangesAsync(cancellationToken); }
+        catch (DbUpdateException) when (notificationId.HasValue)
+        {
+            // Concurrent retries can both pass the fast lookup; the unique index is authoritative.
+            dbContext.ChangeTracker.Clear();
+            if (!await dbContext.EmailLogs.AnyAsync(log => log.NotificationId == notificationId, cancellationToken)) throw;
+        }
     }
 
     private static string NormalizeSubject(string title)

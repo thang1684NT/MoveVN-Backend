@@ -127,7 +127,7 @@ internal sealed class FakeWalletRepository : IWalletRepository
     }
 
     public Task<bool> TransactionExistsAsync(string idempotencyKey, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-    public Task<(IReadOnlyList<WalletTransaction> Items, int TotalCount)> GetTransactionsPagedAsync(long walletId, int page, int pageSize, string? type = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+    public Task<(IReadOnlyList<WalletTransaction> Items, int TotalCount)> GetTransactionsPagedAsync(long walletId, int page, int pageSize, string? type = null, string? direction = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
     public Task<(IReadOnlyList<(Wallet Wallet, string UserFullName, string UserEmail)> Items, int TotalCount)> GetAllWalletsPagedAsync(int page, int pageSize, string? keyword = null, CancellationToken cancellationToken = default) => throw new NotImplementedException();
 }
 

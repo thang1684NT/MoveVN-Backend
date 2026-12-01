@@ -13,7 +13,15 @@ public static class ReportCenterRules
         new("overview", "Tổng quan kinh doanh", []),
         new("bookings", "Booking", [new("bookingCode", "Mã booking"), new("vehicleName", "Xe"), new("customerName", "Khách thuê"),
             new("ownerName", "Chủ xe"), new("status", "Trạng thái"), new("createdAt", "Ngày tạo"), new("startDate", "Nhận xe"),
-            new("endDate", "Trả xe"), new("totalAmount", "Giá trị booking (VND)")]),
+            new("endDate", "Trả xe"), new("totalAmount", "Giá trị booking (VND)"),
+            new("depositRequired", "Cọc đặt xe yêu cầu (VND)"), new("directPaymentPlanned", "Trả trực tiếp dự kiến (VND)"),
+            new("securityDeposit", "Cọc tài sản theo đơn (VND)"), new("platformFeePlanned", "Phí nền tảng theo đơn (VND)"),
+            new("deliveryFee", "Phí giao xe trong giá trị đơn (VND)"), new("promotionDiscount", "Ưu đãi đã trừ (VND)"),
+            new("onlineCollected", "Tiền thuê đã thu online (VND)"), new("onlineRefunded", "Đã hoàn online (VND)"),
+            new("onlineNet", "Online sau hoàn (VND)"), new("escrowHeld", "Cọc đang giữ (VND)"),
+            new("platformFeeRecorded", "Phí nền tảng đã ghi nhận (VND)"), new("ownerWalletNet", "Tiền thuê ghi có ví chủ xe (VND)"),
+            new("sponsorSubsidy", "Tài trợ voucher chủ xe (VND)"), new("surcharges", "Tổng phụ thu theo dõi (VND)"),
+            new("surchargesPaid", "Phụ thu đã trả (VND)"), new("surchargesOutstanding", "Phụ thu chưa xác nhận trả (VND)")]),
         new("vehicles", "Xe & khai thác", [new("vehicleId", "ID xe"), new("vehicleName", "Xe"), new("licensePlate", "Biển số"),
             new("vehicleType", "Loại xe"), new("status", "Trạng thái"), new("bookings", "Số booking"), new("bookedDays", "Ngày có booking")]),
         new("users", "Người dùng", [new("userId", "ID người dùng"), new("fullName", "Họ tên"), new("status", "Trạng thái"),
@@ -43,6 +51,12 @@ public static class ReportCenterRules
             throw new ReportCenterException(400, "Trạng thái chỉ áp dụng cho báo cáo booking và phải hợp lệ.");
         if (definition.OnlyWithoutBookings && definition.Kind != "vehicles")
             throw new ReportCenterException(400, "Lọc xe chưa có booking chỉ áp dụng cho báo cáo xe.");
+        if (definition.Kind != "vehicles" && (!string.IsNullOrEmpty(definition.VehicleType)
+            || definition.BrandId.HasValue || definition.ModelId.HasValue || !string.IsNullOrWhiteSpace(definition.City)))
+            throw new ReportCenterException(400, "Bộ lọc loại, hãng, dòng xe và thành phố chỉ áp dụng cho báo cáo xe.");
+        try { new ReportExplorerRequest { VehicleType = definition.VehicleType, BrandId = definition.BrandId,
+            ModelId = definition.ModelId, City = definition.City }.ValidateVehicleFilters(); }
+        catch (ArgumentException ex) { throw new ReportCenterException(400, ex.Message); }
         if (!string.IsNullOrWhiteSpace(definition.Keyword) && definition.Kind is not ("bookings" or "vehicles" or "users"))
             throw new ReportCenterException(400, "Loại báo cáo này không hỗ trợ lọc từ khóa.");
         var columns = Kinds.Single(k => k.Id == definition.Kind).Columns.Select(c => c.Id).ToHashSet();

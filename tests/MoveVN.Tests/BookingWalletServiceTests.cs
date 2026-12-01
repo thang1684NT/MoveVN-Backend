@@ -50,7 +50,8 @@ public partial class BookingWalletServiceTests
     private sealed class ThrowingUserRepository : IUserRepository
     {
         public OwnerProfile? BankProfile { get; set; }
-        public Task<User?> GetByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<User?> GetByIdAsync(long id, CancellationToken cancellationToken = default) =>
+            Task.FromResult<User?>(new User { Id = id, FullName = $"Người dùng {id}" });
         public Task<OwnerProfile?> GetOwnerProfileByUserIdAsync(long userId, CancellationToken cancellationToken = default) => Task.FromResult(BankProfile);
         public Task<User?> GetByIdTrackedAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<User?> GetByEmailAsync(string email, CancellationToken cancellationToken = default) => throw new NotImplementedException();
@@ -377,6 +378,11 @@ public partial class BookingWalletServiceTests
         txs.Should().HaveCount(2);
         txs.Should().Contain(t => t.IdempotencyKey == "booking_late_return_fee_demo_debit" && t.Amount == -60_000m);
         txs.Should().Contain(t => t.IdempotencyKey == "booking_late_return_fee_demo_credit" && t.Amount == 60_000m);
+        // Note phải ghi tên đối tác, không lộ userId nội bộ.
+        txs.Single(t => t.IdempotencyKey == "booking_late_return_fee_demo_debit").Note
+            .Should().Be($"Phạt trả xe trễ (chuyển cho Người dùng {OwnerId})");
+        txs.Single(t => t.IdempotencyKey == "booking_late_return_fee_demo_credit").Note
+            .Should().Be($"Phạt trả xe trễ (nhận từ Người dùng {CustomerId})");
     }
 
     [Fact]

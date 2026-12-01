@@ -39,6 +39,7 @@ public class WalletService : IWalletService
             );
         }
 
+        var totals = await _walletRepo.GetFinancialTotalsAsync(userId, cancellationToken);
         return new WalletDto(
             wallet.Id,
             wallet.UserId,
@@ -46,7 +47,7 @@ public class WalletService : IWalletService
             wallet.TotalEarned,
             wallet.TotalSpent,
             wallet.UpdatedAt
-        );
+        ) { PendingWithdrawalAmount = totals.PendingWithdrawalAmount, CompletedWithdrawalAmount = totals.CompletedWithdrawalAmount, RentalIncome = totals.RentalIncome };
     }
 
     public async Task<(List<WalletTransactionDto> Items, int TotalCount)> GetMyTransactionsAsync(long userId, WalletTransactionListRequest request, CancellationToken cancellationToken = default)
@@ -59,7 +60,7 @@ public class WalletService : IWalletService
             return (new List<WalletTransactionDto>(), 0);
         }
 
-        var (items, totalCount) = await _walletRepo.GetTransactionsPagedAsync(wallet.Id, request.Page, request.PageSize, request.Type, cancellationToken);
+        var (items, totalCount) = await _walletRepo.GetTransactionsPagedAsync(wallet.Id, request.Page, request.PageSize, request.Type, request.Direction, cancellationToken);
 
         var dtos = items.Select(t => new WalletTransactionDto(
             t.Id,
