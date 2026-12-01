@@ -91,9 +91,11 @@ public partial class OwnerAnalyticsTests
         var bytes = await fx.Service.ExportAsync(10, Query());
         using var book = new XLWorkbook(new MemoryStream(bytes));
         var sheet = book.Worksheet("Hiệu quả xe");
-        Assert.Equal("Tranh chấp trong kỳ", sheet.Cell(1, 17).GetString());
-        Assert.Equal(3, sheet.Cell(2, 17).GetValue<int>());
-        Assert.Equal(100, sheet.Cell(2, 22).GetValue<decimal>());
+        var disputesColumn = sheet.Row(1).CellsUsed().Single(c => c.GetString() == "Tranh chấp trong kỳ").Address.ColumnNumber;
+        Assert.Equal(3, sheet.Cell(2, disputesColumn).GetValue<int>());
+        Assert.Equal(report.Summary.Revenue!.AfterFee, sheet.Cell(2, 16).GetValue<decimal>());
+        using var systemBook = new XLWorkbook(new MemoryStream(await fx.Service.ExportAsync(Query())));
+        Assert.Equal(100, systemBook.Worksheet("Hiệu quả xe").Cell(2, 22).GetValue<decimal>());
     }
 
     [Theory]

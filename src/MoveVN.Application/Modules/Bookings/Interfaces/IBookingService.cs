@@ -4,6 +4,8 @@ namespace MoveVN.Application.Modules.Bookings.Interfaces;
 
 public interface IBookingService
 {
+    Task<OwnerFinancialAlerts> GetOwnerFinancialAlertsAsync(long ownerId, CancellationToken ct = default)
+        => throw new NotSupportedException();
     Task<BookingResponse> CreateAsync(CreateBookingRequest request, long customerId, CancellationToken cancellationToken = default);
     Task<BookingResponse> GetByIdAsync(long bookingId, long userId, bool isStaffOrAdmin, CancellationToken cancellationToken = default);
     Task<(List<BookingResponse> Items, int TotalCount)> GetMyBookingsAsync(long userId, BookingListRequest request, CancellationToken cancellationToken = default);

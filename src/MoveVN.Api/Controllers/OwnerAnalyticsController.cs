@@ -19,6 +19,15 @@ public sealed class OwnerAnalyticsController(IOwnerAnalyticsService service, ICu
         catch (KeyNotFoundException) { return NotFound(ApiResponse<OwnerAnalyticsResponse>.Failed("OWNER_VEHICLE_NOT_FOUND", "Không tìm thấy xe trong đội xe của bạn.")); }
     }
 
+    [HttpGet("breakdown")]
+    public async Task<ActionResult<ApiResponse<OwnerAnalyticsBreakdown>>> GetBreakdown([FromQuery] OwnerAnalyticsRequest request, CancellationToken ct)
+    {
+        if (currentUser.UserId is not > 0) return Unauthorized();
+        try { return Success(await service.GetBreakdownAsync(currentUser.UserId.Value, request, ct)); }
+        catch (ArgumentException ex) { return BadRequest(ApiResponse<OwnerAnalyticsBreakdown>.Failed("OWNER_ANALYTICS_INVALID_FILTER", ex.Message)); }
+        catch (KeyNotFoundException) { return NotFound(ApiResponse<OwnerAnalyticsBreakdown>.Failed("OWNER_VEHICLE_NOT_FOUND", "Không tìm thấy xe trong đội xe của bạn.")); }
+    }
+
     [HttpGet("export")]
     public async Task<IActionResult> Export([FromQuery] OwnerAnalyticsRequest request, CancellationToken ct)
     {

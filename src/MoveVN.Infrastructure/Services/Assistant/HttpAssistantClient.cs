@@ -35,6 +35,9 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
     public Task<JsonElement> IndexPoliciesAsync(int afterId, CancellationToken ct) =>
         PostAsync<JsonElement>($"assistant/index/policies?after_id={afterId}", new { }, ct);
 
+    public Task<JsonElement> IndexPolicyPageAsync(int pageId, CancellationToken ct) =>
+        PostAsync<JsonElement>($"assistant/index/policies/{pageId}", new { }, ct);
+
     public Task<AssistantVerification> VerifyAsync(string content, IReadOnlyList<AssistantSource> sources, CancellationToken ct) =>
         PostAsync<AssistantVerification>("assistant/verify", new { content, sources, replyLocale = AssistantLanguage.Current }, ct);
 

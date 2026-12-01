@@ -8,6 +8,19 @@ namespace MoveVN.Api.Services;
 public sealed class AssistantIndexJob(HttpAssistantClient client, AppDbContext db, IBackgroundJobClient jobs)
 {
     [DisableConcurrentExecution(600)]
+    public async Task IndexPolicyPageAsync(int pageId, CancellationToken ct)
+    {
+        var eligible = await db.CmsPages.AsNoTracking().AnyAsync(page =>
+            page.Id == pageId && page.IsActive && page.Status == "PUBLISHED", ct);
+        if (!eligible) return;
+
+        var result = await client.IndexPolicyPageAsync(pageId, ct);
+        if (!result.TryGetProperty("indexed", out var indexed)
+            || indexed.ValueKind is not (System.Text.Json.JsonValueKind.True or System.Text.Json.JsonValueKind.False))
+            throw new InvalidOperationException($"CMS page {pageId} was not indexed; Hangfire should retry the job.");
+    }
+
+    [DisableConcurrentExecution(600)]
     public async Task RunAsync(CancellationToken ct)
     {
         var cursor = 0;

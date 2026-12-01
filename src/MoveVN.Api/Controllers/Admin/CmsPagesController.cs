@@ -1,4 +1,5 @@
 using FluentValidation;
+using Hangfire;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using MoveVN.Application.Common.Models;
@@ -6,6 +7,7 @@ using AppValidationException = MoveVN.Application.Common.Exceptions.ValidationEx
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.CmsPages.DTOs;
 using MoveVN.Application.Modules.CmsPages.Interfaces;
+using MoveVN.Api.Services;
 
 namespace MoveVN.Api.Controllers.Admin;
 
@@ -19,15 +21,18 @@ public class CmsPagesController : BaseApiController
     private readonly ICmsPageService _service;
     private readonly ICurrentUserContext _currentUser;
     private readonly IValidator<SaveCmsPageRequest> _saveValidator;
+    private readonly IBackgroundJobClient _backgroundJobs;
 
     public CmsPagesController(
         ICmsPageService service,
         ICurrentUserContext currentUser,
-        IValidator<SaveCmsPageRequest> saveValidator)
+        IValidator<SaveCmsPageRequest> saveValidator,
+        IBackgroundJobClient backgroundJobs)
     {
         _service = service;
         _currentUser = currentUser;
         _saveValidator = saveValidator;
+        _backgroundJobs = backgroundJobs;
     }
 
     [HttpGet]
@@ -58,6 +63,17 @@ public class CmsPagesController : BaseApiController
     {
         await _service.DeleteAsync(id, cancellationToken);
         return Success(new object());
+    }
+
+    [HttpPost("{id:int}/embedding")]
+    public async Task<ActionResult<ApiResponse<object>>> IndexEmbedding(int id, CancellationToken cancellationToken = default)
+    {
+        var page = await _service.GetByIdAsync(id, cancellationToken);
+        if (!page.IsActive || page.Status != "PUBLISHED")
+            return BadRequest(ApiResponse<object>.Failed("CMS_EMBEDDING_NOT_ELIGIBLE", "Chỉ có thể index trang CMS đã xuất bản và đang kích hoạt."));
+
+        _backgroundJobs.Enqueue<AssistantIndexJob>(job => job.IndexPolicyPageAsync(id, CancellationToken.None));
+        return Accepted(ApiResponse<object>.Succeeded(new { pageId = id, queued = true }, "Đã đưa trang CMS vào hàng đợi index embedding."));
     }
 
     /// <summary>

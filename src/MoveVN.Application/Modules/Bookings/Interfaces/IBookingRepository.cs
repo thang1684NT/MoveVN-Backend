@@ -7,6 +7,8 @@ namespace MoveVN.Application.Modules.Bookings.Interfaces;
 public interface IBookingRepository
 {
     Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
+    Task<OwnerFinancialAlerts> GetOwnerFinancialAlertsAsync(long ownerId, CancellationToken ct = default)
+        => Task.FromResult(new OwnerFinancialAlerts(0, 0, 0));
     Task<List<Booking>> FindAsync(System.Linq.Expressions.Expression<Func<Booking, bool>> predicate, CancellationToken cancellationToken = default);
     Task AddAsync(Booking booking, CancellationToken cancellationToken = default);
     Task AddSurchargeTermsAsync(IEnumerable<BookingSurchargeTerm> terms, CancellationToken cancellationToken = default);

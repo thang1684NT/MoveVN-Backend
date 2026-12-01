@@ -27,6 +27,14 @@ public class BookingRepository : IBookingRepository
     public async Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
         => await _context.Bookings.FirstOrDefaultAsync(b => b.Id == id, cancellationToken);
 
+    public async Task<OwnerFinancialAlerts> GetOwnerFinancialAlertsAsync(long ownerId, CancellationToken ct = default)
+    {
+        var bookings = _context.Bookings.AsNoTracking().Where(x => x.OwnerId == ownerId);
+        return new(await (await BookingListFilter.ApplyFinanceAsync(bookings, "EscrowHeld", _context, ct)).CountAsync(ct),
+            await (await BookingListFilter.ApplyFinanceAsync(bookings, "SurchargeOutstanding", _context, ct)).CountAsync(ct),
+            await _context.WithdrawalRequests.CountAsync(x => x.UserId == ownerId && (x.Status == "Pending" || x.Status == "Approved" || x.Status == "NeedsManualReview"), ct));
+    }
+
     public async Task<List<Booking>> FindAsync(System.Linq.Expressions.Expression<Func<Booking, bool>> predicate, CancellationToken cancellationToken = default)
         => await _context.Bookings.Where(predicate).ToListAsync(cancellationToken);
 
@@ -396,6 +404,7 @@ public class BookingRepository : IBookingRepository
     public async Task<(List<BookingResponse> Items, int TotalCount)> GetByOwnerPagedAsync(long ownerId, BookingListRequest request, CancellationToken cancellationToken = default)
     {
         var query = _context.Bookings.Where(b => b.OwnerId == ownerId);
+        query = await BookingListFilter.ApplyFinanceAsync(query, request.FinancialStatus, _context, cancellationToken);
 
         query = BookingListFilter.Apply(query, request);
 

@@ -3,6 +3,7 @@ using MoveVN.Application.Modules.Payments.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using System.Linq.Expressions;
+using MoveVN.Infrastructure.Persistence.Repositories.Bookings;
 
 namespace MoveVN.Infrastructure.Persistence.Repositories;
 
@@ -18,6 +19,24 @@ public class WalletRepository : IWalletRepository
     public async Task AddAsync(Wallet wallet, CancellationToken cancellationToken = default)
     {
         await _context.Wallets.AddAsync(wallet, cancellationToken);
+    }
+
+    public async Task<MoveVN.Application.Modules.Wallets.DTOs.WalletFinancialTotals> GetFinancialTotalsAsync(long userId, CancellationToken ct = default)
+    {
+        var withdrawals = await _context.WithdrawalRequests.AsNoTracking().Where(x => x.UserId == userId)
+            .Select(x => new { x.Amount, x.Status }).ToListAsync(ct);
+        var income = await (from p in _context.WalletTransactions.AsNoTracking()
+            join w in _context.Wallets.AsNoTracking() on p.WalletId equals w.Id
+            join b in _context.Bookings.AsNoTracking() on p.ReferenceId equals (long?)b.Id
+            where w.UserId == userId && b.OwnerId == userId && p.Status == "Completed"
+                && (p.Type == "BookingEarning" || p.Type == "SponsorSubsidy" || p.Type == "Penalty" || p.Type == "BookingEarningReversal")
+            select p.Amount).ToListAsync(ct);
+        var adjustmentHistory = await (from log in BookingFinanceHistory.SurchargeReceipts(_context)
+            join b in _context.Bookings.AsNoTracking() on log.EntityId equals (long?)b.Id
+            where b.OwnerId == userId select log).ToListAsync(ct);
+        var adjustments = adjustmentHistory.Select(BookingFinanceHistory.ReadSurcharge).Where(r => r.Type == "WalletSurchargeAdjustment").Select(r => r.Amount);
+        return new(withdrawals.Where(x => x.Status is "Pending" or "Approved" or "NeedsManualReview").Sum(x => x.Amount),
+            withdrawals.Where(x => x.Status == "Completed").Sum(x => x.Amount), income.Sum() + adjustments.Sum());
     }
 
     public async Task AddTransactionAsync(WalletTransaction transaction, CancellationToken cancellationToken = default)
@@ -70,6 +89,7 @@ public class WalletRepository : IWalletRepository
         
         var items = await query
             .OrderByDescending(t => t.CreatedAt)
+            .ThenByDescending(t => t.Id)
             .Skip((page - 1) * pageSize)
             .Take(pageSize)
             .ToListAsync(cancellationToken);
