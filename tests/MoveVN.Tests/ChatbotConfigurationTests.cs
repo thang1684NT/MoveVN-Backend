@@ -26,6 +26,69 @@ public class ChatbotConfigurationTests
     public void Valid_config_matches_the_python_contract() => ChatbotConfiguration.Errors(Config(), Config().ProviderKey).Should().BeEmpty();
 
     [Theory]
+    [InlineData("orcarouter", false)]
+    [InlineData("orcarouter", true)]
+    [InlineData("cerebras", false)]
+    [InlineData("cerebras", true)]
+    public async Task Admin_chat_provider_can_be_saved_and_loaded_with_its_endpoint_and_key(string provider, bool separateStepModel)
+    {
+        await using var db = Database();
+        var config = Config();
+        config.Provider!.Code = provider;
+        config.Provider.BaseUrl = $"https://{provider}.invalid/v1";
+        config.Model!.ModelCode = "test-completion";
+        config.Model.SupportsTools = true;
+        db.AiTaskConfigs.Add(config);
+        if (separateStepModel)
+            db.AiModels.Add(new() { Id = 2, ProviderId = 1, ModelCode = "test-step", ModelType = "chat", SupportsTools = true });
+        await db.SaveChangesAsync();
+        var service = new AiSystemService(new AiSystemRepository(db), null!);
+        var saved = await service.UpdateTaskConfigAsync(1, new UpsertAiTaskConfigRequest
+        {
+            TaskId = 1, ProviderId = 1, ModelId = 1, ProviderKeyId = 1, StepModel = separateStepModel ? "test-step" : null,
+            IsActive = true, Temperature = 0.1m, TopP = 1, MaxTokens = 1500, TimeoutSeconds = 30
+        });
+        saved.Should().NotBeNull();
+        var runtime = (await service.GetRuntimeConfigAsync("vehicle_chatbot"))!;
+        runtime.IsAvailable.Should().BeTrue();
+        runtime.Provider.Should().Be(provider);
+        runtime.BaseUrl.Should().Be($"https://{provider}.invalid/v1");
+        runtime.ApiKey.Should().Be("admin-test-secret");
+        runtime.StepModel.Should().Be(separateStepModel ? "test-step" : null);
+        runtime.SupportsTools.Should().BeTrue();
+        JsonSerializer.Serialize(await service.GetSystemConfigAsync()).Should().NotContain("admin-test-secret");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("/relative/v1")]
+    [InlineData("ftp://orcarouter.invalid/v1")]
+    [InlineData("file:///tmp/api")]
+    public void OrcaRouter_requires_a_valid_admin_http_endpoint(string? baseUrl)
+    {
+        var config = Config();
+        config.Provider!.Code = "orcarouter";
+        config.Provider.BaseUrl = baseUrl;
+        ChatbotConfiguration.Errors(config, config.ProviderKey)
+            .Should().Contain("Configure a valid HTTP(S) Base URL for the OrcaRouter provider.");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("/relative/v1")]
+    [InlineData("ftp://api.cerebras.ai/v1")]
+    public void Cerebras_requires_a_valid_admin_http_endpoint(string? baseUrl)
+    {
+        var config = Config();
+        config.Provider!.Code = "cerebras";
+        config.Provider.BaseUrl = baseUrl;
+        ChatbotConfiguration.Errors(config, config.ProviderKey)
+            .Should().Contain("Configure a valid HTTP(S) Base URL for the Cerebras provider.");
+    }
+
+    [Theory]
     [InlineData("disabled task")]
     [InlineData("disabled provider")]
     [InlineData("wrong provider")]
