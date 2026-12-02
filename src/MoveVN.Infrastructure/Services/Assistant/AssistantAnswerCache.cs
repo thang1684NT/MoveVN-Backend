@@ -26,7 +26,7 @@ public sealed class AssistantAnswerCache(MongoDbContext context, IAssistantDocum
 {
     public const string CollectionName = "assistant_answer_cache";
     // Do not serve answers generated under the old guide routing/validation rules.
-    public const string ContractVersion = "public-guides-v2";
+    public const string ContractVersion = "vehicle-advice-v3";
     private readonly bool enabled = configuration?.GetValue("Assistant:AnswerCache:Enabled", true) != false;
     private readonly TimeSpan ttl = TimeSpan.FromHours(configuration?.GetValue("Assistant:AnswerCache:TtlHours", 24) ?? 24);
 

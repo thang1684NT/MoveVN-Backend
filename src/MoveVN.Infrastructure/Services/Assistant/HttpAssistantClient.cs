@@ -19,6 +19,8 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
             new { taskCode = "vehicle_chatbot", history = AssistantHistoryWindow.Compact(request.History), request.Sources, request.ToolResults,
                 state = AssistantTurnExecution.Current?.StateContext, replyLocale = AssistantLanguage.Current }, ct,
             (response, completion) => completion with {
+                SafeRefusal = response.Headers.TryGetValues("X-Assistant-Response-Kind", out var kinds)
+                    && kinds.Count() == 1 && kinds.First() == "safe_refusal",
                 VerificationDigest = response.Headers.TryGetValues("X-Assistant-Verified-Digest", out var values)
                     && values.Count() == 1 && values.First() is { Length: 64 } digest
                     && digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ? digest : null });
@@ -43,7 +45,8 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
         PostAsync<JsonElement>($"assistant/index/policies/{pageId}", new { }, ct);
 
     public Task<AssistantVerification> VerifyAsync(string content, IReadOnlyList<AssistantSource> sources, CancellationToken ct) =>
-        PostAsync<AssistantVerification>("assistant/verify", new { content, sources, replyLocale = AssistantLanguage.Current }, ct);
+        PostAsync<AssistantVerification>("assistant/verify", new { question = AssistantTurnExecution.Current?.LatestMessage,
+            content, sources, replyLocale = AssistantLanguage.Current }, ct);
 
     private async Task<T> PostAsync<T>(string path, object body, CancellationToken ct,
         Func<HttpResponseMessage, T, T>? enrich = null)
@@ -68,6 +71,13 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
         var sanitized = System.Text.Json.Nodes.JsonNode.Parse(JsonSerializer.Serialize(body, AssistantService.Json));
         RedactContext(sanitized);
         using var request = new HttpRequestMessage(HttpMethod.Post, path) { Content = JsonContent.Create(sanitized) };
+        var chatEndpoint = path is "assistant/plan" or "assistant/complete" or "assistant/verify" or "assistant/step" or "assistant/understand";
+        var callsRemaining = AssistantTurnExecution.Current?.RemainingModelCalls ?? 6;
+        var allocation = chatEndpoint ? Math.Min(callsRemaining, path switch {
+            "assistant/plan" or "assistant/understand" => 2, "assistant/verify" => 2,
+            "assistant/step" => 2, _ => 4 }) : 0;
+        if (chatEndpoint && allocation == 0) throw new AssistantProviderException("AI_CALL_BUDGET_EXCEEDED");
+        request.Headers.Add("X-Assistant-Calls-Remaining", allocation.ToString(System.Globalization.CultureInfo.InvariantCulture));
         request.Headers.Add("X-API-Key", key);
         request.Headers.Add("X-Assistant-Budget-Ms", Math.Max(1, Math.Min(60000, remaining)).ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (AssistantTurnExecution.Current is { } turn)
@@ -80,7 +90,7 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
             received = true;
-            AssistantTurnExecution.Current?.RecordUsage(response);
+            AssistantTurnExecution.Current?.RecordUsage(response, allocation);
             // Bound the body before deserialization; do not log provider bodies or credentials.
             await using var stream = await response.Content.ReadAsStreamAsync(ct);
             using var buffer = new MemoryStream();
@@ -110,7 +120,7 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
                         && detail.GetString() is string detailCode
                         && new[] { "AI_UNAVAILABLE", "AI_INVALID_KEY", "AI_RATE_LIMITED", "AI_TIMEOUT", "AI_PROVIDER_ERROR",
                             "AI_INPUT_TOO_LARGE", "AI_INVALID_RESPONSE", "AI_INVALID_TOOL", "AI_INVALID_SOURCE", "AI_MISSING_SOURCES", "AI_NO_EVIDENCE",
-                            "AI_POLICY_CONFLICT", "AI_RETRIEVAL_UNAVAILABLE", "AI_EMBEDDING_UNAVAILABLE", "AI_REQUEST_REJECTED", "AI_TOOLS_UNSUPPORTED" }.Contains(detailCode))
+                            "AI_POLICY_CONFLICT", "AI_RETRIEVAL_UNAVAILABLE", "AI_EMBEDDING_UNAVAILABLE", "AI_REQUEST_REJECTED", "AI_TOOLS_UNSUPPORTED", "AI_CALL_BUDGET_EXCEEDED" }.Contains(detailCode))
                         code = detailCode;
                 }
                 catch (JsonException) { }
@@ -122,15 +132,22 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
         }
         catch (JsonException) { throw new AssistantProviderException("AI_INVALID_RESPONSE"); }
         catch (HttpRequestException) { throw new AssistantProviderException("AI_PROVIDER_ERROR"); }
-        finally { if (!received) AssistantTurnExecution.Current?.RecordUsage(0, false); }
+        finally { if (!received) { AssistantTurnExecution.Current?.RecordUsage(0, false); AssistantTurnExecution.Current?.RecordUnknownCalls(allocation); } }
     }
 
     private static void RedactContext(System.Text.Json.Nodes.JsonNode? node)
     {
         if (node is System.Text.Json.Nodes.JsonObject obj)
         {
+            var publicCms = obj.ContainsKey("id") && obj.ContainsKey("version")
+                && obj["policyScope"] is System.Text.Json.Nodes.JsonValue scope
+                && scope.TryGetValue<string>(out var scopeName) && scopeName == "public";
             foreach (var key in obj.Select(x => x.Key).ToArray())
             {
+                // These are verified public CMS snapshots, not customer data.
+                // Redacting an official email or a run of digits in its hash
+                // changes the excerpt/receipt and causes false stale-source errors.
+                if (publicCms && key is "excerpt" or "content" or "contentHash" or "title" or "slug" or "policyKey") continue;
                 var normalized = new string(key.Where(char.IsLetterOrDigit).Select(char.ToLowerInvariant).ToArray());
                 if (new[] { "apikey", "password", "secret", "confirmtoken", "checkouturl", "qrcode", "phone", "phonenumber", "email", "nationalid", "licenseplate" }.Contains(normalized))
                 { obj.Remove(key); continue; }

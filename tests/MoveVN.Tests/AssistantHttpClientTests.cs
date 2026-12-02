@@ -1,5 +1,6 @@
 using System.Net;
 using System.Net.Http.Json;
+using System.Text.Json;
 using FluentAssertions;
 using Microsoft.Extensions.Configuration;
 using MoveVN.Application.Modules.Assistant;
@@ -47,6 +48,22 @@ public class AssistantHttpClientTests
         var factory = new Factory(_ => new HttpResponseMessage(HttpStatusCode.OK) { Content = new StringContent(new string('x', 262145)) });
         var action = () => Client(factory).PlanAsync([new("user", "hello")], default);
         (await action.Should().ThrowAsync<AssistantProviderException>()).Which.Code.Should().Be("AI_INVALID_RESPONSE");
+    }
+
+    [Fact]
+    public async Task Public_cms_snapshots_stay_exact_while_customer_information_is_redacted()
+    {
+        const string excerpt = "Liên hệ support@example.test. Mã tham chiếu công khai 123456789012.";
+        var factory = new Factory(request => {
+            using var body = JsonDocument.Parse(request.Content!.ReadAsStringAsync().GetAwaiter().GetResult());
+            var source = body.RootElement.GetProperty("sources")[0];
+            source.GetProperty("excerpt").GetString().Should().Be(excerpt);
+            source.GetProperty("contentHash").GetString().Should().Be("A123456789012B");
+            body.RootElement.GetProperty("history")[0].GetProperty("content").GetString().Should().NotContain("customer@example.test");
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = JsonContent.Create(new AssistantCompletion("Thông tin hỗ trợ.", [new(1, 1)], false)) };
+        });
+        await Client(factory).CompleteAsync(new([new("user", "Email của tôi customer@example.test")],
+            [new(1, 1, "Hỗ trợ", "ho-tro", excerpt) { PolicyScope = "public", ContentHash = "A123456789012B" }], []), default);
     }
 
     private static HttpAssistantClient Client(IHttpClientFactory factory) => new(factory,

@@ -39,7 +39,8 @@ public class AssistantTokenEfficiencyTests
                 "changed_version" => s with { Version = s.Version + 1 },
                 "changed_hash" => s with { ContentHash = "changed" },
                 _ => s }).ToList();
-            var digest = AssistantVerificationReceipt.Create(kind == "changed_text" ? "Other answer" : "Bring a valid driving license.", stampSources);
+            var question = body.RootElement.GetProperty("history").EnumerateArray().Last().GetProperty("content").GetString()!;
+            var digest = AssistantVerificationReceipt.Create(kind == "changed_text" ? "Other answer" : "Bring a valid driving license.", stampSources, question);
             var response = Ok(new { content = "Bring a valid driving license.", sources = new[] { new { id = 1, version = 1 } },
                 suggestHandoff = false, verificationDigest = digest, policyVerified = true });
             if (kind is not ("missing" or "body_forgery")) response.Headers.Add("X-Assistant-Verified-Digest", digest);
@@ -96,7 +97,7 @@ public class AssistantTokenEfficiencyTests
             using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
             var sources = body.RootElement.GetProperty("sources").Deserialize<List<AssistantSource>>(AssistantService.Json)!;
             var response = Ok(new AssistantCompletion(text, [new(1, 1)], false));
-            response.Headers.Add("X-Assistant-Verified-Digest", AssistantVerificationReceipt.Create(text, sources));
+            response.Headers.Add("X-Assistant-Verified-Digest", AssistantVerificationReceipt.Create(text, sources, "đăng xe gồm các bước nào"));
             return response;
         });
         var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "đăng xe gồm các bước nào"), default);

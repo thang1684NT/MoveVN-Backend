@@ -10,12 +10,15 @@ public static class AssistantEvidenceGuard
         && fact.Data.TryGetProperty("lookupStatus", out var status) && status.ValueKind == JsonValueKind.String && status.GetString() == "unavailable";
 
     public static bool NeedsVerification(string content) => Regex.IsMatch(AssistantInputPolicy.Fold(content),
-        @"\b(?:phi|coc|huy|hoan\s+(?:tien|coc|phi|tra)|boi thuong|giay|bang lai|tuoi|refund(?:s|ed)?|deposit(?:s)?|cancel(?:lation|led|ed)?|fees?|charges?|licen[cs]es?|documents?|passport|idp|foreign licence|international driving permit|eligible|eligibility|minimum age|years? old|reside|residency|requirements?|required|permitted|allowed)\b",
+        @"\b(?:phi|coc|huy|hoan\s+(?:tien|coc|phi|tra)|boi thuong|bao hiem|hop dong|hotline|giay|bang lai|tuoi|refund(?:s|ed)?|deposit(?:s)?|cancel(?:lation|led|ed)?|insurance|contracts?|fees?|charges?|licen[cs]es?|documents?|passport|idp|foreign licence|international driving permit|eligible|eligibility|minimum age|years? old|reside|residency|requirements?|required|permitted|allowed)\b",
         RegexOptions.None, TimeSpan.FromMilliseconds(100));
 
     public static async Task<bool> VerifyAsync(IAssistantAiClient? legacy, IAssistantAgentClient? agent,
         string content, IReadOnlyList<AssistantSource> sources, CancellationToken ct, bool requireVerification = false)
     {
+        if (!requireVerification && sources.Count == 0
+            && AssistantTurnExecution.Current?.StateContext is ConversationState { LastIntent: "GENERAL_ADVICE" }
+            && IsGeneralAdvice(content)) return true;
         if (string.IsNullOrWhiteSpace(content) || !requireVerification && !NeedsVerification(content)) return true;
         if (sources.Count == 0) return false;
         var client = legacy as IAssistantEvidenceVerifier ?? agent as IAssistantEvidenceVerifier;
@@ -29,6 +32,20 @@ public static class AssistantEvidenceGuard
         }
         catch (AssistantProviderException) { return false; }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { return false; }
+    }
+
+    public static bool IsGeneralAdvice(string content)
+    {
+        var text = AssistantInputPolicy.Fold(content);
+        // General discussion of running costs or contacting one's insurer is
+        // useful advice. Eligibility, platform commitments and exact amounts
+        // still need evidence, even when the planner labels a turn as advice.
+        var material = @"\b(?:coc|hoan tien|hoan coc|boi thuong|deposit|refund|reimburse|bang lai|gplx|licen[cs]e|eligible|eligibility|phap luat|bi phat)\b"
+            + @"|\d\s*(?:%|vnd|dong|₫|usd|\$)|\b(?:goi|call|hotline)\b.{0,30}\b\d{3,}\b"
+            + @"|\b(?:bao hiem|insurance)\b.{0,30}\b(?:chi tra|bao gom|covers?|pays?)\b"
+            + @"|\b(?:hop dong|contract)\b.{0,30}\b(?:hieu luc|otp|valid|required)\b"
+            + @"|\bmovevn\b.{0,60}\b(?:chi tra|hoan|mien phi|bat buoc|yeu cau|covers?|pays?|requires?)\b";
+        return !Regex.IsMatch(text, material, RegexOptions.None, TimeSpan.FromMilliseconds(100));
     }
 
     public static AssistantAnswer VerifiedExcerpts(IReadOnlyList<AssistantSource> sources, IReadOnlyList<AssistantToolResult> cards) =>

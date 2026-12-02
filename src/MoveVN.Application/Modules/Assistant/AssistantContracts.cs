@@ -108,6 +108,8 @@ public record AssistantPolicyDocument(int Id, int Version, string Title, string 
 }
 public record AssistantCompletion(string Content, IReadOnlyList<AssistantSourceReference> Sources, bool SuggestHandoff)
 {
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool SafeRefusal { get; init; }
     // Set by the trusted adapter, never accepted as a provider-controlled flag.
     [System.Text.Json.Serialization.JsonIgnore]
     public bool EvidenceFree { get; init; }
