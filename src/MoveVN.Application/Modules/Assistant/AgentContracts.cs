@@ -10,6 +10,8 @@ public sealed class ConversationState
     public List<ShownVehicle> ShownVehicles { get; set; } = [];
     public long? FocusVehicleId { get; set; }
     public string? LastIntent { get; set; }
+    public string? SearchQuery { get; set; }
+    public Guid? SearchQueryMessageId { get; set; }
     public string ReplyLocale { get; set; } = "vi";
     public ConversationMemory Memory { get; set; } = new();
     public Dictionary<string, SlotEvidence> SlotEvidence { get; set; } = [];

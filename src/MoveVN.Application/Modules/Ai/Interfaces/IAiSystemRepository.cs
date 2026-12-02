@@ -26,6 +26,7 @@ public interface IAiSystemRepository
     void AddProvider(AiProvider entity);
     void AddProviderKey(AiProviderKey entity);
     void AddModel(AiModel entity);
+    Task RemoveModelAsync(AiModel entity, CancellationToken cancellationToken = default);
     void AddTask(AiTask entity);
     void AddPromptTemplate(AiPromptTemplate entity);
     void AddTaskConfig(AiTaskConfig entity);

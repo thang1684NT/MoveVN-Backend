@@ -4,6 +4,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Ai.DTOs;
+using MoveVN.Infrastructure.Services.Assistant;
 
 namespace MoveVN.Infrastructure.Services;
 
@@ -111,7 +112,19 @@ public class AiVehicleSearchClient : IAiVehicleSearchClient
         CancellationToken cancellationToken)
     {
         using var httpClient = CreateHttpClient();
-        using var response = await httpClient.PostAsJsonAsync(path, request, cancellationToken);
+        var turn = AssistantTurnExecution.Current;
+        var measuredSearch = turn != null && path is "/ai/search/vehicles" or "/ai/query/parse";
+        var allocatedCalls = measuredSearch ? Math.Min(2, Math.Max(0, turn!.RemainingModelCalls - 2)) : 0;
+        if (measuredSearch)
+        {
+            httpClient.DefaultRequestHeaders.Add("X-Assistant-Request-Id", turn!.MessageId.ToString("N"));
+            httpClient.DefaultRequestHeaders.Add("X-Assistant-Calls-Remaining", allocatedCalls.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+        HttpResponseMessage response;
+        try { response = await httpClient.PostAsJsonAsync(path, request, cancellationToken); }
+        catch { if (measuredSearch) { turn!.RecordUsage(0, false); turn.RecordUnknownCalls(allocatedCalls); } throw; }
+        using var responseLifetime = response;
+        if (measuredSearch) turn!.RecordUsage(response, allocatedCalls);
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
         if (!response.IsSuccessStatusCode)

@@ -15,6 +15,7 @@ public interface IAiSystemService
 
     Task<AiModelDto> CreateModelAsync(UpsertAiModelRequest request, CancellationToken cancellationToken = default);
     Task<AiModelDto?> UpdateModelAsync(long id, UpsertAiModelRequest request, CancellationToken cancellationToken = default);
+    Task<bool> DeleteModelAsync(long id, CancellationToken cancellationToken = default);
 
     Task<AiTaskDto> CreateTaskAsync(UpsertAiTaskRequest request, CancellationToken cancellationToken = default);
     Task<AiTaskDto?> UpdateTaskAsync(long id, UpsertAiTaskRequest request, CancellationToken cancellationToken = default);

@@ -104,6 +104,14 @@ public class AiController : BaseApiController
         return Success(response);
     }
 
+    [HttpDelete("models/{id:long}")]
+    public async Task<ActionResult<ApiResponse<bool>>> DeleteModel(long id, CancellationToken cancellationToken)
+    {
+        if (!await _aiSystemService.DeleteModelAsync(id, cancellationToken))
+            return NotFoundResponse<bool>("AI model not found.");
+        return Success(true);
+    }
+
     [HttpPost("tasks")]
     public async Task<ActionResult<ApiResponse<AiTaskDto>>> CreateTask(UpsertAiTaskRequest request, CancellationToken cancellationToken)
     {

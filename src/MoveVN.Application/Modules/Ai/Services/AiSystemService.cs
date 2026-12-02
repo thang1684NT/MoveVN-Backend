@@ -149,6 +149,16 @@ public class AiSystemService : IAiSystemService
         return ToDto(entity);
     }
 
+    public async Task<bool> DeleteModelAsync(long id, CancellationToken cancellationToken = default)
+    {
+        var entity = await _repository.GetModelByIdAsync(id, cancellationToken);
+        if (entity is null) return false;
+        await _repository.RemoveModelAsync(entity, cancellationToken);
+        // Delete references and the model atomically in one SaveChanges transaction.
+        await _repository.SaveChangesAsync(cancellationToken);
+        return true;
+    }
+
     public async Task<AiTaskDto> CreateTaskAsync(UpsertAiTaskRequest request, CancellationToken cancellationToken = default)
     {
         var entity = new AiTask();
@@ -244,11 +254,14 @@ public class AiSystemService : IAiSystemService
     {
         var config = await _repository.GetTaskConfigWithDetailsAsync(id, cancellationToken);
         if (config?.Task is null) return null;
-        if (config.Task.Code != "vehicle_chatbot")
-            throw new ValidationException(["Fallback test is available for vehicle_chatbot."]);
+        if (config.Task.Code is not ("vehicle_chatbot" or "query_parser" or "vehicle_reranker" or "embedding"))
+            throw new ValidationException(["Fallback test is not available for this AI task."]);
         var runtime = await GetRuntimeConfigAsync(config.Task.Code, cancellationToken);
         if (runtime is null || runtime.TaskConfigId != id || runtime.Configs.Count < 2)
             throw new ValidationException(["Select the primary config and add at least one active backup config."]);
+        if (config.Task.Code == "embedding" && !runtime.Configs.Skip(1).Any(c =>
+                c.Provider == runtime.Provider && c.Model == runtime.Model && c.ApiKeys.Count > 0 && c.IsAvailable))
+            throw new ValidationException(["Embedding fallback requires a backup using the same provider and model to preserve the vector space."]);
         return await _aiVehicleSearchClient.TestModelAsync(new AiModelTestRequest
         {
             Purpose = config.Task.Code, Provider = runtime.Provider, Model = runtime.Model,

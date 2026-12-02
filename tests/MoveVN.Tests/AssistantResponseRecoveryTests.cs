@@ -196,8 +196,12 @@ public sealed class AssistantResponseRecoveryTests
         var first = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "Xe 7 chỗ ngày mai, 1 triệu mỗi ngày"), default);
         var initial = new SearchWithBrokenCompletion("AI_TIMEOUT", period: JsonSerializer.SerializeToElement(new {
             startAt = "2026-10-29", startEvidence = "ngày mai" }));
+        var failureLog = new ProcessingFailureLog();
         await new AssistantProcessor(f.Db, f.Session(), initial, f.Provider, initial, f.Notifications,
-            NullLogger<AssistantProcessor>.Instance).ProcessMessageAsync(first.Id, default);
+            failureLog).ProcessMessageAsync(first.Id, default);
+        var firstResult = await f.Service().GetMessageAsync(conversation.Id, first.Id, 1, default);
+        firstResult.Status.Should().Be("Completed", "the original lookup must finish before testing history retention; error={0}; exception={1}",
+            firstResult.ErrorCode, failureLog.Failure?.ToString());
         var next = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "2 triệu thì sao"), default);
         var followup = new FailFirstPlan();
         await new AssistantProcessor(f.Db, f.Session(), followup, f.Provider, f.Provider, f.Notifications,
@@ -265,6 +269,15 @@ public sealed class AssistantResponseRecoveryTests
         }
         public Task<AssistantCompletion> CompleteAsync(AssistantGenerationRequest request, CancellationToken ct) =>
             throw new InvalidOperationException("No response can be generated without a plan.");
+    }
+    private sealed class ProcessingFailureLog : Microsoft.Extensions.Logging.ILogger<AssistantProcessor>
+    {
+        public Exception? Failure { get; private set; }
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(Microsoft.Extensions.Logging.LogLevel level) => true;
+        public void Log<TState>(Microsoft.Extensions.Logging.LogLevel level, Microsoft.Extensions.Logging.EventId eventId,
+            TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+        { if (exception != null) Failure = exception; }
     }
     [Fact]
     public async Task Empty_catalog_without_dates_does_not_call_generation_or_claim_no_availability_tomorrow()

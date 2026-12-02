@@ -4,6 +4,18 @@ Base project for an ASP.NET Core Web API built with Clean Architecture, ASP.NET 
 
 ## Solution structure
 
+Assistant updates use a shared per-turn chat-call budget (V2: 6, V3: 8), including
+Python repairs, provider/key fallback and assistant-owned AI Search requests. Internal
+responses return physical model-call counts; absent telemetry stays unmeasured.
+Deploy/reload the Python and backend updates together for complete telemetry.
+
+General vehicle advice does not require a CMS article. MoveVN commitments and live
+business facts still require policy/tool evidence. Verification receipts bind the
+question, final answer and source snapshots. Public CMS snapshots retain exact text
+and hashes through transport, while customer context remains redacted. Cached answers
+are checked for current source versions/content before reuse. These changes do not
+alter the V3 rollout percentage or mark its quality gate as validated.
+
 ```text
 MoveVN.sln
 src/

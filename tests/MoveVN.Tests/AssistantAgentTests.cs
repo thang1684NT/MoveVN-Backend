@@ -42,7 +42,7 @@ public class AssistantAgentTests
     [InlineData("{\"priceTo\":\"cheap\"}")]
     [InlineData("{\"seatsMin\":0}")]
     [InlineData("{\"type\":\"sql\"}")]
-    [InlineData("{\"type\":\"Motorbike\"}")]
+    [InlineData("{\"type\":\"Boat\"}")]
     [InlineData("{\"startAt\":\"2027-10-01T08:00:00\"}")]
     [InlineData("{\"province\":\"A\",\"province\":\"B\"}")]
     public void Tool_arguments_reject_identity_injection_wrong_types_and_timezone_free_dates(string json)
