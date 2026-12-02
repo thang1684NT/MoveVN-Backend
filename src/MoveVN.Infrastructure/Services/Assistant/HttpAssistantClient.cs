@@ -17,7 +17,11 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
     {
         var result = await PostAsync<AssistantCompletion>("assistant/complete",
             new { taskCode = "vehicle_chatbot", history = AssistantHistoryWindow.Compact(request.History), request.Sources, request.ToolResults,
-                state = AssistantTurnExecution.Current?.StateContext, replyLocale = AssistantLanguage.Current }, ct);
+                state = AssistantTurnExecution.Current?.StateContext, replyLocale = AssistantLanguage.Current }, ct,
+            (response, completion) => completion with {
+                VerificationDigest = response.Headers.TryGetValues("X-Assistant-Verified-Digest", out var values)
+                    && values.Count() == 1 && values.First() is { Length: 64 } digest
+                    && digest.All(c => c is >= '0' and <= '9' or >= 'a' and <= 'f') ? digest : null });
         // Only the trusted request context permits greetings/clarifications without evidence.
         // Never accept an EvidenceFree flag from the model or discard fabricated citations.
         return result with { EvidenceFree = request.Sources.Count == 0 && request.ToolResults.Count == 0
@@ -41,7 +45,8 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
     public Task<AssistantVerification> VerifyAsync(string content, IReadOnlyList<AssistantSource> sources, CancellationToken ct) =>
         PostAsync<AssistantVerification>("assistant/verify", new { content, sources, replyLocale = AssistantLanguage.Current }, ct);
 
-    private async Task<T> PostAsync<T>(string path, object body, CancellationToken ct)
+    private async Task<T> PostAsync<T>(string path, object body, CancellationToken ct,
+        Func<HttpResponseMessage, T, T>? enrich = null)
     {
         var baseUrl = configuration["Assistant:BaseUrl"] ?? configuration["AI_SEARCH_BASE_URL"];
         var key = configuration["Assistant:ApiKey"] ?? configuration["AI_SEARCH_API_KEY"];
@@ -111,8 +116,9 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
                 catch (JsonException) { }
                 throw new AssistantProviderException(code);
             }
-            return await JsonSerializer.DeserializeAsync<T>(buffer, AssistantService.Json, ct)
+            var result = await JsonSerializer.DeserializeAsync<T>(buffer, AssistantService.Json, ct)
                 ?? throw new AssistantProviderException("AI_INVALID_RESPONSE");
+            return enrich == null ? result : enrich(response, result);
         }
         catch (JsonException) { throw new AssistantProviderException("AI_INVALID_RESPONSE"); }
         catch (HttpRequestException) { throw new AssistantProviderException("AI_PROVIDER_ERROR"); }

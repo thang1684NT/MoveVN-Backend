@@ -76,6 +76,8 @@ public record AssistantAnswer(string Content, IReadOnlyList<AssistantSource> Sou
     public IReadOnlyList<AssistantToolResult> BusinessEvidence { get; init; } = [];
     [System.Text.Json.Serialization.JsonIgnore]
     public bool PolicyVerified { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? VerificationDigest { get; init; }
 }
 public record AssistantPlan(string Query, IReadOnlyList<AssistantToolCall> Tools)
 {
@@ -109,6 +111,8 @@ public record AssistantCompletion(string Content, IReadOnlyList<AssistantSourceR
     // Set by the trusted adapter, never accepted as a provider-controlled flag.
     [System.Text.Json.Serialization.JsonIgnore]
     public bool EvidenceFree { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore]
+    public string? VerificationDigest { get; init; }
 }
 public record AssistantGenerationRequest(IReadOnlyList<AssistantHistoryItem> History,
     IReadOnlyList<AssistantSource> Sources, IReadOnlyList<AssistantToolResult> ToolResults);

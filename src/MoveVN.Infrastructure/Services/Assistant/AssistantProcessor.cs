@@ -123,6 +123,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         string? degradationReason = null;
         string? answerSource = null;
         var cacheablePolicyTurn = false;
+        var answerFinalized = false;
         var expectedFinalVersion = ready.Conversation.StateVersion;
         var expectedFinalDraftVersion = ready.Draft?.Version;
         string? usageJson = null;
@@ -334,14 +335,21 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                             throw new AssistantProviderException("AI_MISSING_SOURCES");
                         if (sources.Count == 0 && results.Count == 0 && !IsClarification(completion.Content, history))
                             throw new AssistantProviderException("AI_NO_EVIDENCE");
-                        await VerifySourcesAsync(hits, token);
+                        sources = await VerifySourcesAsync(hits, token);
                         var actions = results.SelectMany(Actions).ToList();
                         if (completion.SuggestHandoff) actions.Add(new("RequestHandoff"));
                         answer = new(completion.Content.Trim(), sources.Where(s => completion.Sources.Any(x => x.Id == s.Id && x.Version == s.Version)).ToList(),
                             results, actions) { Outcome = IsClarification(completion.Content, history) ? "clarification" : retrievalFailed ? "partial" : "answered", BusinessEvidence = results };
                         var policyText = string.Join(" ", AssistantPolicySentences.Extract(answer.Content, answer.Sources.Count > 0));
-                        if (answer.Outcome != "clarification" && !await AssistantEvidenceGuard.VerifyAsync(ai, null, policyText, answer.Sources, token, answer.Sources.Count > 0))
-                            answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, results);
+                        if (answer.Outcome != "clarification")
+                        {
+                            var reused = AssistantVerificationReceipt.Matches(completion.VerificationDigest, answer.Content, answer.Sources);
+                            if (!reused && !await AssistantEvidenceGuard.VerifyAsync(ai, null, policyText, answer.Sources, token, answer.Sources.Count > 0))
+                                answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, results);
+                            else if (answer.Sources.Count > 0)
+                                answer = answer with { VerificationDigest = AssistantVerificationReceipt.Create(answer.Content, answer.Sources) };
+                            logger.LogInformation("Assistant verification {Mode} for turn {TurnId}", reused ? "reused" : "checked", messageId);
+                        }
                         answer = answer with { PolicyVerified = true };
                         answer = AssistantBusinessNarrativeGuard.Apply(answer, results);
                         }
@@ -383,9 +391,20 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             }
             expectedFinalVersion = execution.StateVersion;
             expectedFinalDraftVersion = execution.DraftVersion;
+            // Bind verification to the prose actually sent to the customer, after
+            // business guards, localization and pending-question composition.
+            if (answer != null && error == null)
+            {
+                answer = FinalizeAnswer(answer, execution.ReplyLocale, execution.StateContext as ConversationState);
+                answerFinalized = true;
+            }
+            var changedVerifiedAnswer = answer?.VerificationDigest != null
+                && !AssistantVerificationReceipt.Matches(answer.VerificationDigest, answer.Content, answer.Sources);
+            if (changedVerifiedAnswer) answer = answer! with { PolicyVerified = false, VerificationDigest = null };
             if (answer != null && !answer.PolicyVerified
-                && !await AssistantEvidenceGuard.VerifyAsync(ai, null, answer.Content, answer.Sources, ct))
-                answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, answer.Cards);
+                && !await AssistantEvidenceGuard.VerifyAsync(ai, null, answer.Content, answer.Sources, ct, changedVerifiedAnswer))
+                answer = FinalizeAnswer(AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, answer.Cards),
+                    execution.ReplyLocale, execution.StateContext as ConversationState);
             receipt.WorkClass = execution.WorkClass;
             completedState = execution.StateContext as ConversationState;
             contextLimited = execution.ContextLimited;
@@ -413,11 +432,8 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             degradationReason = error;
             error = null;
         }
-        if (answer != null) answer = AssistantBusinessNarrativeGuard.Apply(answer,
-            answer.BusinessEvidence.Count > 0 ? answer.BusinessEvidence : answer.Cards);
-        if (answer != null) answer = AssistantOutputLocalization.Apply(answer, snapshot.ReplyLocale ?? AssistantLanguage.Resolve(snapshot.Content, ready.Conversation.ReplyLocale, snapshot.UiLocale));
-        if (answer != null && completedState != null) answer = AssistantConversationObligations.Complete(answer, completedState,
-            snapshot.ReplyLocale ?? completedState.ReplyLocale);
+        if (!answerFinalized && answer != null) answer = FinalizeAnswer(answer,
+            snapshot.ReplyLocale ?? AssistantLanguage.Resolve(snapshot.Content, ready.Conversation.ReplyLocale, snapshot.UiLocale), completedState);
         var reasonCode = answer?.ReasonCode ?? error ?? degradationReason ?? answer?.Outcome ?? "answered";
         var metadata = System.Text.Json.Nodes.JsonNode.Parse(usageJson ?? "{}")!.AsObject();
         var replyLocale = snapshot.ReplyLocale ?? AssistantLanguage.Resolve(snapshot.Content, ready.Conversation.ReplyLocale, snapshot.UiLocale);
@@ -468,6 +484,13 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             await caseMiner.AddAsync(conversationId, messageId, degradationReason, snapshot.Content, ct);
         await finish.CommitAsync(ct);
         if (events != null) await events.PublishAsync(receipt.ActorId, conversationId, documents.ProjectionPending ? "Projecting" : pending.Status, ct);
+    }
+
+    private static AssistantAnswer FinalizeAnswer(AssistantAnswer answer, string locale, ConversationState? state)
+    {
+        answer = AssistantBusinessNarrativeGuard.Apply(answer, answer.BusinessEvidence.Count > 0 ? answer.BusinessEvidence : answer.Cards);
+        answer = AssistantOutputLocalization.Apply(answer, locale);
+        return state == null ? answer : AssistantConversationObligations.Complete(answer, state, locale);
     }
 
     private static bool IsClarification(string text, IReadOnlyList<AssistantHistoryItem> history)
