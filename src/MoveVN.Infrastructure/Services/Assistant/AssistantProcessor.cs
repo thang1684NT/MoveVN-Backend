@@ -191,7 +191,12 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 {
                     stage = "AnswerCache";
                     var cached = await answerCache.GetAsync(snapshot.Content, execution.ReplyLocale, token);
-                    if (cached != null) { answer = cached; answerSource = "cache"; }
+                    if (cached != null)
+                    {
+                        answer = cached; answerSource = "cache";
+                        if (cached.Sources.Any(source => source.ContentType is "GUIDE" or "FAQ"))
+                            state.LastIntent = "KNOWLEDGE_GUIDE";
+                    }
                 }
                 if (answer == null && v3 && nlu != null && contextStore != null)
                 {

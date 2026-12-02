@@ -66,6 +66,51 @@ public class AssistantTokenEfficiencyTests
     }
 
     [Fact]
+    public async Task Public_listing_guide_does_not_get_replaced_by_the_previous_rental_date_question()
+    {
+        await using var f = await AssistantTestFixture.CreateAsync();
+        const string text = "1. Nhập thông tin xe và hình ảnh.\n2. Tải giấy tờ xe để kiểm chứng.\n3. Gửi tin đăng và chờ kiểm duyệt.";
+        var page = await f.Db.CmsPages.SingleAsync(x => x.Id == 1);
+        page.Title = "Đăng xe"; page.Slug = "dang-xe"; page.Content = text; page.ContentType = "FAQ";
+        await f.Db.SaveChangesAsync();
+        var conversation = await f.Service().CreateAsync(1, default);
+        var session = f.Session();
+        var store = new ConversationContextStore(f.Db, session);
+        var state = await store.LoadAsync(conversation.Id, 1, default);
+        state.Memory.BlockedFields.Add(new("dates", "date", Guid.NewGuid()));
+        state.Memory.PendingQuestion = "Bạn muốn nhận xe ngày nào?";
+        state.ActiveFilters["province"] = "Đà Nẵng";
+        await store.SaveAsync(conversation.Id, 1, state, default);
+        var verificationCalls = 0;
+        var client = Client(async request =>
+        {
+            if (request.RequestUri!.AbsolutePath == "/assistant/plan")
+                return Ok(new AssistantPlan("đăng xe", []) { Intent = "KNOWLEDGE_GUIDE", PolicyQuery = "hướng dẫn đăng xe" });
+            if (request.RequestUri.AbsolutePath == "/assistant/retrieve")
+                return Ok(new[] { new AssistantRetrievalHit(1, 1, text) });
+            if (request.RequestUri.AbsolutePath == "/assistant/verify")
+            {
+                verificationCalls++;
+                return Ok(new AssistantVerification(true, "SUPPORTED"));
+            }
+            using var body = JsonDocument.Parse(await request.Content!.ReadAsStringAsync());
+            var sources = body.RootElement.GetProperty("sources").Deserialize<List<AssistantSource>>(AssistantService.Json)!;
+            var response = Ok(new AssistantCompletion(text, [new(1, 1)], false));
+            response.Headers.Add("X-Assistant-Verified-Digest", AssistantVerificationReceipt.Create(text, sources));
+            return response;
+        });
+        var message = await f.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), "đăng xe gồm các bước nào"), default);
+        await new AssistantProcessor(f.Db, session, client, new PythonAssistantRetrievalClient(f.Db, client), f.Provider,
+            f.Notifications, NullLogger<AssistantProcessor>.Instance, contextStore: store).ProcessMessageAsync(message.Id, default);
+        var result = await f.Service().GetMessageAsync(conversation.Id, message.Id, 1, default);
+        result.Status.Should().Be("Completed");
+        result.Answer!.Content.Should().Be(text);
+        result.Answer.Cards.Should().BeEmpty();
+        verificationCalls.Should().Be(0);
+        (await store.LoadAsync(conversation.Id, 1, default)).Memory.BlockedFields.Should().Contain(field => field.Field == "dates");
+    }
+
+    [Fact]
     public void Receipt_matches_python_utf8_and_utc_protocol()
     {
         AssistantSource source = new(1, 2, "Giấy tờ", "documents",
