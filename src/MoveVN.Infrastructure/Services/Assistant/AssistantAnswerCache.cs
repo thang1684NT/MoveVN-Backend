@@ -25,11 +25,13 @@ public sealed class AssistantAnswerCacheEntry
 public sealed class AssistantAnswerCache(MongoDbContext context, IAssistantDocuments documents, IConfiguration? configuration = null)
 {
     public const string CollectionName = "assistant_answer_cache";
+    // Do not serve answers generated under the old guide routing/validation rules.
+    public const string ContractVersion = "vehicle-advice-v3";
     private readonly bool enabled = configuration?.GetValue("Assistant:AnswerCache:Enabled", true) != false;
     private readonly TimeSpan ttl = TimeSpan.FromHours(configuration?.GetValue("Assistant:AnswerCache:TtlHours", 24) ?? 24);
 
     public static string Key(string question, string locale) => Convert.ToHexString(SHA256.HashData(
-        Encoding.UTF8.GetBytes(locale + "\n" + AssistantInputPolicy.Fold(AssistantInputPolicy.Normalize(question)))));
+        Encoding.UTF8.GetBytes(ContractVersion + "\n" + locale + "\n" + AssistantInputPolicy.Fold(AssistantInputPolicy.Normalize(question)))));
 
     private static Guid IdFor(string key) => new(SHA256.HashData(Encoding.UTF8.GetBytes(CollectionName + ":" + key)).AsSpan(0, 16));
 

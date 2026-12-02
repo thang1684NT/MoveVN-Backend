@@ -11,6 +11,8 @@ public sealed record AssistantVehicleCard(long Id, string BrandName, string Mode
     public byte? SeatCount { get; init; }
     public string? Transmission { get; init; }
     public string? FuelType { get; init; }
+    public int? RequiredLicenseClassId { get; init; }
+    public string? RequiredLicenseClassCode { get; init; }
     public IReadOnlyList<string> Features { get; init; } = [];
 }
 

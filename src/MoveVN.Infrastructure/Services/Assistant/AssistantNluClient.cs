@@ -42,6 +42,9 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
         using var request = new HttpRequestMessage(HttpMethod.Post, new Uri(uri.ToString().TrimEnd('/') + "/assistant/understand")) {
             Content = JsonContent.Create(payload, options: AgentJson.Options) };
         request.Headers.Add("X-API-Key", key);
+        var allocatedCalls = Math.Min(2, turn?.RemainingModelCalls ?? 2);
+        if (allocatedCalls == 0) throw new AssistantProviderException("AI_CALL_BUDGET_EXCEEDED");
+        request.Headers.Add("X-Assistant-Calls-Remaining", allocatedCalls.ToString(CultureInfo.InvariantCulture));
         request.Headers.Add("X-Assistant-Budget-Ms", remainingMs.ToString(CultureInfo.InvariantCulture));
         if (turn != null)
         {
@@ -54,7 +57,7 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
         {
             using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, budget.Token);
             received = true;
-            turn?.RecordUsage(response);
+            turn?.RecordUsage(response, allocatedCalls);
             await using var stream = await response.Content.ReadAsStreamAsync(budget.Token);
             using var buffer = new MemoryStream();
             var chunk = new byte[8192];
@@ -142,7 +145,7 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
         finally
         {
             // A timed-out/lost HTTP response may have consumed tokens at the provider.
-            if (!received) turn?.RecordUsage(0, false);
+            if (!received) { turn?.RecordUsage(0, false); turn?.RecordUnknownCalls(allocatedCalls); }
         }
     }
 

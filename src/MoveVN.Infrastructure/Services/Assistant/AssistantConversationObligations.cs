@@ -103,6 +103,13 @@ public static class AssistantConversationObligations
     public static AssistantAnswer Complete(AssistantAnswer answer, ConversationState state, string locale)
     {
         if (answer.Outcome == "small_talk") return answer;
+        if (state.LastIntent is "GENERAL_ADVICE" or "POLICY_QUERY" && answer.Cards.Count == 0 && answer.BusinessEvidence.Count == 0)
+            return answer;
+        // A new, standalone public how-to question does not need the unfinished
+        // search's budget/date answer. Keep that search memory for a later turn.
+        if (state.LastIntent == "KNOWLEDGE_GUIDE" && answer.Sources.Count > 0
+            && answer.Sources.Any(source => source.ContentType is "GUIDE" or "FAQ")
+            && answer.Cards.Count == 0 && answer.BusinessEvidence.Count == 0) return answer;
         var answerText = AssistantInputPolicy.Fold(answer.Content);
         bool ForeignDocumentText(string value) => Regex.IsMatch(value, @"\b(?:foreign|international|nuoc ngoai|quoc te|passport|idp)\b")
             && Regex.IsMatch(value, @"\b(?:licen[cs]e|driving|documents?|passport|idp|giay|bang lai)\b");

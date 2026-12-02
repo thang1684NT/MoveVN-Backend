@@ -30,13 +30,22 @@ public sealed class AssistantTurnExecution : IDisposable
     public long Tokens { get; private set; }
     public int UsageResponses { get; private set; }
     public bool UsageComplete { get; private set; }
+    public int ModelCalls { get; private set; }
+    public bool ModelCallsComplete { get; private set; } = true;
+    public int RemainingModelCalls => Math.Max(0, (IsV3 ? 8 : 6) - ModelCalls);
     public void RecordUsage(long tokens, bool complete)
     {
         UsageComplete = UsageResponses == 0 ? complete : UsageComplete && complete;
         UsageResponses++; Tokens += Math.Max(0, tokens);
     }
-    public void RecordUsage(HttpResponseMessage response)
+    public void RecordUsage(HttpResponseMessage response, int allocatedCalls = 0)
     {
+        var knownCalls = response.Headers.TryGetValues("X-Assistant-Model-Calls", out var calls)
+            && calls.Count() == 1 && int.TryParse(calls.First(), out var count) && count is >= 0 and <= 8;
+        if (knownCalls) ModelCalls += int.Parse(calls!.First(), System.Globalization.CultureInfo.InvariantCulture);
+        // Compatibility with an older Python server: at least one call was
+        // possible, but its exact count remains explicitly unmeasured.
+        else { ModelCalls += Math.Min(1, Math.Max(0, allocatedCalls)); ModelCallsComplete = false; }
         long tokens = 0;
         var valid = response.Headers.TryGetValues("X-Assistant-Tokens", out var values)
             && values.Count() == 1 && long.TryParse(values.First(), System.Globalization.NumberStyles.None,
@@ -44,6 +53,10 @@ public sealed class AssistantTurnExecution : IDisposable
         var complete = response.Headers.TryGetValues("X-Assistant-Usage-Complete", out var completeness)
             && completeness.Count() == 1 && completeness.First() == "true";
         RecordUsage(valid ? tokens : 0, valid && complete);
+    }
+    public void RecordUnknownCalls(int allocatedCalls)
+    {
+        ModelCalls += Math.Max(0, allocatedCalls); ModelCallsComplete = false;
     }
     public int RemainingMs => Math.Max(0, (int)Math.Min(60000, (monotonicDeadline - Stopwatch.GetTimestamp()) * 1000d / Stopwatch.Frequency));
     public int ReasoningRemainingMs => Math.Max(0, (int)Math.Min(40000, (reasoningDeadline - Stopwatch.GetTimestamp()) * 1000d / Stopwatch.Frequency));

@@ -262,9 +262,8 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
             var totalCap = Decimal(applied, "priceTo");
             if (dailyCap.HasValue) totalCap = totalCap.HasValue ? Math.Min(totalCap.Value, dailyCap.Value * days) : dailyCap * days;
             var keyword = Text(applied, "keyword") ?? "";
-            var semanticQuery = string.Join(" ", new[] { keyword, AssistantTurnExecution.Current?.LatestMessage }
-                .Where(x => !string.IsNullOrWhiteSpace(x)));
-            if (semanticQuery.Length > 1000) semanticQuery = semanticQuery[..1000];
+            var semanticQuery = AssistantSearchContext.Query(AssistantTurnExecution.Current?.StateContext as ConversationState,
+                keyword, AssistantTurnExecution.Current?.LatestMessage ?? "");
             result = await vehicles.SearchWithAiAsync(new PublicVehicleAiSearchRequest {
                 Query = keyword, SemanticQuery = semanticQuery.Length > 0 ? semanticQuery : null,
                 FiltersAreAuthoritative = true, Page = applied["page"]?.GetValue<int>() ?? 1, PageSize = 5,

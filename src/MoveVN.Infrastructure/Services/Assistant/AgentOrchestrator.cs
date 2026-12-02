@@ -22,6 +22,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         var token = budget.Token;
         var watch = Stopwatch.StartNew();
         var state = await store.LoadAsync(conversationId, userId, token);
+        if (AssistantTurnExecution.Current is { } contextTurn) contextTurn.StateContext = state;
         var roles = await (from ur in db.UserRoles join r in db.Roles on ur.RoleId equals r.Id where ur.UserId == userId select r.Name).ToListAsync(token);
         var role = roles.Contains("Customer") ? "Customer" : roles.Contains("Owner") ? "Owner" : "Provider";
         var scratch = new List<AgentScratch>();
@@ -114,7 +115,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         var facts = GroundingRenderer.Facts(scratch);
         using var verificationBudget = AssistantTurnExecution.Current?.Budget(ct, 3, 5) ?? CancellationTokenSource.CreateLinkedTokenSource(ct);
         var sources = await SourcesAsync(scratch, final.Sources, verificationBudget.Token);
-        var policyContent = string.Join(" ", AssistantPolicySentences.Extract(final.Content, sources.Count > 0));
+        var policyContent = final.Content;
         var policyVerified = await AssistantEvidenceGuard.VerifyAsync(null, ai, policyContent, sources, verificationBudget.Token, sources.Count > 0);
         var rendered = GroundingRenderer.Render(final.Content, facts, policyVerified ? AssistantPolicySentences.NumericSentences(final.Content, sources) : null);
         if (rendered.Rejected && (AssistantTurnExecution.Current?.RemainingMs ?? 60000) > 10000)
@@ -129,7 +130,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
                 {
                     final = retry;
                     sources = await SourcesAsync(scratch, retry.Sources, repairBudget.Token);
-                    policyContent = string.Join(" ", AssistantPolicySentences.Extract(retry.Content, sources.Count > 0));
+                    policyContent = retry.Content;
                     policyVerified = await AssistantEvidenceGuard.VerifyAsync(null, ai, policyContent, sources, repairBudget.Token, sources.Count > 0);
                     rendered = GroundingRenderer.Render(retry.Content, facts, policyVerified ? AssistantPolicySentences.NumericSentences(retry.Content, sources) : null);
                 }
@@ -176,7 +177,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             var start = Stopwatch.StartNew();
             var referenceTime = AssistantTurnExecution.Current?.AcceptedAt ?? DateTime.UtcNow;
             var response = await ai.StepAsync(new(new DateTimeOffset(DateTime.SpecifyKind(referenceTime, DateTimeKind.Utc)).ToOffset(TimeSpan.FromHours(7)).ToString("O"), role,
-                new { state.ActiveFilters, state.ShownVehicles, state.FocusVehicleId, state.LastIntent, state.SlotEvidence, state.InferredCandidates, state.Memory, state.ReplyLocale, draft = draftContext },
+                new { state.ActiveFilters, state.SearchQuery, state.ShownVehicles, state.FocusVehicleId, state.LastIntent, state.SlotEvidence, state.InferredCandidates, state.Memory, state.ReplyLocale, draft = draftContext },
                 compactHistory, scratch, force ? [] : schemas, iteration, force, GroundingRenderer.Facts(scratch).Keys.Take(500).ToList()) {
                     ReplyLocale = AssistantLanguage.Current, RepairFeedback = repairFeedback }, cancellation);
             documents.Add(new AssistantTrace() { ConversationId = conversationId, MessageId = messageId, Step = iteration, Tool = "llm.step",

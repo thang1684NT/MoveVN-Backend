@@ -8,8 +8,13 @@ public static class ChatbotConfiguration
     {
         var errors = new List<string>();
         if (config.Task?.IsEnabled != true) errors.Add("Enable the vehicle_chatbot task.");
-        if (config.Provider?.IsEnabled != true || config.Provider.Code is not ("groq" or "gemini" or "openrouter"))
-            errors.Add("Select an enabled Groq, Gemini or OpenRouter provider.");
+        if (config.Provider?.IsEnabled != true || config.Provider.Code is not ("groq" or "gemini" or "openrouter" or "orcarouter" or "cerebras"))
+            errors.Add("Select an enabled Groq, Gemini, OpenRouter, OrcaRouter or Cerebras provider.");
+        if ((config.Provider?.Code is "orcarouter" or "cerebras") &&
+            (!Uri.TryCreate(config.Provider.BaseUrl, UriKind.Absolute, out var baseUrl) ||
+             (baseUrl.Scheme != Uri.UriSchemeHttp && baseUrl.Scheme != Uri.UriSchemeHttps) ||
+             string.IsNullOrWhiteSpace(baseUrl.Host)))
+            errors.Add($"Configure a valid HTTP(S) Base URL for the {(config.Provider.Code == "cerebras" ? "Cerebras" : "OrcaRouter")} provider.");
         if (config.Model == null || !config.Model.IsEnabled || config.Model.ProviderId != config.ProviderId
             || config.Model.ModelType != "chat" || !config.Model.SupportsJson)
             errors.Add("Select an enabled chat model with JSON support belonging to this provider.");

@@ -128,6 +128,24 @@ public class AiSystemRepository : IAiSystemRepository
         _context.AiModels.Add(entity);
     }
 
+    public async Task RemoveModelAsync(AiModel entity, CancellationToken cancellationToken = default)
+    {
+        var configs = await _context.AiTaskConfigs
+            .Where(x => x.ModelId == entity.Id || (x.ProviderId == entity.ProviderId && x.StepModel == entity.ModelCode))
+            .ToListAsync(cancellationToken);
+        foreach (var config in configs)
+        {
+            if (config.ModelId == entity.Id)
+                _context.AiTaskConfigs.Remove(config);
+            else
+            {
+                config.StepModel = null;
+                config.UpdatedAt = DateTime.UtcNow;
+            }
+        }
+        _context.AiModels.Remove(entity);
+    }
+
     public void AddTask(AiTask entity)
     {
         _context.AiTasks.Add(entity);

@@ -68,7 +68,7 @@ public class AssistantToolsTests
     [InlineData("vehicles.search", "{\"startDate\":\"2026-10-01T00:00:00Z\"}")]
     [InlineData("vehicles.search", "{\"priceTo\":-1}")]
     [InlineData("vehicles.search", "{\"dailyPriceTo\":-1}")]
-    [InlineData("vehicles.search", "{\"type\":\"Motorbike\"}")]
+    [InlineData("vehicles.search", "{\"type\":\"Boat\"}")]
     [InlineData("bookings.mine", "{\"page\":0}")]
     public async Task Untrusted_tool_names_arguments_and_boundaries_are_rejected(string name, string json)
     {
@@ -146,6 +146,40 @@ public class AssistantToolsTests
         var result = await new AssistantTools(db, bookings, Proxy<IPublicVehicleService>()).ExecuteAsync(1,
             new("bookings.cancellationQuote", JsonSerializer.SerializeToElement(new { id = 100 })), default);
         result.Data.GetProperty("quote").GetProperty("refundAmount").GetDecimal().Should().Be(450000);
+    }
+
+    [Fact]
+    public async Task Next_page_sends_original_semantic_query_to_the_actual_search_service()
+    {
+        await using var db = Db();
+        using var turn = new AssistantTurnExecution(Guid.NewGuid(), Guid.NewGuid(), 1, Guid.NewGuid(), 3,
+            DateTime.UtcNow, DateTime.UtcNow.AddSeconds(60), 1, null, 0) {
+            LatestMessage = "Xem thêm xe theo các điều kiện vừa tìm",
+            StateContext = new ConversationState { SearchQuery = "xe tiết kiệm nhiên liệu" } };
+        var vehicles = Proxy<IPublicVehicleService>((method, args) => {
+            method.Name.Should().Be("SearchWithAiAsync");
+            var request = (PublicVehicleAiSearchRequest)args![0]!;
+            request.SemanticQuery.Should().Be("xe tiết kiệm nhiên liệu");
+            request.Page.Should().Be(2);
+            return Task.FromResult(new PublicVehicleAiSearchResponse { Result = new() { Items = [], TotalCount = 0 }, AppliedFilters = request.CurrentFilters });
+        });
+        await new AssistantTools(db, Proxy<IBookingService>(), vehicles).ExecuteAsync(1,
+            new("vehicles.search", JsonSerializer.SerializeToElement(new { page = 2 })), default);
+    }
+
+    [Theory]
+    [InlineData("A1")]
+    [InlineData("B")]
+    public async Task Vehicle_detail_passes_configured_licence_class_without_inference_from_seats(string code)
+    {
+        await using var db = Db();
+        db.DriverLicenseClasses.Add(new() { Id = 11, Code = code });
+        db.VehicleModelVariant.Add(new() { Id = 12, RequiredLicenseClassId = 11, SeatCount = 4 });
+        await db.SaveChangesAsync();
+        var vehicles = Proxy<IPublicVehicleService>((_, _) => Task.FromResult(new PublicVehicleDetailResponse { Id = 42, VariantId = 12 }));
+        var result = await new AssistantTools(db, Proxy<IBookingService>(), vehicles).ExecuteAsync(1,
+            new("vehicles.detail", JsonSerializer.SerializeToElement(new { id = 42 })), default);
+        result.Data.GetProperty("requiredLicenseClassCode").GetString().Should().Be(code);
     }
 
     private static AppDbContext Db() => new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);

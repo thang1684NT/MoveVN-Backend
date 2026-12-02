@@ -389,11 +389,7 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
     }
     private async Task<bool> SourcesCurrentAsync(AssistantAnswer? answer, CancellationToken ct)
     {
-        if (answer == null || answer.Sources.Count == 0) return true;
-        var ids = answer.Sources.Select(x => x.Id).ToList();
-        var pages = await db.CmsPages.AsNoTracking().Where(x => ids.Contains(x.Id) && x.IsActive).ToListAsync(ct);
-        return answer.Sources.All(s => pages.Any(p => p.Id == s.Id && p.Version == s.Version
-            && p.Slug == s.Slug && p.Content.Contains(s.Excerpt, StringComparison.Ordinal)));
+        return answer == null || await AssistantSourceFreshness.CurrentAsync(db, answer.Sources, ct);
     }
     internal static AssistantAnswer? ReadAnswer(string? json)
     {

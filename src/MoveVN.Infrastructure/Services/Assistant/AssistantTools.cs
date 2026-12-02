@@ -87,10 +87,13 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
                 Allow(call.Arguments, "id");
                 var vehicle = await vehicles.GetVehicleDetailAsync(Id(call.Arguments), AssistantLanguage.Current, ct);
                 var variant = vehicle.VariantId.HasValue ? await db.VehicleModelVariant.AsNoTracking().SingleOrDefaultAsync(x => x.Id == vehicle.VariantId, ct) : null;
+                var licenseCode = variant?.RequiredLicenseClassId is int licenseId
+                    ? await db.DriverLicenseClasses.AsNoTracking().Where(x => x.Id == licenseId).Select(x => x.Code).SingleOrDefaultAsync(ct) : null;
                 result = new AssistantVehicleCard(vehicle.Id, vehicle.BrandName, vehicle.ModelName, vehicle.Year,
                     vehicle.VehicleType, vehicle.PricePerDay, vehicle.AreaName, vehicle.FeaturedImage)
                 { Description = vehicle.Description, Features = vehicle.Features.Select(x => x.Name).ToList(),
-                  SeatCount = variant?.SeatCount, Transmission = variant?.Transmission, FuelType = variant?.FuelType };
+                  SeatCount = variant?.SeatCount, Transmission = variant?.Transmission, FuelType = variant?.FuelType,
+                  RequiredLicenseClassId = variant?.RequiredLicenseClassId, RequiredLicenseClassCode = licenseCode };
                 break;
             case "vehicles.search":
                 Allow(call.Arguments, "keyword", "type", "province", "district", "priceFrom", "priceTo", "dailyPriceTo", "startDate", "endDate", "page", "seatCount", "transmission", "fuelType", "bodyType", "sortBy");
@@ -122,9 +125,8 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
                     Transmission = Text(call.Arguments, "transmission"), FuelType = Text(call.Arguments, "fuelType"),
                     District = Text(call.Arguments, "district"), BodyType = Text(call.Arguments, "bodyType") };
                 var keyword = Text(call.Arguments, "keyword") ?? "";
-                var semanticQuery = string.Join(" ", new[] { keyword, AssistantTurnExecution.Current?.LatestMessage }
-                    .Where(x => !string.IsNullOrWhiteSpace(x)));
-                if (semanticQuery.Length > 1000) semanticQuery = semanticQuery[..1000];
+                var semanticQuery = AssistantSearchContext.Query(AssistantTurnExecution.Current?.StateContext as ConversationState,
+                    keyword, AssistantTurnExecution.Current?.LatestMessage ?? "");
                 var search = await vehicles.SearchWithAiAsync(new PublicVehicleAiSearchRequest {
                     Query = keyword, SemanticQuery = semanticQuery.Length > 0 ? semanticQuery : null,
                     CurrentFilters = filters, FiltersAreAuthoritative = true,

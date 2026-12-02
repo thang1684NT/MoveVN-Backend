@@ -32,6 +32,19 @@ public class AssistantAnswerCacheTests
     }
 
     [Fact]
+    public async Task Answers_from_the_old_guide_contract_are_not_reused()
+    {
+        const string question = "hướng dẫn tôi quy trình thuê xe";
+        var oldKey = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("vi\n" + AssistantInputPolicy.Fold(AssistantInputPolicy.Normalize(question)))));
+        var documents = new MemoryAssistantDocuments();
+        await documents.ApplyAsync(0, [MongoAssistantDocuments.Change(new AssistantAnswerCacheEntry {
+            Id = Guid.NewGuid(), Key = oldKey, Locale = "vi", CreatedAt = DateTime.UtcNow,
+            AnswerJson = JsonSerializer.Serialize(Answer("Bạn xem các xe bên dưới nhé."), AssistantService.Json) })], default);
+        (await Cache(documents).GetAsync(question, "vi", default)).Should().BeNull();
+    }
+
+    [Fact]
     public async Task Get_returns_the_stored_answer_with_its_verified_flag()
     {
         var documents = new MemoryAssistantDocuments();

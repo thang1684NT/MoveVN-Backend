@@ -123,6 +123,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         string? degradationReason = null;
         string? answerSource = null;
         var cacheablePolicyTurn = false;
+        var answerFinalized = false;
         var expectedFinalVersion = ready.Conversation.StateVersion;
         var expectedFinalDraftVersion = ready.Draft?.Version;
         string? usageJson = null;
@@ -190,7 +191,12 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 {
                     stage = "AnswerCache";
                     var cached = await answerCache.GetAsync(snapshot.Content, execution.ReplyLocale, token);
-                    if (cached != null) { answer = cached; answerSource = "cache"; }
+                    if (cached != null && await AssistantSourceFreshness.CurrentAsync(db, cached.Sources, token))
+                    {
+                        answer = cached; answerSource = "cache";
+                        if (cached.Sources.Any(source => source.ContentType is "GUIDE" or "FAQ"))
+                            state.LastIntent = "KNOWLEDGE_GUIDE";
+                    }
                 }
                 if (answer == null && v3 && nlu != null && contextStore != null)
                 {
@@ -223,7 +229,8 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                     AssistantPlan plan;
                     using (var planBudget = execution.Budget(token, 18, 18))
                         plan = await ai.PlanAsync(history, planBudget.Token);
-                    if (AssistantConversationObligations.PolicyQuery(state) is { } pendingPolicy)
+                    if (plan.Intent is not ("GENERAL_ADVICE" or "POLICY_QUERY" or "KNOWLEDGE_GUIDE")
+                        && AssistantConversationObligations.PolicyQuery(state) is { } pendingPolicy)
                         plan = plan with { PolicyQuery = string.IsNullOrWhiteSpace(plan.PolicyQuery) ? pendingPolicy
                             : plan.PolicyQuery[..Math.Min(plan.PolicyQuery.Length, 1200)] + " " + pendingPolicy[..Math.Min(pendingPolicy.Length, 799)] };
                     if (plan.Intent == "CLARIFICATION" && plan.Tools is { Count: 0 } && string.IsNullOrWhiteSpace(plan.Query))
@@ -233,7 +240,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                         throw new AssistantProviderException("AI_INVALID_RESPONSE");
                     if (plan.Intent == "OUT_OF_SCOPE" && plan.Tools.Count == 0)
                         throw new AssistantProviderException("AI_OUT_OF_SCOPE");
-                    cacheablePolicyTurn = plan.Tools is { Count: 0 } && plan.Intent != "CLARIFICATION";
+                    cacheablePolicyTurn = plan.Tools is { Count: 0 } && plan.Intent is not ("CLARIFICATION" or "GENERAL_ADVICE");
                     state.LastIntent = plan.Intent ?? plan.Tools.FirstOrDefault()?.Name;
                     receipt.WorkClass = plan.Tools.Count > 1 || plan.Tools.Count > 0 && plan.PolicyQuery != null ? "complex" : "business";
                     execution.WorkClass = receipt.WorkClass;
@@ -244,7 +251,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                     {
                         try
                         {
-                            if (plan.PolicyQuery != null || plan.Tools.Count == 0 && plan.Intent != "CLARIFICATION")
+                            if (plan.PolicyQuery != null || plan.Tools.Count == 0 && plan.Intent is not ("CLARIFICATION" or "GENERAL_ADVICE"))
                                 hits = await retrieval.RetrieveAsync(plan.PolicyQuery ?? plan.Query, lookupBudget.Token);
                         }
                         catch (AssistantProviderException ex) when (ex.Code is not ("AI_INVALID_SOURCE" or "AI_POLICY_CONFLICT"))
@@ -260,6 +267,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                         var call = tool;
                         if (tool.Name == "vehicles.search" && tool.Arguments.ValueKind == JsonValueKind.Object)
                         {
+                            AssistantSearchContext.Prepare(state, plan.Query, snapshot.Content, messageId);
                             var beforeFilters = state.ActiveFilters.ToJsonString();
                             AssistantStateReducer.Apply(state, System.Text.Json.Nodes.JsonNode.Parse(tool.Arguments.GetRawText())!.AsObject(),
                                 snapshot.Content, messageId, receipt.TurnSequence, acceptedAt: receipt.AcceptedAt);
@@ -297,7 +305,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                         && result.Data.TryGetProperty("clarificationQuestion", out _));
                     if (invalidFilter != null)
                         answer = new(invalidFilter.Data.GetProperty("clarificationQuestion").GetString()!, [], [], []) { Outcome = "clarification", ReasonCode = "CLARIFY_FILTER" };
-                    else if (sources.Count == 0 && AssistantConversationObligations.SearchNeedsClarification(state))
+                    else if (sources.Count == 0 && plan.Tools.Any(t => t.Name == "vehicles.search") && AssistantConversationObligations.SearchNeedsClarification(state))
                         answer = new(AssistantLanguage.Pick("Mình cần làm rõ điều kiện tìm kiếm trước khi tìm xe tiếp.", "I need to clarify the search requirements before searching again."), [], [], []) { Outcome = "clarification" };
                     else if (sources.Count == 0 && results.Count > 0 && results.All(AssistantEvidenceGuard.LookupUnavailable)) answer = Partial(results, sources);
                     else if ((SelectedVehicleAnswer(plan, results, sources, FormPeriod(plan.RentalPeriod, history)) ?? CatalogAnswer(plan, results, sources)) is { } catalogAnswer) answer = catalogAnswer;
@@ -312,7 +320,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                             completion = await ai.CompleteAsync(new(history, sources, results), finalBudget.Token);
                         }
                         catch (AssistantProviderException ex) when (ex.Code is "AI_TIMEOUT" or "AI_RATE_LIMITED" or "AI_PROVIDER_ERROR" or "AI_UNAVAILABLE" or "AI_INVALID_KEY"
-                            or "AI_INVALID_RESPONSE" or "AI_REQUEST_REJECTED" or "AI_INPUT_TOO_LARGE")
+                            or "AI_INVALID_RESPONSE" or "AI_REQUEST_REJECTED" or "AI_INPUT_TOO_LARGE" or "AI_CALL_BUDGET_EXCEEDED")
                         {
                             await VerifySourcesAsync(hits, token);
                             answer = Partial(results, sources);
@@ -332,16 +340,25 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                             throw new AssistantProviderException("AI_INVALID_RESPONSE");
                         if (sources.Count > 0 && completion.Sources.Count == 0 && !IsClarification(completion.Content, history))
                             throw new AssistantProviderException("AI_MISSING_SOURCES");
-                        if (sources.Count == 0 && results.Count == 0 && !IsClarification(completion.Content, history))
+                        if (sources.Count == 0 && results.Count == 0 && plan.Intent != "GENERAL_ADVICE"
+                            && !completion.SafeRefusal && !IsClarification(completion.Content, history))
                             throw new AssistantProviderException("AI_NO_EVIDENCE");
-                        await VerifySourcesAsync(hits, token);
+                        sources = await VerifySourcesAsync(hits, token);
                         var actions = results.SelectMany(Actions).ToList();
                         if (completion.SuggestHandoff) actions.Add(new("RequestHandoff"));
                         answer = new(completion.Content.Trim(), sources.Where(s => completion.Sources.Any(x => x.Id == s.Id && x.Version == s.Version)).ToList(),
                             results, actions) { Outcome = IsClarification(completion.Content, history) ? "clarification" : retrievalFailed ? "partial" : "answered", BusinessEvidence = results };
-                        var policyText = string.Join(" ", AssistantPolicySentences.Extract(answer.Content, answer.Sources.Count > 0));
-                        if (answer.Outcome != "clarification" && !await AssistantEvidenceGuard.VerifyAsync(ai, null, policyText, answer.Sources, token, answer.Sources.Count > 0))
-                            answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, results);
+                        if (completion.SafeRefusal)
+                            answer = answer with { Outcome = "partial", ReasonCode = "POLICY_UNVERIFIED", PolicyVerified = true };
+                        if (answer.Outcome != "clarification" && !completion.SafeRefusal)
+                        {
+                            var reused = AssistantVerificationReceipt.Matches(completion.VerificationDigest, answer.Content, answer.Sources, snapshot.Content);
+                            if (!reused && !await AssistantEvidenceGuard.VerifyAsync(ai, null, answer.Content, answer.Sources, token, answer.Sources.Count > 0))
+                                answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, results);
+                            else if (answer.Sources.Count > 0)
+                                answer = answer with { VerificationDigest = AssistantVerificationReceipt.Create(answer.Content, answer.Sources, snapshot.Content) };
+                            logger.LogInformation("Assistant verification {Mode} for turn {TurnId}", reused ? "reused" : "checked", messageId);
+                        }
                         answer = answer with { PolicyVerified = true };
                         answer = AssistantBusinessNarrativeGuard.Apply(answer, results);
                         }
@@ -383,15 +400,27 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             }
             expectedFinalVersion = execution.StateVersion;
             expectedFinalDraftVersion = execution.DraftVersion;
+            // Bind verification to the prose actually sent to the customer, after
+            // business guards, localization and pending-question composition.
+            if (answer != null && error == null)
+            {
+                answer = FinalizeAnswer(answer, execution.ReplyLocale, execution.StateContext as ConversationState);
+                answerFinalized = true;
+            }
+            var changedVerifiedAnswer = answer?.VerificationDigest != null
+                && !AssistantVerificationReceipt.Matches(answer.VerificationDigest, answer.Content, answer.Sources, snapshot.Content);
+            if (changedVerifiedAnswer) answer = answer! with { PolicyVerified = false, VerificationDigest = null };
             if (answer != null && !answer.PolicyVerified
-                && !await AssistantEvidenceGuard.VerifyAsync(ai, null, answer.Content, answer.Sources, ct))
-                answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, answer.Cards);
+                && !await AssistantEvidenceGuard.VerifyAsync(ai, null, answer.Content, answer.Sources, ct, changedVerifiedAnswer))
+                answer = FinalizeAnswer(AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, answer.Cards),
+                    execution.ReplyLocale, execution.StateContext as ConversationState);
             receipt.WorkClass = execution.WorkClass;
             completedState = execution.StateContext as ConversationState;
             contextLimited = execution.ContextLimited;
             usageJson = JsonSerializer.Serialize(new { tokens = execution.Tokens,
                 measured = execution.WorkClass == "small_talk" || execution.UsageResponses > 0 && execution.UsageComplete,
-                responses = execution.UsageResponses }, AssistantService.Json);
+                responses = execution.UsageResponses, modelCalls = execution.ModelCalls,
+                modelCallsMeasured = execution.ModelCallsComplete }, AssistantService.Json);
         }
         if (error is "AI_UNAVAILABLE" or "AI_PROVIDER_ERROR" or "AI_TIMEOUT"
             && RentalRequirementsFaq.TryAnswer(snapshot.Content) is { } clarification)
@@ -400,7 +429,9 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         }
         if (error == "AI_OUT_OF_SCOPE")
         {
-            answer = new("Mình hỗ trợ tìm xe, đơn thuê, thanh toán và chính sách MoveVN. Bạn muốn mình giúp việc nào trong các mục này nhé?",
+            answer = new(snapshot.ReplyLocale == "en"
+                ? "I can help with vehicles, rental advice, bookings and MoveVN policies. What would you like help with?"
+                : "Mình hỗ trợ tư vấn về xe, tìm xe thuê, đơn thuê và chính sách MoveVN. Bạn muốn mình giúp phần nào nhé?",
                 [], [], []) { Outcome = "out_of_scope", QuickReplies = ["Tìm xe thuê", "Xem đơn của tôi", "Gặp nhân viên"] };
             error = null;
         }
@@ -413,11 +444,8 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             degradationReason = error;
             error = null;
         }
-        if (answer != null) answer = AssistantBusinessNarrativeGuard.Apply(answer,
-            answer.BusinessEvidence.Count > 0 ? answer.BusinessEvidence : answer.Cards);
-        if (answer != null) answer = AssistantOutputLocalization.Apply(answer, snapshot.ReplyLocale ?? AssistantLanguage.Resolve(snapshot.Content, ready.Conversation.ReplyLocale, snapshot.UiLocale));
-        if (answer != null && completedState != null) answer = AssistantConversationObligations.Complete(answer, completedState,
-            snapshot.ReplyLocale ?? completedState.ReplyLocale);
+        if (!answerFinalized && answer != null) answer = FinalizeAnswer(answer,
+            snapshot.ReplyLocale ?? AssistantLanguage.Resolve(snapshot.Content, ready.Conversation.ReplyLocale, snapshot.UiLocale), completedState);
         var reasonCode = answer?.ReasonCode ?? error ?? degradationReason ?? answer?.Outcome ?? "answered";
         var metadata = System.Text.Json.Nodes.JsonNode.Parse(usageJson ?? "{}")!.AsObject();
         var replyLocale = snapshot.ReplyLocale ?? AssistantLanguage.Resolve(snapshot.Content, ready.Conversation.ReplyLocale, snapshot.UiLocale);
@@ -468,6 +496,13 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             await caseMiner.AddAsync(conversationId, messageId, degradationReason, snapshot.Content, ct);
         await finish.CommitAsync(ct);
         if (events != null) await events.PublishAsync(receipt.ActorId, conversationId, documents.ProjectionPending ? "Projecting" : pending.Status, ct);
+    }
+
+    private static AssistantAnswer FinalizeAnswer(AssistantAnswer answer, string locale, ConversationState? state)
+    {
+        answer = AssistantBusinessNarrativeGuard.Apply(answer, answer.BusinessEvidence.Count > 0 ? answer.BusinessEvidence : answer.Cards);
+        answer = AssistantOutputLocalization.Apply(answer, locale);
+        return state == null ? answer : AssistantConversationObligations.Complete(answer, state, locale);
     }
 
     private static bool IsClarification(string text, IReadOnlyList<AssistantHistoryItem> history)
@@ -550,6 +585,13 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
     private static AssistantAnswer? SelectedVehicleAnswer(AssistantPlan plan, IReadOnlyList<AssistantToolResult> results,
         IReadOnlyList<AssistantSource> sources, AssistantRentalPeriod? period)
     {
+        if (plan.Intent == "VEHICLE_LICENSE" && results.Count == 1 && results[0].Name == "vehicles.detail"
+            && results[0].Data.TryGetProperty("requiredLicenseClassCode", out var requiredClass)
+            && requiredClass.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(requiredClass.GetString()))
+            return new(AssistantLanguage.Pick(
+                $"Hạng GPLX yêu cầu trong cấu hình của xe này là {requiredClass.GetString()}. Hệ thống sẽ kiểm tra bằng lái tương thích khi bạn đặt xe.",
+                $"This vehicle's configured required licence class is {requiredClass.GetString()}. Licence compatibility is checked when you book."),
+                [], results, results.SelectMany(Actions).ToList()) { Outcome = "answered", PolicyVerified = true, BusinessEvidence = results };
         if (plan.Intent is not ("CREATE_BOOKING" or "BOOKING_REQUEST") || plan.PolicyQuery != null
             || sources.Count != 0 || results.Count != 1 || results[0].Name != "vehicles.detail") return null;
         var data = results[0].Data;
@@ -610,7 +652,9 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             ? search.Data.GetProperty("items").GetArrayLength() > 0
                 ? "Bạn xem các xe bên dưới nhé. Khi chọn xe và đủ ngày thuê, mình sẽ kiểm tra lịch trống cho bạn."
                 : "Mình chưa tìm thấy xe phù hợp với các điều kiện này. Bạn muốn mở rộng khu vực hay ngân sách?"
-            : sources.Count > 0 ? "Mình tìm được các nguồn chính sách bên dưới. Bạn muốn làm rõ mục nào?"
+            : sources.Count > 0 ? AssistantLanguage.Pick(
+                "Phần tạo câu trả lời đang bị gián đoạn. Bạn có thể thử lại hoặc xem các nguồn bên dưới nhé.",
+                "Answer generation was interrupted. Please try again or check the sources below.")
             : results.Any(x => x.Name.StartsWith("bookings.", StringComparison.Ordinal)
                 && (!x.Data.TryGetProperty("lookupStatus", out var status) || status.GetString() != "unavailable"))
                 ? "Thông tin đơn thuê của bạn ở bên dưới nhé. Bạn muốn kiểm tra thêm phần nào?"
