@@ -14,6 +14,7 @@ public class NationalIdVerificationListItem
 
 public class NationalIdVerificationDetailDto
 {
+    public bool HasUnreadableData { get; set; }
     public long Id { get; set; }
     public long UserId { get; set; }
     public string UserFullName { get; set; } = string.Empty;
