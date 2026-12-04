@@ -148,7 +148,11 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
             MoneyRow(table, "Giảm giá/Voucher", -s.Money.PromotionDiscount);
             table.Cell().Element(BoldCell).Text("Tổng tiền thuê tại thời điểm ký"); table.Cell().Element(BoldCell).Text(Money(s.Money.TotalAmount));
             MoneyRow(table, "Tiền đặt cọc", s.Money.DepositAmount);
+            table.Cell().Element(Cell).Text("Tiền thế chấp / cọc bảo đảm");
+            table.Cell().Element(Cell).Text(s.Money.SecurityDepositAmount > 0 ? Money(s.Money.SecurityDepositAmount) : "Không yêu cầu");
         });
+        if (s.Money.SecurityDepositAmount > 0)
+            Text(column, "Tiền thế chấp/cọc bảo đảm được Bên Thuê và Bên Cho Thuê giao nhận, hoàn trả trực tiếp theo thỏa thuận sau khi đối soát. Khoản này tách biệt với tiền đặt cọc booking, không tính vào tổng tiền thuê và không do MoveVN thu giữ.");
         Text(column, "Các khoản phí phát sinh sau thời điểm ký hợp đồng không được tính vào tổng tiền tại thời điểm ký. Các khoản này được xác định sau Check-out dựa trên tình trạng thực tế và chính sách thuê xe.");
     }
 
