@@ -174,7 +174,7 @@ public class VehicleUpdateInformationTests
     }
 
     [Fact]
-    public async Task Update_rejected_vehicle_description_clears_rejection_and_sets_pending()
+    public async Task Update_rejected_vehicle_description_keeps_rejection_and_sets_pending()
     {
         await using var fixture = new Fixture();
         fixture.Vehicle.Status = VehicleStatus.Rejected;
@@ -186,8 +186,9 @@ public class VehicleUpdateInformationTests
 
         var response = await fixture.Service.UpdateAsync(VehicleId, OwnerId, request);
 
-        AssertReopened(fixture, response);
-        Assert.Null(response.RejectionReason);
+        Assert.Equal(VehicleStatus.Pending, response.Status);
+        Assert.Null(fixture.Vehicle.ApprovedAt);
+        Assert.Equal("Poor description", response.RejectionReason);
     }
 
     [Fact]
@@ -312,8 +313,8 @@ public class VehicleUpdateInformationTests
     private static void AssertReopened(Fixture fixture, VehicleResponse response)
     {
         Assert.Equal(VehicleStatus.Pending, response.Status);
-        Assert.Null(fixture.Vehicle.ApprovedAt);
-        Assert.Null(fixture.Vehicle.ApprovedBy);
+        Assert.NotNull(fixture.Vehicle.ApprovedAt);
+        Assert.Equal(99, fixture.Vehicle.ApprovedBy);
         Assert.Null(fixture.Vehicle.RejectionReason);
     }
 

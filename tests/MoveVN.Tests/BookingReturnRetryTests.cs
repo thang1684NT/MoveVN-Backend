@@ -13,7 +13,9 @@ public partial class BookingServiceStaffCheckInTests
     {
         var (service, db, _) = CreateService("Pending", false, false, startDateOffsetDays: 3);
         var booking = await db.Bookings.SingleAsync();
-        db.Vehicles.Add(new Vehicle { Id = booking.VehicleId, OwnerId = OwnerId, Status = status, ModerationHoldReportId = held ? Guid.NewGuid() : null });
+        var vehicle = await db.Vehicles.SingleAsync(v => v.Id == booking.VehicleId);
+        vehicle.Status = status;
+        vehicle.ModerationHoldReportId = held ? Guid.NewGuid() : null;
         await db.SaveChangesAsync();
         await Assert.ThrowsAsync<ValidationException>(() => service.ApproveAsync(BookingId, OwnerId));
         booking.Status.Should().Be("Pending");

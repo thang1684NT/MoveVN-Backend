@@ -140,7 +140,7 @@ public class BookingsController : BaseApiController
         }
     }
 
-    [Authorize(Roles = "Owner")]
+    [Authorize(Roles = "Owner,Staff,Admin")]
     [HttpPost("{id:long}/check-out")]
     [RequestSizeLimit(105 * 1024 * 1024)]
     [RequestFormLimits(MultipartBodyLengthLimit = 105 * 1024 * 1024)]
@@ -189,7 +189,7 @@ public class BookingsController : BaseApiController
             };
 
             var ownerId = _currentUser.UserId!.Value;
-            var result = await _bookingService.CreateCheckOutReportAsync(id, ownerId, request, cancellationToken);
+            var result = await _bookingService.CreateCheckOutReportAsync(id, ownerId, request, cancellationToken, IsStaffOrAdmin());
             return Success(result, "Da tao bien ban check-out.");
         }
         finally
@@ -379,6 +379,18 @@ public class BookingsController : BaseApiController
         var result = await _bookingService.AcceptLatePickupAsync(id, customerId, cancellationToken);
         return Success(result, "Đã đăng ký chờ. Hệ thống sẽ tự bù giờ thuê nếu xe chuyến trước trả muộn.");
     }
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpPost("{id:long}/staff-confirm-checkout")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> StaffConfirmCheckOut(
+        long id, StaffConfirmCheckoutRequest request, CancellationToken ct)
+        => Success(await _bookingService.StaffConfirmCheckOutAsync(id, _currentUser.UserId!.Value, request, ct));
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpPost("{id:long}/resolve-restriction")]
+    public async Task<ActionResult<ApiResponse<BookingResponse>>> ResolveRestriction(
+        long id, ResolveRestrictedBookingRequest request, CancellationToken ct)
+        => Success(await _bookingService.ResolveRestrictionAsync(id, _currentUser.UserId!.Value, request, ct));
 
     [Authorize(Roles = "Owner")]
     [HttpPost("{id:long}/owner-cancel")]

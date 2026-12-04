@@ -579,7 +579,8 @@ public class AssistantAgentTests
             f.Db.Users.Add(new User { Id = 1, Email = "test@invalid", FullName = "Test", Status = "Active" });
             f.Db.Roles.Add(new Role { Id = 1, Name = "Customer" }); f.Db.UserRoles.Add(new UserRole { UserId = 1, RoleId = 1 });
             await f.Documents.ApplyAsync(0, [MongoAssistantDocuments.Change(new AssistantConversation { Id = f.ConversationId, UserId = 1 })], default);
-            f.Db.Vehicles.Add(new Vehicle { Id = 12, Status = "Approved", Address = "Test pickup", DepositPercent = 20, Latitude = 16m, Longitude = 108m });
+            f.Db.Users.Add(new User { Id = 3, Status = "Active", Email = "owner@test.invalid" });
+            f.Db.Vehicles.Add(new Vehicle { Id = 12, OwnerId = 3, Status = "Approved", Address = "Test pickup", DepositPercent = 20, Latitude = 16m, Longitude = 108m });
             await f.Db.SaveChangesAsync();
             var pricing = Proxy<IDynamicPricingService>((m, a) => Task.FromResult(new PricingQuoteResponse { QuoteId = Guid.NewGuid().ToString(), VehicleId = 12,
                 StartDateTime = (DateTime)a![1]!, EndDateTime = (DateTime)a[2]!, TotalDynamicPrice = f.Price, RentalDays = 2, ExpiresAt = DateTime.UtcNow.AddMinutes(10) }));

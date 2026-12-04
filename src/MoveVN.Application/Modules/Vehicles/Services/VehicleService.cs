@@ -1,4 +1,7 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using MoveVN.Application.Modules.Bookings.Services;
+using MoveVN.Application.Modules.Notifications.Interfaces;
 using System.Security.Cryptography;
 using MoveVN.Application.Common;
 using MoveVN.Application.Common.Errors;
@@ -30,6 +33,8 @@ public class VehicleService : IVehicleService
     private readonly IRegionalPriceSyncService _regionalPriceSync;
     private readonly IAiVehicleSearchClient _aiVehicleSearchClient;
     private readonly IAzureTranslatorClient _translatorClient;
+    private readonly INotificationService? _notifications;
+    private readonly ILogger<VehicleService>? _logger;
 
     public VehicleService(
         IVehicleCatalogRepository repository,
@@ -42,11 +47,15 @@ public class VehicleService : IVehicleService
         IVehicleDocumentVerificationReceiptStore receiptStore,
         IUnitOfWork unitOfWork,
         IAiVehicleSearchClient aiVehicleSearchClient,
-        IAzureTranslatorClient translatorClient)
+        IAzureTranslatorClient translatorClient,
+        INotificationService? notifications = null,
+        ILogger<VehicleService>? logger = null)
     {
         _repository = repository;
         _pricingCalculator = pricingCalculator;
         _translatorClient = translatorClient;
+        _notifications = notifications;
+        _logger = logger;
         _cloudinaryService = cloudinaryService;
         _vehicleRegistrationVerificationService = vehicleRegistrationVerificationService;
         _vehicleVerificationLogService = vehicleVerificationLogService;
@@ -751,10 +760,8 @@ public class VehicleService : IVehicleService
 
         if (requiresReview && vehicle.Status != VehicleStatus.Pending)
         {
+            // Preserve the previous decision until the new listing is approved.
             vehicle.Status = VehicleStatus.Pending;
-            vehicle.ApprovedAt = null;
-            vehicle.ApprovedBy = null;
-            vehicle.RejectionReason = null;
         }
 
         if (request.AreaId.HasValue)
@@ -840,6 +847,9 @@ public class VehicleService : IVehicleService
         };
 
         await _repository.SaveChangesAsync(cancellationToken);
+        if (vehicle.Status == VehicleStatus.Hidden && _notifications != null)
+            await BookingModerationNotifications.NotifyVehicleCustomersAsync(_repository.Bookings,
+                vehicle.Id, restricted: false, _notifications, _logger, cancellationToken);
         if (vehicle.AreaId.HasValue)
             await _regionalPriceSync.SyncAreaAsync(vehicle.AreaId.Value, cancellationToken);
     }

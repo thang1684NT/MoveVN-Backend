@@ -123,6 +123,7 @@ public class BookingActiveTripLimitTests
             NationalIdVerified = true,
             DriverLicenseVerified = true,
         });
+        context.Users.Add(new User { Id = OwnerId, Status = "Active" });
         context.Vehicles.Add(new Vehicle
         {
             Id = VehicleId,

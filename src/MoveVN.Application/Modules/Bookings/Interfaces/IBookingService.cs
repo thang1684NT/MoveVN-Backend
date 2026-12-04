@@ -11,6 +11,7 @@ public interface IBookingService
     Task<(List<BookingResponse> Items, int TotalCount)> GetMyBookingsAsync(long userId, BookingListRequest request, CancellationToken cancellationToken = default);
     Task<(List<BookingResponse> Items, int TotalCount)> GetOwnerBookingsAsync(long ownerId, BookingListRequest request, CancellationToken cancellationToken = default);
     Task<(List<BookingResponse> Items, int TotalCount)> GetAllBookingsAsync(BookingListRequest request, CancellationToken cancellationToken = default);
+    Task<BookingResponse> ResolveRestrictionAsync(long bookingId, long staffId, ResolveRestrictedBookingRequest request, CancellationToken ct);
     Task<BookingResponse> ApproveAsync(long bookingId, long ownerId, CancellationToken cancellationToken = default);
     Task<BookingResponse> RejectAsync(long bookingId, long ownerId, RejectBookingRequest request, CancellationToken cancellationToken = default);
     Task<BookingCancellationQuote> GetCancellationQuoteAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
@@ -31,11 +32,12 @@ public interface IBookingService
     Task<int> AutoConfirmCustomerCheckoutAsync(int batchSize, CancellationToken cancellationToken = default);
     Task<bool> AutoConfirmInspectionAsync(long bookingId, string type, int expectedVersion, CancellationToken ct = default) => Task.FromResult(false);
     Task<InspectionReportResponse> CreateCheckInReportAsync(long bookingId, long ownerId, CreateInspectionReportRequest request, CancellationToken cancellationToken = default);
-    Task<InspectionReportResponse> CreateCheckOutReportAsync(long bookingId, long ownerId, CreateInspectionReportRequest request, CancellationToken cancellationToken = default);
+    Task<InspectionReportResponse> CreateCheckOutReportAsync(long bookingId, long ownerId, CreateInspectionReportRequest request, CancellationToken cancellationToken = default, bool staffAssisted = false);
     Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     Task<InspectionReportResponse> RequestCheckInRevisionAsync(long id, long customerId, CheckInReviewRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     Task<BookingResponse> ConfirmCheckInVersionAsync(long id, long customerId, int expectedVersion, CancellationToken ct = default) => ConfirmCheckInAsync(id, customerId, ct);
     Task<BookingResponse> StaffConfirmCheckInAsync(long bookingId, long staffId, string overrideReason, CancellationToken cancellationToken = default);
+    Task<BookingResponse> StaffConfirmCheckOutAsync(long bookingId, long staffId, StaffConfirmCheckoutRequest request, CancellationToken ct);
     Task<BookingResponse> ConfirmCheckOutAsync(long bookingId, long customerId, CancellationToken cancellationToken = default, int expectedVersion = 1);
     Task<BookingResponse> ConfirmCheckOutWithPaymentAsync(long id, long customerId, ConfirmCheckoutRequest request, CancellationToken ct = default)
         => request.PaymentMethod == "Wallet" ? ConfirmCheckOutAsync(id, customerId, ct, request.ExpectedVersion) : throw new NotSupportedException();

@@ -41,7 +41,7 @@ public class SponsorObligationBookingIntegrationTests
             Type[] allowed =
             [
                 typeof(User), typeof(UserRole), typeof(Role), typeof(CustomerProfile), typeof(TrustScore), typeof(Review),
-                typeof(Vehicle), typeof(VehicleBrand), typeof(VehicleModel),
+                typeof(Vehicle), typeof(VehicleBrand), typeof(VehicleModel), typeof(VehicleImage),
                 typeof(VehicleSurchargePolicy),
                 typeof(Booking), typeof(BookingPricingDetail),
                 typeof(BookingStatusHistory), typeof(BookingSurchargeTerm), typeof(BookingSurcharge),

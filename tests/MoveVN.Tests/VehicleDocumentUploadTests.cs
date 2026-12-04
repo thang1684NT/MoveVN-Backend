@@ -260,8 +260,8 @@ public class VehicleDocumentUploadTests
         var response = await fixture.Service.UpdateAsync(10, 20, Fixture.CreateUpdateRequest(description: "Mô tả mới"));
 
         Assert.Equal(VehicleStatus.Pending, response.Status);
-        Assert.Null(vehicle.ApprovedAt);
-        Assert.Null(vehicle.ApprovedBy);
+        Assert.NotNull(vehicle.ApprovedAt);
+        Assert.Equal(99, vehicle.ApprovedBy);
     }
 
     [Fact]
@@ -301,8 +301,8 @@ public class VehicleDocumentUploadTests
         var response = await fixture.Service.UpdateAsync(10, 20, request);
 
         Assert.Equal(VehicleStatus.Pending, response.Status);
-        Assert.Null(vehicle.ApprovedAt);
-        Assert.Null(vehicle.ApprovedBy);
+        Assert.NotNull(vehicle.ApprovedAt);
+        Assert.Equal(99, vehicle.ApprovedBy);
         var images = await fixture.Context.VehicleImages.OrderBy(image => image.SortOrder).ToListAsync();
         Assert.Collection(images,
             image =>

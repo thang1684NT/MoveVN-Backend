@@ -123,6 +123,31 @@ public class VehicleEmbeddingFlowTests
     }
 
     [Fact]
+    public async Task Rejecting_listing_immediately_notifies_paid_customer()
+    {
+        await using var context = CreateContext();
+        context.Vehicles.Add(new Vehicle { Id = 10, OwnerId = 20, Status = VehicleStatus.Pending });
+        context.Bookings.AddRange(
+            new Booking { Id = 11, VehicleId = 10, CustomerId = 21, OwnerId = 20, Status = "DepositPaid", BookingCode = "BK-PAID" },
+            new Booking { Id = 12, VehicleId = 10, CustomerId = 22, OwnerId = 20, Status = "Completed" });
+        await context.SaveChangesAsync();
+        var notifications = new RecordingNotificationService();
+        var service = new VehicleModerationService(new VehicleCatalogRepository(context), null!, null!, null!, null!,
+            new CurrentUser(99), new RecordingScheduler(), notifications, new FakeImageDownloader(), null!,
+            NullLogger<VehicleModerationService>.Instance);
+
+        await service.RejectListingAsync(10, "Không đủ điều kiện cho thuê");
+
+        var notice = Assert.Single(notifications.Requests, request => request.Type == "Booking");
+        Assert.Equal(21, notice.UserId);
+        Assert.Equal("InApp", notice.Channel);
+        Assert.Contains("BK-PAID", notice.Body);
+        Assert.Contains("hủy miễn phí", notice.Body);
+        Assert.Contains("/customer/bookings/11", notice.DataJson);
+        Assert.Equal("DepositPaid", (await context.Bookings.SingleAsync(b => b.Id == 11)).Status);
+    }
+
+    [Fact]
     public async Task Reviewing_vehicle_document_notifies_owner_for_each_decision()
     {
         await using var context = CreateContext();
@@ -421,7 +446,7 @@ public class VehicleEmbeddingFlowTests
             => Task.FromResult<byte[]>([1, 2, 3]);
     }
 
-    private sealed class RecordingNotificationService : INotificationService
+    internal sealed class RecordingNotificationService : INotificationService
     {
         public List<CreateNotificationRequest> Requests { get; } = [];
 

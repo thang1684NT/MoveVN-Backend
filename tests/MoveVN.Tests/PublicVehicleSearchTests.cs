@@ -24,6 +24,7 @@ public class PublicVehicleSearchTests
         context.VehicleModelVariant.Add(new() { Id = 1, ModelId = 1, SeatCount = 5, FuelType = "Gasoline", Transmission = "CVT", BodyType = "SUV" });
         var car = CreateVehicle(1, 1); car.VariantId = 1;
         context.Vehicles.Add(car);
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
         var ai = new FakeAiVehicleSearchClient();
         var service = new PublicVehicleService(new VehicleCatalogRepository(context), null!,
@@ -49,6 +50,7 @@ public class PublicVehicleSearchTests
         await using var context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         context.Vehicles.Add(CreateVehicle(1, 1));
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
         var ai = new FakeAiVehicleSearchClient { Parsed = new() { SemanticQuery = "car", Filters = new() {
             ["startDate"] = System.Text.Json.JsonSerializer.SerializeToElement(raw) } } };
@@ -89,6 +91,7 @@ public class PublicVehicleSearchTests
         hidden.VariantId = 1;
         hidden.Status = VehicleStatus.Hidden;
         context.Vehicles.Add(hidden);
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
         var service = new PublicVehicleService(new VehicleCatalogRepository(context), null!,
             new CapturingDynamicPricingService(), new FakeAiVehicleSearchClient(), NullLogger<PublicVehicleService>.Instance);
@@ -116,6 +119,7 @@ public class PublicVehicleSearchTests
         context.Bookings.Add(new() { Id = 1, VehicleId = 2, Status = "Confirmed",
             StartDate = new DateTime(2026, 10, 3, 1, 0, 0, DateTimeKind.Utc),
             EndDate = new DateTime(2026, 10, 3, 7, 0, 0, DateTimeKind.Utc) });
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
         var service = new PublicVehicleService(new VehicleCatalogRepository(context), null!,
             new CapturingDynamicPricingService(), new FakeAiVehicleSearchClient(), NullLogger<PublicVehicleService>.Instance);
@@ -139,6 +143,7 @@ public class PublicVehicleSearchTests
             .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
         context.Vehicles.Add(CreateVehicle(1, 1));
         context.Bookings.Add(new() { VehicleId = 1, Status = "Confirmed", StartDate = DateTime.UtcNow.AddDays(-1), EndDate = DateTime.UtcNow.AddDays(2) });
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
         var service = new PublicVehicleService(new VehicleCatalogRepository(context), null!,
             new CapturingDynamicPricingService(), new FakeAiVehicleSearchClient(), NullLogger<PublicVehicleService>.Instance);
@@ -158,6 +163,7 @@ public class PublicVehicleSearchTests
 
         context.Area.Add(new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 });
         context.Vehicles.AddRange(Enumerable.Range(1, 75).Select(id => CreateVehicle(id, 1, 16.05m, 108.2m)));
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
 
         var service = new PublicVehicleService(
@@ -196,6 +202,7 @@ public class PublicVehicleSearchTests
         context.Vehicles.AddRange(
             CreateVehicle(1, 1, 16.047079m, 108.206230m),
             CreateVehicle(2, 2));
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
 
         var pricing = new CapturingDynamicPricingService();
@@ -247,6 +254,7 @@ public class PublicVehicleSearchTests
 
         context.Area.Add(new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 });
         context.Vehicles.AddRange(Enumerable.Range(1, 25).Select(id => CreateVehicle(id, 1)));
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
 
         var pricing = new CapturingDynamicPricingService();
@@ -295,6 +303,7 @@ public class PublicVehicleSearchTests
             CreateVehicle(1, 1, 16.047079m, 108.206230m),
             CreateVehicle(2, 1, 16.055000m, 108.206230m),
             CreateVehicle(3, 1, 17.000000m, 108.206230m));
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
 
         var pricing = new CapturingDynamicPricingService();
@@ -347,6 +356,7 @@ public class PublicVehicleSearchTests
 
         context.Area.Add(new Area { Id = 1, Province = "Đà Nẵng", District = "Hải Châu", PricingRegionId = 1 });
         context.Vehicles.Add(CreateVehicle(1, 1));
+        context.Users.Add(new User { Id = 1, Status = "Active" });
         await context.SaveChangesAsync();
 
         var service = new PublicVehicleService(

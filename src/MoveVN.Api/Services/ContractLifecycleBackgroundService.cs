@@ -74,7 +74,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
 
             // Keep the contract signable through the same short pickup/payment grace period.
             var signingGraceMinutes = await config.GetIntAsync(SystemConfigKeys.BookingPickupGraceMinutes, 60, cancellationToken);
-            var overdueBookingIds = await MarkOverdueContractsAsync(dbContext, now, cancellationToken, signingGraceMinutes);
+            var overdueBookingIds = await MarkOverdueContractsAsync(dbContext, now, cancellationToken, signingGraceMinutes, bookingRepository);
             if (overdueBookingIds.Count > 0)
             {
                 // Tránh trap state: hợp đồng quá hạn không thể ký được nữa, nếu không tự hủy
@@ -114,7 +114,7 @@ public class ContractLifecycleBackgroundService : BackgroundService
         AppDbContext dbContext,
         DateTime now,
         CancellationToken cancellationToken,
-        int signingGraceMinutes = 0)
+        int signingGraceMinutes = 0, IBookingRepository? bookingRepository = null)
     {
         var candidateIds = await dbContext.Contracts
             .Where(contract => contract.Status == ContractStatus.PendingSigning)
@@ -131,6 +131,13 @@ public class ContractLifecycleBackgroundService : BackgroundService
         foreach (var id in candidateIds)
         {
             var contract = await dbContext.Contracts.FirstAsync(c => c.Id == id, cancellationToken);
+            if (bookingRepository != null)
+            {
+                var booking = await bookingRepository.GetByIdAsync(contract.BookingId, cancellationToken);
+                if (booking != null && booking.BeforeHandover()
+                    && await bookingRepository.GetRestrictionAsync(booking, cancellationToken) != BookingRestriction.None)
+                    continue;
+            }
             var hasSupersededSibling = await dbContext.Contracts.AnyAsync(c =>
                 c.BookingId == contract.BookingId
                 && c.ContractNumber == contract.ContractNumber
@@ -201,6 +208,8 @@ public class ContractLifecycleBackgroundService : BackgroundService
             {
                 var booking = await bookingRepository.GetByIdAsync(overdue.BookingId, cancellationToken);
                 if (booking is null)
+                    continue;
+                if (await bookingRepository.GetRestrictionAsync(booking, cancellationToken) != BookingRestriction.None)
                     continue;
                 if (booking.Status != "DepositPaid" && booking.Status != "Approved")
                     continue;

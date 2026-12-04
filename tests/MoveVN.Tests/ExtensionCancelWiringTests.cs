@@ -6,6 +6,7 @@ using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Application.Modules.DynamicPricing.Interfaces;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
@@ -31,6 +32,14 @@ public partial class BookingWalletServiceTests
             => new() { Score = 0, Level = "Low", Factors = [] };
     }
 
+    private static IDynamicPricingService CreateCancellationPricing()
+    {
+        var pricing = DispatchProxy.Create<IDynamicPricingService, CancelContractProxy>();
+        ((CancelContractProxy)pricing).Handler = (method, _) => method.Name == nameof(IDynamicPricingService.InvalidateAsync)
+            ? Task.CompletedTask : throw new NotSupportedException(method.Name);
+        return pricing;
+    }
+
     private static BookingService CreateCancelBookingService(
         AppDbContext db,
         IBookingWalletService wallet,
@@ -46,11 +55,11 @@ public partial class BookingWalletServiceTests
             wallet,
             new DisputeRepository(db),
             null!,
-            null!,
+            new VehicleCatalogRepository(db),
             null!,
             null!,
             NullLogger<BookingService>.Instance,
-            null!,
+            CreateCancellationPricing(),
             contracts,
             new AuditLogRepository(db),
             new NoopAuditLogService());

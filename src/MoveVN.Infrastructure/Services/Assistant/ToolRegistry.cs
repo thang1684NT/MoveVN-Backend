@@ -10,6 +10,8 @@ using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
 using MoveVN.Infrastructure.Persistence;
 
+using MoveVN.Application.Modules.Vehicles.Services;
+
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPublicVehicleService vehicles,
@@ -104,8 +106,8 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
                 {
                     var id = VehicleId(args, state);
                     var (start, end) = Dates(args);
-                    var vehicle = await db.Vehicles.AsNoTracking().Include(x => x.Area).Include(x => x.Variant)
-                        .SingleOrDefaultAsync(x => x.Id == id && x.Status == "Approved", ct) ?? throw new InvalidOperationException();
+                    var vehicle = await db.Vehicles.PublicListings().AsNoTracking().Include(x => x.Area).Include(x => x.Variant)
+                        .SingleOrDefaultAsync(x => x.Id == id, ct) ?? throw new InvalidOperationException();
                     var available = !await bookings.HasOverlapAsync(id, start, end, null, ct);
                     var alternatives = new List<JsonElement>();
                     if (!available)
@@ -130,7 +132,7 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
                 case "fees.list":
                 {
                     var id = VehicleId(args, state);
-                    if (!await db.Vehicles.AnyAsync(x => x.Id == id && x.Status == "Approved", ct)) return ToolEnvelope.Error("Không tìm thấy xe.");
+                    if (!await db.Vehicles.PublicListings().AnyAsync(x => x.Id == id, ct)) return ToolEnvelope.Error("Không tìm thấy xe.");
                     var fees = await db.VehicleSurchargePolicies.AsNoTracking().Where(x => x.VehicleId == id && x.IsActive)
                         .Select(x => new { x.Id, x.FeeType, x.Name, x.Description, x.CalculationMethod, x.UnitPrice, x.IncludedKm,
                             x.AllowanceScope, x.LateGraceHours, x.LateDayThresholdHours, x.LateDailyRate, x.MaxAmount }).ToListAsync(ct);
