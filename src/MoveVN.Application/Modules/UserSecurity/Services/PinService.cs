@@ -192,16 +192,10 @@ public class PinService : IPinService
         return response;
     }
 
-    public async Task RequestForgotPinOtpAsync(ForgotPinRequestOtpRequest request, CancellationToken cancellationToken = default)
+    public async Task RequestForgotPinOtpAsync(CancellationToken cancellationToken = default)
     {
-        var email = NormalizeEmail(request.Email);
-        var user = await _userRepository.GetByEmailAsync(email, cancellationToken);
-
-        if (user is null)
-        {
-            _logger.LogInformation("Forgot PIN OTP requested for unknown email; ignored to avoid user enumeration.");
-            return;
-        }
+        var user = await GetTrackedUserAsync(cancellationToken);
+        var email = NormalizeEmail(user.Email);
 
         try
         {
@@ -222,15 +216,10 @@ public class PinService : IPinService
     {
         ValidatePinFormat(request.NewPinCode);
 
-        var email = NormalizeEmail(request.Email);
+        var user = await GetTrackedUserAsync(cancellationToken);
+        var email = NormalizeEmail(user.Email);
 
         await _otpService.VerifyOtpAsync(email, request.OtpCode, OtpPurpose.ForgotPin, cancellationToken);
-
-        var user = await _userRepository.GetByEmailAsync(email, cancellationToken)
-            ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
-
-        user = await _userRepository.GetByIdTrackedAsync(user.Id, cancellationToken)
-            ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
 
         user.SecurityPinHash = _passwordHasher.Hash(request.NewPinCode);
         user.IsPinSet = true;
