@@ -20,7 +20,7 @@ public partial class BookingServiceStaffCheckInTests
             OdometerKm = 1200, ActualReturnAt = type == "CheckOut" ? DateTime.UtcNow : null,
             Images = Enumerable.Range(0, count).Select(i => new InspectionImageUpload
             {
-                FileName = $"photo-{i}.png", Content = new MemoryStream([1, 2, 3]),
+                FileName = $"photo-{i}.png", Content = new MemoryStream([1, 2, 3]), CapturedAt = DateTime.UtcNow,
                 PhotoCategory = i == 0 ? "Front" : "Damage"
             }).ToList()
         };

@@ -1839,7 +1839,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         var categoryError = InspectionPhotoRules.ValidateCategories(request.Images);
         if (categoryError is not null) throw new ValidationException([categoryError]);
-        var captureError = InspectionPhotoRules.ValidateCaptureTimes(request.Images, DateTime.UtcNow, requireRecentCapture: false);
+        var captureError = InspectionPhotoRules.ValidateCaptureTimes(request.Images, DateTime.UtcNow);
         if (captureError is not null) throw new ValidationException([captureError]);
 
         var uploadedUrls = new List<(string Url, string? Category)>();
@@ -1969,7 +1969,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
 
         var categoryError = InspectionPhotoRules.ValidateCategories(request.Images);
         if (categoryError is not null) throw new ValidationException([categoryError]);
-        var checkOutCaptureError = InspectionPhotoRules.ValidateCaptureTimes(request.Images, DateTime.UtcNow, requireRecentCapture: false);
+        var checkOutCaptureError = InspectionPhotoRules.ValidateCaptureTimes(request.Images, DateTime.UtcNow);
         if (checkOutCaptureError is not null) throw new ValidationException([checkOutCaptureError]);
 
         var checkoutService = new CheckoutReportService(_repo, _walletService);

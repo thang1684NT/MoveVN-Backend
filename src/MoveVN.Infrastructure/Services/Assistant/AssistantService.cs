@@ -55,6 +55,7 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         {
             Key = x.Id.ToString(), Role = "user", Content = x.Content, CreatedAt = x.CreatedAt,
             Status = x.Status, ErrorCode = x.ErrorCode, RequestId = x.Id, ResultJson = null, AttachmentUrls = null
+            ,ContextJson = x.ContextJson
             ,TurnSequence = x.TurnSequence, StateVersion = x.StateVersion, DraftVersion = x.DraftVersion, DeadlineAt = x.DeadlineAt
         });
         var answers = answerMessages.Select(x => new TimelineRow
@@ -87,7 +88,8 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
             return new AssistantTimelineItem($"{x.Role}:{x.Key}", x.Role, outdated ? "Source changed. Please ask again." : answer?.Content ?? x.Content,
                 x.CreatedAt, outdated ? "Stale" : x.Status, answer, x.RequestId, x.AttachmentUrls) {
                     TurnSequence = x.TurnSequence, StateVersion = x.StateVersion, DraftVersion = x.DraftVersion,
-                    DeadlineAt = x.DeadlineAt, Phase = x.Status == "Queued" ? "Accepted" : x.Status, ProjectionStatus = "Synced", ErrorCode = x.ErrorCode };
+                    DeadlineAt = x.DeadlineAt, Phase = x.Status == "Queued" ? "Accepted" : x.Status, ProjectionStatus = "Synced", ErrorCode = x.ErrorCode,
+                    Context = x.Role == "user" ? ReadContext(x.ContextJson) : null };
         }).ToList(), TotalCount = count, Page = page, PageSize = pageSize };
     }
 
@@ -156,6 +158,7 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
                 message.CompletedAt = DateTime.UtcNow;
                 var answer = AssistantBusinessNarrativeGuard.Apply(smallTalk, []);
                 answer = AssistantOutputLocalization.Apply(answer, locale);
+                answer = answer with { SelectedVehicle = JsonSerializer.Deserialize<ConversationState>(conversation.StateJson, AgentJson.Options)?.SelectedVehicle };
                 message.ResultJson = JsonSerializer.Serialize(answer, Json);
                 var metadata = new System.Text.Json.Nodes.JsonObject {
                     ["tokens"] = 0, ["measured"] = true, ["responses"] = 0, ["outcome"] = "small_talk",
@@ -404,7 +407,14 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
         catch (JsonException) { return null; }
     }
     private static AssistantConversationResponse Map(AssistantConversation x) => new(x.Id, x.Status, x.TicketId, x.CreatedAt);
+    private static AssistantVehicleContext? ReadContext(string? json)
+    {
+        if (json == null) return null;
+        try { return JsonSerializer.Deserialize<AssistantVehicleContext>(json, Json); }
+        catch (JsonException) { return null; }
+    }
     private static AssistantMessageResponse Map(AssistantMessage x) => new(x.Id, x.ConversationId, x.Content, x.Status, ReadAnswer(x.ResultJson), x.ErrorCode, x.TicketMessageId, x.CreatedAt) {
+        Context = ReadContext(x.ContextJson),
         TurnSequence = x.TurnSequence, StateVersion = x.StateVersion, DraftVersion = x.DraftVersion,
         AcceptedAt = x.CreatedAt, StartedAt = x.StartedAt, DeadlineAt = x.DeadlineAt,
         CompletedAt = x.CompletedAt, Phase = x.Status == "Queued" ? "Accepted" : x.Status,
@@ -429,6 +439,7 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
     }
     private sealed class TimelineRow
     {
+        public string? ContextJson { get; set; }
         public long? TurnSequence { get; set; }
         public int? StateVersion { get; set; }
         public int? DraftVersion { get; set; }

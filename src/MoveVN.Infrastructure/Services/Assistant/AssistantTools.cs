@@ -94,7 +94,10 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
                 result = new AssistantVehicleCard(vehicle.Id, vehicle.BrandName, vehicle.ModelName, vehicle.Year,
                     vehicle.VehicleType, vehicle.PricePerDay, vehicle.AreaName, vehicle.FeaturedImage)
                 { Description = vehicle.Description, Features = vehicle.Features.Select(x => x.Name).ToList(),
-                  SeatCount = variant?.SeatCount, Transmission = variant?.Transmission, FuelType = variant?.FuelType,
+                  SeatCount = vehicle.SeatCount ?? variant?.SeatCount, Transmission = vehicle.Transmission ?? variant?.Transmission,
+                  FuelType = vehicle.FuelType ?? variant?.FuelType, VariantName = vehicle.VariantName ?? variant?.Name,
+                  BodyType = vehicle.BodyType ?? variant?.BodyType, BikeType = vehicle.BikeType ?? variant?.BikeType,
+                  EngineCapacity = vehicle.EngineCapacity ?? variant?.EngineCapacity, Drivetrain = variant?.Drivetrain,
                   RequiredLicenseClassId = variant?.RequiredLicenseClassId, RequiredLicenseClassCode = licenseCode };
                 break;
             case "vehicles.search":
