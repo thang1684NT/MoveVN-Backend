@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.ViolationReports;
 using MoveVN.Domain.Entities;
@@ -206,6 +207,8 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
                 var vehicle = await db.Vehicles.SingleOrDefaultAsync(x => x.Id == report.TargetId && x.ModerationHoldReportId == report.Id, ct)
                     ?? throw new ViolationException(409, "Biện pháp hạn chế đã thay đổi. Vui lòng tải lại.");
                 vehicle.ModerationHoldReportId = null;
+                if (vehicle.RejectionReason?.StartsWith("Tin xe bị ẩn do vi phạm:", StringComparison.Ordinal) == true)
+                    vehicle.RejectionReason = null;
                 // A review only lifts the hold. It does not silently republish a hidden listing.
                 Event(report, actor, req.Action, explanation);
                 Notify(vehicle.OwnerId, "Đã gỡ hạn chế do vi phạm", explanation + " Tin xe chưa được tự động mở lại.", "/owner/vehicles/" + vehicle.Id);
@@ -233,6 +236,23 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
                     vehicle.RejectionReason = $"Tin xe bị ẩn do vi phạm: {resolution}";
                     Event(report, actor, "VehicleHidden", $"Xe #{vehicle.Id}: Approved → Hidden.", true);
                     Notify(vehicle.OwnerId, "Tin xe bị ẩn do vi phạm", resolution, "/owner/vehicles/" + vehicle.Id);
+                    var affected = await BookingModerationNotifications.AffectedVehicleBookings(db.Bookings, vehicle.Id).ToListAsync(ct);
+                    foreach (var booking in affected)
+                    {
+                        var request = BookingModerationNotifications.ForRestriction(booking, BookingRestriction.Vehicle, "customer");
+                        if (!await db.Notifications.AnyAsync(n => n.UserId == request.UserId
+                            && n.DeduplicationKey == request.DeduplicationKey, ct))
+                        {
+                            var notification = new Notification
+                            {
+                                UserId = request.UserId, Type = request.Type, Title = request.Title, Body = request.Body,
+                                Channel = request.Channel, DataJson = request.DataJson, SentAt = DateTime.UtcNow,
+                                DeduplicationKey = request.DeduplicationKey
+                            };
+                            db.Notifications.Add(notification);
+                            pendingNotifications.Add(notification);
+                        }
+                    }
                 }
                 if (req.Action is "WarnUser" or "SuspendAccount")
                 {

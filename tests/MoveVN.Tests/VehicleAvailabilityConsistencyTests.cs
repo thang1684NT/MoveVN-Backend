@@ -39,7 +39,8 @@ public partial class VehicleAvailabilityConsistencyTests
     private static async Task Seed(AppDbContext db)
     {
         db.Area.Add(new() { Id = 1, Province = "Thành phố Đà Nẵng", District = "Phường Hải Châu", PricingRegionId = 1 });
-        db.Vehicles.Add(new() { Id = 1, AreaId = 1, VehicleType = "Car", Status = VehicleStatus.Approved });
+        db.Users.Add(new() { Id = 9, Status = "Active" });
+        db.Vehicles.Add(new() { Id = 1, OwnerId = 9, AreaId = 1, VehicleType = "Car", Status = VehicleStatus.Approved });
         await db.SaveChangesAsync();
     }
 

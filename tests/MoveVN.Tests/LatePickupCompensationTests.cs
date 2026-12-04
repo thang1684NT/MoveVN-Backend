@@ -118,7 +118,7 @@ public partial class BookingWalletServiceTests
         var next = await SeedDepositPaidBookingAsync(db, startDate);
         db.Bookings.Add(new Booking
         {
-            Id = 901, BookingCode = "BK-PREV", VehicleId = 71, CustomerId = 700, OwnerId = OwnerId,
+            Id = 901, BookingCode = "BK-PREV", VehicleId = next.VehicleId, CustomerId = 700, OwnerId = OwnerId,
             Status = "InProgress",
             StartDate = startDate.AddDays(-2), EndDate = startDate.AddHours(-1),
             CreatedAt = startDate.AddDays(-3), UpdatedAt = startDate.AddDays(-3),
@@ -132,7 +132,6 @@ public partial class BookingWalletServiceTests
                 CreatedAt = startDate,
             });
         }
-        next.VehicleId = 71;
         next.LatePickupAcceptedAt = DateTime.UtcNow.AddHours(-3);
         await db.SaveChangesAsync();
         return next;

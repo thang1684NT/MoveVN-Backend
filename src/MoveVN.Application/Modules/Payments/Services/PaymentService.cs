@@ -4,6 +4,7 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
@@ -90,6 +91,7 @@ public class PaymentService : IPaymentService
     private async Task<CreatePaymentLinkResponse> CreatePaymentLinkLockedAsync(Booking booking, long bookingId,
         long customerId, string? returnUrl, Guid? operationId, CancellationToken cancellationToken)
     {
+        await _bookingRepo.EnsureAvailableAsync(booking, cancellationToken);
         if (booking.Status != "Approved")
             throw new ValidationException(new[] { "Booking chưa được duyệt, không thể thanh toán cọc." });
 
@@ -258,6 +260,7 @@ public class PaymentService : IPaymentService
             ?? throw new NotFoundException("Booking không tồn tại.");
 
         var now = DateTime.UtcNow;
+        await _bookingRepo.EnsureAvailableAsync(booking, cancellationToken);
         if (pendingPayment.ContractVersion is null || booking.EscrowStatus != "Held"
             || booking.EscrowSettledAt.HasValue || !booking.PaymentDueAt.HasValue
             || booking.Status is not ("DepositPaid" or "InProgress"))
@@ -633,6 +636,7 @@ public class PaymentService : IPaymentService
                 if (booking.EscrowStatus != "Held" || booking.EscrowSettledAt.HasValue
                     || payment.ContractVersion is null
                     || booking.Status is not ("DepositPaid" or "InProgress")
+                    || await _bookingRepo.GetRestrictionAsync(booking, cancellationToken) != BookingRestriction.None
                     || !booking.PaymentDueAt.HasValue || booking.PaymentDueAt <= DateTime.UtcNow
                     || data.Amount != booking.DepositAmount - booking.EscrowAmount
                     || await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken))
@@ -807,13 +811,14 @@ public class PaymentService : IPaymentService
 
             var now = DateTime.UtcNow;
             if (booking.Status != "Approved"
+                || await _bookingRepo.GetRestrictionAsync(booking, cancellationToken) != BookingRestriction.None
                 || (booking.PaymentDueAt ?? booking.StartDate) <= now
                 || await _bookingRepo.HasCommittedOverlapAsync(booking.VehicleId, booking.StartDate, booking.EndDate, booking.Id, cancellationToken))
             {
                 payment.Status = PaymentStatus.Refunded;
                 payment.RefundedAmount = data.Amount;
                 payment.RefundedAt = DateTime.UtcNow;
-                payment.Note = "Booking hết hiệu lực hoặc lịch xe không đáp ứng khoảng đệm 60 phút; tiền đã hoàn vào ví khách.";
+                payment.Note = "Đơn bị hạn chế, hết hiệu lực hoặc lịch xe không đáp ứng khoảng đệm 60 phút. Tiền đã hoàn vào ví khách.";
                 _paymentRepo.Update(payment);
                 _walletRepo.Update(customerWallet);
                 await _unitOfWork.SaveChangesAsync(cancellationToken);
@@ -1000,6 +1005,7 @@ public class PaymentService : IPaymentService
                 var liveBooking = await _bookingRepo.GetByIdAsync(bookingId, innerCt)
                     ?? throw new NotFoundException("Booking không tồn tại.");
 
+                await _bookingRepo.EnsureAvailableAsync(liveBooking, innerCt);
                 if (liveBooking.Status != "Approved")
                     throw new ValidationException(new[] { "Booking không còn ở trạng thái chờ thanh toán cọc." });
                 if (liveBooking.StartDate <= DateTime.UtcNow)

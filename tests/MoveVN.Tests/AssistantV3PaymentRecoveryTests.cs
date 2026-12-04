@@ -26,7 +26,12 @@ public class AssistantV3PaymentRecoveryTests
             "AddAsync" => Add((Payment)a![0]!), _ => throw new InvalidOperationException(m.Name) });
         Task Add(Payment payment) { payments.Add(payment); return Task.CompletedTask; }
         var service = new PaymentService(repo, Proxy<IWalletRepository>(),
-            Proxy<IBookingRepository>((m,a) => m.Name == "GetByIdAsync" ? Task.FromResult<Booking?>(booking) : Task.FromResult(false)),
+            Proxy<IBookingRepository>((m,a) => m.Name switch
+            {
+                "GetByIdAsync" => Task.FromResult<Booking?>(booking),
+                "GetRestrictionAsync" => Task.FromResult(MoveVN.Application.Modules.Bookings.Services.BookingRestriction.None),
+                _ => Task.FromResult(false)
+            }),
             Proxy<IPayOsService>((m,a) => { providerCalls++; throw new HttpRequestException("Response lost after provider accepted request"); }),
             Proxy<IUnitOfWork>((m,a) => Task.FromResult(1)), NullLogger<PaymentService>.Instance,
             Proxy<IRedisLockService>((m,a) => m.Name switch

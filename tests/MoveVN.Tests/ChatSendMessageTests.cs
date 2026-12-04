@@ -193,6 +193,8 @@ public partial class ChatSendMessageTests
 
     private sealed class FakeBookingRepository : IBookingRepository
     {
+        public Task<MoveVN.Application.Modules.Bookings.Services.BookingRestriction> GetRestrictionAsync(Booking booking, CancellationToken ct)
+            => throw new NotSupportedException();
         public Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
             => Task.FromResult<Booking?>(id == 77 ? new Booking { Id = 77, BookingCode = "BK77", CustomerId = 1, OwnerId = 2, VehicleId = 200 } : null);
         public Task<List<Booking>> FindAsync(System.Linq.Expressions.Expression<Func<Booking, bool>> predicate, CancellationToken cancellationToken = default) => throw new NotImplementedException();

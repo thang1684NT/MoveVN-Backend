@@ -21,6 +21,7 @@ public partial class BookingService
         {
             var booking = await _repo.GetByIdAsync(bookingId, innerCt);
             if (booking is null || (checkIn ? booking.Status != "DepositPaid" : booking.Status is not ("Returning" or "InProgress"))) return;
+            if (checkIn && await _repo.GetRestrictionAsync(booking, innerCt) != BookingRestriction.None) return;
             var report = await _repo.GetInspectionReportAsync(bookingId, type, innerCt);
             if (report is null || report.Version != expectedVersion || report.RequiresRevision) return;
             var revisions = await _repo.GetInspectionRevisionsAsync(report.Id, innerCt);

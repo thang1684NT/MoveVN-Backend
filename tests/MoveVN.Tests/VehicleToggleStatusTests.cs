@@ -25,6 +25,27 @@ public class VehicleToggleStatusTests
     }
 
     [Fact]
+    public async Task Owner_hiding_vehicle_notifies_paid_customer_without_refund_message()
+    {
+        var notifications = new VehicleEmbeddingFlowTests.RecordingNotificationService();
+        await using var fixture = new Fixture(notifications);
+        fixture.Context.Bookings.Add(new Booking
+        {
+            Id = 11, VehicleId = VehicleId, OwnerId = OwnerId, CustomerId = 21, BookingCode = "BK-PAID",
+            StartDate = DateTime.UtcNow.AddDays(1), Status = "DepositPaid"
+        });
+        await fixture.Context.SaveChangesAsync();
+
+        await fixture.Service.ToggleStatusAsync(VehicleId, OwnerId);
+
+        var notice = Assert.Single(notifications.Requests);
+        Assert.Equal(21, notice.UserId);
+        Assert.Contains("vẫn có thể xem và thực hiện đơn", notice.Body);
+        Assert.DoesNotContain("hoàn", notice.Body);
+        Assert.Equal("DepositPaid", (await fixture.Context.Bookings.SingleAsync()).Status);
+    }
+
+    [Fact]
     public async Task Hidden_vehicle_becomes_approved_and_syncs_its_area()
     {
         await using var fixture = new Fixture();
@@ -105,7 +126,7 @@ public class VehicleToggleStatusTests
         public FakeRegionalSync Sync { get; } = new();
         public VehicleService Service { get; }
 
-        public Fixture()
+        public Fixture(MoveVN.Application.Modules.Notifications.Interfaces.INotificationService? notifications = null)
         {
             Context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
                 .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -138,7 +159,7 @@ public class VehicleToggleStatusTests
                 receiptStore: null!,
                 unitOfWork: null!,
                 aiVehicleSearchClient: null!,
-                translatorClient: null!);
+                translatorClient: null!, notifications: notifications);
         }
 
         public ValueTask DisposeAsync() => Context.DisposeAsync();

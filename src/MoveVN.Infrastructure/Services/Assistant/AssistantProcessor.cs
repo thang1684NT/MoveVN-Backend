@@ -11,6 +11,8 @@ using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 
+using MoveVN.Application.Modules.Vehicles.Services;
+
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession documents, IAssistantAiClient ai, IAssistantRetrievalClient retrieval,
@@ -530,7 +532,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         // A page is context, not a replacement for an explicit reference to previously shown vehicles.
         if (AssistantNaturalInput.Ordinal(text) > 0 || System.Text.RegularExpressions.Regex.IsMatch(text, @"\b(?:previous|that car|xe do|chiec do|id|ma xe)\b|\b(?:car|vehicle)\s*#?\s*\d+")
             || state.ShownVehicles.Any(vehicle => vehicle.Name is { Length: > 0 } name && text.Contains(AssistantInputPolicy.Fold(name), StringComparison.Ordinal))) return;
-        var vehicle = await db.Vehicles.AsNoTracking().Where(vehicle => vehicle.Id == context.VehicleId && vehicle.Status == "Approved")
+        var vehicle = await db.Vehicles.PublicListings().AsNoTracking().Where(vehicle => vehicle.Id == context.VehicleId)
             .Select(vehicle => new { vehicle.Id, vehicle.PricePerDay, Name = vehicle.Brand.Name + " " + vehicle.Model.Name }).SingleOrDefaultAsync(ct);
         if (vehicle == null) return;
         state.FocusVehicleId = vehicle.Id;

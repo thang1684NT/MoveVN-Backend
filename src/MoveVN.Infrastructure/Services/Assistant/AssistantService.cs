@@ -12,6 +12,8 @@ using MoveVN.Application.Modules.SupportTickets.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 
+using MoveVN.Application.Modules.Vehicles.Services;
+
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 public sealed class AssistantService(AppDbContext db, AssistantDocumentSession documents, IAssistantScheduler scheduler,
@@ -237,7 +239,7 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
     private async Task ValidateContextAsync(Guid conversationId, AssistantVehicleContext? context, CancellationToken ct)
     {
         if (context == null) return;
-        if (!await db.Vehicles.AsNoTracking().AnyAsync(vehicle => vehicle.Id == context.VehicleId && vehicle.Status == "Approved", ct))
+        if (!await db.Vehicles.PublicListings().AsNoTracking().AnyAsync(vehicle => vehicle.Id == context.VehicleId, ct))
             throw new AppException(ErrorCode.NOT_FOUND);
         if (context.Source != "assistant_card") return;
         var original = await documents.FindAsync<AssistantMessage>(message => message.Id == context.SourceMessageId

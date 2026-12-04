@@ -24,9 +24,10 @@ public class FavoriteAndNotificationRepositoryTests
         var time = new DateTime(2026, 11, 7, 0, 0, 0, DateTimeKind.Utc);
         db.Set<VehicleBrand>().Add(new() { Id = 1, Name = "Brand" });
         db.Set<VehicleModel>().Add(new() { Id = 1, BrandId = 1, Name = "Model" });
+        db.Users.Add(new User { Id = 42, Status = "Active" });
         for (var id = 1; id <= 53; id++)
         {
-            db.Vehicles.Add(new Vehicle { Id = id, BrandId = 1, ModelId = 1, Status = "Approved",
+            db.Vehicles.Add(new Vehicle { Id = id, OwnerId = 42, BrandId = 1, ModelId = 1, Status = "Approved",
                 ModerationHoldReportId = id == 53 ? Guid.NewGuid() : null });
             db.FavoriteVehicles.Add(new() { CustomerId = id == 52 ? 20 : 10, VehicleId = id, CreatedAt = time });
         }

@@ -6,6 +6,8 @@ using MoveVN.Application.Modules.Users.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
 
+using MoveVN.Application.Modules.Vehicles.Services;
+
 namespace MoveVN.Application.Modules.Users.Services;
 
 public class PublicUserProfileService : IPublicUserProfileService
@@ -133,7 +135,7 @@ public class PublicUserProfileService : IPublicUserProfileService
         var vehicleIds = reviews.Where(r => r.VehicleId.HasValue).Select(r => r.VehicleId!.Value).Distinct().ToList();
         var publicVehicles = vehicleIds.Count != 0
             ? await _catalogRepository.Vehicles
-                .Where(v => vehicleIds.Contains(v.Id) && v.Status == VehicleStatus.Approved)
+                .PublicListings().Where(v => vehicleIds.Contains(v.Id))
                 .Select(v => new
                 {
                     v.Id,
@@ -184,7 +186,7 @@ public class PublicUserProfileService : IPublicUserProfileService
     private async Task<List<PublicProfileVehicle>> GetApprovedVehiclesAsync(long ownerId, CancellationToken cancellationToken)
     {
         var vehiclesQuery = _catalogRepository.Vehicles
-            .Where(v => v.OwnerId == ownerId && v.Status == VehicleStatus.Approved);
+            .PublicListings().Where(v => v.OwnerId == ownerId);
 
         var primaryImages = await _catalogRepository.VehicleImages
             .Where(img => vehiclesQuery.Any(v => v.Id == img.VehicleId) && img.IsPrimary)

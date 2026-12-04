@@ -10,6 +10,8 @@ using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 
+using MoveVN.Application.Modules.Vehicles.Services;
+
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IPublicVehicleService vehicles) : IAssistantTools
@@ -62,8 +64,8 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
             case "vehicles.reviews":
                 Allow(call.Arguments, "id");
                 var reviewVehicleId = Id(call.Arguments);
-                var reviewVehicleExists = await db.Vehicles.AsNoTracking()
-                    .AnyAsync(x => x.Id == reviewVehicleId && x.Status == VehicleStatus.Approved, ct);
+                var reviewVehicleExists = await db.Vehicles.PublicListings().AsNoTracking()
+                    .AnyAsync(x => x.Id == reviewVehicleId, ct);
                 if (!reviewVehicleExists) throw new AppException(ErrorCode.NOT_FOUND);
                 var reviews = await db.Reviews.AsNoTracking()
                     .Where(r => r.VehicleId == reviewVehicleId && r.IsPublic)

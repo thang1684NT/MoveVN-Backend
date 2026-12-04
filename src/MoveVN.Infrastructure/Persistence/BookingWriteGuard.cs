@@ -4,6 +4,8 @@ using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Helpers;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence.Repositories;
+using MoveVN.Infrastructure.Persistence.Repositories.Bookings;
+using MoveVN.Application.Modules.Bookings.Services;
 
 namespace MoveVN.Infrastructure.Persistence;
 
@@ -46,17 +48,32 @@ internal static class BookingWriteGuard
             // Repository.Update marks every property modified. Compare durable values under the lock;
             // a physical return or fee update is not a new reservation merely because EF flags dates.
             var previous = entry.State == EntityState.Added ? null : await db.Bookings.AsNoTracking()
-                .Where(row => row.Id == b.Id).Select(row => new { row.Status, row.StartDate, row.EndDate, row.VehicleId }).SingleOrDefaultAsync(ct);
+                .Where(row => row.Id == b.Id).Select(row => new { row.Status, row.StartDate, row.EndDate, row.VehicleId, row.LatePickupCompensatedAt }).SingleOrDefaultAsync(ct);
             var oldStatus = previous?.Status;
             var scheduleChanged = entry.State == EntityState.Added || previous == null || previous.StartDate != b.StartDate
                 || previous.EndDate != b.EndDate || previous.VehicleId != b.VehicleId;
             var commits = RentalAvailabilityRules.CommittedStatuses.Contains(b.Status)
                 && (oldStatus == null || !RentalAvailabilityRules.CommittedStatuses.Contains(oldStatus));
             var admits = scheduleChanged || (b.Status == "Approved" && oldStatus != "Approved") || commits;
+            var handover = b.Status == "InProgress" && oldStatus is "DepositPaid" or "Confirmed";
+            if (oldStatus != "Cancelled" && b.Status == "Cancelled" &&
+                (b.CancellationSource is "ContractOverdue" or "OverdueNoShow" or "PaymentTimeout"
+                    || b.CancellationSource == "Customer" && b.CancellationForfeitedAmount > 0m) &&
+                await BookingRestrictionQuery.GetAsync(db, b, ct) != BookingRestriction.None)
+                throw new ValidationException(["Đơn đang bị hạn chế, cần nhân viên kiểm tra trước khi hủy."]);
+            var rescheduling = previous != null && (previous.VehicleId != b.VehicleId
+                || previous.StartDate != b.StartDate || (b.EndDate > previous.EndDate &&
+                    b.LatePickupCompensatedAt == previous.LatePickupCompensatedAt));
+            if ((admits || handover) && RentalAvailabilityRules.BlockingStatuses.Contains(b.Status)
+                && (entry.State == EntityState.Added || commits || handover || rescheduling || b.Status == "Approved" && oldStatus != "Approved"))
+            {
+                var restriction = await BookingRestrictionQuery.GetAsync(db, b, ct);
+                if (restriction.Message() is string reason) throw new ValidationException([reason]);
+            }
             if (!admits || !RentalAvailabilityRules.BlockingStatuses.Contains(b.Status)) continue;
             if (b.EndDate <= b.StartDate) throw new ValidationException(["Khoảng thời gian thuê không hợp lệ."]);
-            var vehicle = await db.Vehicles.AsNoTracking().SingleOrDefaultAsync(v => v.Id == b.VehicleId, ct);
-            if (vehicle == null || vehicle.Status != VehicleStatus.Approved || vehicle.ModerationHoldReportId.HasValue)
+            if (entry.State == EntityState.Added && !await db.Vehicles.AsNoTracking()
+                    .AnyAsync(v => v.Id == b.VehicleId && v.Status == VehicleStatus.Approved, ct))
                 throw new ValidationException(["Xe hiện không đủ điều kiện cho thuê."]);
             // Deposit winners may cancel unpaid requests in their existing business transaction.
             var includeUnpaid = !commits;

@@ -14,6 +14,7 @@ public sealed class BookingPreflightService(AppDbContext db, IBookingRepository 
     {
         var vehicle = await db.Vehicles.AsNoTracking().SingleAsync(v => v.Id == vehicleId, ct);
         MoveVN.Application.Modules.ViolationReports.ViolationVehicleGuard.EnsureCanPublishOrBook(vehicle);
+        await bookings.EnsureAvailableAsync(new Booking { VehicleId = vehicleId, OwnerId = vehicle.OwnerId, CustomerId = userId }, ct);
         BookingEligibilityRules.EnsureVerifiedProfile(await db.CustomerProfiles.AsNoTracking().SingleOrDefaultAsync(p => p.UserId == userId, ct));
         var license = await db.CustomerDriverLicenses.AsNoTracking()
             .SingleOrDefaultAsync(l => l.UserId == userId && l.VehicleType == vehicle.VehicleType, ct);

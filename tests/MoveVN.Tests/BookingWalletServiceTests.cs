@@ -186,11 +186,11 @@ public partial class BookingWalletServiceTests
     private static async Task<Booking> SeedDepositPaidBookingAsync(AppDbContext ctx, DateTime startDate)
     {
         ctx.Users.AddRange(
-            new User { Id = CustomerId, Email = "customer@test.com", FullName = "Customer" },
-            new User { Id = OwnerId, Email = "owner@test.com", FullName = "Owner" });
+            new User { Id = CustomerId, Status = "Active", Email = "customer@test.com", FullName = "Customer" },
+            new User { Id = OwnerId, Status = "Active", Email = "owner@test.com", FullName = "Owner" });
         await ctx.SaveChangesAsync();
 
-        if (ctx.Database.IsNpgsql()) await BookingPostgresFixture.SeedApprovedVehicleAsync(ctx, 91, OwnerId);
+        await BookingPostgresFixture.SeedApprovedVehicleAsync(ctx, 91, OwnerId);
         await ctx.Wallets.AddAsync(new Wallet { UserId = CustomerId, Balance = 100_000m });
         await ctx.SaveChangesAsync();
 
@@ -199,7 +199,7 @@ public partial class BookingWalletServiceTests
             BookingCode = "BK-OVERDUE-001",
             CustomerId = CustomerId,
             OwnerId = OwnerId,
-            VehicleId = ctx.Database.IsNpgsql() ? 91 : 0,
+            VehicleId = 91,
             StartDate = startDate,
             EndDate = startDate.AddDays(5),
             TotalDays = 5,

@@ -2,6 +2,7 @@ using System.Text.Json;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
@@ -49,6 +50,7 @@ public class ExtensionRequestService : IExtensionRequestService
         if (booking.CustomerId != customerId)
             throw new ValidationException(["Chỉ khách thuê của booking mới được gửi yêu cầu gia hạn."]);
 
+        await _bookingRepository.EnsureAvailableAsync(booking, cancellationToken);
         if (booking.Status is not ("DepositPaid" or "InProgress"))
             throw new ValidationException(["Chỉ có thể yêu cầu gia hạn khi booking đã đặt cọc hoặc đang thuê xe."]);
 

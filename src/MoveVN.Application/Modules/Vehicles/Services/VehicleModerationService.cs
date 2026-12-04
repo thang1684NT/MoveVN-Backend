@@ -7,6 +7,7 @@ using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
@@ -345,6 +346,8 @@ public class VehicleModerationService : IVehicleModerationService
         vehicle.Status = VehicleStatus.Rejected;
         vehicle.RejectionReason = reason;
         await _repository.SaveChangesAsync(cancellationToken);
+        await BookingModerationNotifications.NotifyVehicleCustomersAsync(_repository.Bookings,
+            vehicle.Id, restricted: true, _notificationService, _logger, cancellationToken);
         await _uploadAttemptLimiter.RegisterFailureAsync(vehicle.OwnerId, cancellationToken);
         await LogManualDecisionAsync(vehicle, document, "Reject", "Reject", reason.Trim(), cancellationToken);
         await NotifyOwnerAsync(
@@ -442,6 +445,8 @@ public class VehicleModerationService : IVehicleModerationService
         vehicle.Status = VehicleStatus.Rejected;
         vehicle.RejectionReason = reason;
         await _repository.SaveChangesAsync(cancellationToken);
+        await BookingModerationNotifications.NotifyVehicleCustomersAsync(_repository.Bookings,
+            vehicle.Id, restricted: true, _notificationService, _logger, cancellationToken);
         await NotifyOwnerAsync(
             vehicle,
             null,

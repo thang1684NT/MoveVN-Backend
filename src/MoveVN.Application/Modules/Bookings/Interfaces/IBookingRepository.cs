@@ -1,4 +1,5 @@
 using MoveVN.Application.Modules.Bookings.DTOs;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Domain.Entities;
 
 namespace MoveVN.Application.Modules.Bookings.Interfaces;
@@ -6,6 +7,7 @@ namespace MoveVN.Application.Modules.Bookings.Interfaces;
 
 public interface IBookingRepository
 {
+    Task<BookingRestriction> GetRestrictionAsync(Booking booking, CancellationToken ct);
     Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
     Task<OwnerFinancialAlerts> GetOwnerFinancialAlertsAsync(long ownerId, CancellationToken ct = default)
         => Task.FromResult(new OwnerFinancialAlerts(0, 0, 0));

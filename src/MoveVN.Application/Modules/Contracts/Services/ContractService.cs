@@ -97,6 +97,7 @@ public class ContractService : IContractService
         if (!creatableStatuses.Contains(booking.Status))
             throw new ValidationException(["Chỉ có thể tạo hợp đồng khi booking đã được duyệt (Approved), đã đặt cọc hoặc đã xác nhận."]);
 
+        await _bookingRepository.EnsureAvailableAsync(booking, cancellationToken);
         var hasLive = await _contractRepository.HasLiveContractAsync(bookingId, cancellationToken);
         if (hasLive)
             throw new AppException(ErrorCode.CONTRACT_ALREADY_EXISTS);
@@ -174,6 +175,7 @@ public class ContractService : IContractService
                 || liveBooking.EscrowStatus != "Held" || liveBooking.EscrowSettledAt.HasValue)
                 throw new ValidationException(["Chỉ gia hạn booking đang giữ cọc và chưa trả xe."]);
 
+            await _bookingRepository.EnsureAvailableAsync(liveBooking, cancellationToken);
             vehicleLock = await _redisLockService.AcquireLockAsync($"booking:vehicle:{liveBooking.VehicleId}", TimeSpan.FromSeconds(30), cancellationToken);
             if (vehicleLock is null)
                 throw new ValidationException(["Lịch xe đang được cập nhật. Vui lòng thử lại."]);
@@ -717,6 +719,9 @@ public class ContractService : IContractService
         if (contract.Status != ContractStatus.Draft)
             throw new ValidationException(["Chỉ hợp đồng ở trạng thái soạn thảo (Draft) mới được gửi để ký."]);
 
+        var booking = await _bookingRepository.GetByIdAsync(contract.BookingId, cancellationToken)
+            ?? throw new NotFoundException("Booking không tồn tại.");
+        await _bookingRepository.EnsureAvailableAsync(booking, cancellationToken);
         var now = DateTime.UtcNow;
         contract.Status = ContractStatus.PendingSigning;
         contract.SentAt = now;
@@ -785,6 +790,9 @@ public class ContractService : IContractService
     public async Task SendSignOtpAsync(long contractId, long userId, string? ipAddress, CancellationToken cancellationToken = default)
     {
         var (contract, email) = await EnsurePartyAsync(contractId, userId, cancellationToken);
+        var booking = await _bookingRepository.GetByIdAsync(contract.BookingId, cancellationToken)
+            ?? throw new NotFoundException("Booking không tồn tại.");
+        await _bookingRepository.EnsureAvailableAsync(booking, cancellationToken);
 
         if (contract.Status != ContractStatus.PendingSigning)
             throw new ValidationException(["Hợp đồng chưa ở trạng thái chờ ký (PendingSigning) hoặc đã ký xong."]);
@@ -811,6 +819,7 @@ public class ContractService : IContractService
             ?? throw new NotFoundException("Booking không tồn tại.");
         if (booking.Status is "Cancelled" or "Rejected" or "Completed")
             throw new ValidationException(["Booking đã kết thúc; không thể ký hợp đồng."]);
+        await _bookingRepository.EnsureAvailableAsync(booking, cancellationToken);
         var topUps = await _paymentRepository.FindAsync(p => p.BookingId == contract.BookingId
             && p.Type == BookingDepositTopUpType && p.ContractVersion == contract.Version
             && p.Status == PaymentStatus.Pending, cancellationToken);
