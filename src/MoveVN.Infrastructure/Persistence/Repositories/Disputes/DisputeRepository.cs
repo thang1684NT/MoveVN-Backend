@@ -153,7 +153,7 @@ public class DisputeRepository : IDisputeRepository
 
         var fine = await _context.Set<TrafficFineCase>().AsNoTracking().Include(f => f.PaymentProofs)
             .SingleOrDefaultAsync(f => f.DisputeId == id, cancellationToken);
-        return new DisputeDetailResponse
+        var detail = new DisputeDetailResponse
         {
             TrafficFine = fine is null ? null : MoveVN.Application.Modules.Disputes.Services.TrafficFineService.Map(fine),
             TrafficFineStatus = item.TrafficFineStatus,
@@ -214,6 +214,13 @@ public class DisputeRepository : IDisputeRepository
             EvidenceSubmissions = await GetEvidenceSubmissionsAsync(id, cancellationToken),
             InspectionReports = mappedReports
         };
+        if (MoveVN.Application.Modules.Disputes.Services.DisputeOwnerPayment.IsPayable(detail))
+        {
+            var ownerBank = await _context.OwnerProfiles.AsNoTracking()
+                .SingleOrDefaultAsync(profile => profile.UserId == item.OwnerId, cancellationToken);
+            detail.OwnerPayment = MoveVN.Application.Modules.Disputes.Services.DisputeOwnerPayment.Create(detail, ownerBank);
+        }
+        return detail;
     }
 
     public async Task<List<InspectionReport>> GetInspectionReportsAsync(long bookingId, CancellationToken cancellationToken = default)
