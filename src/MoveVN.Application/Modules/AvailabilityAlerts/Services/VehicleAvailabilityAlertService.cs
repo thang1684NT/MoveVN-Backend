@@ -36,7 +36,8 @@ public class VehicleAvailabilityAlertService(IVehicleAvailabilityAlertRepository
         catch (ArgumentException) { throw Invalid("Vui lòng chọn đầy đủ ngày giờ nhận và trả xe hợp lệ."); }
         ValidatePeriod(start, end, DateTime.UtcNow);
         var vehicle = await repository.GetVehicleAsync(vehicleId, ct);
-        if (vehicle is null || vehicle.Status != VehicleStatus.Approved)
+        if (vehicle is null || vehicle.Status != VehicleStatus.Approved || vehicle.ModerationHoldReportId.HasValue
+            || !await repository.IsUserActiveAsync(vehicle.OwnerId, ct))
             throw Invalid("Xe chưa được duyệt hoặc không còn được đăng cho thuê.");
         if (vehicle.OwnerId == userId) throw Invalid("Bạn không thể đăng ký thông báo cho xe của mình.");
         if (!await repository.IsUserActiveAsync(userId, ct))
@@ -126,7 +127,7 @@ public class VehicleAvailabilityAlertService(IVehicleAvailabilityAlertRepository
         else
         {
             var vehicle = await repository.GetVehicleAsync(alert.VehicleId, ct);
-            var eligible = vehicle?.Status == VehicleStatus.Approved && vehicle.OwnerId != alert.UserId
+            var eligible = vehicle?.Status == VehicleStatus.Approved && !vehicle.ModerationHoldReportId.HasValue && vehicle.OwnerId != alert.UserId
                 && await repository.IsUserActiveAsync(alert.UserId, ct)
                 && await repository.IsUserActiveAsync(vehicle.OwnerId, ct);
             if (eligible && !await repository.IsVehicleUnavailableAsync(alert.VehicleId, alert.StartDate, alert.EndDate, ct))

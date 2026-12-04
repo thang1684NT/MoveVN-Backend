@@ -177,7 +177,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             var start = Stopwatch.StartNew();
             var referenceTime = AssistantTurnExecution.Current?.AcceptedAt ?? DateTime.UtcNow;
             var response = await ai.StepAsync(new(new DateTimeOffset(DateTime.SpecifyKind(referenceTime, DateTimeKind.Utc)).ToOffset(TimeSpan.FromHours(7)).ToString("O"), role,
-                new { state.ActiveFilters, state.SearchQuery, state.ShownVehicles, state.FocusVehicleId, state.LastIntent, state.SlotEvidence, state.InferredCandidates, state.Memory, state.ReplyLocale, draft = draftContext },
+                new { state.ActiveFilters, state.SearchQuery, state.ShownVehicles, state.FocusVehicleId, state.SelectedVehicle, state.BookingProgress, state.LastIntent, state.SlotEvidence, state.InferredCandidates, state.Memory, state.ReplyLocale, draft = draftContext },
                 compactHistory, scratch, force ? [] : schemas, iteration, force, GroundingRenderer.Facts(scratch).Keys.Take(500).ToList()) {
                     ReplyLocale = AssistantLanguage.Current, RepairFeedback = repairFeedback }, cancellation);
             documents.Add(new AssistantTrace() { ConversationId = conversationId, MessageId = messageId, Step = iteration, Tool = "llm.step",
@@ -245,7 +245,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
                     new ShownVehicle(i + 1, x.GetProperty("id").GetInt64(), x.GetProperty("pricePerDay").GetDecimal(),
                         (x.TryGetProperty("brandName", out var brand) ? brand.GetString() : "") + " " + (x.TryGetProperty("modelName", out var model) ? model.GetString() : ""))).ToList();
             }
-            if (entry.Tool == "vehicles.detail" && entry.Result.Data.TryGetProperty("id", out var id)) state.FocusVehicleId = id.GetInt64();
+            if (entry.Tool == "vehicles.detail" && state.SelectedVehicle == null && entry.Result.Data.TryGetProperty("id", out var id)) state.FocusVehicleId = id.GetInt64();
         }
         Task PublishAsync(string status, CancellationToken cancellation) => events?.PublishAsync(userId, conversationId, status, cancellation) ?? Task.CompletedTask;
         async Task MineAsync(string reason, CancellationToken cancellation)

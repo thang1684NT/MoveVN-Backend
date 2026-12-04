@@ -43,14 +43,8 @@ public class ViewDocumentPlaintextResponse
     public DateTime? VerifiedAt { get; set; }
 }
 
-public class ForgotPinRequestOtpRequest
-{
-    public string Email { get; set; } = string.Empty;
-}
-
 public class ForgotPinResetRequest
 {
-    public string Email { get; set; } = string.Empty;
     public string OtpCode { get; set; } = string.Empty;
     public string NewPinCode { get; set; } = string.Empty;
 }

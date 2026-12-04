@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Modules.Bookings.DTOs;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
 using MoveVN.Infrastructure.Persistence;
@@ -61,16 +62,44 @@ public static class BookingProjection
             return;
 
         var userIds = items.SelectMany(i => new[] { i.OwnerId, i.CustomerId }).Distinct().ToList();
-        var userNames = await context.Users.AsNoTracking()
+        var users = await context.Users.AsNoTracking()
             .Where(u => userIds.Contains(u.Id))
-            .ToDictionaryAsync(u => u.Id, u => u.FullName, cancellationToken);
+            .ToDictionaryAsync(u => u.Id, u => new { u.FullName, u.Status }, cancellationToken);
+        var vehicles = await context.Vehicles.Where(v => vehicleIds.Contains(v.Id)).ToListAsync(cancellationToken);
+        var byId = vehicles.ToDictionary(v => v.Id);
+        var pendingIds = vehicles.Where(v => v.Status == VehicleStatus.Pending).Select(v => v.Id).ToArray();
+        var documents = pendingIds.Length == 0 ? [] : await context.VehicleDocuments.AsNoTracking()
+            .Where(d => pendingIds.Contains(d.VehicleId) && d.IsCurrent && d.Verified
+                && d.VerificationStatus == VehicleDocumentVerificationStatus.Verified)
+            .Select(d => new { d.VehicleId, d.ExpiryDate }).ToListAsync(cancellationToken);
+        var now = DateTime.UtcNow;
+        var pastPickupIds = items.Where(b => b.StartDate <= now && b.Status is ("Pending" or "Approved" or "DepositPaid" or "Confirmed"))
+            .Select(b => b.Id).ToArray();
+        var disputedPickups = pastPickupIds.Length == 0 ? [] : await context.SupportTickets.AsNoTracking()
+            .Where(t => t.BookingId.HasValue && pastPickupIds.Contains(t.BookingId.Value)
+                && (t.Status == "Open" || t.Status == "InProgress")
+                && t.Subject.EndsWith(BookingModeration.PickupReviewTicketSubject))
+            .Select(t => t.BookingId!.Value).Distinct().ToListAsync(cancellationToken);
         foreach (var item in items)
         {
-            item.OwnerName = userNames.GetValueOrDefault(item.OwnerId);
-            item.CustomerName = userNames.GetValueOrDefault(item.CustomerId);
+            var owner = users.GetValueOrDefault(item.OwnerId);
+            var customer = users.GetValueOrDefault(item.CustomerId);
+            item.OwnerName = owner?.FullName;
+            item.CustomerName = customer?.FullName;
+            var beforePickup = item.Status is "Pending" or "Approved" or "DepositPaid" or "Confirmed";
+            if (!beforePickup && item.Status is not ("InProgress" or "Returning" or "Returned")) continue;
+            var verified = documents.Any(d => d.VehicleId == item.VehicleId
+                && (d.ExpiryDate == null || d.ExpiryDate >= DateOnly.FromDateTime(item.EndDate.AddHours(7))));
+            var restriction = byId.TryGetValue(item.VehicleId, out var vehicle)
+                ? BookingModeration.Evaluate(vehicle, owner?.Status == "Active", customer?.Status == "Active", verified, false)
+                : BookingRestriction.Vehicle;
+            if (restriction == BookingRestriction.None && disputedPickups.Contains(item.Id))
+                restriction = BookingRestriction.ReviewRequired;
+            item.RestrictionReason = restriction.Message();
+            item.RestrictionCode = restriction == BookingRestriction.None ? null : restriction.ToString();
+            item.CanCancelForRestriction = beforePickup && restriction.AllowsFullRefund();
         }
 
-        var vehicles = await context.Vehicles.Where(v => vehicleIds.Contains(v.Id)).ToListAsync(cancellationToken);
         var brandIds = vehicles.Select(v => v.BrandId).Distinct().ToList();
         var modelIds = vehicles.Select(v => v.ModelId).Distinct().ToList();
         var brands = await context.VehicleBrand.Where(b => brandIds.Contains(b.Id)).ToDictionaryAsync(b => b.Id, b => b.Name, cancellationToken);

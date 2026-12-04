@@ -833,7 +833,7 @@ public class WithdrawalService : IWithdrawalService
 
             await _auditLog.LogAsync(userId, "Owner", "BankAccount.Update", "OwnerProfile", ownerProfile.Id, oldBank, newBank, ct: ct);
 
-            _logger.LogInformation("User #{UserId} updated owner bank account to {Bank} {Account}", userId, request.BankName, request.BankAccountNumber);
+            _logger.LogInformation("User #{UserId} updated owner bank account.", userId);
             return;
         }
 
@@ -858,7 +858,7 @@ public class WithdrawalService : IWithdrawalService
 
         await _auditLog.LogAsync(userId, "Customer", "BankAccount.Update", "CustomerProfile", customerProfile.Id, oldCustomerBank, newBank, ct: ct);
 
-        _logger.LogInformation("User #{UserId} updated customer bank account to {Bank} {Account}", userId, request.BankName, request.BankAccountNumber);
+        _logger.LogInformation("User #{UserId} updated customer bank account.", userId);
     }
 
     // ──────────────────────────────────────────────

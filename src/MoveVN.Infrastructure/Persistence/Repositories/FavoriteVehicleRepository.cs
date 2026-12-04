@@ -4,6 +4,8 @@ using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Application.Modules.Vehicles.Interfaces;
 using MoveVN.Domain.Entities;
 
+using MoveVN.Application.Modules.Vehicles.Services;
+
 namespace MoveVN.Infrastructure.Persistence.Repositories;
 
 public sealed class FavoriteVehicleRepository(AppDbContext context) : IFavoriteVehicleRepository
@@ -19,8 +21,8 @@ public sealed class FavoriteVehicleRepository(AppDbContext context) : IFavoriteV
     {
         var query =
             from favorite in _context.FavoriteVehicles.AsNoTracking()
-            join vehicle in _context.Vehicles.AsNoTracking() on favorite.VehicleId equals vehicle.Id
-            where favorite.CustomerId == customerId && vehicle.Status == VehicleStatus.Approved && vehicle.ModerationHoldReportId == null
+            join vehicle in _context.Vehicles.PublicListings().AsNoTracking() on favorite.VehicleId equals vehicle.Id
+            where favorite.CustomerId == customerId
             orderby favorite.CreatedAt descending, favorite.VehicleId descending
             select new { favorite, vehicle };
 
@@ -76,8 +78,7 @@ public sealed class FavoriteVehicleRepository(AppDbContext context) : IFavoriteV
 
     public async Task<bool> AddAsync(long customerId, long vehicleId, CancellationToken ct)
     {
-        if (!await _context.Vehicles.AnyAsync(v => v.Id == vehicleId && v.Status == VehicleStatus.Approved
-            && v.ModerationHoldReportId == null, ct)) return false;
+        if (!await _context.Vehicles.PublicListings().AnyAsync(v => v.Id == vehicleId, ct)) return false;
         await _context.Database.ExecuteSqlInterpolatedAsync($"""
             INSERT INTO "FavoriteVehicles" (customer_id, vehicle_id, created_at)
             VALUES ({customerId}, {vehicleId}, {DateTime.UtcNow})

@@ -2,6 +2,7 @@ using System.Text.Json;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
+using MoveVN.Application.Common.Security;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
@@ -18,7 +19,6 @@ public class StaffOwnerApplicationService : IStaffOwnerApplicationService
     private readonly ICurrentUserContext _currentUserContext;
     private readonly IUserRepository _userRepository;
     private readonly IRoleRepository _roleRepository;
-    private readonly ICloudinaryService _cloudinaryService;
     private readonly IAuthActivityLogger _activityLogger;
     private readonly INotificationService _notificationService;
     private readonly IUnitOfWork _unitOfWork;
@@ -28,7 +28,6 @@ public class StaffOwnerApplicationService : IStaffOwnerApplicationService
         ICurrentUserContext currentUserContext,
         IUserRepository userRepository,
         IRoleRepository roleRepository,
-        ICloudinaryService cloudinaryService,
         IAuthActivityLogger activityLogger,
         INotificationService notificationService,
         IUnitOfWork unitOfWork,
@@ -37,7 +36,6 @@ public class StaffOwnerApplicationService : IStaffOwnerApplicationService
         _currentUserContext = currentUserContext;
         _userRepository = userRepository;
         _roleRepository = roleRepository;
-        _cloudinaryService = cloudinaryService;
         _activityLogger = activityLogger;
         _notificationService = notificationService;
         _unitOfWork = unitOfWork;
@@ -121,11 +119,12 @@ public class StaffOwnerApplicationService : IStaffOwnerApplicationService
 
             if (verification is not null)
             {
-                var frontUrl = !string.IsNullOrWhiteSpace(verification.FrontImagePublicId)
-                    ? await _cloudinaryService.GetSignedUrlAsync(verification.FrontImagePublicId, 60)
+                // Authenticated backend paths only: no provider URL and no public id reaches the client.
+                var frontUrl = HasDocumentReference(verification.FrontImagePublicId, verification.FrontImageUrl)
+                    ? DocumentImageLink.Verification(verification.Id, "front")
                     : null;
-                var backUrl = !string.IsNullOrWhiteSpace(verification.BackImagePublicId)
-                    ? await _cloudinaryService.GetSignedUrlAsync(verification.BackImagePublicId, 60)
+                var backUrl = HasDocumentReference(verification.BackImagePublicId, verification.BackImageUrl)
+                    ? DocumentImageLink.Verification(verification.Id, "back")
                     : null;
 
                 response.VerificationRequest = new StaffVerificationInfo
@@ -331,6 +330,9 @@ public class StaffOwnerApplicationService : IStaffOwnerApplicationService
             Channel = "InApp"
         }, cancellationToken);
     }
+
+    private static bool HasDocumentReference(string? publicId, string? url)
+        => !string.IsNullOrWhiteSpace(publicId) || !string.IsNullOrWhiteSpace(url);
 
     private long GetCurrentUserId()
     {

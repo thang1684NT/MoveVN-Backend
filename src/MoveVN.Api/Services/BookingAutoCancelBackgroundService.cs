@@ -22,7 +22,7 @@ using MoveVN.Domain.Enums;
 
 namespace MoveVN.Api.Services;
 
-public class BookingAutoCancelJob
+public partial class BookingAutoCancelJob
 {
     private static readonly TimeSpan DefaultPendingTimeout = TimeSpan.FromHours(24);
     private const int DefaultBatchSize = 50;
@@ -74,6 +74,7 @@ public class BookingAutoCancelJob
             await AutoConfirmCustomerCheckoutAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await AutoConfirmOwnerReceiptAsync(scope.ServiceProvider, systemConfig, cancellationToken);
             await CollectPendingPlatformFeesAsync(scope.ServiceProvider, cancellationToken);
+            await NotifyRestrictedBookingsAsync(scope.ServiceProvider, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -96,19 +97,22 @@ public class BookingAutoCancelJob
         var sponsorReversal = serviceProvider.GetService<ISponsorReversalService>();
         var now = DateTime.UtcNow;
         var expiredBookings = (await bookingRepository.GetExpiredApprovedAsync(now, cancellationToken))
-            .Take(GetBatchSize())
             .ToList();
 
         if (expiredBookings.Count == 0) return;
 
         var cancelledBookings = new List<Booking>();
+        var batchSize = GetBatchSize();
         foreach (var booking in expiredBookings)
         {
+            if (cancelledBookings.Count >= batchSize) break;
             const string reason = "Khách hàng không thanh toán tiền cọc đúng hạn. Hệ thống tự động hủy booking.";
             var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
             if (reloaded is null || reloaded.Status != "Approved")
                 continue;
 
+            if (await bookingRepository.GetRestrictionAsync(reloaded, cancellationToken) != BookingRestriction.None)
+                continue;
             var paymentDeadline = reloaded.PaymentDueAt ?? reloaded.StartDate;
             if (paymentDeadline > now)
                 continue;
@@ -180,7 +184,6 @@ public class BookingAutoCancelJob
         var batchSize = GetBatchSize();
 
         var expiredBookings = (await bookingRepository.GetExpiredPendingAsync(threshold, cancellationToken))
-            .Take(batchSize)
             .ToList();
 
         if (expiredBookings.Count == 0)
@@ -191,10 +194,13 @@ public class BookingAutoCancelJob
         var rejectedBookings = new List<Booking>();
         foreach (var booking in expiredBookings)
         {
+            if (rejectedBookings.Count >= batchSize) break;
             var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
             if (reloaded is null || reloaded.Status != "Pending" || reloaded.CreatedAt >= threshold)
                 continue;
 
+            if (await bookingRepository.GetRestrictionAsync(reloaded, cancellationToken) != BookingRestriction.None)
+                continue;
             var previousStatus = reloaded.Status;
             var reason = $"Chủ xe không phản hồi trong {pendingTimeout.TotalHours:0} giờ. Hệ thống tự động từ chối booking.";
 
@@ -323,7 +329,6 @@ public class BookingAutoCancelJob
         var batchSize = GetBatchSize();
 
         var overdueBookings = (await bookingRepository.GetOverdueDepositPaidAsync(threshold, cancellationToken))
-            .Take(batchSize)
             .ToList();
 
         if (overdueBookings.Count == 0)
@@ -334,6 +339,7 @@ public class BookingAutoCancelJob
         var cancelledBookings = new List<Booking>();
         foreach (var booking in overdueBookings)
         {
+            if (cancelledBookings.Count >= batchSize) break;
             // Ổ khóa chung cho MỌI đường hủy booking (API + 2 job nền). Luồng tới sau thấy
             // đang có người xử lý thì đi ra, chờ lần quét sau — tránh ghi đè chéo làm hỏng dữ liệu cọc.
             var lockHandle = await lockService.AcquireLockAsync(
@@ -348,6 +354,8 @@ public class BookingAutoCancelJob
             {
                 var reloaded = await bookingRepository.GetByIdAsync(booking.Id, cancellationToken);
                 if (reloaded is null || reloaded.Status != "DepositPaid")
+                    continue;
+                if (await bookingRepository.GetRestrictionAsync(reloaded, cancellationToken) != BookingRestriction.None)
                     continue;
                 if (await disputeRepository.HasOpenDisputeForBookingAsync(reloaded.Id, cancellationToken))
                     continue;

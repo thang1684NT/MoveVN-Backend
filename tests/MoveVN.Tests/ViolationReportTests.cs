@@ -172,6 +172,10 @@ public sealed class ViolationReportTests
         report = await fx.Change(report, 2, "Claim"); report = await fx.Change(report, 2, "HideVehicle");
         (await fx.Db.Vehicles.SingleAsync()).Status.Should().Be("Hidden");
         (await fx.Db.Bookings.SingleAsync()).Status.Should().Be("Confirmed");
+        var notice = await fx.Db.Notifications.SingleAsync(n => n.Type == "Booking" && n.UserId == 3);
+        notice.Title.Should().Be("Tạm dừng giao xe");
+        notice.Body.Should().Contain("hủy miễn phí");
+        notice.DataJson.Should().Contain("/customer/bookings/20");
         report = await fx.Change(report, 1, "Reopen", "Có thông tin mới cần kiểm tra lại toàn bộ sự việc.");
         report.Status.Should().Be("Open"); report.Resolution.Should().BeNull();
         (await fx.Db.Vehicles.SingleAsync()).Status.Should().Be("Hidden");

@@ -10,6 +10,8 @@ using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 
+using MoveVN.Application.Modules.Vehicles.Services;
+
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IPublicVehicleService vehicles) : IAssistantTools
@@ -62,8 +64,8 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
             case "vehicles.reviews":
                 Allow(call.Arguments, "id");
                 var reviewVehicleId = Id(call.Arguments);
-                var reviewVehicleExists = await db.Vehicles.AsNoTracking()
-                    .AnyAsync(x => x.Id == reviewVehicleId && x.Status == VehicleStatus.Approved, ct);
+                var reviewVehicleExists = await db.Vehicles.PublicListings().AsNoTracking()
+                    .AnyAsync(x => x.Id == reviewVehicleId, ct);
                 if (!reviewVehicleExists) throw new AppException(ErrorCode.NOT_FOUND);
                 var reviews = await db.Reviews.AsNoTracking()
                     .Where(r => r.VehicleId == reviewVehicleId && r.IsPublic)
@@ -92,7 +94,10 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
                 result = new AssistantVehicleCard(vehicle.Id, vehicle.BrandName, vehicle.ModelName, vehicle.Year,
                     vehicle.VehicleType, vehicle.PricePerDay, vehicle.AreaName, vehicle.FeaturedImage)
                 { Description = vehicle.Description, Features = vehicle.Features.Select(x => x.Name).ToList(),
-                  SeatCount = variant?.SeatCount, Transmission = variant?.Transmission, FuelType = variant?.FuelType,
+                  SeatCount = vehicle.SeatCount ?? variant?.SeatCount, Transmission = vehicle.Transmission ?? variant?.Transmission,
+                  FuelType = vehicle.FuelType ?? variant?.FuelType, VariantName = vehicle.VariantName ?? variant?.Name,
+                  BodyType = vehicle.BodyType ?? variant?.BodyType, BikeType = vehicle.BikeType ?? variant?.BikeType,
+                  EngineCapacity = vehicle.EngineCapacity ?? variant?.EngineCapacity, Drivetrain = variant?.Drivetrain,
                   RequiredLicenseClassId = variant?.RequiredLicenseClassId, RequiredLicenseClassCode = licenseCode };
                 break;
             case "vehicles.search":

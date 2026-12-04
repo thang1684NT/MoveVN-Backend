@@ -92,10 +92,11 @@ public partial class PaymentServiceWalletDepositTests
         AppDbContext ctx, decimal escrow, decimal topUp, long oldOrderCode)
     {
         ctx.Users.AddRange(
-            new User { Id = 801, Email = "topup-cust@test.com", FullName = "TopUp Customer" },
-            new User { Id = 802, Email = "topup-own@test.com", FullName = "TopUp Owner" });
+            new User { Id = 801, Status = "Active", Email = "topup-cust@test.com", FullName = "TopUp Customer" },
+            new User { Id = 802, Status = "Active", Email = "topup-own@test.com", FullName = "TopUp Owner" });
         await ctx.SaveChangesAsync();
 
+        await BookingPostgresFixture.SeedApprovedVehicleAsync(ctx, 9201, 802);
         var start = DateTime.UtcNow.AddDays(5);
         var booking = new Booking
         {

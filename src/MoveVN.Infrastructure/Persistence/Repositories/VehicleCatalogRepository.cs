@@ -9,6 +9,8 @@ using MoveVN.Application.Modules.Vehicles.DTOs;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
 
+using MoveVN.Application.Modules.Vehicles.Services;
+
 namespace MoveVN.Infrastructure.Persistence.Repositories;
 
 public class VehicleCatalogRepository : IVehicleCatalogRepository
@@ -508,7 +510,7 @@ public class VehicleCatalogRepository : IVehicleCatalogRepository
         double? radiusKm = null,
         CancellationToken cancellationToken = default)
     {
-        var query = _context.Vehicles.Where(v => v.Status == VehicleStatus.Approved && v.ModerationHoldReportId == null);
+        var query = _context.Vehicles.PublicListings();
         if (!string.IsNullOrWhiteSpace(type)) query = query.Where(v => v.VehicleType == type);
         if (!string.IsNullOrWhiteSpace(brandIds))
         {

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
+using MoveVN.Application.Common.Security;
 using MoveVN.Application.Modules.DriverLicenses.DTOs;
 using MoveVN.Application.Modules.DriverLicenses.Interfaces;
 using MoveVN.Domain.Entities;
@@ -186,6 +187,7 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
                     user.Email,
                     request.Type,
                     request.Status,
+                    request.FrontImagePublicId,
                     request.FrontImageUrl,
                     request.RequestedVehicleType,
                     request.ExternalProvider,
@@ -213,10 +215,12 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
             UserEmail = item.Email,
             Type = item.Type,
             Status = item.Status,
-            FrontImageUrl = item.FrontImageUrl,
+            FrontImageUrl = string.IsNullOrWhiteSpace(item.FrontImagePublicId) && string.IsNullOrWhiteSpace(item.FrontImageUrl)
+                ? null
+                : DocumentImageLink.Verification(item.Id, "front"),
             RequestedVehicleType = item.RequestedVehicleType,
             ExternalProvider = item.ExternalProvider,
-            ExternalResultJson = _encryption.Decrypt(item.ExternalResultJson),
+            ExternalResultJson = MoveVN.Application.Common.Security.DocumentResponseRedactor.Json(_encryption.Decrypt(item.ExternalResultJson)),
             Confidence = item.Confidence,
             DecisionReason = item.DecisionReason,
             ProcessedAt = item.ProcessedAt,

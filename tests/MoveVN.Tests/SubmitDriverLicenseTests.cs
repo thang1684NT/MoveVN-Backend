@@ -3,6 +3,8 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Configuration;
+using MoveVN.Infrastructure.Services;
 using MoveVN.Api.Controllers;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
@@ -34,6 +36,27 @@ namespace MoveVN.Tests;
 /// </summary>
 public class SubmitDriverLicenseTests
 {
+    [Fact]
+    public async Task Submitted_reference_is_encrypted_in_both_records_when_enabled()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ENCRYPTION_KEY"] = "test-key",
+            ["ENCRYPTION_WRITE_GCM"] = "true"
+        }).Build();
+        var encryption = new AesEncryptionService(configuration);
+        using var h = new Harness(encryption: encryption);
+        await h.Submit();
+        var request = await h.Context.VerificationRequests.SingleAsync();
+        var license = await h.Context.CustomerDriverLicenses.SingleAsync();
+        request.FrontImageUrl.Should().StartWith("mvn2:");
+        request.FrontImagePublicId.Should().StartWith("mvn2:");
+        license.FrontImageUrl.Should().Be(request.FrontImageUrl);
+        license.FrontImagePublicId.Should().Be(request.FrontImagePublicId);
+        encryption.Decrypt(license.FrontImageUrl).Should().Be("https://img/front.jpg");
+        encryption.Decrypt(license.FrontImagePublicId).Should().Be("pub-1");
+    }
+
     private sealed class FakeUserContext : ICurrentUserContext
     {
         private readonly long? _userId;
@@ -267,7 +290,8 @@ public class SubmitDriverLicenseTests
             Exception? aiThrow = null,
             bool limiterLocked = false,
             Func<IReadOnlyCollection<string>, IReadOnlyCollection<string>>? allowedTypes = null,
-            Exception? uploadThrow = null)
+            Exception? uploadThrow = null,
+            IEncryptionService? encryption = null)
         {
             Context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
                 .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -278,7 +302,7 @@ public class SubmitDriverLicenseTests
                 new FakeUserContext(userId),
                 Users,
                 new FakeCatalog(allowedTypes ?? (_ => ["Motorbike", "Car"])),
-                new DriverLicenseVerificationRepository(Context, new FakeEncryption()),
+                new DriverLicenseVerificationRepository(Context, encryption ?? new FakeEncryption()),
                 new CustomerDriverLicenseRepository(Context),
                 new FakeAi(aiResult ?? PassAi("480248001234", "A1"), aiThrow),
                 new FakeLog(),
@@ -287,7 +311,7 @@ public class SubmitDriverLicenseTests
                 new TestUow(Context),
                 NullLogger<DriverLicenseService>.Instance,
                 new FakeNotif(),
-                new FakeEncryption(),
+                encryption ?? new FakeEncryption(),
                 new FakeImageDownloader());
         }
 
@@ -324,6 +348,45 @@ public class SubmitDriverLicenseTests
             });
 
         public async Task SaveAsync() => await Context.SaveChangesAsync();
+
+        public void SeedCurrentStatus(
+            long requestId,
+            string number,
+            string ocrJson,
+            string imageUrl,
+            string? publicId,
+            string vehicleType = "Motorbike",
+            string status = "Verified")
+        {
+            var createdAt = DateTime.UtcNow.AddMinutes(-5);
+            Context.Users.Add(new User { Id = 1, FullName = "Test User", Email = "t@t.com", Status = "Active" });
+            Context.CustomerDriverLicenses.Add(new CustomerDriverLicense
+            {
+                UserId = 1,
+                VehicleType = vehicleType,
+                LicenseNumber = number,
+                LicenseClass = "A1",
+                FrontImageUrl = imageUrl,
+                FrontImagePublicId = publicId ?? string.Empty,
+                VerificationRequestId = requestId,
+                VerifiedAt = createdAt,
+                LastSubmittedAt = createdAt,
+                CreatedAt = createdAt,
+            });
+            Context.VerificationRequests.Add(new VerificationRequest
+            {
+                Id = requestId,
+                UserId = 1,
+                Type = "DriverLicense",
+                RequestedVehicleType = vehicleType,
+                Status = status,
+                FrontImageUrl = imageUrl,
+                FrontImagePublicId = publicId ?? string.Empty,
+                ExternalResultJson = ocrJson,
+                CreatedAt = createdAt,
+                ProcessedAt = createdAt,
+            });
+        }
     }
 
     [Fact] // UTCID01
@@ -468,7 +531,7 @@ public class SubmitDriverLicenseTests
         var response = await h.Submit();
         response.Status.Should().Be("Verified");
         response.Verified.Should().BeTrue();
-        response.DriverLicenseNumber.Should().Be("480248001234");
+        response.DriverLicenseNumber.Should().Be("480248******");
         var row = await h.Context.CustomerDriverLicenses
             .SingleAsync(x => x.UserId == 1 && x.VehicleType == "Motorbike");
         row.LicenseClass.Should().Be("A1");
@@ -519,6 +582,153 @@ public class SubmitDriverLicenseTests
             .SingleAsync(x => x.UserId == 1 && x.RequestedVehicleType == "Motorbike");
         row.Status.Should().Be("Failed");
         row.DecisionReason.Should().Be("storage down");
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    private const string CloudinaryUrl = "https://res.cloudinary.com/movevn/image/upload/v1/movevn/private/driver-licenses/1/206/front.jpg";
+    private const string CloudinaryPublicId = "movevn/private/driver-licenses/1/206/front";
+    private const string FullNumber = "480248001234";
+
+    private static string LegacyOcrJson() => """
+        {"valid":true,"recommendation":"Pass","extracted":{"fullName":"NGUYEN VAN A","driverLicenseNumber":"480248001234","dateOfBirth":"1990-01-01","licenseClass":"A1","address":"12 Le Loi, Quan 1","rawText":["CONG HOA XA HOI","GPLX 480248001234"]},"nameMatch":{"provided":true,"matched":true,"score":1.0},"flags":[],"message":"OK"}
+        """;
+
+    private static string Serialize<T>(T value) => System.Text.Json.JsonSerializer.Serialize(value, WebJson);
+
+    [Fact]
+    public async Task CurrentStatus_ReturnsInternalImageLinkAndNoOcrForCustomer()
+    {
+        using var h = new Harness();
+        h.SeedCurrentStatus(206, FullNumber, LegacyOcrJson(), CloudinaryUrl, CloudinaryPublicId);
+        await h.SaveAsync();
+
+        var status = await h.Service.GetCurrentAsync();
+
+        status.Licenses.Should().ContainSingle();
+        status.Licenses[0].FrontImageUrl.Should().Be("/api/documents/verifications/206/front");
+        status.LatestRequest!.FrontImageUrl.Should().Be("/api/documents/verifications/206/front");
+        status.LatestRequest.ExternalResultJson.Should().BeNull();
+
+        var json = Serialize(status);
+        json.Should().NotContain("res.cloudinary.com");
+        json.Should().NotContain(CloudinaryPublicId);
+        json.Should().NotContain(FullNumber);
+        json.Should().NotContain("rawText");
+        json.Should().NotContain("1990-01-01");
+        json.Should().NotContain("12 Le Loi");
+        json.Should().Contain("/api/documents/verifications/206/front");
+    }
+
+    [Fact]
+    public async Task CurrentStatus_KeepsBusinessFieldsAndMasksNumber()
+    {
+        using var h = new Harness();
+        h.SeedCurrentStatus(206, FullNumber, LegacyOcrJson(), CloudinaryUrl, CloudinaryPublicId);
+        await h.SaveAsync();
+
+        var status = await h.Service.GetCurrentAsync();
+
+        status.Verified.Should().BeTrue();
+        status.Status.Should().Be("Verified");
+        status.DriverLicenseNumber.Should().Be("480248******");
+        status.Licenses[0].DriverLicenseNumber.Should().Be("480248******");
+        status.Licenses[0].LicenseClass.Should().Be("A1");
+        status.Licenses[0].VerificationRequestId.Should().Be(206);
+        status.Licenses[0].IsAllowedToUpdate.Should().BeFalse();
+        status.Licenses[0].RemainingCooldownSeconds.Should().BeGreaterThan(0);
+        status.LatestRequest!.Status.Should().Be("Verified");
+    }
+
+    [Fact]
+    public async Task CurrentStatus_LegacyUrlOnlyRecord_StillReturnsInternalLink()
+    {
+        using var h = new Harness();
+        h.SeedCurrentStatus(206, FullNumber, LegacyOcrJson(), CloudinaryUrl, publicId: null);
+        await h.SaveAsync();
+
+        var status = await h.Service.GetCurrentAsync();
+
+        status.Licenses[0].FrontImageUrl.Should().Be("/api/documents/verifications/206/front");
+        Serialize(status).Should().NotContain("res.cloudinary.com");
+    }
+
+    [Fact]
+    public async Task SubmitPass_ResponseMasksNumberAndLeaksNoStorageReference()
+    {
+        using var h = new Harness();
+        var response = await h.Submit();
+
+        response.DriverLicenseNumber.Should().Be("480248******");
+        var json = Serialize(response);
+        json.Should().NotContain(FullNumber);
+        json.Should().NotContain("res.cloudinary.com");
+        json.Should().NotContain("pub-1");
+        response.Status.Should().Be("Verified");
+        response.Verified.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task SubmitReject_ResponseMasksNumberAndOmitsOcrPayload()
+    {
+        using var h = new Harness(aiResult: new DriverLicenseVerificationResult
+        {
+            Valid = false,
+            Recommendation = "Reject",
+            Message = "Blurry",
+            OcrConfidence = 0.2m,
+            RawResponse = LegacyOcrJson(),
+            Extracted = new DriverLicenseExtractedResult { DriverLicenseNumber = FullNumber, LicenseClass = "A1" },
+        });
+
+        var response = await h.Submit();
+
+        response.DriverLicenseNumber.Should().Be("480248******");
+        var json = Serialize(response);
+        json.Should().NotContain(FullNumber);
+        json.Should().NotContain("rawText");
+        json.Should().NotContain("res.cloudinary.com");
+    }
+
+    [Fact]
+    public async Task SubmitClassMismatch_ResponseMasksNumber()
+    {
+        using var h = new Harness(
+            aiResult: PassAi(FullNumber, "A1"),
+            allowedTypes: _ => ["Motorbike"]);
+
+        var response = await h.Submit("Car");
+
+        response.Status.Should().Be("Reject");
+        response.DriverLicenseNumber.Should().Be("480248******");
+        Serialize(response).Should().NotContain(FullNumber);
+    }
+
+    [Fact]
+    public async Task StaffDetail_KeepsOcrForReviewButReturnsInternalImageLinkOnly()
+    {
+        using var h = new Harness();
+        h.SeedCurrentStatus(206, FullNumber, LegacyOcrJson(), CloudinaryUrl, CloudinaryPublicId);
+        await h.SaveAsync();
+
+        var detail = await h.Service.GetVerificationByIdAsync(206);
+
+        detail.FrontImageUrl.Should().Be("/api/documents/verifications/206/front");
+        detail.ExternalResultJson.Should().NotBeNull();
+        detail.ExternalResultJson.Should().Contain("NGUYEN VAN A");
+        detail.Id.Should().Be(206);
+
+        var json = Serialize(detail);
+        json.Should().NotContain("res.cloudinary.com");
+        json.Should().NotContain(CloudinaryPublicId);
+    }
+
+    [Fact]
+    public async Task StaffDetail_MissingRecord_ThrowsNotFound()
+    {
+        using var h = new Harness();
+        var act = () => h.Service.GetVerificationByIdAsync(999);
+        Assert.Same(ErrorCode.DRIVER_LICENSE_VERIFICATION_NOT_FOUND, (await Assert.ThrowsAsync<AppException>(act)).ErrorCode);
     }
 
     private sealed class FakeDriverLicenseService : IDriverLicenseService

@@ -133,7 +133,7 @@ public class PublicVehicleService : IPublicVehicleService
         var vehicle = await _repository.GetVehicleWithDetailsByIdAsync(id, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
 
-        if (vehicle.Status != VehicleStatus.Approved)
+        if (vehicle.Status != VehicleStatus.Approved || vehicle.ModerationHoldReportId.HasValue || vehicle.Owner?.Status != "Active")
             throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
 
         var features = await _repository.GetVehicleFeatureResponsesAsync(vehicle.Id, lang, cancellationToken);
@@ -202,7 +202,11 @@ PlatformFeeType = feeRule?.FeeType,
     }
 
     public async Task<List<VehicleImageResponse>> GetVehicleImagesAsync(long vehicleId, CancellationToken cancellationToken = default)
-        => await _repository.GetVehicleImageResponsesAsync(vehicleId, cancellationToken);
+    {
+        if (!await _repository.Vehicles.PublicListings().AnyAsync(v => v.Id == vehicleId, cancellationToken))
+            throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
+        return await _repository.GetVehicleImageResponsesAsync(vehicleId, cancellationToken);
+    }
 
     private async Task ApplyDynamicPricingAsync(
         IEnumerable<VehicleListItemResponse> vehicles,

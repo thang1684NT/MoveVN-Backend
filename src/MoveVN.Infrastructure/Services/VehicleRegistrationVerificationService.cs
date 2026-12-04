@@ -11,6 +11,7 @@ namespace MoveVN.Infrastructure.Services;
 
 public class VehicleRegistrationVerificationService : IVehicleRegistrationVerificationService
 {
+    private readonly MoveVN.Application.Modules.Documents.Interfaces.IDocumentImageStorage? _documents;
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly IConfiguration _configuration;
     private readonly ILogger<VehicleRegistrationVerificationService> _logger;
@@ -18,11 +19,12 @@ public class VehicleRegistrationVerificationService : IVehicleRegistrationVerifi
     public VehicleRegistrationVerificationService(
         IHttpClientFactory httpClientFactory,
         IConfiguration configuration,
-        ILogger<VehicleRegistrationVerificationService> logger)
+        ILogger<VehicleRegistrationVerificationService> logger, MoveVN.Application.Modules.Documents.Interfaces.IDocumentImageStorage? documents = null)
     {
         _httpClientFactory = httpClientFactory;
         _configuration = configuration;
         _logger = logger;
+        _documents = documents;
     }
 
     public async Task<VehicleRegistrationVerificationResult> VerifyAsync(
@@ -32,6 +34,13 @@ public class VehicleRegistrationVerificationService : IVehicleRegistrationVerifi
         if (string.IsNullOrWhiteSpace(request.FileUrl))
             throw new ArgumentException("Vehicle document URL is required.", nameof(request));
 
+        if (_documents is not null)
+        {
+            var image = await _documents.LoadAsync(null, request.FileUrl, cancellationToken);
+            using var bytes = new MemoryStream(image.Content);
+            var extension = image.ContentType == "image/png" ? ".png" : image.ContentType == "image/webp" ? ".webp" : ".jpg";
+            return await VerifyFileAsync(request, bytes, "registration" + extension, cancellationToken);
+        }
         using var downloadClient = _httpClientFactory.CreateClient();
         using var download = await downloadClient.GetAsync(request.FileUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
         download.EnsureSuccessStatusCode();
@@ -57,7 +66,7 @@ public class VehicleRegistrationVerificationService : IVehicleRegistrationVerifi
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or InvalidOperationException)
         {
-            _logger.LogWarning(ex, "Vehicle registration verification service is unavailable or returned an invalid response.");
+            _logger.LogWarning("Vehicle registration verification service is unavailable or returned an invalid response.");
             throw new AppException(ErrorCode.VEHICLE_DOCUMENT_VERIFICATION_FAILED);
         }
     }
@@ -99,8 +108,8 @@ public class VehicleRegistrationVerificationService : IVehicleRegistrationVerifi
 
         if (!response.IsSuccessStatusCode)
         {
-            _logger.LogWarning("AI vehicle verification returned {StatusCode}: {Body}", response.StatusCode, responseBody);
-            throw new HttpRequestException($"AI vehicle verification returned HTTP {response.StatusCode}: {responseBody}");
+            _logger.LogWarning("AI vehicle verification returned {StatusCode}", response.StatusCode);
+            throw new HttpRequestException($"AI vehicle verification returned HTTP {response.StatusCode}");
         }
 
         var result = JsonSerializer.Deserialize<VehicleRegistrationVerificationResult>(

@@ -19,6 +19,8 @@ using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 
+using MoveVN.Application.Modules.Vehicles.Services;
+
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSession documents, IDynamicPricingService pricing, IPromotionService promotions,
@@ -211,7 +213,7 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
     {
         if (slots.VehicleId is not > 0 || slots.StartAt == null || slots.EndAt == null || slots.EndAt <= slots.StartAt)
             throw Invalid("Báo giá cần xe, ngày nhận và ngày trả hợp lệ.");
-        var vehicle = await db.Vehicles.AsNoTracking().SingleOrDefaultAsync(x => x.Id == slots.VehicleId && x.Status == VehicleStatus.Approved, ct)
+        var vehicle = await db.Vehicles.PublicListings().AsNoTracking().SingleOrDefaultAsync(x => x.Id == slots.VehicleId, ct)
             ?? throw new AppException(ErrorCode.NOT_FOUND);
         DeliveryQuote? delivery = null;
         if (slots.PickupMode == "delivery")
@@ -348,7 +350,7 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
                 {
                     if (draft.PreviousTotal.HasValue && fresh.Total > draft.PreviousTotal && !request.AcceptPriceChange)
                         throw Invalid("Cần đồng ý giá mới trước khi đặt.");
-                    var vehicle = await db.Vehicles.AsNoTracking().SingleAsync(x => x.Id == slots.VehicleId, ct);
+                    var vehicle = await db.Vehicles.PublicListings().AsNoTracking().SingleAsync(x => x.Id == slots.VehicleId, ct);
                     var booking = await bookings.CreateAsync(new CreateBookingRequest {
                         QuoteId = fresh.QuoteId, VehicleId = slots.VehicleId!.Value, StartDate = slots.StartAt!.Value.UtcDateTime,
                         PickupAtVehicle = slots.PickupMode == "self_pickup",
@@ -470,7 +472,7 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
             throw Invalid("Thông tin quá dài.");
         if (slots.VehicleId.HasValue)
         {
-            var vehicle = await db.Vehicles.AsNoTracking().Include(x => x.Area).SingleOrDefaultAsync(x => x.Id == slots.VehicleId && x.Status == VehicleStatus.Approved, ct)
+            var vehicle = await db.Vehicles.PublicListings().AsNoTracking().Include(x => x.Area).SingleOrDefaultAsync(x => x.Id == slots.VehicleId, ct)
                 ?? throw new AppException(ErrorCode.NOT_FOUND);
             var state = JsonSerializer.Deserialize<ConversationState>(conversation.StateJson, AgentJson.Options) ?? new();
             var province = state.ActiveFilters["province"]?.GetValue<string>();

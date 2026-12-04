@@ -326,10 +326,10 @@ public class UploadNationalIdTests
         var result = await h.Upload();
         result.Status.Should().Be("Verified");
         result.NationalIdVerified.Should().BeTrue();
-        result.NextStep.Should().Be("BankInfo");
+        result.NextStep.Should().Be("DriverLicense");
         h.Profile.NationalIdVerified.Should().BeTrue();
         h.Profile.NationalIdHash.Should().Be(Sha256Hex("048209123456"));
-        h.App.Status.Should().Be("WaitingBankInfo");
+        h.App.Status.Should().Be("WaitingDriverLicense");
     }
 
     [Fact] // UTCID08

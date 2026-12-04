@@ -132,6 +132,15 @@ public static class ServiceCollectionExtensions
         services.AddScoped<DbInitializer>();
 
         services.AddSingleton<ICloudinaryService, CloudinaryService>();
+        services.AddScoped<MoveVN.Application.Modules.Documents.Interfaces.IDocumentUploadTicketService, DocumentUploadTicketService>();
+        services.AddScoped<MoveVN.Application.Modules.Documents.Interfaces.IDocumentImageStorage, CloudinaryDocumentImageStorage>();
+        services.AddHttpClient("DocumentMedia", client =>
+            {
+                client.Timeout = TimeSpan.FromSeconds(20);
+                client.MaxResponseContentBufferSize = 10 * 1024 * 1024;
+            })
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
         services.AddSingleton<IRedisLockService, RedisLockService>();
         services.AddSingleton<IDynamicPricingCache, UpstashDynamicPricingCache>();
         services.AddSingleton<IDriverLicenseUploadAttemptLimiter, RedisDriverLicenseUploadAttemptLimiter>();
@@ -187,7 +196,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IAdminUserActivityRepository, AdminUserActivityRepository>();
         services.AddScoped<IInspectionPdfGenerator, Services.InspectionPdfGenerator>();
         services.AddHttpClient<IInspectionPdfImageLoader, Services.InspectionPdfImageLoader>(client => client.Timeout = TimeSpan.FromSeconds(15))
-            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
         services.AddScoped<IContractRepository, ContractRepository>();
         services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IExtensionRequestRepository, MoveVN.Infrastructure.Persistence.Repositories.Contracts.ExtensionRequestRepository>();
         services.AddScoped<MoveVN.Application.Modules.Contracts.Interfaces.IContractPdfGenerator, Services.ContractPdfGenerator>();
@@ -218,7 +228,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantAiClient>(sp =>
             sp.GetRequiredService<Services.Assistant.HttpAssistantClient>());
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantRetrievalClient, Services.Assistant.PythonAssistantRetrievalClient>();
-        services.AddHttpClient("Assistant").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
+        services.AddHttpClient("Assistant").ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
+            .RemoveAllLoggers();
         services.AddScoped<IPaymentRepository, PaymentRepository>();
         services.AddScoped<IWalletRepository, WalletRepository>();
         services.AddScoped<IWithdrawalRepository, WithdrawalRepository>();

@@ -122,11 +122,19 @@ public class AssistantToolsTests
         {
             method.Name.Should().Be("GetVehicleDetailAsync");
             return Task.FromResult(new PublicVehicleDetailResponse { Id = 42, BrandName = "Example", LicensePlate = "private",
+                SeatCount = 5, Transmission = "CVT", FuelType = "Gasoline", BodyType = "Sedan",
+                EngineCapacity = "1.5L", Description = "Public vehicle description", Features = [new() { Name = "ABS" }],
                 Documents = [new VehicleDocumentResponse { FileUrl = "private" }] });
         });
         var result = await new AssistantTools(db, Proxy<IBookingService>(), vehicles).ExecuteAsync(1,
             new("vehicles.detail", JsonSerializer.SerializeToElement(new { id = 42 })), default);
         result.Data.GetProperty("id").GetInt64().Should().Be(42);
+        result.Data.GetProperty("seatCount").GetInt32().Should().Be(5);
+        result.Data.GetProperty("transmission").GetString().Should().Be("CVT");
+        result.Data.GetProperty("bodyType").GetString().Should().Be("Sedan");
+        result.Data.GetProperty("engineCapacity").GetString().Should().Be("1.5L");
+        result.Data.GetProperty("description").GetString().Should().Be("Public vehicle description");
+        result.Data.GetProperty("features")[0].GetString().Should().Be("ABS");
         result.Data.TryGetProperty("documents", out _).Should().BeFalse();
         result.Data.TryGetProperty("licensePlate", out _).Should().BeFalse();
     }

@@ -5,8 +5,10 @@ using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
+using MoveVN.Application.Common.Security;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
@@ -29,6 +31,7 @@ public class VehicleModerationService : IVehicleModerationService
     private readonly IImageDownloader _imageDownloader;
     private readonly IVehicleRegistrationVerificationService _registrationVerificationService;
     private readonly ILogger<VehicleModerationService> _logger;
+    private readonly IEncryptionService? _encryption;
 
     public VehicleModerationService(
         IVehicleCatalogRepository repository,
@@ -41,9 +44,11 @@ public class VehicleModerationService : IVehicleModerationService
         INotificationService notificationService,
         IImageDownloader imageDownloader,
         IVehicleRegistrationVerificationService registrationVerificationService,
-        ILogger<VehicleModerationService> logger)
+        ILogger<VehicleModerationService> logger,
+        IEncryptionService? encryption = null)
     {
         _repository = repository;
+        _encryption = encryption;
         _userRepository = userRepository;
         _logQueryService = logQueryService;
         _logService = logService;
@@ -315,7 +320,7 @@ public class VehicleModerationService : IVehicleModerationService
             {
                 ExpectedVehicleType = vehicle.VehicleType,
                 ExpectedLicensePlate = vehicle.LicensePlate,
-                FileUrl = document.FileUrl,
+                FileUrl = ReadDocument(document.FileUrl)!,
             }, cancellationToken);
         }
         catch (AppException)
@@ -345,6 +350,8 @@ public class VehicleModerationService : IVehicleModerationService
         vehicle.Status = VehicleStatus.Rejected;
         vehicle.RejectionReason = reason;
         await _repository.SaveChangesAsync(cancellationToken);
+        await BookingModerationNotifications.NotifyVehicleCustomersAsync(_repository.Bookings,
+            vehicle.Id, restricted: true, _notificationService, _logger, cancellationToken);
         await _uploadAttemptLimiter.RegisterFailureAsync(vehicle.OwnerId, cancellationToken);
         await LogManualDecisionAsync(vehicle, document, "Reject", "Reject", reason.Trim(), cancellationToken);
         await NotifyOwnerAsync(
@@ -442,6 +449,8 @@ public class VehicleModerationService : IVehicleModerationService
         vehicle.Status = VehicleStatus.Rejected;
         vehicle.RejectionReason = reason;
         await _repository.SaveChangesAsync(cancellationToken);
+        await BookingModerationNotifications.NotifyVehicleCustomersAsync(_repository.Bookings,
+            vehicle.Id, restricted: true, _notificationService, _logger, cancellationToken);
         await NotifyOwnerAsync(
             vehicle,
             null,
@@ -526,7 +535,7 @@ public class VehicleModerationService : IVehicleModerationService
             ActorUserId = _currentUserContext.UserId,
             Recommendation = recommendation,
             Message = message,
-            FilePublicId = document.FilePublicId,
+            FilePublicId = ReadDocument(document.FilePublicId),
             Response = new
             {
                 Status = document.VerificationStatus.ToString(),
@@ -536,13 +545,15 @@ public class VehicleModerationService : IVehicleModerationService
         }, cancellationToken);
     }
 
-    private static VehicleDocumentResponse ToVehicleDocumentResponse(VehicleDocument doc)
+    private string? ReadDocument(string? value) => _encryption is null ? value : _encryption.Decrypt(value);
+
+    private VehicleDocumentResponse ToVehicleDocumentResponse(VehicleDocument doc)
     {
         return new VehicleDocumentResponse
         {
             Id = doc.Id,
             DocType = doc.DocType,
-            FileUrl = doc.FileUrl,
+            FileUrl = DocumentImageLink.Vehicle(doc.Id),
             ExpiryDate = doc.ExpiryDate,
             Verified = doc.Verified,
             IsCurrent = doc.IsCurrent,
@@ -550,11 +561,11 @@ public class VehicleModerationService : IVehicleModerationService
             VerificationProvider = doc.VerificationProvider,
             ProcessedAt = doc.ProcessedAt,
             DecisionReason = doc.DecisionReason,
-            OcrLicensePlate = doc.OcrLicensePlate,
+            OcrLicensePlate = ReadDocument(doc.OcrLicensePlate),
             OcrBrand = doc.OcrBrand,
             OcrModel = doc.OcrModel,
-            OcrEngineNumber = doc.OcrEngineNumber,
-            OcrChassisNumber = doc.OcrChassisNumber,
+            OcrEngineNumber = ReadDocument(doc.OcrEngineNumber),
+            OcrChassisNumber = ReadDocument(doc.OcrChassisNumber),
             OcrConfidence = doc.OcrConfidence,
             CreatedAt = doc.CreatedAt
         };

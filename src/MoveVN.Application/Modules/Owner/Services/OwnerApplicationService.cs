@@ -474,7 +474,7 @@ public class OwnerApplicationService : IOwnerApplicationService
         if (attemptState.IsLocked)
         {
             throw new AppException(ErrorCode.NATIONAL_ID_UPLOAD_LOCKED, [
-                $"Báº¡n Ä‘Ã£ gá»­i áº£nh CCCD khÃ´ng Ä‘áº¡t quÃ¡ nhiá»u láº§n. Vui lÃ²ng thá»­ láº¡i sau {attemptState.LockedUntil:yyyy-MM-dd HH:mm:ss} UTC."
+                $"Bạn đã gửi ảnh CCCD không đạt quá nhiều lần. Vui lòng thử lại sau {attemptState.LockedUntil:yyyy-MM-dd HH:mm:ss} UTC."
             ]);
         }
 
@@ -533,16 +533,11 @@ public class OwnerApplicationService : IOwnerApplicationService
 
             var publicId = $"movevn/private/identity/{userId}/front";
 
-            if (existingRequest is not null && !string.IsNullOrWhiteSpace(existingRequest.FrontImagePublicId))
-            {
-                await _cloudinaryService.DeleteAsync(existingRequest.FrontImagePublicId, cancellationToken);
-            }
-
             using var frontForCloud = new MemoryStream(frontBytes);
             var frontUpload = await _cloudinaryService.UploadWithPublicIdAsync(frontForCloud, frontFileName, publicId, cancellationToken);
 
-            verificationRequest.FrontImagePublicId = frontUpload.PublicId;
-            verificationRequest.FrontImageUrl = frontUpload.Url;
+            verificationRequest.FrontImagePublicId = _encryption.ProtectDocument(frontUpload.PublicId)!;
+            verificationRequest.FrontImageUrl = _encryption.ProtectDocument(frontUpload.Url);
             verificationRequest.ExternalProvider = "AI_VERIFICATION";
             verificationRequest.ExternalResultJson = FieldProtector.ToStoredJson(_encryption, preVerifyResult.RawResponse);
             verificationRequest.Confidence = (decimal)preVerifyResult.Confidence;
@@ -596,13 +591,13 @@ public class OwnerApplicationService : IOwnerApplicationService
                     {
                         _logger.LogWarning("User {UserId} tried to change verified CCCD (old hash {OldHash}, new hash {NewHash})", userId, customerProfile.NationalIdHash, nationalIdHash);
                         verificationRequest.Status = "Rejected";
-                        verificationRequest.DecisionReason = "Báº¡n Ä‘Ã£ xÃ¡c thá»±c CCCD trÆ°á»›c Ä‘Ã³, khÃ´ng thá»ƒ thay Ä‘á»•i sang CCCD khÃ¡c.";
+                        verificationRequest.DecisionReason = "Bạn đã xác thực CCCD trước đó, không thể thay đổi sang CCCD khác.";
                         verificationRequest.ProcessedAt = DateTime.UtcNow;
                         _userRepository.UpdateVerificationRequest(verificationRequest);
                         application.UpdatedAt = DateTime.UtcNow;
                         _userRepository.UpdateOwnerApplication(application);
                         await _unitOfWork.SaveChangesAsync(cancellationToken);
-                        throw new AppException(ErrorCode.OWNER_NATIONAL_ID_DUPLICATED, ["Báº¡n Ä‘Ã£ xÃ¡c thá»±c CCCD trÆ°á»›c Ä‘Ã³, khÃ´ng thá»ƒ thay Ä‘á»•i sang CCCD khÃ¡c."]);
+                        throw new AppException(ErrorCode.OWNER_NATIONAL_ID_DUPLICATED, ["Bạn đã xác thực CCCD trước đó, không thể thay đổi sang CCCD khác."]);
                     }
 
                     verificationRequest.Status = "Verified";
@@ -611,7 +606,7 @@ public class OwnerApplicationService : IOwnerApplicationService
                     customerProfile.NationalId = _encryption.Encrypt(preVerifyResult.NationalId);
                     customerProfile.NationalIdHash = nationalIdHash;
                     customerProfile.NationalIdMasked = MaskNationalId(preVerifyResult.NationalId);
-                    customerProfile.VerifiedFullName = preVerifyResult.FullName is { Length: > 0 } ? preVerifyResult.FullName.Trim() : null;
+                    customerProfile.VerifiedFullName = _encryption.ProtectDocument(preVerifyResult.FullName is { Length: > 0 } ? preVerifyResult.FullName.Trim() : null);
                     if (preVerifyResult.DateOfBirth.HasValue)
                         customerProfile.DateOfBirth = DateOnly.FromDateTime(preVerifyResult.DateOfBirth.Value);
                     customerProfile.Address = _encryption.Encrypt(preVerifyResult.Address);
@@ -751,7 +746,7 @@ public class OwnerApplicationService : IOwnerApplicationService
                 Flags = result.Flags,
                 OcrConfidence = (decimal)result.Confidence,
                 Message = request.DecisionReason,
-                FilePublicId = request.FrontImagePublicId,
+                FilePublicId = _encryption.Decrypt(request.FrontImagePublicId),
             }, cancellationToken);
         }
         catch (Exception ex)

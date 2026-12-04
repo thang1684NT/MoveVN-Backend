@@ -100,10 +100,11 @@ public partial class PaymentServiceWalletDepositTests
         AppDbContext ctx, decimal balance, decimal deposit, DateTime? startDate = null)
     {
         ctx.Users.AddRange(
-            new User { Id = 701, Email = "cust@test.com", FullName = "Wallet Customer" },
-            new User { Id = 702, Email = "own@test.com", FullName = "Wallet Owner" });
+            new User { Id = 701, Status = "Active", Email = "cust@test.com", FullName = "Wallet Customer" },
+            new User { Id = 702, Status = "Active", Email = "own@test.com", FullName = "Wallet Owner" });
         await ctx.SaveChangesAsync();
 
+        await BookingPostgresFixture.SeedApprovedVehicleAsync(ctx, 9001, 702);
         await ctx.Wallets.AddAsync(new Wallet { UserId = 701, Balance = balance });
         await ctx.SaveChangesAsync();
 

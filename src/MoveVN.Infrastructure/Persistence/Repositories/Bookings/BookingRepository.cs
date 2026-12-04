@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Modules.Bookings.DTOs;
+using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Domain.Enums;
@@ -20,6 +21,9 @@ public class BookingRepository : IBookingRepository
     {
         _context = context;
     }
+
+    public Task<BookingRestriction> GetRestrictionAsync(Booking booking, CancellationToken ct)
+        => BookingRestrictionQuery.GetAsync(_context, booking, ct);
 
     public Task<bool> HasOpenSupportAsync(long bookingId, CancellationToken cancellationToken = default)
         => _context.SupportTickets.AnyAsync(t => t.BookingId == bookingId && (t.Status == "Open" || t.Status == "InProgress"), cancellationToken);

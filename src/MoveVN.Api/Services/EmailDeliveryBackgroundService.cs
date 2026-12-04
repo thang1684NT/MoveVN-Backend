@@ -96,8 +96,11 @@ public class EmailDeliveryBackgroundService : BackgroundService
     internal async Task RecoverPendingNotificationsAsync(CancellationToken ct)
     {
         using var scope = _scopeFactory.CreateScope();
+        // Hosts without the notification module (including focused unit-test hosts) simply
+        // have nothing to recover. Production registers this service with NotificationService.
+        var recovery = scope.ServiceProvider.GetService<INotificationEmailRecovery>();
+        if (recovery is null) return;
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-        var recovery = scope.ServiceProvider.GetRequiredService<INotificationEmailRecovery>();
         // Only newly-created notifications opt in. Never resend historical email after deployment.
         var pending = await db.Notifications.AsNoTracking().Where(item => item.EmailQueuePending)
             .OrderBy(item => item.Id).Select(item => new { item.Id, item.UserId }).Take(BatchSize).ToListAsync(ct);

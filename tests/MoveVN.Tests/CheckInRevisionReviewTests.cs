@@ -65,7 +65,7 @@ public partial class BookingServiceStaffCheckInTests
         using var image = new MemoryStream([1, 2, 3]);
         var updated = await service.CreateCheckInReportAsync(BookingId, OwnerId, new() {
             ExpectedVersion = 2, OdometerKm = 1400, FuelLevel = "75%",
-            Images = [new() { FileName = "new.jpg", Content = image }]
+            Images = [new() { FileName = "new.jpg", Content = image, CapturedAt = DateTime.UtcNow }]
         });
         updated.Id.Should().Be(original.Id);
         updated.Version.Should().Be(3);

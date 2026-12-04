@@ -26,6 +26,13 @@ public class CreateBookingRequest
     public long? VoucherClaimId { get; set; }
 }
 
+public sealed record BookingVehicleDetails(
+    short Year,
+    string? VariantName,
+    string? LicensePlate,
+    bool IsPublicListing,
+    IReadOnlyList<string> ImageUrls);
+
 public class BookingResponse
 {
     public decimal ExternalPendingSurchargeAmount { get; set; }
@@ -41,6 +48,7 @@ public class BookingResponse
     public string? VehicleName { get; set; }
     public string? VehicleType { get; set; }
     public string? VehicleImage { get; set; }
+    public BookingVehicleDetails? VehicleDetails { get; set; }
     public long OwnerId { get; set; }
     public string? OwnerName { get; set; }
     public DateTime StartDate { get; set; }
@@ -72,6 +80,10 @@ public class BookingResponse
     public string? ReturnAddress { get; set; }
     public string? CustomerNote { get; set; }
     public string Status { get; set; } = string.Empty;
+    public string? RestrictionReason { get; set; }
+    public string? RestrictionCode { get; set; }
+    public bool CanCancelForRestriction { get; set; }
+    public bool IsCustomerRestricted { get; set; }
     public bool CanCheckInNow { get; set; }
     public DateTime CheckInOpensAt { get; set; }
     public string? CheckInUnavailableReason { get; set; }
@@ -171,11 +183,21 @@ public sealed record OwnerFinancialAlerts(int HeldBookings, int OutstandingSurch
 
 public class CancelBookingRequest
 {
-    [System.Text.Json.Serialization.JsonIgnore]
     public decimal? ExpectedRefundAmount { get; set; }
-    [System.Text.Json.Serialization.JsonIgnore]
     public decimal? ExpectedForfeitedAmount { get; set; }
     public string? Reason { get; set; }
+}
+
+public class ResolveRestrictedBookingRequest
+{
+    public string Reason { get; set; } = string.Empty;
+    public bool CustomerFault { get; set; }
+}
+
+public class StaffConfirmCheckoutRequest
+{
+    public int ExpectedVersion { get; set; }
+    public string Reason { get; set; } = string.Empty;
 }
 
 public class StaffCheckInRequest

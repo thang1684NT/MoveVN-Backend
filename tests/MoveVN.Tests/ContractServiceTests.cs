@@ -189,13 +189,13 @@ public partial class ContractServiceTests
             => VerifyPinAsync(0, pinCode, cancellationToken);
         public Task<ViewDocumentPlaintextResponse> VerifyPinAndViewDocumentAsync(VerifyPinViewDocumentRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
-        public Task RequestForgotPinOtpAsync(ForgotPinRequestOtpRequest request, CancellationToken cancellationToken = default)
+        public Task RequestForgotPinOtpAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task ResetPinAsync(ForgotPinResetRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
     }
 
-    private static (AppDbContext Context, ContractService Service, FakeOtpService Otp, FakeEmailSender Email, FakeNotificationService Notifications, FakeContractAuditLogService Audit) CreateService(string bookingStatus = "Approved", IPayOsService? payOsService = null)
+    private static (AppDbContext Context, ContractService Service, FakeOtpService Otp, FakeEmailSender Email, FakeNotificationService Notifications, FakeContractAuditLogService Audit) CreateService(string bookingStatus = "Approved", IPayOsService? payOsService = null, IEncryptionService? encryption = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -223,7 +223,7 @@ public partial class ContractServiceTests
             notifications,
             new FakeContractViewGrantService(),
             new FakePinService(),
-            new FakeEncryptionService(),
+            encryption ?? new FakeEncryptionService(),
             audit,
             new FakeAuditLogService(),
             payOsService);

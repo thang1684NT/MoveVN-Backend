@@ -1,6 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.RateLimiting;
+using Microsoft.EntityFrameworkCore;
+using MoveVN.Application.Common.Errors;
+using MoveVN.Application.Common.Exceptions;
+using MoveVN.Application.Modules.Vehicles.Services;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
@@ -220,7 +224,16 @@ public class PublicVehiclesController : BaseApiController
             }
         };
 
-        return Success(await _aiVehicleSearchClient.SearchVehiclesAsync(aiRequest, cancellationToken));
+        var result = await _aiVehicleSearchClient.SearchVehiclesAsync(aiRequest, cancellationToken);
+        var candidateIds = result.Items.Select(item => item.VehicleId).ToArray();
+        if (candidateIds.Length > 0)
+        {
+            var visibleIds = await _vehicleCatalogRepository.Vehicles.PublicListings()
+                .Where(v => candidateIds.Contains(v.Id)).Select(v => v.Id).ToListAsync(cancellationToken);
+            var visible = visibleIds.ToHashSet();
+            result.Items.RemoveAll(item => !visible.Contains(item.VehicleId));
+        }
+        return Success(result);
     }
 
     [HttpGet("{id}/availability")]
@@ -228,6 +241,7 @@ public class PublicVehiclesController : BaseApiController
         long id,
         CancellationToken cancellationToken = default)
     {
+        await EnsurePublicVehicleAsync(id, cancellationToken);
         var periods = await _vehicleCatalogRepository.GetVehicleBusyPeriodsAsync(id, cancellationToken);
         return Success(new VehicleAvailabilityResponse { VehicleId = id, BusyPeriods = periods });
     }
@@ -238,6 +252,7 @@ public class PublicVehiclesController : BaseApiController
         PricingQuoteRequest request,
         CancellationToken cancellationToken = default)
     {
+        await EnsurePublicVehicleAsync(id, cancellationToken);
         var result = await _dynamicPricingService.CreateQuoteAsync(
             id,
             request.StartDateTime,
@@ -245,6 +260,12 @@ public class PublicVehiclesController : BaseApiController
             persistQuote: true,
             cancellationToken);
         return Success(result);
+    }
+
+    private async Task EnsurePublicVehicleAsync(long id, CancellationToken ct)
+    {
+        if (!await _vehicleCatalogRepository.Vehicles.PublicListings().AnyAsync(v => v.Id == id, ct))
+            throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
     }
 
     [HttpGet("{id}")]
