@@ -69,11 +69,10 @@ public class UserSecurityController : BaseApiController
 
     [HttpPost("pin/forgot/request-otp")]
     public async Task<ActionResult<ApiResponse<bool>>> RequestForgotPinOtp(
-        [FromBody] ForgotPinRequestOtpRequest request,
         CancellationToken cancellationToken)
     {
-        await _pinService.RequestForgotPinOtpAsync(request, cancellationToken);
-        return Success(true, "Mã OTP đặt lại mã PIN đã được gửi tới email của bạn.");
+        await _pinService.RequestForgotPinOtpAsync(cancellationToken);
+        return Success(true, "Yêu cầu gửi mã OTP đặt lại mã PIN đã được tiếp nhận.");
     }
 
     [HttpPost("pin/forgot/reset")]

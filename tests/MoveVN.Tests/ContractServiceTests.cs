@@ -189,7 +189,7 @@ public partial class ContractServiceTests
             => VerifyPinAsync(0, pinCode, cancellationToken);
         public Task<ViewDocumentPlaintextResponse> VerifyPinAndViewDocumentAsync(VerifyPinViewDocumentRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
-        public Task RequestForgotPinOtpAsync(ForgotPinRequestOtpRequest request, CancellationToken cancellationToken = default)
+        public Task RequestForgotPinOtpAsync(CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
         public Task ResetPinAsync(ForgotPinResetRequest request, CancellationToken cancellationToken = default)
             => throw new NotSupportedException();
