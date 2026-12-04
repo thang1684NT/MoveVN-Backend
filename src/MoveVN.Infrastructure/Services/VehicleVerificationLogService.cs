@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MoveVN.Application.Common.Interfaces;
@@ -29,6 +30,7 @@ public class VehicleVerificationLogService : IVehicleVerificationLogService
 
         try
         {
+            var encryption = _serviceProvider.GetRequiredService<IEncryptionService>();
             await context.VehicleVerificationLogs.InsertOneAsync(new VehicleVerificationLogDocument
             {
                 VehicleId = entry.VehicleId,
@@ -36,24 +38,24 @@ public class VehicleVerificationLogService : IVehicleVerificationLogService
                 OwnerId = entry.OwnerId,
                 Provider = entry.Provider,
                 DocumentType = entry.DocumentType,
-                Request = ToBson(entry.Request),
-                Response = ToBson(entry.Response),
+                Request = VerificationLogPayloadProtector.Store(entry.Request, encryption),
+                Response = VerificationLogPayloadProtector.Store(entry.Response, encryption),
                 Recommendation = entry.Recommendation,
                 Flags = entry.Flags,
                 OcrConfidence = entry.OcrConfidence,
-                Message = entry.Message,
-                ErrorMessage = entry.ErrorMessage,
+                Message = VerificationLogPayloadProtector.StoreField(entry.Message, encryption),
+                ErrorMessage = VerificationLogPayloadProtector.StoreField(entry.ErrorMessage, encryption),
                 Action = entry.Action,
                 ActorUserId = entry.ActorUserId,
-                FilePublicId = entry.FilePublicId,
+                FilePublicId = new DocumentReferenceProtector(_serviceProvider.GetRequiredService<IConfiguration>()).ProtectForWrite(entry.FilePublicId),
                 FileDeletedAt = entry.FileDeletedAt,
-                DeletionReason = entry.DeletionReason,
+                DeletionReason = VerificationLogPayloadProtector.StoreField(entry.DeletionReason, encryption),
                 CreatedAt = DateTime.UtcNow
             }, cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to log vehicle verification result to MongoDB for vehicle {VehicleId}", entry.VehicleId);
+            _logger.LogWarning("Failed to log vehicle verification result to MongoDB for vehicle {VehicleId}", entry.VehicleId);
         }
     }
 

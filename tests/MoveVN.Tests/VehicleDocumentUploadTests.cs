@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
@@ -10,11 +11,33 @@ using MoveVN.Application.Modules.Vehicles.Services;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
+using MoveVN.Infrastructure.Services;
 
 namespace MoveVN.Tests;
 
 public class VehicleDocumentUploadTests
 {
+    [Fact]
+    public async Task Accepted_document_is_stored_encrypted_and_returned_readable()
+    {
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ENCRYPTION_KEY"] = "test-key",
+            ["ENCRYPTION_WRITE_GCM"] = "true"
+        }).Build();
+        var encryption = new AesEncryptionService(configuration);
+        await using var fixture = new Fixture("Pass", encryption);
+        var response = await fixture.UploadAsync();
+        var stored = Assert.Single(fixture.Context.VehicleDocuments.AsNoTracking());
+        Assert.StartsWith("mvn2:", stored.FileUrl);
+        Assert.StartsWith("mvn2:", stored.FilePublicId);
+        Assert.Equal("https://example.com/cavet.png", encryption.Decrypt(stored.FileUrl));
+        Assert.Equal("cloud-public-id", encryption.Decrypt(stored.FilePublicId));
+        // The API returns an authenticated backend path, never the provider URL or public id.
+        Assert.Equal($"/api/documents/vehicles/{stored.Id}", Assert.Single(response.Documents).FileUrl);
+        Assert.DoesNotContain("example.com", Assert.Single(response.Documents).FileUrl);
+    }
+
     [Theory]
     [InlineData("Pass", "Verified")]
     [InlineData("ManualReview", "ManualReview")]
@@ -455,7 +478,7 @@ public class VehicleDocumentUploadTests
         public FakeUnitOfWork UnitOfWork { get; }
         public VehicleService Service { get; }
 
-        public Fixture(string recommendation)
+        public Fixture(string recommendation, IEncryptionService? encryption = null)
         {
             Context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
                 .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
@@ -478,7 +501,7 @@ public class VehicleDocumentUploadTests
             Ai = new FakeAi(recommendation, Cloud);
             UnitOfWork = new FakeUnitOfWork(Context);
             Service = new VehicleService(new VehicleCatalogRepository(Context), new FakePricing(), Cloud, Ai,
-                Logs, Limiter, null!, Receipts, UnitOfWork, DescriptionAi, null!);
+                Logs, Limiter, null!, Receipts, UnitOfWork, DescriptionAi, null!, encryption: encryption);
         }
 
         public static CreateVehicleRequest CreateRequest() => new()
@@ -659,6 +682,12 @@ public class VehicleDocumentUploadTests
         {
             DeletedPublicIds.Add(publicId);
             return Task.CompletedTask;
+        }
+
+        public Task<bool> TryDeleteDocumentAsync(string? publicId, string? reference, CancellationToken cancellationToken = default)
+        {
+            if (!string.IsNullOrEmpty(publicId)) DeletedPublicIds.Add(publicId);
+            return Task.FromResult(true);
         }
     }
 

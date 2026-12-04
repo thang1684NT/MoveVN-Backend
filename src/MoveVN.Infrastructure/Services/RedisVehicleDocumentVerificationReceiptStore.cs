@@ -10,12 +10,14 @@ namespace MoveVN.Infrastructure.Services;
 public sealed class RedisVehicleDocumentVerificationReceiptStore : IVehicleDocumentVerificationReceiptStore
 {
     private const int ReceiptLifetimeSeconds = 10 * 60;
+    private readonly IEncryptionService? _encryption;
     private readonly IConfiguration _configuration;
     private readonly IHttpClientFactory _httpClientFactory;
 
-    public RedisVehicleDocumentVerificationReceiptStore(IConfiguration configuration, IHttpClientFactory httpClientFactory)
+    public RedisVehicleDocumentVerificationReceiptStore(IConfiguration configuration, IHttpClientFactory httpClientFactory, IEncryptionService? encryption = null)
     {
         _configuration = configuration;
+        _encryption = encryption;
         _httpClientFactory = httpClientFactory;
     }
 
@@ -24,6 +26,7 @@ public sealed class RedisVehicleDocumentVerificationReceiptStore : IVehicleDocum
         var verificationId = Guid.NewGuid().ToString("N");
         receipt.ExpiresAt = DateTime.UtcNow.AddSeconds(ReceiptLifetimeSeconds);
         var value = JsonSerializer.Serialize(receipt);
+        value = _encryption?.ProtectDocument(value) ?? value;
         var result = await SendCommandAsync(
             ["SET", RedisKeys.VehicleDocumentVerificationReceipt(verificationId), value, "EX", ReceiptLifetimeSeconds, "NX"],
             cancellationToken);
@@ -45,7 +48,7 @@ public sealed class RedisVehicleDocumentVerificationReceiptStore : IVehicleDocum
 
         var result = await SendCommandAsync([command, RedisKeys.VehicleDocumentVerificationReceipt(verificationId)], cancellationToken);
         return result.ValueKind == JsonValueKind.String
-            ? JsonSerializer.Deserialize<VehicleDocumentVerificationReceipt>(result.GetString()!)
+            ? JsonSerializer.Deserialize<VehicleDocumentVerificationReceipt>(_encryption?.Decrypt(result.GetString()) ?? result.GetString()!)
             : null;
     }
 

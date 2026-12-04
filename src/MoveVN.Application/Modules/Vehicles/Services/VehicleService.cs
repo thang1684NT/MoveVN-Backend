@@ -8,6 +8,7 @@ using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
+using MoveVN.Application.Common.Security;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Ai.DTOs;
 using MoveVN.Application.Modules.VehiclePricings.DTOs;
@@ -35,6 +36,7 @@ public class VehicleService : IVehicleService
     private readonly IAzureTranslatorClient _translatorClient;
     private readonly INotificationService? _notifications;
     private readonly ILogger<VehicleService>? _logger;
+    private readonly IEncryptionService? _encryption;
 
     public VehicleService(
         IVehicleCatalogRepository repository,
@@ -49,9 +51,11 @@ public class VehicleService : IVehicleService
         IAiVehicleSearchClient aiVehicleSearchClient,
         IAzureTranslatorClient translatorClient,
         INotificationService? notifications = null,
-        ILogger<VehicleService>? logger = null)
+        ILogger<VehicleService>? logger = null,
+        IEncryptionService? encryption = null)
     {
         _repository = repository;
+        _encryption = encryption;
         _pricingCalculator = pricingCalculator;
         _translatorClient = translatorClient;
         _notifications = notifications;
@@ -455,8 +459,8 @@ public class VehicleService : IVehicleService
                 {
                     VehicleId = vehicleId,
                     DocType = "Registration",
-                    FileUrl = upload.Url,
-                    FilePublicId = upload.PublicId,
+                    FileUrl = ProtectDocument(upload.Url)!,
+                    FilePublicId = ProtectDocument(upload.PublicId),
                     IsCurrent = true,
                     CreatedAt = DateTime.UtcNow
                 };
@@ -469,7 +473,7 @@ public class VehicleService : IVehicleService
         {
             try
             {
-                await _cloudinaryService.DeleteAsync(upload.PublicId, CancellationToken.None);
+                await _cloudinaryService.TryDeleteDocumentAsync(upload.PublicId, upload.Url, CancellationToken.None);
             }
             catch
             {
@@ -663,8 +667,8 @@ public class VehicleService : IVehicleService
         {
             VehicleId = vehicle.Id,
             DocType = "Registration",
-            FileUrl = upload.Url,
-            FilePublicId = upload.PublicId,
+            FileUrl = ProtectDocument(upload.Url)!,
+            FilePublicId = ProtectDocument(upload.PublicId),
             IsCurrent = true,
             CreatedAt = DateTime.UtcNow
         };
@@ -686,7 +690,7 @@ public class VehicleService : IVehicleService
             Flags = verificationResult.Flags,
             OcrConfidence = verificationResult.OcrConfidence,
             Message = verificationResult.Message,
-            FilePublicId = document.FilePublicId
+            FilePublicId = ReadDocument(document.FilePublicId)
         }, cancellationToken);
 
         if (document.VerificationStatus == VehicleDocumentVerificationStatus.Verified)
@@ -878,18 +882,18 @@ public class VehicleService : IVehicleService
         await _repository.SaveChangesAsync(cancellationToken);
     }
 
-    private static void ApplyVerificationResult(
+    private void ApplyVerificationResult(
         Vehicle vehicle,
         VehicleDocument document,
         VehicleRegistrationVerificationResult result)
     {
         document.VerificationProvider = "AI_VERIFICATION";
         document.ProcessedAt = DateTime.UtcNow;
-        document.OcrLicensePlate = result.Extracted.LicensePlate;
+        document.OcrLicensePlate = ProtectDocument(result.Extracted.LicensePlate);
         document.OcrBrand = result.Extracted.Brand;
         document.OcrModel = result.Extracted.Model;
-        document.OcrEngineNumber = result.Extracted.EngineNumber;
-        document.OcrChassisNumber = result.Extracted.ChassisNumber;
+        document.OcrEngineNumber = ProtectDocument(result.Extracted.EngineNumber);
+        document.OcrChassisNumber = ProtectDocument(result.Extracted.ChassisNumber);
         document.OcrConfidence = result.OcrConfidence;
         document.DecisionReason = result.Message ?? BuildDecisionReason(result);
 
@@ -956,13 +960,16 @@ public class VehicleService : IVehicleService
         }
     }
 
-    private static VehicleDocumentResponse ToVehicleDocumentResponse(VehicleDocument doc)
+    private string? ProtectDocument(string? value) => _encryption is null ? value : _encryption.ProtectDocument(value);
+    private string? ReadDocument(string? value) => _encryption is null ? value : _encryption.Decrypt(value);
+
+    private VehicleDocumentResponse ToVehicleDocumentResponse(VehicleDocument doc)
     {
         return new VehicleDocumentResponse
         {
             Id = doc.Id,
             DocType = doc.DocType,
-            FileUrl = doc.FileUrl,
+            FileUrl = DocumentImageLink.Vehicle(doc.Id),
             ExpiryDate = doc.ExpiryDate,
             Verified = doc.Verified,
             IsCurrent = doc.IsCurrent,
@@ -970,11 +977,11 @@ public class VehicleService : IVehicleService
             VerificationProvider = doc.VerificationProvider,
             ProcessedAt = doc.ProcessedAt,
             DecisionReason = doc.DecisionReason,
-            OcrLicensePlate = doc.OcrLicensePlate,
+            OcrLicensePlate = ReadDocument(doc.OcrLicensePlate),
             OcrBrand = doc.OcrBrand,
             OcrModel = doc.OcrModel,
-            OcrEngineNumber = doc.OcrEngineNumber,
-            OcrChassisNumber = doc.OcrChassisNumber,
+            OcrEngineNumber = ReadDocument(doc.OcrEngineNumber),
+            OcrChassisNumber = ReadDocument(doc.OcrChassisNumber),
             OcrConfidence = doc.OcrConfidence,
             CreatedAt = doc.CreatedAt
         };
@@ -988,16 +995,17 @@ public class VehicleService : IVehicleService
         {
             try
             {
-                await _cloudinaryService.DeleteAsync(document.FilePublicId!, cancellationToken);
                 document.DeletedAt = DateTime.UtcNow;
                 document.DeleteReason = "Replaced by verified document";
+                await _repository.SaveChangesAsync(cancellationToken);
+                var physicallyDeleted = await _cloudinaryService.TryDeleteDocumentAsync(document.FilePublicId, document.FileUrl, cancellationToken);
 
                 await _vehicleVerificationLogService.LogAsync(new VehicleVerificationLogEntry
                 {
                     VehicleId = document.VehicleId,
                     VehicleDocumentId = document.Id,
-                    FilePublicId = document.FilePublicId,
-                    FileDeletedAt = document.DeletedAt,
+                    FilePublicId = ReadDocument(document.FilePublicId),
+                    FileDeletedAt = physicallyDeleted ? document.DeletedAt : null,
                     DeletionReason = document.DeleteReason
                 }, cancellationToken);
             }

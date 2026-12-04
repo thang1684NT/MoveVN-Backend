@@ -21,6 +21,22 @@ public class PostManagementController : BaseApiController
         _currentUser = currentUser;
     }
 
+    [HttpPost("documents")]
+    [RequestSizeLimit(11 * 1024 * 1024)]
+    public async Task<ActionResult<ApiResponse<object>>> UploadDocument(
+        IFormFile file,
+        [FromServices] MoveVN.Application.Modules.Documents.Interfaces.IDocumentUploadTicketService tickets,
+        CancellationToken cancellationToken)
+    {
+        if (file is null || file.Length is <= 0 or > 10 * 1024 * 1024
+            || !new[] { ".jpg", ".jpeg", ".png", ".webp" }.Contains(Path.GetExtension(file.FileName).ToLowerInvariant()))
+            return BadRequest(ApiResponse<object>.Failed("VALIDATION_ERROR", "Document must be a JPG, PNG or WebP image under 10MB."));
+        await using var stream = file.OpenReadStream();
+        var ticket = await tickets.UploadAsync(stream, file.FileName, cancellationToken);
+        Response.Headers.CacheControl = "private, no-store";
+        return Success<object>(new { ticket });
+    }
+
     [HttpGet("stats")]
     public async Task<ActionResult<ApiResponse<AdminPostStatsResponse>>> GetStats([FromQuery] int days = 30,
         [FromQuery] string? vehicleType = null, CancellationToken cancellationToken = default)

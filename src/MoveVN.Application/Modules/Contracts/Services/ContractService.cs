@@ -128,7 +128,7 @@ public class ContractService : IContractService
             SentAt = now,
         };
 
-        contract.DataSnapshotJson = JsonSerializer.Serialize(BuildSnapshot(source, contract), SnapshotJsonOptions);
+        contract.DataSnapshotJson = _encryptionService.ProtectDocument(JsonSerializer.Serialize(BuildSnapshot(source, contract), SnapshotJsonOptions))!;
 
         await _contractRepository.AddAsync(contract, cancellationToken);
         await _contractRepository.SaveChangesAsync(cancellationToken);
@@ -166,7 +166,7 @@ public class ContractService : IContractService
 
             var previousSnapshot = string.IsNullOrWhiteSpace(previous.DataSnapshotJson)
                 ? null
-                : JsonSerializer.Deserialize<ContractSnapshot>(previous.DataSnapshotJson, SnapshotJsonOptions);
+                : JsonSerializer.Deserialize<ContractSnapshot>(_encryptionService.Decrypt(previous.DataSnapshotJson)!, SnapshotJsonOptions);
             if (previousSnapshot is null)
                 throw new ValidationException(["Không thể đọc nội dung hợp đồng hiện tại."]);
 
@@ -212,7 +212,7 @@ public class ContractService : IContractService
 
             var snapshot = BuildExtensionSnapshot(previousSnapshot, contract, additionalDays);
             snapshot.PreviousContractStatus = previous.Status;
-            contract.DataSnapshotJson = JsonSerializer.Serialize(snapshot, SnapshotJsonOptions);
+            contract.DataSnapshotJson = _encryptionService.ProtectDocument(JsonSerializer.Serialize(snapshot, SnapshotJsonOptions))!;
 
             // Phiên bản cũ bị thay thế (Superseded) khi phiên bản mới được tạo, dù bản cũ đã ký (Active) hay chưa ký (Overdue).
             previous.Status = ContractStatus.Superseded;
@@ -222,7 +222,7 @@ public class ContractService : IContractService
             ExtensionDepositResult? depositResult = null;
             if (booking is not null)
             {
-                var extensionSnapshot = JsonSerializer.Deserialize<ContractSnapshot>(contract.DataSnapshotJson, SnapshotJsonOptions) ?? previousSnapshot;
+                var extensionSnapshot = JsonSerializer.Deserialize<ContractSnapshot>(_encryptionService.Decrypt(contract.DataSnapshotJson)!, SnapshotJsonOptions) ?? previousSnapshot;
                 booking.EndDate = extensionSnapshot.Schedule.EndDate;
                 booking.TotalDays = extensionSnapshot.Schedule.TotalDays;
                 booking.BasePrice = extensionSnapshot.Money.BasePrice;
@@ -252,7 +252,7 @@ public class ContractService : IContractService
 
                 depositResult = await ApplyExtensionDepositAsync(booking, extensionSnapshot, previousSnapshot, contract, now, cancellationToken);
                 extensionSnapshot.Money.DepositAmount = booking.DepositAmount;
-                contract.DataSnapshotJson = JsonSerializer.Serialize(extensionSnapshot, SnapshotJsonOptions);
+                contract.DataSnapshotJson = _encryptionService.ProtectDocument(JsonSerializer.Serialize(extensionSnapshot, SnapshotJsonOptions))!;
             }
 
             await _contractRepository.AddAsync(contract, cancellationToken);
@@ -420,7 +420,7 @@ public class ContractService : IContractService
 
             var previousSnapshot = string.IsNullOrWhiteSpace(previous.DataSnapshotJson)
                 ? null
-                : JsonSerializer.Deserialize<ContractSnapshot>(previous.DataSnapshotJson, SnapshotJsonOptions);
+                : JsonSerializer.Deserialize<ContractSnapshot>(_encryptionService.Decrypt(previous.DataSnapshotJson)!, SnapshotJsonOptions);
             if (previousSnapshot is null)
                 return false;
 
@@ -540,7 +540,7 @@ public class ContractService : IContractService
             contract.UpdatedAt = now;
             _contractRepository.Update(contract);
 
-            var cancelledSnapshot = JsonSerializer.Deserialize<ContractSnapshot>(contract.DataSnapshotJson, SnapshotJsonOptions);
+            var cancelledSnapshot = JsonSerializer.Deserialize<ContractSnapshot>(_encryptionService.Decrypt(contract.DataSnapshotJson)!, SnapshotJsonOptions);
             previous.Status = cancelledSnapshot?.PreviousContractStatus ??
                 (previous.OwnerSignStatus == ContractSignStatus.Signed && previous.CustomerSignStatus == ContractSignStatus.Signed
                     ? ContractStatus.Active : ContractStatus.Overdue);
@@ -575,7 +575,7 @@ public class ContractService : IContractService
     {
         var snapshot = string.IsNullOrWhiteSpace(contract.DataSnapshotJson)
             ? null
-            : JsonSerializer.Deserialize<ContractSnapshot>(contract.DataSnapshotJson, SnapshotJsonOptions);
+            : JsonSerializer.Deserialize<ContractSnapshot>(_encryptionService.Decrypt(contract.DataSnapshotJson)!, SnapshotJsonOptions);
         if (snapshot is null)
             return;
 
@@ -632,7 +632,7 @@ public class ContractService : IContractService
     {
         var snapshot = string.IsNullOrWhiteSpace(contract.DataSnapshotJson)
             ? null
-            : JsonSerializer.Deserialize<ContractSnapshot>(contract.DataSnapshotJson, SnapshotJsonOptions);
+            : JsonSerializer.Deserialize<ContractSnapshot>(_encryptionService.Decrypt(contract.DataSnapshotJson)!, SnapshotJsonOptions);
         if (snapshot is null)
             return;
 
@@ -1170,11 +1170,11 @@ public class ContractService : IContractService
         return (contract, email);
     }
 
-    private static ContractContentDto BuildContent(Contract contract)
+    private ContractContentDto BuildContent(Contract contract)
     {
         var snapshot = string.IsNullOrWhiteSpace(contract.DataSnapshotJson)
             ? null
-            : JsonSerializer.Deserialize<ContractSnapshot>(contract.DataSnapshotJson, SnapshotJsonOptions);
+            : JsonSerializer.Deserialize<ContractSnapshot>(_encryptionService.Decrypt(contract.DataSnapshotJson)!, SnapshotJsonOptions);
 
         return new ContractContentDto
         {
@@ -1223,19 +1223,19 @@ public class ContractService : IContractService
                 Email = source.Owner?.Email,
                 NationalId = DecryptValue(_encryptionService, source.OwnerProfile?.NationalId),
                 NationalIdMasked = source.OwnerProfile?.NationalIdMasked,
-                Address = source.OwnerProfile?.Address,
+                Address = _encryptionService.Decrypt(source.OwnerProfile?.Address),
             },
             Customer = new ContractPartyInfo
             {
                 UserId = booking.CustomerId,
-                FullName = source.CustomerProfile?.VerifiedFullName
+                FullName = _encryptionService.Decrypt(source.CustomerProfile?.VerifiedFullName)
                     ?? source.Customer?.FullName
                     ?? string.Empty,
                 Phone = source.Customer?.Phone,
                 Email = source.Customer?.Email,
                 NationalId = DecryptValue(_encryptionService, source.CustomerProfile?.NationalId),
                 NationalIdMasked = source.CustomerProfile?.NationalIdMasked,
-                Address = source.CustomerProfile?.Address,
+                Address = _encryptionService.Decrypt(source.CustomerProfile?.Address),
                 DriverLicenseClass = source.CustomerLicense?.LicenseClass,
                 DriverLicenseNumber = DecryptValue(_encryptionService, source.CustomerLicense?.LicenseNumber),
             },

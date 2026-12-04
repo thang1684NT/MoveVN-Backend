@@ -421,7 +421,7 @@ public class AdminUserService : IAdminUserService
                 NationalId = _encryption.Encrypt(request.NationalId.Trim()),
                 NationalIdHash = HashNationalId(request.NationalId.Trim()),
                 NationalIdMasked = MaskNationalId(request.NationalId.Trim()),
-                VerifiedFullName = nationalOcrResult?.FullName is { Length: > 0 } ? nationalOcrResult.FullName.Trim() : null,
+                VerifiedFullName = _encryption.ProtectDocument(nationalOcrResult?.FullName is { Length: > 0 } ? nationalOcrResult.FullName.Trim() : null),
                 NationalIdVerified = true,
                 DriverLicenseVerified = true,
                 PreferredVehicleType = request.DriverLicenseVehicleType
@@ -432,8 +432,8 @@ public class AdminUserService : IAdminUserService
             {
                 UserId = user.Id,
                 Type = "NationalId",
-                FrontImagePublicId = nationalFront.PublicId,
-                FrontImageUrl = nationalFront.Url,
+                FrontImagePublicId = _encryption.ProtectDocument(nationalFront.PublicId)!,
+                FrontImageUrl = _encryption.ProtectDocument(nationalFront.Url),
                 Status = "Verified",
                 ExternalProvider = provider,
                 ExternalResultJson = FieldProtector.ToStoredJson(_encryption, nationalOcrResult?.RawResponse
@@ -452,8 +452,8 @@ public class AdminUserService : IAdminUserService
                 UserId = user.Id,
                 Type = "DriverLicense",
                 RequestedVehicleType = request.DriverLicenseVehicleType,
-                FrontImagePublicId = licenseFront.PublicId,
-                FrontImageUrl = licenseFront.Url,
+                FrontImagePublicId = _encryption.ProtectDocument(licenseFront.PublicId)!,
+                FrontImageUrl = _encryption.ProtectDocument(licenseFront.Url),
                 Status = "Verified",
                 ExternalProvider = provider,
                 ExternalResultJson = FieldProtector.ToStoredJson(_encryption, driverLicenseOcrResult?.RawResponse
@@ -484,8 +484,8 @@ public class AdminUserService : IAdminUserService
                 VehicleType = request.DriverLicenseVehicleType,
                 LicenseNumber = _encryption.Encrypt(request.DriverLicenseNumber.Trim()),
                 LicenseClass = request.DriverLicenseClass.Trim(),
-                FrontImageUrl = licenseFront.Url,
-                FrontImagePublicId = licenseFront.PublicId,
+                FrontImageUrl = _encryption.ProtectDocument(licenseFront.Url),
+                FrontImagePublicId = _encryption.ProtectDocument(licenseFront.PublicId),
                 VerificationRequestId = driverVerification.Id,
                 OcrConfidence = driverLicenseOcrResult?.OcrConfidence,
                 VerifiedAt = now,

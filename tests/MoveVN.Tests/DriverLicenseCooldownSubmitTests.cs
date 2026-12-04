@@ -348,7 +348,7 @@ public class DriverLicenseCooldownSubmitTests
 
         response.Status.Should().Be("Verified");
         response.Verified.Should().BeTrue();
-        response.DriverLicenseNumber.Should().Be("790123004567");
+        response.DriverLicenseNumber.Should().Be("790123******");
         var carRow = await fx.Context.CustomerDriverLicenses
             .SingleAsync(x => x.UserId == 1 && x.VehicleType == "Car");
         carRow.LicenseClass.Should().Be("B2");

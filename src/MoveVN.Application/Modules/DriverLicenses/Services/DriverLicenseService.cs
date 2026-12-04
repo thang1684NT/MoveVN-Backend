@@ -103,7 +103,7 @@ public class DriverLicenseService : IDriverLicenseService
                 ? null
                 : (latestLicense.LastSubmittedAt ?? latestLicense.VerifiedAt)
                     .AddDays(DriverLicenseCooldown.DRIVER_LICENSE_COOLDOWN_DAYS),
-            LatestRequest = latest is null ? null : ToDto(latest)
+            LatestRequest = latest is null ? null : MaskCustomerRequest(ToDto(latest))
         };
     }
 
@@ -200,7 +200,7 @@ public class DriverLicenseService : IDriverLicenseService
                 Status = aiResult.Recommendation,
                 Verified = false,
                 Message = message,
-                DriverLicenseNumber = aiResult.Extracted.DriverLicenseNumber,
+                DriverLicenseNumber = DocumentMask.Mask(aiResult.Extracted.DriverLicenseNumber),
                 LicenseClass = aiResult.Extracted.LicenseClass,
                 RequestedVehicleType = requestedVehicleType,
                 VerifiedVehicleTypes = profileVerifiedVehicleTypes,
@@ -231,7 +231,7 @@ public class DriverLicenseService : IDriverLicenseService
                 Status = "Reject",
                 Verified = false,
                 Message = aiResult.Message,
-                DriverLicenseNumber = aiResult.Extracted.DriverLicenseNumber,
+                DriverLicenseNumber = DocumentMask.Mask(aiResult.Extracted.DriverLicenseNumber),
                 LicenseClass = aiResult.Extracted.LicenseClass,
                 RequestedVehicleType = requestedVehicleType,
                 VerifiedVehicleTypes = profileVerifiedVehicleTypes,
@@ -269,8 +269,8 @@ public class DriverLicenseService : IDriverLicenseService
             var folder = $"movevn/private/driver-licenses/{userId}/{request.Id}";
             using var cloudStream = new MemoryStream(bytes);
             var upload = await _cloudinaryService.UploadAsync(cloudStream, fileName, $"{folder}/front", cancellationToken);
-            request.FrontImagePublicId = upload.PublicId;
-            request.FrontImageUrl = upload.Url;
+            request.FrontImagePublicId = _encryption.ProtectDocument(upload.PublicId)!;
+            request.FrontImageUrl = _encryption.ProtectDocument(upload.Url);
 
             if (aiResult.Recommendation == "Pass" && aiResult.Valid)
             {
@@ -296,7 +296,7 @@ public class DriverLicenseService : IDriverLicenseService
                 Status = request.Status,
                 Verified = request.Status == "Verified",
                 Message = request.DecisionReason,
-                DriverLicenseNumber = aiResult.Extracted.DriverLicenseNumber,
+                DriverLicenseNumber = DocumentMask.Mask(aiResult.Extracted.DriverLicenseNumber),
                 LicenseClass = aiResult.Extracted.LicenseClass,
                 RequestedVehicleType = requestedVehicleType,
                 VerifiedVehicleTypes = await GetVerifiedVehicleTypesAsync(userId, cancellationToken),
@@ -348,7 +348,7 @@ public class DriverLicenseService : IDriverLicenseService
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Hồ sơ chưa có ảnh mặt trước để chạy OCR."]);
         }
 
-        var imageBytes = await _imageDownloader.DownloadAsync(request.FrontImageUrl, cancellationToken);
+        var imageBytes = await _imageDownloader.DownloadAsync(_encryption.Decrypt(request.FrontImageUrl)!, cancellationToken);
         try
         {
             return await _verificationClient.VerifyAsync(new DriverLicenseVerificationFileRequest
@@ -597,7 +597,6 @@ public class DriverLicenseService : IDriverLicenseService
     {
         try
         {
-            await _cloudinaryService.DeleteAsync(previousPublicId, cancellationToken);
             var previous = await _verificationRepository.GetByIdAsync(previousRequestId, cancellationToken);
             if (previous is null)
             {
@@ -608,18 +607,19 @@ public class DriverLicenseService : IDriverLicenseService
             previous.DecisionReason = $"Đã được thay thế bởi hồ sơ xác minh GPLX #{currentRequestId}.";
             _verificationRepository.Update(previous);
             await _unitOfWork.SaveChangesAsync(cancellationToken);
+            var physicallyDeleted = await _cloudinaryService.TryDeleteDocumentAsync(previousPublicId, previous.FrontImageUrl, cancellationToken);
             await _logService.LogAsync(new DriverLicenseVerificationLogEntry
             {
                 UserId = userId,
                 VerificationRequestId = previous.Id,
-                FilePublicId = previousPublicId,
-                FileDeletedAt = previous.DeletedAt,
+                FilePublicId = _encryption.Decrypt(previousPublicId),
+                FileDeletedAt = physicallyDeleted ? previous.DeletedAt : null,
                 DeletionReason = previous.DecisionReason
             }, cancellationToken);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to delete previous driver license file for user {UserId}.", userId);
+            _logger.LogWarning("Failed to delete previous driver license file for user {UserId}.", userId);
         }
     }
 
@@ -644,7 +644,7 @@ public class DriverLicenseService : IDriverLicenseService
             OcrConfidence = result?.OcrConfidence,
             Message = result?.Message,
             ErrorMessage = error,
-            FilePublicId = publicId
+            FilePublicId = _encryption.Decrypt(publicId)
         }, cancellationToken);
     }
 
@@ -708,10 +708,12 @@ public class DriverLicenseService : IDriverLicenseService
             UserId = request.UserId,
             Type = request.Type,
             Status = request.Status,
-            FrontImageUrl = request.FrontImageUrl,
+            FrontImageUrl = string.IsNullOrWhiteSpace(request.FrontImagePublicId) && string.IsNullOrWhiteSpace(request.FrontImageUrl)
+                ? null
+                : DocumentImageLink.Verification(request.Id, "front"),
             RequestedVehicleType = request.RequestedVehicleType,
             ExternalProvider = request.ExternalProvider,
-            ExternalResultJson = FieldProtector.FromStoredJson(_encryption, request.ExternalResultJson),
+            ExternalResultJson = DocumentResponseRedactor.Json(FieldProtector.FromStoredJson(_encryption, request.ExternalResultJson)),
             Confidence = request.Confidence,
             DecisionReason = request.DecisionReason,
             ProcessedAt = request.ProcessedAt,
@@ -720,6 +722,13 @@ public class DriverLicenseService : IDriverLicenseService
             RejectionReason = request.RejectionReason,
             CreatedAt = request.CreatedAt
         };
+    }
+
+    // Raw OCR output stays available to staff/admin review, not to the licence owner.
+    private static DriverLicenseVerificationRequestDto MaskCustomerRequest(DriverLicenseVerificationRequestDto dto)
+    {
+        dto.ExternalResultJson = null;
+        return dto;
     }
 
     private CustomerDriverLicenseDto ToDto(CustomerDriverLicense license)
@@ -731,7 +740,9 @@ public class DriverLicenseService : IDriverLicenseService
             LicenseClass = license.LicenseClass,
             LicenseIssueDate = license.LicenseIssueDate,
             LicenseExpiryStatus = license.LicenseExpiryStatus,
-            FrontImageUrl = license.FrontImageUrl,
+            FrontImageUrl = string.IsNullOrWhiteSpace(license.FrontImageUrl) && string.IsNullOrWhiteSpace(license.FrontImagePublicId)
+                ? null
+                : DocumentImageLink.Verification(license.VerificationRequestId, "front"),
             VerificationRequestId = license.VerificationRequestId,
             OcrConfidence = license.OcrConfidence,
             VerifiedAt = license.VerifiedAt,

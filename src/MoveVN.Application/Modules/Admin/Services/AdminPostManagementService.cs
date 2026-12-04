@@ -4,6 +4,7 @@ using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
+using MoveVN.Application.Common.Security;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Admin.DTOs;
 using MoveVN.Application.Modules.Admin.Interfaces;
@@ -17,25 +18,33 @@ namespace MoveVN.Application.Modules.Admin.Services;
 
 public class AdminPostManagementService : IAdminPostManagementService
 {
+    private readonly MoveVN.Application.Modules.Documents.Interfaces.IDocumentUploadTicketService? _documentTickets;
     private readonly IVehicleCatalogRepository _repository;
     private readonly IPricingCalculatorService _pricingCalculator;
     private readonly IVehicleRegistrationVerificationService _vehicleRegistrationVerificationService;
     private readonly IVehicleVerificationLogService _vehicleVerificationLogService;
     private readonly IVehicleEmbeddingScheduler _embeddingScheduler;
+    private readonly IEncryptionService? _encryption;
 
     public AdminPostManagementService(
         IVehicleCatalogRepository repository,
         IPricingCalculatorService pricingCalculator,
         IVehicleRegistrationVerificationService vehicleRegistrationVerificationService,
         IVehicleVerificationLogService vehicleVerificationLogService,
-        IVehicleEmbeddingScheduler embeddingScheduler)
+        IVehicleEmbeddingScheduler embeddingScheduler,
+        IEncryptionService? encryption = null, MoveVN.Application.Modules.Documents.Interfaces.IDocumentUploadTicketService? documentTickets = null)
     {
         _repository = repository;
+        _documentTickets = documentTickets;
+        _encryption = encryption;
         _pricingCalculator = pricingCalculator;
         _vehicleRegistrationVerificationService = vehicleRegistrationVerificationService;
         _vehicleVerificationLogService = vehicleVerificationLogService;
         _embeddingScheduler = embeddingScheduler;
     }
+
+    private string? ProtectDocument(string? value) => _encryption is null ? value : _encryption.ProtectDocument(value);
+    private string? ReadDocument(string? value) => _encryption is null ? value : _encryption.Decrypt(value);
 
     public async Task<AdminPostStatsResponse> GetPostStatsAsync(CancellationToken cancellationToken = default, int days = 30, string? vehicleType = null)
     {
@@ -267,7 +276,7 @@ public class AdminPostManagementService : IAdminPostManagementService
             {
                 VehicleId = vehicle.Id,
                 DocType = "Registration",
-                FileUrl = request.DocumentFileUrl,
+                FileUrl = ProtectDocument(_documentTickets?.Resolve(request.DocumentFileUrl) ?? request.DocumentFileUrl)!,
                 IsCurrent = true
             };
             _repository.Add(document);
@@ -283,11 +292,11 @@ public class AdminPostManagementService : IAdminPostManagementService
                 document.VerificationStatus = VehicleDocumentVerificationStatus.Verified;
                 document.VerificationProvider = "ADMIN_MANUAL";
                 document.OcrConfidence = 1.0m;
-                document.OcrLicensePlate = request.LicensePlate;
+                document.OcrLicensePlate = ProtectDocument(request.LicensePlate);
                 document.OcrBrand = brand.Name;
                 document.OcrModel = model.Name;
-                document.OcrEngineNumber = request.EngineNumber;
-                document.OcrChassisNumber = request.ChassisNumber;
+                document.OcrEngineNumber = ProtectDocument(request.EngineNumber);
+                document.OcrChassisNumber = ProtectDocument(request.ChassisNumber);
                 document.ProcessedAt = DateTime.UtcNow;
                 await _repository.SaveChangesAsync(cancellationToken);
             }
@@ -611,7 +620,7 @@ public class AdminPostManagementService : IAdminPostManagementService
             {
                 VehicleId = vehicle.Id,
                 DocType = "Registration",
-                FileUrl = request.DocumentFileUrl,
+                FileUrl = ProtectDocument(_documentTickets?.Resolve(request.DocumentFileUrl) ?? request.DocumentFileUrl)!,
                 IsCurrent = true
             };
 
@@ -625,11 +634,11 @@ public class AdminPostManagementService : IAdminPostManagementService
                 doc.VerificationStatus = VehicleDocumentVerificationStatus.Verified;
                 doc.VerificationProvider = "ADMIN_MANUAL";
                 doc.OcrConfidence = 1.0m;
-                doc.OcrLicensePlate = request.LicensePlate;
+                doc.OcrLicensePlate = ProtectDocument(request.LicensePlate);
                 doc.OcrBrand = brand.Name;
                 doc.OcrModel = model.Name;
-                doc.OcrEngineNumber = request.EngineNumber;
-                doc.OcrChassisNumber = request.ChassisNumber;
+                doc.OcrEngineNumber = ProtectDocument(request.EngineNumber);
+                doc.OcrChassisNumber = ProtectDocument(request.ChassisNumber);
                 doc.ProcessedAt = DateTime.UtcNow;
             }
 
@@ -679,7 +688,7 @@ public class AdminPostManagementService : IAdminPostManagementService
         {
             Id = doc.Id,
             DocType = doc.DocType,
-            FileUrl = doc.FileUrl,
+            FileUrl = DocumentImageLink.Vehicle(doc.Id),
             ExpiryDate = doc.ExpiryDate,
             Verified = doc.Verified,
             IsCurrent = doc.IsCurrent,
@@ -687,11 +696,11 @@ public class AdminPostManagementService : IAdminPostManagementService
             VerificationProvider = doc.VerificationProvider,
             ProcessedAt = doc.ProcessedAt,
             DecisionReason = doc.DecisionReason,
-            OcrLicensePlate = doc.OcrLicensePlate,
+            OcrLicensePlate = ReadDocument(doc.OcrLicensePlate),
             OcrBrand = doc.OcrBrand,
             OcrModel = doc.OcrModel,
-            OcrEngineNumber = doc.OcrEngineNumber,
-            OcrChassisNumber = doc.OcrChassisNumber,
+            OcrEngineNumber = ReadDocument(doc.OcrEngineNumber),
+            OcrChassisNumber = ReadDocument(doc.OcrChassisNumber),
             OcrConfidence = doc.OcrConfidence,
             CreatedAt = doc.CreatedAt
         }).ToList();
@@ -759,7 +768,7 @@ public class AdminPostManagementService : IAdminPostManagementService
             ExpectedLicensePlate = vehicle.LicensePlate,
             ExpectedBrand = brandName,
             ExpectedModel = modelName,
-            FileUrl = document.FileUrl
+            FileUrl = ReadDocument(document.FileUrl)!
         };
 
         VehicleRegistrationVerificationResult result;
@@ -780,11 +789,11 @@ public class AdminPostManagementService : IAdminPostManagementService
 
         document.VerificationProvider = "AI_VERIFICATION";
         document.ProcessedAt = DateTime.UtcNow;
-        document.OcrLicensePlate = result.Extracted.LicensePlate;
+        document.OcrLicensePlate = ProtectDocument(result.Extracted.LicensePlate);
         document.OcrBrand = result.Extracted.Brand;
         document.OcrModel = result.Extracted.Model;
-        document.OcrEngineNumber = result.Extracted.EngineNumber;
-        document.OcrChassisNumber = result.Extracted.ChassisNumber;
+        document.OcrEngineNumber = ProtectDocument(result.Extracted.EngineNumber);
+        document.OcrChassisNumber = ProtectDocument(result.Extracted.ChassisNumber);
         document.OcrConfidence = result.OcrConfidence;
         document.DecisionReason = result.Message;
 
