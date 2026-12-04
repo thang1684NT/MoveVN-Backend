@@ -9,12 +9,14 @@ public record SendAssistantMessageRequest(Guid ClientMessageId, string Content)
     public AssistantVehicleContext? Context { get; init; }
 }
 public record AssistantVehicleContext(long VehicleId, string Source = "vehicle_detail", Guid? SourceMessageId = null);
+public record AssistantSelectedVehicle(long Id, string Name);
 public record AssistantHandoffRequest(bool Confirmed, string Subject, string Message);
 public record AssistantFeedbackRequest(Guid MessageId, bool Helpful);
 public record AssistantConversationResponse(Guid Id, string Status, long? TicketId, DateTime CreatedAt);
 public record AssistantMessageResponse(Guid Id, Guid ConversationId, string Content, string Status,
     AssistantAnswer? Answer, string? ErrorCode, long? TicketMessageId, DateTime CreatedAt)
 {
+    public AssistantVehicleContext? Context { get; init; }
     public long? TurnSequence { get; init; }
     public int? StateVersion { get; init; }
     public int? DraftVersion { get; init; }
@@ -32,6 +34,7 @@ public record AssistantDiagnostics(string Code, bool Retryable, int? RetryAfterS
 public record AssistantTimelineItem(string Id, string Role, string Content, DateTime CreatedAt,
     string Status, AssistantAnswer? Answer = null, Guid? RequestId = null, string? AttachmentUrls = null)
 {
+    public AssistantVehicleContext? Context { get; init; }
     public string? ErrorCode { get; init; }
     public long? TurnSequence { get; init; }
     public int? StateVersion { get; init; }
@@ -66,6 +69,7 @@ public record AssistantAction(string Type, string? ResourceId = null);
 public record AssistantAnswer(string Content, IReadOnlyList<AssistantSource> Sources,
     IReadOnlyList<AssistantToolResult> Cards, IReadOnlyList<AssistantAction> Actions)
 {
+    public AssistantSelectedVehicle? SelectedVehicle { get; init; }
     public string ReplyLocale { get; init; } = "vi";
     public string? ReasonCode { get; init; }
     public AssistantRentalPeriod? RentalPeriod { get; init; }

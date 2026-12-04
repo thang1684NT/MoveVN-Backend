@@ -9,16 +9,31 @@ public sealed class ConversationState
     public JsonObject ActiveFilters { get; set; } = new();
     public List<ShownVehicle> ShownVehicles { get; set; } = [];
     public long? FocusVehicleId { get; set; }
+    public AssistantSelectedVehicle? SelectedVehicle { get; set; }
+    public bool VehicleSelectionCleared { get; set; }
     public string? LastIntent { get; set; }
     public string? SearchQuery { get; set; }
     public Guid? SearchQueryMessageId { get; set; }
     public string ReplyLocale { get; set; } = "vi";
     public ConversationMemory Memory { get; set; } = new();
+    public AssistantBookingProgress? BookingProgress { get; set; }
     public Dictionary<string, SlotEvidence> SlotEvidence { get; set; } = [];
     public JsonObject InferredCandidates { get; set; } = new();
     public int StateSchemaVersion { get; set; } = 3;
     [JsonExtensionData]
     public Dictionary<string, JsonElement>? ExtensionData { get; set; }
+}
+// Conversational proposals only. These slots do not create a draft or booking.
+public sealed class AssistantBookingProgress
+{
+    public long VehicleId { get; set; }
+    public string? PickupDate { get; set; }
+    public string? ReturnDate { get; set; }
+    public string? PickupTime { get; set; }
+    public string? ReturnTime { get; set; }
+    public string? Issue { get; set; }
+    public string? ProposedTime { get; set; }
+    public string? ProposedReturnDate { get; set; }
 }
 public sealed record SlotEvidence(string Origin, string Confirmation, Guid? SourceMessageId,
     long? SourceTurnSequence, string? EvidenceText, DateTime UpdatedAt, string? Precision = null);

@@ -1,6 +1,10 @@
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using MoveVN.Domain.Entities;
+using MoveVN.Infrastructure.Persistence;
 using Microsoft.Extensions.Configuration;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Modules.Assistant;
@@ -361,17 +365,28 @@ public sealed class AssistantBilingualTests
     public async Task Pipeline_retains_verified_constraints_and_named_references_across_social_turns()
     {
         await using var fixture = await AssistantTestFixture.CreateAsync();
-        var session = fixture.Session();
-        var store = new ConversationContextStore(fixture.Db, session);
+        // Selecting a shown vehicle now validates its live catalog identity.
+        await using var catalog = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString())
+            .ConfigureWarnings(warnings => warnings.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options);
+        catalog.Users.Add(new() { Id = 1, Email = "selection@test.invalid", FullName = "Test", Status = "Active" });
+        catalog.VehicleBrand.Add(new() { Id = 1, Name = "Toyota", VehicleType = "Car" });
+        foreach (var id in Enumerable.Range(1, 8))
+        {
+            catalog.VehicleModel.Add(new() { Id = id, BrandId = 1, Name = "Car" + id });
+            catalog.Vehicles.Add(new() { Id = id, BrandId = 1, ModelId = id, OwnerId = 1, VehicleType = "Car", Status = "Approved", PricePerDay = 500000 });
+        }
+        await catalog.SaveChangesAsync();
+        var session = fixture.Session(catalog);
+        var store = new ConversationContextStore(catalog, session);
         var ai = new StatefulPipelineClient();
-        var processor = new AssistantProcessor(fixture.Db, session, ai, fixture.Provider, ai, fixture.Notifications,
+        var processor = new AssistantProcessor(catalog, session, ai, fixture.Provider, ai, fixture.Notifications,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<AssistantProcessor>.Instance, contextStore: store);
-        var conversation = await fixture.Service().CreateAsync(1, default);
+        var conversation = await fixture.Service(catalog).CreateAsync(1, default);
         async Task Send(string text)
         {
-            var message = await fixture.Service().SendAsync(conversation.Id, 1, new(Guid.NewGuid(), text), default);
+            var message = await fixture.Service(catalog).SendAsync(conversation.Id, 1, new(Guid.NewGuid(), text), default);
             await processor.ProcessMessageAsync(message.Id, default);
-            Assert.Equal("Completed", (await fixture.Service().GetMessageAsync(conversation.Id, message.Id, 1, default)).Status);
+            Assert.Equal("Completed", (await fixture.Service(catalog).GetMessageAsync(conversation.Id, message.Id, 1, default)).Status);
         }
         await Send("Tìm xe 7 chỗ từ 14/11/2027 đến 16/11/2027, ngân sách 700k mỗi ngày");
         for (var index = 0; index < 14; index++) await Send("hello");
