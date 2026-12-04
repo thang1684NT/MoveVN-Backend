@@ -28,6 +28,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\tools\DocumentProtection\DocumentProtection.csproj" />
     <ProjectReference Include="..\..\src\MoveVN.Api\MoveVN.Api.csproj" />
     <ProjectReference Include="..\..\src\MoveVN.Application\MoveVN.Application.csproj" />
     <ProjectReference Include="..\..\src\MoveVN.Infrastructure\MoveVN.Infrastructure.csproj" />

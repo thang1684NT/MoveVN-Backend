@@ -16,12 +16,14 @@ namespace MoveVN.Infrastructure.Persistence;
 
 public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, Guid>
 {
+    private readonly MoveVN.Application.Common.Interfaces.IEncryptionService? _fieldEncryption;
     private readonly AuditExecutionContext? _auditContext;
     private readonly OperationsChanges? _operationsChanges;
-    public AppDbContext(DbContextOptions<AppDbContext> options, AuditExecutionContext? auditContext = null, OperationsChanges? operationsChanges = null)
+    public AppDbContext(DbContextOptions<AppDbContext> options, AuditExecutionContext? auditContext = null, OperationsChanges? operationsChanges = null, MoveVN.Application.Common.Interfaces.IEncryptionService? encryption = null)
         : base(options)
     {
         _auditContext = auditContext;
+        _fieldEncryption = encryption;
         _operationsChanges = operationsChanges;
     }
 
@@ -128,9 +130,20 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
     public DbSet<TrackingSession> TrackingSessions => Set<TrackingSession>();
     public DbSet<TripSummary> TripSummaries => Set<TripSummary>();
 
+    internal object? EncryptionModelIdentity => _fieldEncryption;
+    protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
+    {
+        optionsBuilder.ReplaceService<Microsoft.EntityFrameworkCore.Infrastructure.IModelCacheKeyFactory, ProtectedModelCacheKeyFactory>();
+        base.OnConfiguring(optionsBuilder);
+    }
+
     protected override void OnModelCreating(ModelBuilder builder)
     {
         base.OnModelCreating(builder);
+        builder.Entity<DocumentAssetMigration>().HasKey(x => x.SourceKey);
+        builder.Entity<DocumentAssetMigration>().ToTable("DocumentAssetMigrations");
+        if (_fieldEncryption is not null) SensitiveFieldMapping.Configure(builder, _fieldEncryption);
+
         builder.Entity<ExtensionRequest>().ToTable("extension_requests");
         builder.Entity<ExtensionRequest>().HasIndex(x => new { x.BookingId, x.Status });
         builder.Entity<ExtensionRequest>().Property(x => x.Note).HasMaxLength(500);

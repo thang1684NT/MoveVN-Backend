@@ -60,7 +60,7 @@ public class NationalIdVerificationClient : INationalIdVerificationClient
 
         if (!response.IsSuccessStatusCode)
         {
-            _logger.LogWarning("AI national ID verification returned {StatusCode}: {Body}", response.StatusCode, responseBody);
+            _logger.LogWarning("AI national ID verification returned {StatusCode}", response.StatusCode);
             return null;
         }
 
@@ -77,7 +77,7 @@ public class NationalIdVerificationClient : INationalIdVerificationClient
         // discards evaluated results and lets the service decide.
         if (!valid && recommendation is not ("ManualReview" or "NeedMoreInfo" or "Reject"))
         {
-            _logger.LogWarning("AI national ID verification failed: {Body}", responseBody);
+            _logger.LogWarning("AI national ID verification failed.");
             return null;
         }
 

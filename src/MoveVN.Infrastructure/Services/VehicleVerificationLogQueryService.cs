@@ -28,6 +28,8 @@ public class VehicleVerificationLogQueryService : IVehicleVerificationLogQuerySe
             .Limit(20)
             .ToListAsync(cancellationToken);
 
+        var encryption = _serviceProvider.GetRequiredService<IEncryptionService>();
+
         return logs.Select(log => new VehicleVerificationLogSummary
         {
             Id = log.Id,
@@ -36,8 +38,8 @@ public class VehicleVerificationLogQueryService : IVehicleVerificationLogQuerySe
             Recommendation = log.Recommendation,
             Flags = log.Flags,
             OcrConfidence = log.OcrConfidence,
-            Message = log.Message,
-            ErrorMessage = log.ErrorMessage,
+            Message = MoveVN.Application.Common.Security.DocumentResponseRedactor.Text(VerificationLogPayloadProtector.ReadField(log.Message, encryption)),
+            ErrorMessage = MoveVN.Application.Common.Security.DocumentResponseRedactor.Text(VerificationLogPayloadProtector.ReadField(log.ErrorMessage, encryption)),
             Provider = log.Provider,
             Action = log.Action,
             ActorUserId = log.ActorUserId,

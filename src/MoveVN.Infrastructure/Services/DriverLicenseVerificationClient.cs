@@ -50,8 +50,8 @@ public class DriverLicenseVerificationClient : IDriverLicenseVerificationClient
 
         if (!response.IsSuccessStatusCode)
         {
-            _logger.LogWarning("AI driver license verification returned {StatusCode}: {Body}", response.StatusCode, responseBody);
-            throw new HttpRequestException($"AI driver license verification returned HTTP {response.StatusCode}: {responseBody}");
+            _logger.LogWarning("AI driver license verification returned {StatusCode}", response.StatusCode);
+            throw new HttpRequestException($"AI driver license verification returned HTTP {response.StatusCode}");
         }
 
         var result = JsonSerializer.Deserialize<DriverLicenseVerificationResult>(

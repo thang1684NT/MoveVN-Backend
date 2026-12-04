@@ -82,7 +82,7 @@ public class NationalIdReviewService : INationalIdReviewService
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Hồ sơ chưa có ảnh mặt trước để chạy OCR."]);
         }
 
-        var imageBytes = await _imageDownloader.DownloadAsync(request.FrontImageUrl, cancellationToken);
+        var imageBytes = await _imageDownloader.DownloadAsync(_encryption.Decrypt(request.FrontImageUrl)!, cancellationToken);
         try
         {
             return await _verificationClient.PreVerifyAsync(imageBytes, $"national-id-{id}.jpg", cancellationToken);
@@ -134,7 +134,7 @@ public class NationalIdReviewService : INationalIdReviewService
 
         // === Check duplicate CCCD before approving ===
         var nationalId = _encryption.Decrypt(customerProfile.NationalId);
-        var verifiedFullName = customerProfile.VerifiedFullName;
+        var verifiedFullName = _encryption.Decrypt(customerProfile.VerifiedFullName);
         if ((string.IsNullOrWhiteSpace(nationalId) || string.IsNullOrWhiteSpace(verifiedFullName))
             && !string.IsNullOrWhiteSpace(request.ExternalResultJson))
         {
@@ -184,7 +184,7 @@ public class NationalIdReviewService : INationalIdReviewService
 
         if (!string.IsNullOrWhiteSpace(verifiedFullName))
         {
-            customerProfile.VerifiedFullName = verifiedFullName.Trim();
+            customerProfile.VerifiedFullName = _encryption.ProtectDocument(verifiedFullName.Trim());
         }
 
         request.Status = "Verified";

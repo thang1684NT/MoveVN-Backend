@@ -1,5 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Interfaces;
+using MoveVN.Application.Common.Security;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Admin.DTOs;
 using MoveVN.Application.Modules.Owner.DTOs;
@@ -220,6 +221,7 @@ public class UserRepository : IUserRepository
                     u.FullName,
                     u.Email,
                     vr.Status,
+                    vr.FrontImagePublicId,
                     vr.FrontImageUrl,
                     vr.ExternalProvider,
                     vr.ExternalResultJson,
@@ -245,9 +247,11 @@ public class UserRepository : IUserRepository
             UserFullName = item.FullName,
             UserEmail = item.Email,
             Status = item.Status,
-            FrontImageUrl = item.FrontImageUrl,
+            FrontImageUrl = string.IsNullOrWhiteSpace(item.FrontImagePublicId) && string.IsNullOrWhiteSpace(item.FrontImageUrl)
+                ? null
+                : DocumentImageLink.Verification(item.Id, "front"),
             ExternalProvider = item.ExternalProvider,
-            ExternalResultJson = _encryption.Decrypt(item.ExternalResultJson),
+            ExternalResultJson = MoveVN.Application.Common.Security.DocumentResponseRedactor.Json(_encryption.Decrypt(item.ExternalResultJson)),
             Confidence = item.Confidence,
             DecisionReason = item.DecisionReason,
             ProcessedAt = item.ProcessedAt,

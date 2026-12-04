@@ -195,7 +195,7 @@ public partial class ContractServiceTests
             => throw new NotSupportedException();
     }
 
-    private static (AppDbContext Context, ContractService Service, FakeOtpService Otp, FakeEmailSender Email, FakeNotificationService Notifications, FakeContractAuditLogService Audit) CreateService(string bookingStatus = "Approved", IPayOsService? payOsService = null)
+    private static (AppDbContext Context, ContractService Service, FakeOtpService Otp, FakeEmailSender Email, FakeNotificationService Notifications, FakeContractAuditLogService Audit) CreateService(string bookingStatus = "Approved", IPayOsService? payOsService = null, IEncryptionService? encryption = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -223,7 +223,7 @@ public partial class ContractServiceTests
             notifications,
             new FakeContractViewGrantService(),
             new FakePinService(),
-            new FakeEncryptionService(),
+            encryption ?? new FakeEncryptionService(),
             audit,
             new FakeAuditLogService(),
             payOsService);

@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MoveVN.Application.Common.Interfaces;
@@ -29,28 +30,29 @@ public class DriverLicenseVerificationLogService : IDriverLicenseVerificationLog
 
         try
         {
+            var encryption = _serviceProvider.GetRequiredService<IEncryptionService>();
             await context.DriverLicenseVerificationLogs.InsertOneAsync(new DriverLicenseVerificationLogDocument
             {
                 UserId = entry.UserId,
                 VerificationRequestId = entry.VerificationRequestId,
                 Provider = entry.Provider,
                 DocumentType = entry.DocumentType,
-                Request = ToBson(entry.Request),
-                Response = ToBson(entry.Response),
+                Request = VerificationLogPayloadProtector.Store(entry.Request, encryption),
+                Response = VerificationLogPayloadProtector.Store(entry.Response, encryption),
                 Recommendation = entry.Recommendation,
                 Flags = entry.Flags,
                 OcrConfidence = entry.OcrConfidence,
-                Message = entry.Message,
-                ErrorMessage = entry.ErrorMessage,
-                FilePublicId = entry.FilePublicId,
+                Message = VerificationLogPayloadProtector.StoreField(entry.Message, encryption),
+                ErrorMessage = VerificationLogPayloadProtector.StoreField(entry.ErrorMessage, encryption),
+                FilePublicId = new DocumentReferenceProtector(_serviceProvider.GetRequiredService<IConfiguration>()).ProtectForWrite(entry.FilePublicId),
                 FileDeletedAt = entry.FileDeletedAt,
-                DeletionReason = entry.DeletionReason,
+                DeletionReason = VerificationLogPayloadProtector.StoreField(entry.DeletionReason, encryption),
                 CreatedAt = DateTime.UtcNow
             }, cancellationToken: cancellationToken);
         }
         catch (Exception ex)
         {
-            _logger.LogWarning(ex, "Failed to log driver license verification result to MongoDB for user {UserId}", entry.UserId);
+            _logger.LogWarning("Failed to log driver license verification result to MongoDB for user {UserId}", entry.UserId);
         }
     }
 
