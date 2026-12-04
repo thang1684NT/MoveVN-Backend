@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using System.Security.Cryptography;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Security;
 using MoveVN.Application.Interfaces;
@@ -204,11 +203,6 @@ public class UserRepository : IUserRepository
             })
             .ToListAsync(cancellationToken);
 
-        foreach (var item in items)
-        {
-            item.DecisionReason = ReadVerificationField(item.DecisionReason);
-        }
-
         return (items, totalCount);
     }
 
@@ -246,56 +240,26 @@ public class UserRepository : IUserRepository
             return null;
         }
 
-        var frontImageUrl = ReadVerificationField(item.FrontImageUrl);
-        var externalResultJson = ReadVerificationField(item.ExternalResultJson);
-        var decisionReason = ReadVerificationField(item.DecisionReason);
-        var rejectionReason = ReadVerificationField(item.RejectionReason);
-
         return new NationalIdVerificationDetailDto
         {
-            HasUnreadableData = (!string.IsNullOrEmpty(item.FrontImageUrl) && frontImageUrl is null)
-                || (!string.IsNullOrEmpty(item.ExternalResultJson) && externalResultJson is null)
-                || (!string.IsNullOrEmpty(item.DecisionReason) && decisionReason is null)
-                || (!string.IsNullOrEmpty(item.RejectionReason) && rejectionReason is null),
             Id = item.Id,
             UserId = item.UserId,
             UserFullName = item.FullName,
             UserEmail = item.Email,
             Status = item.Status,
-            FrontImageUrl = string.IsNullOrWhiteSpace(item.FrontImagePublicId) && string.IsNullOrWhiteSpace(frontImageUrl)
+            FrontImageUrl = string.IsNullOrWhiteSpace(item.FrontImagePublicId) && string.IsNullOrWhiteSpace(item.FrontImageUrl)
                 ? null
                 : DocumentImageLink.Verification(item.Id, "front"),
             ExternalProvider = item.ExternalProvider,
-            ExternalResultJson = DocumentResponseRedactor.Json(externalResultJson),
+            ExternalResultJson = MoveVN.Application.Common.Security.DocumentResponseRedactor.Json(_encryption.Decrypt(item.ExternalResultJson)),
             Confidence = item.Confidence,
-            DecisionReason = decisionReason,
+            DecisionReason = item.DecisionReason,
             ProcessedAt = item.ProcessedAt,
             ReviewedBy = item.ReviewedBy,
             ReviewedAt = item.ReviewedAt,
-            RejectionReason = rejectionReason,
+            RejectionReason = item.RejectionReason,
             CreatedAt = item.CreatedAt
         };
-    }
-
-    private string? ReadVerificationField(string? storedValue)
-    {
-        string? value;
-        try
-        {
-            value = _encryption.Decrypt(storedValue);
-        }
-        catch (Exception ex) when (ex is CryptographicException or FormatException or ArgumentException)
-        {
-            return null;
-        }
-        // An unsupported encrypted version is not displayable text or an image URL.
-        // Keep the stored value intact so the matching encryption implementation can recover it.
-        if (value is not null && System.Text.RegularExpressions.Regex.IsMatch(value.Trim(), "^\"?mvn[0-9]+:"))
-        {
-            return null;
-        }
-
-        return value;
     }
 
     public async Task<(List<AdminUserListItem> Items, int TotalCount)> GetAdminUserListAsync(
