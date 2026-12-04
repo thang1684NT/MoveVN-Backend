@@ -118,6 +118,7 @@ public class DisputeListItem
 
 public class DisputeDetailResponse : DisputeListItem
 {
+    public DisputeOwnerPaymentResponse? OwnerPayment { get; set; }
     public DateTime? FollowUpDueAt { get; set; }
     public string? FollowUpStage { get; set; }
     public bool FollowUpOverdue { get; set; }
@@ -127,6 +128,16 @@ public class DisputeDetailResponse : DisputeListItem
     public List<DisputeAuditLogItem> AuditLogs { get; set; } = [];
     public List<InspectionReportResponse> InspectionReports { get; set; } = [];
     public List<DisputeEvidenceSubmissionItem> EvidenceSubmissions { get; set; } = [];
+}
+
+public class DisputeOwnerPaymentResponse
+{
+    public string BankName { get; set; } = string.Empty;
+    public string BankAccountNumber { get; set; } = string.Empty;
+    public string BankAccountHolderName { get; set; } = string.Empty;
+    public decimal Amount { get; set; }
+    public string TransferContent { get; set; } = string.Empty;
+    public string? QrCode { get; set; }
 }
 
 public class DisputeEvidenceSubmissionItem
