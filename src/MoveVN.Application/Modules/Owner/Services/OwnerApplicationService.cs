@@ -575,7 +575,7 @@ public class OwnerApplicationService : IOwnerApplicationService
                             {
                                 _logger.LogWarning("User {UserId} tried to use CCCD (hash {Hash}) already registered to user {OwnerId}", userId, nationalIdHash, existingProfile.UserId);
                                 verificationRequest.Status = "Rejected";
-                                verificationRequest.DecisionReason = "CCCD nÃ y Ä‘Ã£ Ä‘Æ°á»£c Ä‘Äƒng kÃ½ cho tÃ i khoáº£n khÃ¡c.";
+                                verificationRequest.DecisionReason = "CCCD này đã được đăng ký cho tài khoản khác.";
                                 verificationRequest.ProcessedAt = DateTime.UtcNow;
                                 _userRepository.UpdateVerificationRequest(verificationRequest);
                                 application.UpdatedAt = DateTime.UtcNow;
@@ -601,7 +601,7 @@ public class OwnerApplicationService : IOwnerApplicationService
                     }
 
                     verificationRequest.Status = "Verified";
-                    verificationRequest.DecisionReason = "AI Ä‘Ã£ xÃ¡c thá»±c CCCD thÃ nh cÃ´ng.";
+                    verificationRequest.DecisionReason = "AI đã xác thực CCCD thành công.";
 
                     customerProfile.NationalId = _encryption.Encrypt(preVerifyResult.NationalId);
                     customerProfile.NationalIdHash = nationalIdHash;
@@ -656,7 +656,7 @@ public class OwnerApplicationService : IOwnerApplicationService
             if (isPending)
             {
                 verificationRequest.Status = "Pending";
-                verificationRequest.DecisionReason = "AI chÆ°a Ä‘á»§ cháº¯c cháº¯n, há»“ sÆ¡ cáº§n nhÃ¢n viÃªn kiá»ƒm tra.";
+                verificationRequest.DecisionReason = "AI chưa đủ chắc chắn, hồ sơ cần nhân viên kiểm tra.";
                 _userRepository.UpdateVerificationRequest(verificationRequest);
 
                 application.UpdatedAt = DateTime.UtcNow;

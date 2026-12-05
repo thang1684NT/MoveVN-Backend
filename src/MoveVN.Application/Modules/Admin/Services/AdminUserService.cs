@@ -337,7 +337,6 @@ public class AdminUserService : IAdminUserService
             {
                 FileStream = stream,
                 FileName = request.DriverLicenseFrontImage.FileName,
-                FullName = request.FullName.Trim()
             }, cancellationToken);
 
             response.DriverLicense = new AdminDriverLicenseOcrPreview
@@ -376,7 +375,6 @@ public class AdminUserService : IAdminUserService
             {
                 FileStream = licenseStream,
                 FileName = request.DriverLicenseFrontImage.FileName,
-                FullName = request.FullName.Trim()
             }, cancellationToken);
         }
 

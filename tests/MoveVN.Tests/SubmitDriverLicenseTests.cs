@@ -741,7 +741,7 @@ public class SubmitDriverLicenseTests
         public Task<PagedResult<DriverLicenseVerificationListItem>> GetVerificationsAsync(string? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<DriverLicenseVerificationRequestDto> GetVerificationByIdAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task<DriverLicenseVerificationResult> TestOcrAsync(long id, CancellationToken cancellationToken = default) => throw new NotImplementedException();
-        public Task<DriverLicenseVerificationResult> TestOcrUploadAsync(byte[] imageBytes, string fileName, string? fullName, CancellationToken cancellationToken = default) => throw new NotImplementedException();
+        public Task<DriverLicenseVerificationResult> TestOcrUploadAsync(byte[] imageBytes, string fileName, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task ApproveAsync(long id, DriverLicenseApproveRequest request, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task RejectAsync(long id, string? reason, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task RequestMoreInfoAsync(long id, string? reason, CancellationToken cancellationToken = default) => throw new NotImplementedException();

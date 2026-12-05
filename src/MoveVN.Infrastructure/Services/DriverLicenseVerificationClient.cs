@@ -40,11 +40,6 @@ public class DriverLicenseVerificationClient : IDriverLicenseVerificationClient
         fileContent.Headers.ContentType = new MediaTypeHeaderValue(GetContentType(request.FileName));
         content.Add(fileContent, "front_image", request.FileName);
 
-        if (!string.IsNullOrWhiteSpace(request.FullName))
-        {
-            content.Add(new StringContent(request.FullName), "full_name");
-        }
-
         using var response = await httpClient.PostAsync($"{baseUrl.TrimEnd('/')}/verify/driver-license-file", content, cancellationToken);
         var responseBody = await response.Content.ReadAsStringAsync(cancellationToken);
 
