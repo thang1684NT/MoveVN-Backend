@@ -17,6 +17,85 @@ public class VehicleUpdateInformationTests
     private const long OwnerId = 20;
 
     [Fact]
+    public async Task Admin_edit_records_actual_admin_and_data_without_creating_a_second_status_log()
+    {
+        await using var fixture = new Fixture(relational: true, asAdmin: true);
+        var request = Fixture.ValidAdminRequest();
+        request.Description = "Admin corrected description";
+        await fixture.AdminService.UpdateVehicleAsync(VehicleId, request);
+        var log = System.Text.Json.JsonSerializer.Deserialize<MoveVN.Domain.Documents.AuditLogDocument>(
+            (await fixture.Context.AuditOutboxEvents.SingleAsync()).Payload)!;
+        Assert.Equal("Vehicle.Update", log.Action);
+        Assert.Equal(1, log.ActorId);
+        Assert.Equal("Admin", log.ActorRole);
+        Assert.Contains("Original description", log.OldValue);
+        Assert.Contains("Admin corrected description", log.NewValue);
+        Assert.Contains("Approved", log.NewValue);
+    }
+
+    [Fact]
+    public async Task Admin_edit_rolls_back_when_audit_fails()
+    {
+        await using var fixture = new Fixture(relational: true, failAudit: true, asAdmin: true);
+        var request = Fixture.ValidAdminRequest();
+        request.Description = "Must roll back";
+        await Assert.ThrowsAsync<InvalidOperationException>(() => fixture.AdminService.UpdateVehicleAsync(VehicleId, request));
+        fixture.Context.ChangeTracker.Clear();
+        Assert.Equal("Original description", (await fixture.Context.Vehicles.SingleAsync()).Description);
+        Assert.Empty(fixture.Context.AuditOutboxEvents);
+    }
+
+    [Fact]
+    public async Task Edit_records_owner_and_before_after_status_in_existing_audit_outbox_and_notifies_moderators()
+    {
+        await using var fixture = new Fixture();
+        fixture.Notifications.BeforeSend = () => Assert.Null(fixture.Context.Database.CurrentTransaction);
+        var request = Fixture.ValidRequest();
+        request.Description = "New description";
+
+        await fixture.Service.UpdateAsync(VehicleId, OwnerId, request);
+
+        var log = System.Text.Json.JsonSerializer.Deserialize<MoveVN.Domain.Documents.AuditLogDocument>(
+            (await fixture.Context.AuditOutboxEvents.SingleAsync()).Payload)!;
+        Assert.Equal("Vehicle.Update", log.Action);
+        Assert.Equal("Vehicle", log.EntityType);
+        Assert.Equal(VehicleId, log.EntityId);
+        Assert.Equal(OwnerId, log.ActorId);
+        Assert.Equal("Owner", log.ActorRole);
+        Assert.Equal("Vehicle owner", log.ActorName);
+        using var before = System.Text.Json.JsonDocument.Parse(log.OldValue!);
+        using var after = System.Text.Json.JsonDocument.Parse(log.NewValue!);
+        Assert.Equal("Approved", before.RootElement.GetProperty("Status").GetString());
+        Assert.Equal("Pending", after.RootElement.GetProperty("Status").GetString());
+        Assert.Equal("Original description", before.RootElement.GetProperty("Description").GetString());
+        Assert.Equal("New description", after.RootElement.GetProperty("Description").GetString());
+        Assert.False(after.RootElement.TryGetProperty("ImageUrls", out _));
+        Assert.Equal(3, fixture.Notifications.Sent.Count);
+        Assert.All(fixture.Notifications.Sent, n => Assert.Contains("ListingResubmitted", n.DataJson));
+    }
+
+    [Fact]
+    public async Task Pending_vehicle_edits_are_audited_and_resubmitted_but_identical_retry_is_silent()
+    {
+        await using var fixture = new Fixture();
+        fixture.Vehicle.Status = VehicleStatus.Pending;
+        await fixture.Context.SaveChangesAsync();
+        var initialAuditCount = await fixture.Context.AuditOutboxEvents.CountAsync();
+        var request = Fixture.ValidRequest();
+        request.Description = "First change";
+        await fixture.Service.UpdateAsync(VehicleId, OwnerId, request);
+        await fixture.Service.UpdateAsync(VehicleId, OwnerId, request);
+        Assert.Equal(3, fixture.Notifications.Sent.Count);
+        Assert.Equal(initialAuditCount + 1, await fixture.Context.AuditOutboxEvents.CountAsync());
+
+        request.Description = "Second change";
+        await fixture.Service.UpdateAsync(VehicleId, OwnerId, request);
+        Assert.Equal(6, fixture.Notifications.Sent.Count);
+        Assert.Equal(6, fixture.Notifications.Sent.Select(n => n.DeduplicationKey).Distinct().Count());
+        Assert.Equal(initialAuditCount + 2, await fixture.Context.AuditOutboxEvents.CountAsync());
+    }
+
+    [Fact]
     public async Task Update_pending_vehicle_odometer_keeps_pending_status()
     {
         await using var fixture = new Fixture();
@@ -320,15 +399,30 @@ public class VehicleUpdateInformationTests
 
     private sealed class Fixture : IAsyncDisposable
     {
+        private readonly Microsoft.Data.Sqlite.SqliteConnection? _connection;
         public AppDbContext Context { get; }
         public Vehicle Vehicle { get; }
         public FakeRegionalSync RegionalSync { get; } = new();
         public VehicleService Service { get; }
+        public MoveVN.Application.Modules.Admin.Services.AdminPostManagementService AdminService { get; }
+        public VehicleSubmissionNotifications Notifications { get; } = new();
 
-        public Fixture()
+        public Fixture(bool relational = false, bool failAudit = false, bool asAdmin = false)
         {
-            Context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
-                .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+            var options = new DbContextOptionsBuilder<AppDbContext>();
+            if (relational)
+            {
+                _connection = new Microsoft.Data.Sqlite.SqliteConnection("Data Source=:memory:;Foreign Keys=True");
+                _connection.Open();
+                options.UseSqlite(_connection);
+            }
+            else options.UseInMemoryDatabase(Guid.NewGuid().ToString())
+                .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning));
+            var auditContext = VehicleSubmissionTestData.AuditContext(asAdmin ? "Admin" : "Owner", asAdmin ? 1 : OwnerId);
+            Context = new AppDbContext(options.Options, auditContext);
+            Context.Database.EnsureCreated();
+            VehicleSubmissionTestData.SeedRecipients(Context);
+            Context.Set<PricingRegion>().Add(new PricingRegion { Id = 6, Code = "TEST" });
             Context.VehicleBrand.Add(new VehicleBrand { Id = 1, Name = "Honda", VehicleType = "Motorbike" });
             Context.VehicleModel.Add(new VehicleModel { Id = 2, BrandId = 1, Name = "Winner X" });
             Context.VehicleFeature.Add(new VehicleFeature { Id = 4, Name = "ABS brake", VehicleType = "Motorbike" });
@@ -361,6 +455,11 @@ public class VehicleUpdateInformationTests
             });
             Context.SaveChanges();
 
+            var auditLog = new VehicleSubmissionAudit(new MoveVN.Infrastructure.Services.MongoAuditLogService(Context, null!, auditContext), failAudit);
+            AdminService = new MoveVN.Application.Modules.Admin.Services.AdminPostManagementService(
+                new VehicleCatalogRepository(Context), new FakePricing(), null!, null!, new NoopEmbedding(),
+                auditLog: auditLog, currentUser: new AdminCurrentUser(), unitOfWork: new UnitOfWork(Context));
+
             Service = new VehicleService(
                 new VehicleCatalogRepository(Context),
                 new FakePricing(),
@@ -370,9 +469,12 @@ public class VehicleUpdateInformationTests
                 uploadAttemptLimiter: null!,
                 regionalPriceSync: RegionalSync,
                 receiptStore: null!,
-                unitOfWork: null!,
+                unitOfWork: new UnitOfWork(Context),
                 aiVehicleSearchClient: null!,
-                translatorClient: null!);
+                translatorClient: null!,
+                notifications: Notifications,
+                users: new UserRepository(Context, null!),
+                auditLog: auditLog);
         }
 
         public static UpdateVehicleRequest ValidRequest() => new()
@@ -391,7 +493,29 @@ public class VehicleUpdateInformationTests
             SurchargePolicies = []
         };
 
-        public ValueTask DisposeAsync() => Context.DisposeAsync();
+        public static MoveVN.Application.Modules.Admin.DTOs.UpdateAdminVehicleRequest ValidAdminRequest() => new()
+        {
+            BrandId = 1, ModelId = 2, VehicleType = "Motorbike", Year = 2025,
+            LicensePlate = "59X1-12345", OdometerKm = 1_000, Description = "Original description",
+            Address = "504 Nguyen Van Linh", PricePerDay = 100_000m, DepositPercent = 20,
+            PricingMode = "Fixed", FixedPricePerDay = 100_000m, FeatureIds = [], SurchargePolicies = []
+        };
+
+        public async ValueTask DisposeAsync()
+        {
+            await Context.DisposeAsync();
+            if (_connection is not null) await _connection.DisposeAsync();
+        }
+    }
+
+    private sealed class AdminCurrentUser : MoveVN.Application.Modules.Auth.Interfaces.ICurrentUserContext
+    {
+        public long? UserId => 1;
+    }
+
+    private sealed class NoopEmbedding : MoveVN.Application.Common.Interfaces.IVehicleEmbeddingScheduler
+    {
+        public void Enqueue(long vehicleId) { }
     }
 
     private sealed class FakeRegionalSync : IRegionalPriceSyncService

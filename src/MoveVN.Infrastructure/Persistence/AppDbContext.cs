@@ -792,6 +792,7 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
         ApplyAuditInformation();
         if (_auditContext is null) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         var changes = AutomaticAuditCapture.Capture(ChangeTracker);
+        changes.RemoveAll(change => _auditContext.IsCaptureSuppressed(change.EntityType, change.Id()));
         var explicitLogs = ChangeTracker.Entries<AuditLog>().Where(e => e.State == EntityState.Added).Select(e => e.Entity).ToList();
         if (changes.Count == 0 && explicitLogs.Count == 0) return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
         var actorIds = explicitLogs.Select(l => l.ActorId).Append(_auditContext.ActorId).Where(id => id is > 0).Select(id => id!.Value).Distinct().ToArray();

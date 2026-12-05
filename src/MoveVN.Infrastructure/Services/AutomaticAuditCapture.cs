@@ -14,6 +14,9 @@ internal static class AutomaticAuditCapture
         foreach (var entry in tracker.Entries().Where(e => e.State is EntityState.Added or EntityState.Modified))
         {
             var descriptor = entry.Entity switch {
+                Vehicle v when entry.State == EntityState.Modified
+                    && !Equals(entry.Property(nameof(Vehicle.Status)).OriginalValue, v.Status)
+                    => ("Vehicle.StatusChanged", "Vehicle", (Func<long>)(() => v.Id), "Id OwnerId LicensePlate Status ApprovedBy ApprovedAt RejectionReason ModerationHoldReportId"),
                 Wallet w => ("Wallet.BalanceChanged", "Wallet", (Func<long>)(() => w.Id), "Id UserId Balance TotalEarned TotalSpent Version"),
                 WalletTransaction t => (entry.State == EntityState.Added ? "Wallet.TransactionRecorded" : "Wallet.TransactionUpdated", "Wallet", (Func<long>)(() => t.WalletId), "Id WalletId Type Amount BalanceAfter ReferenceId IdempotencyKey Note Status ExternalReference"),
                 Payment p => (entry.State == EntityState.Added ? "Payment.Created" : "Payment.Updated", "Payment", (Func<long>)(() => p.Id), "Id BookingId PayerId Type Amount Currency Gateway GatewayTransactionId Status PaidAt RefundedAmount RefundedAt Note OrderCode ContractVersion Revision"),

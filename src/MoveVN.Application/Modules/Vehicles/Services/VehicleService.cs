@@ -2,6 +2,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Notifications.Interfaces;
+using MoveVN.Application.Modules.Notifications.DTOs;
+using MoveVN.Application.Modules.AuditLogs.Interfaces;
+using System.Text.Json;
 using System.Security.Cryptography;
 using MoveVN.Application.Common;
 using MoveVN.Application.Common.Errors;
@@ -37,6 +40,8 @@ public class VehicleService : IVehicleService
     private readonly INotificationService? _notifications;
     private readonly ILogger<VehicleService>? _logger;
     private readonly IEncryptionService? _encryption;
+    private readonly IUserRepository? _users;
+    private readonly IAuditLogService? _auditLog;
 
     public VehicleService(
         IVehicleCatalogRepository repository,
@@ -52,9 +57,13 @@ public class VehicleService : IVehicleService
         IAzureTranslatorClient translatorClient,
         INotificationService? notifications = null,
         ILogger<VehicleService>? logger = null,
-        IEncryptionService? encryption = null)
+        IEncryptionService? encryption = null,
+        IUserRepository? users = null,
+        IAuditLogService? auditLog = null)
     {
         _repository = repository;
+        _users = users;
+        _auditLog = auditLog;
         _encryption = encryption;
         _pricingCalculator = pricingCalculator;
         _translatorClient = translatorClient;
@@ -163,6 +172,15 @@ public class VehicleService : IVehicleService
     }
 
     public async Task<VehicleDetailResponse> CreateAsync(long ownerId, CreateVehicleRequest request, CancellationToken cancellationToken = default)
+    {
+        VehicleDetailResponse result = null!;
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            result = await CreateCoreAsync(ownerId, request, ct), cancellationToken);
+        await NotifyModeratorsAsync(result, resubmitted: false, cancellationToken);
+        return result;
+    }
+
+    private async Task<VehicleDetailResponse> CreateCoreAsync(long ownerId, CreateVehicleRequest request, CancellationToken cancellationToken)
     {
         if (!string.IsNullOrWhiteSpace(request.DocumentFileUrl))
             throw new AppException(ErrorCode.VEHICLE_DOCUMENT_FILE_REQUIRED);
@@ -451,7 +469,7 @@ public class VehicleService : IVehicleService
         {
             await _unitOfWork.ExecuteInTransactionAsync(async transactionToken =>
             {
-                var created = await CreateAsync(ownerId, request, transactionToken);
+                var created = await CreateCoreAsync(ownerId, request, transactionToken);
                 vehicleId = created.Id;
                 var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(vehicleId, ownerId, transactionToken)
                     ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
@@ -495,7 +513,9 @@ public class VehicleService : IVehicleService
             FilePublicId = upload.PublicId
         }, cancellationToken);
 
-        return await GetByIdAsync(vehicleId, ownerId, null, cancellationToken);
+        var result = await GetByIdAsync(vehicleId, ownerId, null, cancellationToken);
+        await NotifyModeratorsAsync(result, resubmitted: false, cancellationToken);
+        return result;
     }
 
     public async Task<string> UploadImageAsync(long ownerId, Stream fileStream, string fileName, CancellationToken cancellationToken = default)
@@ -704,8 +724,20 @@ public class VehicleService : IVehicleService
 
     public async Task<VehicleDetailResponse> UpdateAsync(long id, long ownerId, UpdateVehicleRequest request, CancellationToken cancellationToken = default)
     {
+        (VehicleDetailResponse Vehicle, bool RequiresReview) result = (null!, false);
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+            result = await UpdateCoreAsync(id, ownerId, request, ct), cancellationToken);
+        if (result.RequiresReview)
+            await NotifyModeratorsAsync(result.Vehicle, resubmitted: true, cancellationToken);
+        return result.Vehicle;
+    }
+
+    private async Task<(VehicleDetailResponse Vehicle, bool RequiresReview)> UpdateCoreAsync(
+        long id, long ownerId, UpdateVehicleRequest request, CancellationToken cancellationToken)
+    {
         var vehicle = await _repository.GetVehicleByIdAndOwnerIdAsync(id, ownerId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
+        using var auditScope = _auditLog?.SuppressAutomaticCapture("Vehicle", vehicle.Id);
 
         if (!string.Equals(vehicle.LicensePlate.Trim(), request.LicensePlate?.Trim(), StringComparison.OrdinalIgnoreCase))
             throw new AppException(ErrorCode.VEHICLE_IDENTITY_IMMUTABLE);
@@ -713,6 +745,7 @@ public class VehicleService : IVehicleService
         var existingMappings = await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken);
         var requestedFeatureIds = request.FeatureIds.Distinct().OrderBy(id => id).ToList();
         var existingFeatureIds = existingMappings.Select(mapping => mapping.FeatureId).Distinct().OrderBy(id => id).ToList();
+        var before = await CaptureAuditSnapshotAsync(vehicle, existingFeatureIds, cancellationToken);
         var requestedImageUrls = request.ImageUrls?
             .Where(url => !string.IsNullOrWhiteSpace(url))
             .Select(url => url.Trim())
@@ -830,7 +863,61 @@ public class VehicleService : IVehicleService
             await _repository.SaveChangesAsync(cancellationToken);
         }
 
-        return await GetByIdAsync(vehicle.Id, ownerId, null, cancellationToken);
+        var after = await CaptureAuditSnapshotAsync(vehicle, requestedFeatureIds, cancellationToken);
+        if (_auditLog is not null && !string.Equals(before, after, StringComparison.Ordinal))
+            await _auditLog.LogAsync(ownerId, "System", "Vehicle.Update", "Vehicle", vehicle.Id,
+                before, after, ct: cancellationToken);
+
+        return (await GetByIdAsync(vehicle.Id, ownerId, null, cancellationToken), requiresReview);
+    }
+
+    private Task<string> CaptureAuditSnapshotAsync(Vehicle vehicle, IReadOnlyCollection<int> featureIds, CancellationToken ct)
+        => VehicleAuditSnapshot.CaptureAsync(_repository, vehicle, featureIds, ct);
+
+    private async Task NotifyModeratorsAsync(VehicleDetailResponse vehicle, bool resubmitted, CancellationToken ct)
+    {
+        if (_notifications is null || _users is null || vehicle.Status != VehicleStatus.Pending) return;
+        // One event per successful submission, one notification per account even with both roles.
+        var submission = resubmitted ? Guid.NewGuid().ToString("N") : "created";
+        var notified = new HashSet<long>();
+        foreach (var role in new[] { "Admin", "Staff" })
+        {
+            List<User> recipients;
+            try { recipients = await _users.GetUsersByRoleAsync([role], ct); }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                _logger?.LogWarning(ex, "Could not resolve {Role} recipients for vehicle {VehicleId}", role, vehicle.Id);
+                continue;
+            }
+            foreach (var user in recipients.Where(u => u.Status == "Active"))
+            {
+                if (!notified.Add(user.Id)) continue;
+                try
+                {
+                    await _notifications.CreateAsync(new CreateNotificationRequest
+                    {
+                        UserId = user.Id,
+                        Type = "VehicleListingModeration",
+                        Title = resubmitted ? "Xe đã cập nhật, cần duyệt lại" : "Có xe mới chờ duyệt",
+                        Body = resubmitted
+                            ? $"Xe {vehicle.LicensePlate} đã được chủ xe cập nhật. Vui lòng kiểm tra và duyệt lại."
+                            : $"Chủ xe vừa đăng xe {vehicle.LicensePlate}. Vui lòng kiểm tra và duyệt đăng.",
+                        DataJson = JsonSerializer.Serialize(new
+                        {
+                            vehicleId = vehicle.Id, status = vehicle.Status,
+                            action = resubmitted ? "ListingResubmitted" : "ListingSubmitted",
+                            targetPath = $"/{role.ToLowerInvariant()}/vehicle-listings/{vehicle.Id}"
+                        }),
+                        Channel = "InApp",
+                        DeduplicationKey = $"vehicle:{vehicle.Id}:submission:{submission}:{user.Id}"
+                    }, ct);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    _logger?.LogWarning(ex, "Vehicle {VehicleId} submission notification failed for user {UserId}", vehicle.Id, user.Id);
+                }
+            }
+        }
     }
 
     private static bool SameText(string? left, string? right)
