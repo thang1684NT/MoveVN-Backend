@@ -8,6 +8,9 @@ namespace MoveVN.Infrastructure.Services;
 
 public sealed class MongoAuditLogService(AppDbContext db, AuditFeedReader reader, AuditExecutionContext context) : IAuditLogService
 {
+    public IDisposable SuppressAutomaticCapture(string entityType, long entityId)
+        => context.SuppressAutomaticCapture(entityType, entityId);
+
     public async Task LogAsync(long? actorId, string actorRole, string action, string entityType, long? entityId,
         object? oldValue = null, object? newValue = null, string? ipAddress = null, CancellationToken ct = default)
     {

@@ -153,7 +153,8 @@ public class VehicleDuplicatePlateTests
         public Fixture()
         {
             Context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
-                .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+                .UseInMemoryDatabase(Guid.NewGuid().ToString())
+                .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning)).Options);
 
             Context.VehicleBrand.Add(new VehicleBrand { Id = 1, Name = "Honda", VehicleType = "Motorbike" });
             Context.VehicleModel.Add(new VehicleModel { Id = 2, BrandId = 1, Name = "Winner X" });
@@ -168,7 +169,7 @@ public class VehicleDuplicatePlateTests
                 uploadAttemptLimiter: null!,
                 regionalPriceSync: null!,
                 receiptStore: null!,
-                unitOfWork: null!,
+                unitOfWork: new UnitOfWork(Context),
                 aiVehicleSearchClient: null!,
                 translatorClient: null!);
 

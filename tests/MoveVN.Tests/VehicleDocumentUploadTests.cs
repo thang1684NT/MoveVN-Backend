@@ -54,6 +54,8 @@ public class VehicleDocumentUploadTests
         Assert.Equal(status, Assert.Single(response.Documents).VerificationStatus);
         Assert.Equal(2, fixture.Context.Vehicles.Count());
         Assert.Equal(recommendation, Assert.Single(fixture.Logs.Entries).Recommendation);
+        Assert.Equal(3, fixture.Notifications.Sent.Count);
+        Assert.All(fixture.Notifications.Sent, n => Assert.Contains($"\"vehicleId\":{response.Id}", n.DataJson));
     }
 
     [Fact]
@@ -69,6 +71,7 @@ public class VehicleDocumentUploadTests
         Assert.Equal(0, fixture.Receipts.ConsumeCount);
         Assert.Single(fixture.Context.Vehicles);
         Assert.Empty(fixture.Context.VehicleDocuments);
+        Assert.Empty(fixture.Notifications.Sent);
     }
 
     [Fact]
@@ -117,6 +120,7 @@ public class VehicleDocumentUploadTests
         Assert.Equal("cloud-public-id", Assert.Single(fixture.Cloud.DeletedPublicIds));
         Assert.Single(fixture.Context.Vehicles);
         Assert.Empty(fixture.Context.VehicleDocuments);
+        Assert.Empty(fixture.Notifications.Sent);
     }
 
     [Fact]
@@ -468,6 +472,7 @@ public class VehicleDocumentUploadTests
 
     private sealed class Fixture : IAsyncDisposable
     {
+        public VehicleSubmissionNotifications Notifications { get; } = new();
         public AppDbContext Context { get; }
         public FakeCloudinary Cloud { get; } = new();
         public FakeAi Ai { get; }
@@ -497,11 +502,13 @@ public class VehicleDocumentUploadTests
                 Status = VehicleStatus.Pending
             });
             Context.SaveChanges();
+            VehicleSubmissionTestData.SeedRecipients(Context);
 
             Ai = new FakeAi(recommendation, Cloud);
             UnitOfWork = new FakeUnitOfWork(Context);
             Service = new VehicleService(new VehicleCatalogRepository(Context), new FakePricing(), Cloud, Ai,
-                Logs, Limiter, null!, Receipts, UnitOfWork, DescriptionAi, null!, encryption: encryption);
+                Logs, Limiter, null!, Receipts, UnitOfWork, DescriptionAi, null!, encryption: encryption,
+                notifications: Notifications, users: new UserRepository(Context, null!));
         }
 
         public static CreateVehicleRequest CreateRequest() => new()

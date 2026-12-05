@@ -2,6 +2,9 @@ namespace MoveVN.Application.Modules.AuditLogs.Interfaces;
 
 public interface IAuditLogService
 {
+    // Aggregate writers supply one complete before/after record instead of partial save records.
+    IDisposable? SuppressAutomaticCapture(string entityType, long entityId) => null;
+
     Task LogAsync(long? actorId, string actorRole, string action,
                   string entityType, long? entityId,
                   object? oldValue = null, object? newValue = null,
