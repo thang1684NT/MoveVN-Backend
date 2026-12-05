@@ -66,7 +66,7 @@ public class DriverLicenseVerificationsController : BaseApiController
     }
 
     [HttpPost("test-ocr-upload")]
-    public async Task<ActionResult<ApiResponse<DriverLicenseVerificationResult>>> TestOcrUpload(IFormFile image, [FromForm] string? fullName, CancellationToken cancellationToken = default)
+    public async Task<ActionResult<ApiResponse<DriverLicenseVerificationResult>>> TestOcrUpload(IFormFile image, CancellationToken cancellationToken = default)
     {
         if (image is null || image.Length == 0)
         {
@@ -87,7 +87,7 @@ public class DriverLicenseVerificationsController : BaseApiController
 
         using var stream = new MemoryStream();
         await image.CopyToAsync(stream, cancellationToken);
-        var result = await _driverLicenseService.TestOcrUploadAsync(stream.ToArray(), image.FileName, fullName, cancellationToken);
+        var result = await _driverLicenseService.TestOcrUploadAsync(stream.ToArray(), image.FileName, cancellationToken);
         return Success(result, "OCR test completed without changing verification status.");
     }
 }
