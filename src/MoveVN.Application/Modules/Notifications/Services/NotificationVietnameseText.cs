@@ -18,6 +18,8 @@ public static class NotificationVietnameseText
 
     private static readonly Template[] Templates =
     [
+        new("VehicleListingModeration", "Có xe mới chờ duyệt", "Có xe mới chờ duyệt", "Chủ xe vừa đăng xe {0}. Vui lòng kiểm tra và duyệt đăng.", "Chủ xe vừa đăng xe {0}. Vui lòng kiểm tra và duyệt đăng.", "New vehicle awaiting approval", "An owner has submitted vehicle {0}. Please review and approve the listing."),
+        new("VehicleListingModeration", "Xe đã cập nhật, cần duyệt lại", "Xe đã cập nhật, cần duyệt lại", "Xe {0} đã được chủ xe cập nhật. Vui lòng kiểm tra và duyệt lại.", "Xe {0} đã được chủ xe cập nhật. Vui lòng kiểm tra và duyệt lại.", "Updated vehicle awaiting review", "The owner has updated vehicle {0}. Please review the listing again."),
         new("Booking", "Booking moi can xu ly", "Booking mới cần xử lý", "{0}: Khach hang vua gui yeu cau dat xe.", "{0}: Khách hàng vừa gửi yêu cầu đặt xe.", "New booking needs processing", "{0}: A customer has just sent a booking request."),
         new("Booking", "Booking da duoc duyet", "Booking đã được duyệt", "{0} da duoc chu xe duyet. Vui long xac nhan tien coc.", "{0} đã được chủ xe duyệt. Vui lòng xác nhận tiền cọc.", "Booking approved", "{0} has been approved by the car owner. Please confirm your deposit."),
         new("Booking", "Booking da duoc duyet", "Booking đã được duyệt", "{0} da duoc chu xe duyet.", "{0} đã được chủ xe duyệt.", "Booking approved", "{0} has been approved by the car owner."),

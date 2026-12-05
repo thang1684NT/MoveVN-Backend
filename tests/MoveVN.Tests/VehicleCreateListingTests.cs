@@ -17,6 +17,27 @@ public class VehicleCreateListingTests
     private const long OwnerId = 20;
 
     [Fact]
+    public async Task Create_notifies_active_moderators_once_with_their_review_path_after_commit()
+    {
+        await using var fixture = new Fixture();
+        fixture.Notifications.BeforeSend = () => Assert.Null(fixture.Context.Database.CurrentTransaction);
+
+        var vehicle = await fixture.Service.CreateAsync(OwnerId, Fixture.ValidRequest());
+
+        Assert.Equal(new long[] { 1, 2, 3 }, fixture.Notifications.Sent.Select(n => n.UserId).Order());
+        foreach (var notification in fixture.Notifications.Sent)
+        {
+            Assert.Equal("InApp", notification.Channel);
+            Assert.Equal("VehicleListingModeration", notification.Type);
+            using var data = System.Text.Json.JsonDocument.Parse(notification.DataJson!);
+            Assert.Equal(vehicle.Id, data.RootElement.GetProperty("vehicleId").GetInt64());
+            Assert.Equal("ListingSubmitted", data.RootElement.GetProperty("action").GetString());
+            var role = notification.UserId == 2 ? "staff" : "admin";
+            Assert.Equal($"/{role}/vehicle-listings/{vehicle.Id}", data.RootElement.GetProperty("targetPath").GetString());
+        }
+    }
+
+    [Fact]
     public async Task Create_vehicle_listing_with_valid_fixed_price_creates_pending_listing_and_pricing()
     {
         await using var fixture = new Fixture();
@@ -248,12 +269,15 @@ public class VehicleCreateListingTests
         public AppDbContext Context { get; }
         public FakePricing Pricing { get; } = new();
         public VehicleService Service { get; }
+        public VehicleSubmissionNotifications Notifications { get; } = new();
 
         public Fixture()
         {
             Context = new AppDbContext(new DbContextOptionsBuilder<AppDbContext>()
-                .UseInMemoryDatabase(Guid.NewGuid().ToString()).Options);
+                .UseInMemoryDatabase(Guid.NewGuid().ToString())
+                .ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning)).Options, VehicleSubmissionTestData.AuditContext());
 
+            VehicleSubmissionTestData.SeedRecipients(Context);
             Context.VehicleBrand.Add(new VehicleBrand { Id = 1, Name = "Honda", VehicleType = "Motorbike" });
             Context.VehicleModel.Add(new VehicleModel { Id = 2, BrandId = 1, Name = "Winner X" });
             Context.VehicleModelVariant.Add(new VehicleModelVariant
@@ -287,9 +311,12 @@ public class VehicleCreateListingTests
                 uploadAttemptLimiter: null!,
                 regionalPriceSync: null!,
                 receiptStore: null!,
-                unitOfWork: null!,
+                unitOfWork: new UnitOfWork(Context),
                 aiVehicleSearchClient: null!,
-                translatorClient: null!);
+                translatorClient: null!,
+                notifications: Notifications,
+                users: new UserRepository(Context, null!),
+                auditLog: new MoveVN.Infrastructure.Services.MongoAuditLogService(Context, null!, VehicleSubmissionTestData.AuditContext()));
         }
 
         public static CreateVehicleRequest ValidRequest() => new()

@@ -21,7 +21,7 @@ public class AuditLogTargetResolverTests
         db.OwnerProfiles.Add(new OwnerProfile { Id = 17, UserId = 9 });
         db.CustomerProfiles.Add(new CustomerProfile { Id = 17, UserId = 40 });
         await db.SaveChangesAsync();
-        var logs = new[] { "Contract", "Wallet", "OwnerProfile", "CustomerProfile", "Booking", "User" }
+        var logs = new[] { "Contract", "Wallet", "OwnerProfile", "CustomerProfile", "Booking", "User", "Vehicle" }
             .Select(type => new AuditLogDocument { EntityType = type, EntityId = 17 }).ToArray();
 
         var targets = await new AuditLogTargetResolver(db).ResolveAsync(logs);
@@ -32,6 +32,7 @@ public class AuditLogTargetResolverTests
         targets[("CustomerProfile", 17)].Should().Be("/admin/users/40");
         targets[("Booking", 17)].Should().Be("/admin/bookings/17");
         targets[("User", 17)].Should().Be("/admin/users/17");
+        targets[("Vehicle", 17)].Should().Be("/admin/vehicle-listings/17");
     }
 
     [Fact]

@@ -8,6 +8,9 @@ using MoveVN.Application.Common.Security;
 using MoveVN.Application.Interfaces;
 using MoveVN.Application.Modules.Admin.DTOs;
 using MoveVN.Application.Modules.Admin.Interfaces;
+using MoveVN.Application.Modules.AuditLogs.Interfaces;
+using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.Vehicles.Services;
 using MoveVN.Application.Modules.VehiclePricings.DTOs;
 using MoveVN.Application.Modules.VehiclePricings.Interfaces;
 using MoveVN.Application.Modules.Vehicles.DTOs;
@@ -25,6 +28,9 @@ public class AdminPostManagementService : IAdminPostManagementService
     private readonly IVehicleVerificationLogService _vehicleVerificationLogService;
     private readonly IVehicleEmbeddingScheduler _embeddingScheduler;
     private readonly IEncryptionService? _encryption;
+    private readonly IAuditLogService? _auditLog;
+    private readonly ICurrentUserContext? _currentUser;
+    private readonly IUnitOfWork? _unitOfWork;
 
     public AdminPostManagementService(
         IVehicleCatalogRepository repository,
@@ -32,9 +38,13 @@ public class AdminPostManagementService : IAdminPostManagementService
         IVehicleRegistrationVerificationService vehicleRegistrationVerificationService,
         IVehicleVerificationLogService vehicleVerificationLogService,
         IVehicleEmbeddingScheduler embeddingScheduler,
-        IEncryptionService? encryption = null, MoveVN.Application.Modules.Documents.Interfaces.IDocumentUploadTicketService? documentTickets = null)
+        IEncryptionService? encryption = null, MoveVN.Application.Modules.Documents.Interfaces.IDocumentUploadTicketService? documentTickets = null,
+        IAuditLogService? auditLog = null, ICurrentUserContext? currentUser = null, IUnitOfWork? unitOfWork = null)
     {
         _repository = repository;
+        _auditLog = auditLog;
+        _currentUser = currentUser;
+        _unitOfWork = unitOfWork;
         _documentTickets = documentTickets;
         _encryption = encryption;
         _pricingCalculator = pricingCalculator;
@@ -463,8 +473,24 @@ public class AdminPostManagementService : IAdminPostManagementService
 
     public async Task<VehicleDetailResponse> UpdateVehicleAsync(long vehicleId, UpdateAdminVehicleRequest request, CancellationToken cancellationToken = default)
     {
+        (VehicleDetailResponse Vehicle, bool SearchChanged) result = (null!, false);
+        if (_unitOfWork is not null)
+            await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+                result = await UpdateVehicleCoreAsync(vehicleId, request, ct), cancellationToken);
+        else result = await UpdateVehicleCoreAsync(vehicleId, request, cancellationToken);
+        if (result.Vehicle.Status == VehicleStatus.Approved && result.SearchChanged)
+            _embeddingScheduler.Enqueue(result.Vehicle.Id);
+        return result.Vehicle;
+    }
+
+    private async Task<(VehicleDetailResponse Vehicle, bool SearchChanged)> UpdateVehicleCoreAsync(
+        long vehicleId, UpdateAdminVehicleRequest request, CancellationToken cancellationToken)
+    {
         var vehicle = await _repository.GetVehicleByIdAsync(vehicleId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_NOT_FOUND);
+        using var auditScope = _auditLog?.SuppressAutomaticCapture("Vehicle", vehicle.Id);
+        var beforeFeatureIds = (await _repository.GetVehicleFeatureMappingsAsync(vehicle.Id, cancellationToken)).Select(m => m.FeatureId).ToArray();
+        var before = await VehicleAuditSnapshot.CaptureAsync(_repository, vehicle, beforeFeatureIds, cancellationToken);
 
         var brand = await _repository.GetVehicleBrandByIdAsync(request.BrandId, cancellationToken)
             ?? throw new AppException(ErrorCode.VEHICLE_BRAND_NOT_FOUND);
@@ -646,10 +672,12 @@ public class AdminPostManagementService : IAdminPostManagementService
             await _repository.SaveChangesAsync(cancellationToken);
         }
 
-        if (vehicle.Status == VehicleStatus.Approved && searchContentChanged)
-            _embeddingScheduler.Enqueue(vehicle.Id);
+        var after = await VehicleAuditSnapshot.CaptureAsync(_repository, vehicle, requestedFeatureIds, cancellationToken);
+        if (_auditLog is not null && !string.Equals(before, after, StringComparison.Ordinal))
+            await _auditLog.LogAsync(_currentUser?.UserId, "System", "Vehicle.Update", "Vehicle", vehicle.Id,
+                before, after, ct: cancellationToken);
 
-        return await GetVehicleResponseAsync(vehicle, cancellationToken);
+        return (await GetVehicleResponseAsync(vehicle, cancellationToken), searchContentChanged);
     }
 
     private async Task<VehicleDetailResponse> GetVehicleResponseAsync(Vehicle vehicle, CancellationToken cancellationToken)

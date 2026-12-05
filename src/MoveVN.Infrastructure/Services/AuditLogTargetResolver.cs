@@ -20,6 +20,7 @@ public sealed class AuditLogTargetResolver(AppDbContext context) : IAuditLogTarg
             var url = type switch
             {
                 "Booking" => $"/admin/bookings/{id}",
+                "Vehicle" => $"/admin/vehicle-listings/{id}",
                 "User" => $"/admin/users/{id}",
                 "WithdrawalRequest" => $"/admin/withdrawals?withdrawalId={id}",
                 "SystemConfig" => $"/admin/system-config#config-{id}",
