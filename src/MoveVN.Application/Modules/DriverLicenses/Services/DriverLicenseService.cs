@@ -125,7 +125,7 @@ public class DriverLicenseService : IDriverLicenseService
     {
         requestedVehicleType = NormalizeRequestedVehicleType(requestedVehicleType);
         var userId = GetCurrentUserId();
-        var user = await _userRepository.GetByIdAsync(userId, cancellationToken)
+        _ = await _userRepository.GetByIdAsync(userId, cancellationToken)
             ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
         var profile = await _userRepository.GetCustomerProfileByUserIdAsync(userId, cancellationToken)
             ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
@@ -179,7 +179,6 @@ public class DriverLicenseService : IDriverLicenseService
             {
                 FileStream = aiStream,
                 FileName = fileName,
-                FullName = user.FullName
             }, cancellationToken);
         }
         catch (Exception ex)
@@ -370,11 +369,9 @@ public class DriverLicenseService : IDriverLicenseService
 
     /// <summary>
     /// Runs OCR on an arbitrary uploaded image for diagnosis (staff tool).
-    /// Read-only: never creates a verification request. When fullName is
-    /// provided, it is forwarded to the AI for name matching; otherwise the
-    /// AI skips it (nameMatch.provided will be false).
+    /// Read-only: never creates a verification request or compares account names.
     /// </summary>
-    public async Task<DriverLicenseVerificationResult> TestOcrUploadAsync(byte[] imageBytes, string fileName, string? fullName, CancellationToken cancellationToken = default)
+    public async Task<DriverLicenseVerificationResult> TestOcrUploadAsync(byte[] imageBytes, string fileName, CancellationToken cancellationToken = default)
     {
         try
         {
@@ -382,7 +379,6 @@ public class DriverLicenseService : IDriverLicenseService
             {
                 FileStream = new MemoryStream(imageBytes),
                 FileName = fileName,
-                FullName = string.IsNullOrWhiteSpace(fullName) ? null : fullName.Trim(),
             }, cancellationToken);
         }
         catch (AppException)

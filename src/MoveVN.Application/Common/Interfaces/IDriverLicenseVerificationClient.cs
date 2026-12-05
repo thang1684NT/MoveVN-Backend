@@ -11,7 +11,6 @@ public class DriverLicenseVerificationFileRequest
 {
     public Stream FileStream { get; set; } = Stream.Null;
     public string FileName { get; set; } = string.Empty;
-    public string? FullName { get; set; }
 }
 
 public class DriverLicenseVerificationResult
