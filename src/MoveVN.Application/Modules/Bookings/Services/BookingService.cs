@@ -2719,28 +2719,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
     private async Task SnapshotSurchargeTermsAsync(Booking booking, Vehicle vehicle, CancellationToken cancellationToken)
     {
         var policies = await _repo.GetActiveSurchargePoliciesAsync(vehicle.Id, cancellationToken);
-        if (policies.Count == 0)
-            return;
-
-        var now = DateTime.UtcNow;
-        var terms = policies.Select(policy => new BookingSurchargeTerm
-        {
-            BookingId = booking.Id,
-            VehicleId = booking.VehicleId,
-            VehicleSurchargePolicyId = policy.Id,
-            FeeType = policy.FeeType,
-            Name = policy.Name,
-            Description = policy.Description,
-            CalculationMethod = policy.CalculationMethod,
-            UnitPrice = policy.UnitPrice,
-            IncludedKm = policy.IncludedKm,
-            AllowanceScope = policy.AllowanceScope,
-            LateGraceHours = policy.LateGraceHours,
-            LateDayThresholdHours = policy.LateDayThresholdHours,
-            LateDailyRate = policy.LateDailyRate,
-            MaxAmount = policy.MaxAmount,
-            CreatedAt = now,
-        }).ToList();
+        var terms = BookingSurchargeTerms.Snapshot(booking, policies);
 
         await _repo.AddSurchargeTermsAsync(terms, cancellationToken);
         await _repo.SaveChangesAsync(cancellationToken);
@@ -3007,6 +2986,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 MaxAmount = term.MaxAmount,
                 CreatedAt = term.CreatedAt,
                 VehicleSurchargePolicyId = term.VehicleSurchargePolicyId,
+                PolicySource = term.PolicySource ?? (term.VehicleSurchargePolicyId.HasValue ? "Owner" : null),
             }).ToList(),
         };
     }

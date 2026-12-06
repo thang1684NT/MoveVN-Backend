@@ -1691,6 +1691,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
 
             modelBuilder.Entity("MoveVN.Domain.Entities.BookingSurchargeTerm", b =>
                 {
+                    b.Property<string>("PolicySource")
+                        .HasColumnType("text")
+                        .HasColumnName("policy_source");
+
                     b.Property<long>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("bigint")

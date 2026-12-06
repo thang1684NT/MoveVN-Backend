@@ -1277,6 +1277,7 @@ public class ContractService : IContractService
             },
             SurchargeTerms = source.SurchargeTerms.Select(t => new ContractSurchargeTerm
             {
+                PolicySource = t.PolicySource ?? (t.VehicleSurchargePolicyId.HasValue ? "Owner" : null),
                 FeeType = t.FeeType,
                 Name = t.Name,
                 Description = t.Description,

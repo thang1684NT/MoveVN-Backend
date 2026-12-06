@@ -117,6 +117,7 @@ public class BookingResponse
 
 public class BookingSurchargeTermResponse
 {
+    public string? PolicySource { get; set; }
     public long Id { get; set; }
     public string FeeType { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;

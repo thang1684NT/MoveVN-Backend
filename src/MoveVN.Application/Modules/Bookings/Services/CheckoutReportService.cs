@@ -53,6 +53,7 @@ public class CheckoutReportService(IBookingRepository repo, IBookingWalletServic
     public static BookingSurchargeTerm LateReturnTerm(Booking booking, VehicleSurchargePolicy policy) => new()
     {
         BookingId = booking.Id, VehicleId = booking.VehicleId, VehicleSurchargePolicyId = policy.Id,
+        PolicySource = "Owner",
         FeeType = "LateReturn", Name = policy.Name, Description = policy.Description,
         CalculationMethod = policy.CalculationMethod, UnitPrice = policy.UnitPrice,
         LateGraceHours = policy.LateGraceHours, LateDayThresholdHours = policy.LateDayThresholdHours,

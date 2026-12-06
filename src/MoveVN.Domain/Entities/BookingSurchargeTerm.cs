@@ -6,6 +6,7 @@ public class BookingSurchargeTerm
     public long BookingId { get; set; }
     public long VehicleId { get; set; }
     public long? VehicleSurchargePolicyId { get; set; }
+    public string? PolicySource { get; set; }
     public string FeeType { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }

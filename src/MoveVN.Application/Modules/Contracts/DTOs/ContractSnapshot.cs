@@ -111,6 +111,8 @@ public class ContractMoneyInfo
 
 public class ContractSurchargeTerm
 {
+    public string? PolicySource { get; set; }
+    public string DisplayDescription => ContractSurchargeTermPresentation.Describe(this);
     public string FeeType { get; set; } = string.Empty;
     public string Name { get; set; } = string.Empty;
     public string? Description { get; set; }
