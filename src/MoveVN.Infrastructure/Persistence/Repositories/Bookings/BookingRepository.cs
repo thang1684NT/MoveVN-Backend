@@ -8,7 +8,7 @@ using MoveVN.Domain.Enums;
 
 namespace MoveVN.Infrastructure.Persistence.Repositories.Bookings;
 
-public class BookingRepository : IBookingRepository
+public partial class BookingRepository : IBookingRepository
 {
     public async Task AddInspectionRevisionAsync(InspectionReportRevision revision, CancellationToken ct = default)
         => await _context.Set<InspectionReportRevision>().AddAsync(revision, ct);
@@ -391,11 +391,10 @@ public class BookingRepository : IBookingRepository
     {
         var query = _context.Bookings.Where(b => b.CustomerId == customerId);
 
-        query = BookingListFilter.Apply(query, request);
+        query = BookingListFilter.Apply(query, request, _context);
 
         var totalCount = await query.CountAsync(cancellationToken);
-        var items = await _context.ToResponse(query)
-            .OrderByDescending(b => b.CreatedAt)
+        var items = await _context.ToResponse(BookingOperationsQuery.Order(_context, query, request, DateTime.UtcNow))
             .Skip((request.Page - 1) * request.PageSize)
             .Take(request.PageSize)
             .ToListAsync(cancellationToken);
@@ -410,16 +409,15 @@ public class BookingRepository : IBookingRepository
         var query = _context.Bookings.Where(b => b.OwnerId == ownerId);
         query = await BookingListFilter.ApplyFinanceAsync(query, request.FinancialStatus, _context, cancellationToken);
 
-        query = BookingListFilter.Apply(query, request);
+        query = BookingListFilter.Apply(query, request, _context, allowPrivateSearch: true);
 
         var totalCount = await query.CountAsync(cancellationToken);
-        var items = await _context.ToResponse(query)
-            .OrderByDescending(b => b.CreatedAt)
+        var items = await _context.ToResponse(BookingOperationsQuery.Order(_context, query, request, DateTime.UtcNow))
             .Skip((request.Page - 1) * request.PageSize)
             .Take(request.PageSize)
             .ToListAsync(cancellationToken);
 
-        await _context.FillNamesAsync(items, cancellationToken);
+        await _context.FillNamesAsync(items, cancellationToken, includePrivateVehicleDetails: true);
 
         return (items, totalCount);
     }
@@ -428,16 +426,15 @@ public class BookingRepository : IBookingRepository
     {
         var query = _context.Bookings.AsQueryable();
 
-        query = BookingListFilter.Apply(query, request);
+        query = BookingListFilter.Apply(query, request, _context, allowPrivateSearch: true);
 
         var totalCount = await query.CountAsync(cancellationToken);
-        var items = await _context.ToResponse(query)
-            .OrderByDescending(b => b.CreatedAt)
+        var items = await _context.ToResponse(BookingOperationsQuery.Order(_context, query, request, DateTime.UtcNow))
             .Skip((request.Page - 1) * request.PageSize)
             .Take(request.PageSize)
             .ToListAsync(cancellationToken);
 
-        await _context.FillNamesAsync(items, cancellationToken);
+        await _context.FillNamesAsync(items, cancellationToken, includePrivateVehicleDetails: true);
 
         return (items, totalCount);
     }

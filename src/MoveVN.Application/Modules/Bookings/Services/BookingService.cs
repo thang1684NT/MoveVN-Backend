@@ -741,6 +741,9 @@ public partial class BookingService : IBookingService
         return await _repo.GetByCustomerPagedAsync(userId, request, cancellationToken);
     }
 
+    public Task<BookingOperationsSummary> GetOperationsSummaryAsync(CancellationToken ct = default)
+        => _repo.GetOperationsSummaryAsync(DateTime.UtcNow, ct);
+
     public async Task<(List<BookingResponse> Items, int TotalCount)> GetOwnerBookingsAsync(long ownerId, BookingListRequest request, CancellationToken cancellationToken = default)
     {
         NormalizeListRequest(request);
@@ -760,6 +763,26 @@ public partial class BookingService : IBookingService
 
         if (request.FromDate.HasValue && request.ToDate.HasValue && request.FromDate > request.ToDate)
             throw new ValidationException(["Ngày bắt đầu bộ lọc không được sau ngày kết thúc."]);
+        if (request.FromAt.HasValue && request.ToAt.HasValue && request.FromAt > request.ToAt)
+            throw new ValidationException(["Thời gian bắt đầu bộ lọc không được sau thời gian kết thúc."]);
+        if ((request.FromAt.HasValue || request.ToAt.HasValue) && (request.FromDate.HasValue || request.ToDate.HasValue))
+            throw new ValidationException(["Chỉ dùng một bộ lọc ngày hoặc ngày giờ trong cùng yêu cầu."]);
+        if (request.DateBasis is { Length: > 0 } && !BookingDateBasis.Values.Contains(request.DateBasis))
+            throw new ValidationException(["Mốc thời gian booking không hợp lệ."]);
+        if (request.DateBasis is { Length: > 0 } && request.DateBasis != BookingDateBasis.RentalPeriod && (request.FromDate.HasValue || request.ToDate.HasValue))
+            throw new ValidationException(["Bộ lọc theo mốc thời gian cần dùng FromAt và ToAt."]);
+        if (request.VehicleType is { Length: > 0 } && request.VehicleType is not ("Car" or "Motorbike"))
+            throw new ValidationException(["Loại xe không hợp lệ."]);
+        if (request.DepositStatus is { Length: > 0 } && request.DepositStatus is not ("Paid" or "Partial" or "Unpaid"))
+            throw new ValidationException(["Trạng thái tiền cọc không hợp lệ."]);
+        if (request.Stage is { Length: > 0 } && request.Stage is not ("Pending" or "Upcoming" or "OnTrip" or "ReturnQueue" or "Closed"))
+            throw new ValidationException(["Giai đoạn booking không hợp lệ."]);
+        if (request.Queue is { Length: > 0 } && request.Queue is not ("Pending" or "PickupToday" or "ReturnToday" or "Overdue"))
+            throw new ValidationException(["Nhóm vận hành booking không hợp lệ."]);
+        if (request.SortBy is { Length: > 0 } && request.SortBy is not ("Newest" or "Priority" or "Pickup" or "Return" or "Amount"))
+            throw new ValidationException(["Thứ tự booking không hợp lệ."]);
+        if (request.Keyword?.Length > 200)
+            throw new ValidationException(["Từ khóa tìm booking không được quá 200 ký tự."]);
     }
 
         public async Task<BookingResponse> ApproveAsync(long bookingId, long ownerId, CancellationToken cancellationToken = default)
@@ -2870,6 +2893,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var owner = await _userRepo.GetByIdAsync(b.OwnerId, cancellationToken);
         var customer = await _userRepo.GetByIdAsync(b.CustomerId, cancellationToken);
         var history = await _repo.GetStatusHistoryAsync(b.Id, cancellationToken);
+        var pickupConfirmation = history.Where(h => h.ToStatus == "InProgress").OrderBy(h => h.CreatedAt).FirstOrDefault();
+        var checkoutReport = await _repo.GetInspectionReportAsync(b.Id, "CheckOut", cancellationToken);
         var pricingDetails = await _repo.GetPricingDetailsAsync(b.Id, cancellationToken);
         var surchargeTerms = await _repo.GetSurchargeTermsAsync(b.Id, cancellationToken);
         var surcharges = await _repo.GetSurchargesAsync(b.Id, cancellationToken);
@@ -2916,6 +2941,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             VehicleId = b.VehicleId,
             VehicleType = vehicle?.VehicleType,
             VehicleImage = vehicleDetails?.ImageUrls.FirstOrDefault(),
+            VehicleLicensePlate = vehicleDetails?.LicensePlate,
             VehicleDetails = vehicleDetails,
             VehicleName = vehicle is null ? null : await ResolveVehicleNameAsync(vehicle, cancellationToken),
             OwnerId = b.OwnerId,
@@ -2943,6 +2969,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             CustomerReportedReturnAt = b.CustomerReportedReturnAt,
             ReturnedAt = b.ReturnedAt,
             CompletedAt = b.CompletedAt,
+            PickupConfirmedAt = pickupConfirmation?.CreatedAt,
+            PickupAutomaticallyConfirmed = pickupConfirmation is not null && pickupConfirmation.ChangedBy is null,
+            ActualReturnAt = checkoutReport?.ActualReturnAt,
             PickupAddress = b.PickupAddress,
             ReturnAddress = b.ReturnAddress,
             CustomerNote = b.CustomerNote,

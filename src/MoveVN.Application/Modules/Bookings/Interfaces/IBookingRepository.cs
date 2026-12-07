@@ -7,6 +7,8 @@ namespace MoveVN.Application.Modules.Bookings.Interfaces;
 
 public interface IBookingRepository
 {
+    Task<BookingOperationsSummary> GetOperationsSummaryAsync(DateTime asOfUtc, CancellationToken ct = default)
+        => throw new NotSupportedException();
     Task<BookingRestriction> GetRestrictionAsync(Booking booking, CancellationToken ct);
     Task<Booking?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
     Task<OwnerFinancialAlerts> GetOwnerFinancialAlertsAsync(long ownerId, CancellationToken ct = default)
