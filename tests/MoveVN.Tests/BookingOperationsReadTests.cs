@@ -94,6 +94,48 @@ public class BookingOperationsReadTests
     }
 
     [Fact]
+    public async Task DateBasisFilters_UseTheSelectedScheduledActualOrCreatedTimestamp()
+    {
+        await using var db = await CreateAsync();
+        DateTimeOffset From(string value) => new(At(value));
+        BookingListRequest OnDay(string basis, string day) => new()
+        {
+            DateBasis = basis,
+            FromAt = From(day + "T00:00:00"),
+            ToAt = From(day + "T23:59:59.999"),
+        };
+
+        (await Ids(db, OnDay(BookingDateBasis.RentalPeriod, "2026-12-07"))).Should().Equal(2, 3, 4, 6, 8, 9);
+        (await Ids(db, OnDay(BookingDateBasis.ScheduledPickup, "2026-12-07"))).Should().Equal(3, 8, 9);
+        (await Ids(db, OnDay(BookingDateBasis.ScheduledReturn, "2026-12-07"))).Should().Equal(2, 4, 6, 8, 9);
+        (await Ids(db, OnDay(BookingDateBasis.PickupConfirmed, "2026-12-07"))).Should().Equal(8);
+        (await Ids(db, OnDay(BookingDateBasis.ActualReturn, "2026-12-07"))).Should().Equal(4);
+        (await Ids(db, OnDay(BookingDateBasis.Created, "2026-12-04"))).Should().Equal(3, 8, 9);
+    }
+
+    [Fact]
+    public async Task StatusAndStageFilters_ReturnOnlyTheirExpectedBookingStates()
+    {
+        await using var db = await CreateAsync();
+        db.Bookings.Add(new Booking
+        {
+            Id = 10, BookingCode = "BK-10", CustomerId = 110, OwnerId = 201, VehicleId = 33,
+            Status = "Returning", StartDate = At("2026-12-05T19:00:00"), EndDate = At("2026-12-06T19:00:00"),
+            CreatedAt = At("2026-12-02T19:00:00"),
+        });
+        await db.SaveChangesAsync();
+
+        (await Ids(db, new() { Status = "Pending" })).Should().Equal(5);
+        (await Ids(db, new() { Status = "InProgress" })).Should().Equal(2, 6, 8);
+        (await Ids(db, new() { Status = "Completed" })).Should().Equal(1, 7);
+        (await Ids(db, new() { Status = "ReturnQueue" })).Should().Equal(4, 10);
+        (await Ids(db, new() { Stage = "Upcoming" })).Should().Equal(3);
+        (await Ids(db, new() { Stage = "OnTrip" })).Should().Equal(2, 6, 8);
+        (await Ids(db, new() { Stage = "ReturnQueue" })).Should().Equal(4, 10);
+        (await Ids(db, new() { Stage = "Closed" })).Should().Equal(1, 7, 9);
+    }
+
+    [Fact]
     public async Task RecordedRental_UsesConfirmedStartAndExclusiveActualReturn()
     {
         await using var db = await CreateAsync();
@@ -110,6 +152,41 @@ public class BookingOperationsReadTests
         (await Ids(db, Recorded("2026-12-07T14:30:00"))).Should().Equal(2, 8);
         (await Ids(db, Recorded("2026-12-07T15:00:00"))).Should().BeEmpty();
         (await Ids(db, new() { DateBasis = BookingDateBasis.RecordedRental })).Should().Equal(1, 2, 4, 8);
+    }
+
+    [Fact]
+    public async Task RecordedRental_AllowsMinutePrecisionCheckoutAfterSecondPrecisionPickup()
+    {
+        await using var db = await CreateAsync();
+        db.Bookings.AddRange(
+            new Booking { Id = 10, BookingCode = "BK-10", CustomerId = 110, OwnerId = 201, VehicleId = 33,
+                Status = "Completed", StartDate = At("2026-12-05T19:00:00"), EndDate = At("2026-12-06T19:00:00"), CreatedAt = At("2026-12-02T19:00:00") },
+            new Booking { Id = 11, BookingCode = "BK-11", CustomerId = 111, OwnerId = 201, VehicleId = 33,
+                Status = "Completed", StartDate = At("2026-12-05T19:00:00"), EndDate = At("2026-12-06T19:00:00"), CreatedAt = At("2026-12-02T19:00:00") });
+        db.BookingStatusHistory.AddRange(
+            new BookingStatusHistory { BookingId = 10, ToStatus = "InProgress", ChangedBy = 110, CreatedAt = At("2026-12-05T20:06:48") },
+            new BookingStatusHistory { BookingId = 11, ToStatus = "InProgress", ChangedBy = 111, CreatedAt = At("2026-12-05T20:06:48") });
+        db.InspectionReports.AddRange(
+            new InspectionReport { BookingId = 10, Type = "CheckOut", ActualReturnAt = At("2026-12-05T20:06:00"), CreatedAt = At("2026-12-05T20:07:00") },
+            new InspectionReport { BookingId = 11, Type = "CheckOut", ActualReturnAt = At("2026-12-05T20:05:00"), CreatedAt = At("2026-12-05T20:07:00") });
+        await db.SaveChangesAsync();
+
+        (await Ids(db, new() { DateBasis = BookingDateBasis.RecordedRental })).Should().Equal(1, 2, 4, 8, 10);
+    }
+
+    [Fact]
+    public void RecordedRental_MinuteComparisonTranslatesToPostgres()
+    {
+        using var db = new BookingTestContext(new DbContextOptionsBuilder<AppDbContext>()
+            .UseNpgsql("Host=127.0.0.1;Database=unused;Username=unused;Password=unused")
+            .Options);
+
+        var sql = BookingListFilter.Apply(db.Bookings,
+                new BookingListRequest { DateBasis = BookingDateBasis.RecordedRental }, db)
+            .Select(booking => booking.Id)
+            .ToQueryString();
+
+        sql.Should().Contain("date_part");
     }
 
     [Fact]

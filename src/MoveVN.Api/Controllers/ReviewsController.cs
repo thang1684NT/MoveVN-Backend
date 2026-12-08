@@ -19,6 +19,14 @@ public class ReviewsController : BaseApiController
         _currentUser = currentUser;
     }
 
+    [Authorize]
+    [HttpGet("my")]
+    public async Task<ActionResult<ApiResponse<AccountReviewPageResponse>>> GetMine([FromQuery] AccountReviewQuery query, CancellationToken cancellationToken)
+    {
+        var result = await _reviewService.GetMineAsync(_currentUser.UserId!.Value, query, cancellationToken);
+        return Success(result);
+    }
+
     [Authorize(Roles = "Customer")]
     [HttpPost("customer")]
     public async Task<ActionResult<ApiResponse<ReviewResponse>>> CreateCustomerReview(CreateReviewRequest request, CancellationToken cancellationToken)

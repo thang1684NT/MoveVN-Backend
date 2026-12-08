@@ -1,12 +1,16 @@
 using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Domain.Entities;
+using MoveVN.Application.Common.Models;
+using MoveVN.Application.Modules.Reviews.DTOs;
 
 namespace MoveVN.Application.Modules.Bookings.Interfaces;
 
 
 public interface IBookingRepository
 {
+    Task<AccountReviewPageResponse> GetAccountReviewsAsync(long userId, AccountReviewQuery query, CancellationToken cancellationToken = default)
+        => throw new NotSupportedException();
     Task<BookingOperationsSummary> GetOperationsSummaryAsync(DateTime asOfUtc, CancellationToken ct = default)
         => throw new NotSupportedException();
     Task<BookingRestriction> GetRestrictionAsync(Booking booking, CancellationToken ct);

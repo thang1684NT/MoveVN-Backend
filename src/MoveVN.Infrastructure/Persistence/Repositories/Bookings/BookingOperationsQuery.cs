@@ -54,7 +54,15 @@ internal static class BookingOperationsQuery
         if (basis == BookingDateBasis.RecordedRental)
         {
             rows = rows.Where(r => r.PickupConfirmedAt != null && r.PickupConfirmedAt <= now
-                && (r.ActualReturnAt != null && r.ActualReturnAt >= r.PickupConfirmedAt
+                // Checkout input is captured to the minute while the InProgress history
+                // keeps the event timestamp to the second. Treat values in the same
+                // displayed minute as equal (for example 20:06:48 -> 20:06:00).
+                && (r.ActualReturnAt != null && (r.ActualReturnAt >= r.PickupConfirmedAt
+                    || r.ActualReturnAt.Value.Year == r.PickupConfirmedAt!.Value.Year
+                        && r.ActualReturnAt.Value.Month == r.PickupConfirmedAt.Value.Month
+                        && r.ActualReturnAt.Value.Day == r.PickupConfirmedAt.Value.Day
+                        && r.ActualReturnAt.Value.Hour == r.PickupConfirmedAt.Value.Hour
+                        && r.ActualReturnAt.Value.Minute == r.PickupConfirmedAt.Value.Minute)
                     || r.ActualReturnAt == null && (r.Booking.Status == "InProgress" || r.Booking.Status == "Returning")));
             if (from.HasValue) rows = rows.Where(r => r.ActualReturnAt != null ? r.ActualReturnAt > from.Value : now >= from.Value);
             if (to.HasValue) rows = rows.Where(r => r.PickupConfirmedAt <= to.Value);
