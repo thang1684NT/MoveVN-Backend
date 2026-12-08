@@ -118,7 +118,7 @@ public class AdminUserActivityRepository : IAdminUserActivityRepository
             _ => _context.Bookings.Where(b => b.CustomerId == userId || b.OwnerId == userId),
         };
 
-        query = BookingListFilter.Apply(query, request);
+        query = BookingListFilter.Apply(query, request, _context, allowPrivateSearch: true);
 
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await _context.ToResponse(query)
@@ -127,7 +127,7 @@ public class AdminUserActivityRepository : IAdminUserActivityRepository
             .Take(request.PageSize)
             .ToListAsync(cancellationToken);
 
-        await _context.FillNamesAsync(items, cancellationToken);
+        await _context.FillNamesAsync(items, cancellationToken, includePrivateVehicleDetails: true);
 
         return (items, totalCount);
     }

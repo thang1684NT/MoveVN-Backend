@@ -41,6 +41,23 @@ public static class BookingProjection
             EscrowAmount = b.EscrowAmount,
             EscrowStatus = b.EscrowStatus,
             PaymentDueAt = b.PaymentDueAt,
+            EscrowHeldAt = b.EscrowHeldAt,
+            EscrowSettledAt = b.EscrowSettledAt,
+            PaidAmount = b.EscrowStatus == "None" ? 0m : Math.Max(b.EscrowAmount, 0m),
+            RemainingAmount = Math.Max(b.TotalAmount - (b.EscrowStatus == "None" ? 0m : Math.Max(b.EscrowAmount, 0m)), 0m),
+            VerifiedRentalPaidAmount = context.Payments.Where(p => p.BookingId == b.Id
+                && (p.Type == "BookingDeposit" || p.Type == "BookingDepositTopUp" || p.Type == "BookingBalance")
+                && (p.Status == PaymentStatus.Paid || p.Status == PaymentStatus.PartiallyRefunded))
+                .Sum(p => (decimal?)(p.Amount > p.RefundedAmount ? p.Amount - p.RefundedAmount : 0m)) ?? 0m,
+            PickupConfirmedAt = context.BookingStatusHistory.Where(h => h.BookingId == b.Id && h.ToStatus == "InProgress")
+                .Select(h => (DateTime?)h.CreatedAt).Min(),
+            PickupAutomaticallyConfirmed = context.BookingStatusHistory.Where(h => h.BookingId == b.Id && h.ToStatus == "InProgress")
+                .OrderBy(h => h.CreatedAt).ThenBy(h => h.Id).Select(h => h.ChangedBy == null).FirstOrDefault(),
+            ActualReturnAt = context.InspectionReports.Where(r => r.BookingId == b.Id && r.Type == "CheckOut")
+                .OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Select(r => r.ActualReturnAt).FirstOrDefault(),
+            CustomerReportedReturnAt = b.CustomerReportedReturnAt,
+            ReturnedAt = b.ReturnedAt,
+            CompletedAt = b.CompletedAt,
             PickupAddress = b.PickupAddress,
             ReturnAddress = b.ReturnAddress,
             RiskScore = b.RiskScore,
@@ -55,7 +72,7 @@ public static class BookingProjection
         });
     }
 
-    public static async Task FillNamesAsync(this AppDbContext context, List<BookingResponse> items, CancellationToken cancellationToken = default)
+    public static async Task FillNamesAsync(this AppDbContext context, List<BookingResponse> items, CancellationToken cancellationToken = default, bool includePrivateVehicleDetails = false)
     {
         var vehicleIds = items.Select(i => i.VehicleId).Distinct().ToList();
         if (vehicleIds.Count == 0)
@@ -123,6 +140,23 @@ public static class BookingProjection
             if (names.TryGetValue(item.VehicleId, out var name))
                 item.VehicleName = name;
             item.VehicleImage = images.GetValueOrDefault(item.VehicleId);
+            if (byId.TryGetValue(item.VehicleId, out var vehicle))
+            {
+                item.VehicleType = vehicle.VehicleType;
+                // Preserve the same pre-deposit plate visibility as the booking detail.
+                if (includePrivateVehicleDetails || item.EscrowHeldAt.HasValue
+                    || item.Status is "DepositPaid" or "Confirmed" or "InProgress" or "Returning" or "Returned" or "Completed")
+                    item.VehicleLicensePlate = vehicle.LicensePlate;
+            }
+        }
+        if (includePrivateVehicleDetails)
+        {
+            var ids = items.Select(i => i.Id).ToArray();
+            var directLogs = await BookingFinanceHistory.DirectReceipts(context)
+                .Where(log => ids.Contains(log.EntityId!.Value)).ToListAsync(cancellationToken);
+            var direct = directLogs.Select(BookingFinanceHistory.ReadDirect).ToLookup(r => r.BookingId);
+            foreach (var item in items)
+                item.DirectRentalReceivedAmount = direct.Contains(item.Id) ? direct[item.Id].Sum(r => r.Amount) : null;
         }
     }
 }

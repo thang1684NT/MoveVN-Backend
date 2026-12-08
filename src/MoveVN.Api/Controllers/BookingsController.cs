@@ -315,6 +315,11 @@ public class BookingsController : BaseApiController
     }
 
     [Authorize(Roles = "Staff,Admin")]
+    [HttpGet("operations-summary")]
+    public async Task<ActionResult<ApiResponse<BookingOperationsSummary>>> GetOperationsSummary(CancellationToken ct)
+        => Success(await _bookingService.GetOperationsSummaryAsync(ct));
+
+    [Authorize(Roles = "Staff,Admin")]
     [HttpGet("all")]
     public async Task<IActionResult> GetAllBookings(
         [FromQuery] BookingListRequest request,
