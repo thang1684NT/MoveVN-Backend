@@ -67,6 +67,10 @@ public class DisputeRepository : IDisputeRepository
     public async Task AddAuditLogAsync(AuditLog auditLog, CancellationToken cancellationToken = default)
         => await _context.AuditLogs.AddAsync(auditLog, cancellationToken);
 
+    public Task<bool> HasAdminReceivedAsync(long disputeId, long adminId, CancellationToken cancellationToken = default)
+        => _context.AuditLogs.AsNoTracking().AnyAsync(log => log.EntityType == "Dispute" && log.EntityId == disputeId
+            && log.ActorId == adminId && log.ActorRole == "Admin" && log.Action == "DisputeInvestigating", cancellationToken);
+
     public async Task AddEvidenceSubmissionAsync(DisputeEvidenceSubmission submission, CancellationToken cancellationToken = default)
         => await _context.DisputeEvidenceSubmissions.AddAsync(submission, cancellationToken);
 
@@ -184,9 +188,13 @@ public class DisputeRepository : IDisputeRepository
             Description = item.Description,
             EvidenceUrls = item.EvidenceUrls,
             Resolution = item.Resolution,
+            ContactAuthoritiesIfUnresolved = item.ContactAuthoritiesIfUnresolved,
             CompensationDirection = item.CompensationDirection,
             SettlementMethod = item.SettlementMethod,
             CompensationAmount = item.CompensationAmount,
+            CompensationTotalAmount = item.CompensationTotalAmount,
+            CustomerResponsibilityPercent = item.CustomerResponsibilityPercent,
+            OwnerResponsibilityPercent = item.OwnerResponsibilityPercent,
             AdminApprovedAmount = item.AdminApprovedAmount,
             FinalCompensationAmount = item.FinalCompensationAmount,
             PlatformSettledAmount = item.PlatformSettledAmount,
@@ -343,10 +351,14 @@ public class DisputeRepository : IDisputeRepository
                ReportType = report == null ? "Dispute" : report.ReportType,
                Description = report == null ? string.Empty : report.Description,
                EvidenceUrls = report == null ? null : report.EvidenceUrls,
-               Resolution = dispute.Resolution,
+                Resolution = dispute.Resolution,
+                ContactAuthoritiesIfUnresolved = dispute.ContactAuthoritiesIfUnresolved,
                CompensationDirection = dispute.CompensationDirection,
                SettlementMethod = dispute.SettlementMethod,
-               CompensationAmount = dispute.CompensationAmount,
+                CompensationAmount = dispute.CompensationAmount,
+                CompensationTotalAmount = dispute.CompensationTotalAmount,
+                CustomerResponsibilityPercent = dispute.CustomerResponsibilityPercent,
+                OwnerResponsibilityPercent = dispute.OwnerResponsibilityPercent,
                AdminApprovedAmount = dispute.AdminApprovedAmount,
                FinalCompensationAmount = dispute.AdminApprovedAmount ?? dispute.CompensationAmount,
                PlatformSettledAmount = dispute.PlatformSettledAmount,
@@ -431,6 +443,7 @@ public class DisputeRepository : IDisputeRepository
                 role => role.Id,
                 (userRole, role) => new { userRole.UserId, role.Name })
             .Where(row => roleNames.Contains(row.Name))
+            .Where(row => _context.Users.Any(user => user.Id == row.UserId && user.Status == "Active"))
             .Select(row => row.UserId)
             .Distinct()
             .ToListAsync(cancellationToken);
@@ -463,6 +476,7 @@ public class DisputeRepository : IDisputeRepository
                     InspectionId = image.InspectionId,
                     ImageUrl = image.ImageUrl,
                     ImageType = image.ImageType,
+                    PhotoCategory = image.PhotoCategory,
                     UploadedBy = image.UploadedBy,
                     CreatedAt = image.CreatedAt,
                 })

@@ -14,6 +14,10 @@ public class CheckoutReportService(IBookingRepository repo, IBookingWalletServic
     public static bool IsAdditionalFee(string type) => type is "Cleaning" or "Deodorization" or "Custom";
     public static bool IsCheckoutFee(string type) => type is "LateReturn" or "ExcessMileage" || IsAdditionalFee(type);
 
+    public static bool BlocksOwnerReceipt(BookingSurcharge fee)
+        => IsCheckoutFee(fee.FeeType) && fee.Amount > 0
+            && fee.Status is "PendingConfirmation" or "Unpaid" or "ExternalPending";
+
     public async Task<List<BookingSurcharge>> PrepareAdditionalAsync(Booking booking, IReadOnlyCollection<CheckoutSurchargeSelection> selections, long actor, CancellationToken ct)
     {
         if (selections.Count > 50 || selections.Select(s => s.TermId).Distinct().Count() != selections.Count)

@@ -32,6 +32,10 @@ public class DisputeCreateTests
         public List<Dispute> Disputes { get; } = [];
         public List<AuditLog> AuditLogs { get; } = [];
 
+        public Task<bool> HasAdminReceivedAsync(long disputeId, long adminId, CancellationToken cancellationToken = default)
+            => Task.FromResult(AuditLogs.Any(log => log.EntityType == "Dispute" && log.EntityId == disputeId
+                && log.ActorId == adminId && log.ActorRole == "Admin" && log.Action == "DisputeInvestigating"));
+
         public Task<Booking?> GetBookingByIdAsync(long bookingId, CancellationToken cancellationToken = default)
             => Task.FromResult(Booking is not null && Booking.Id == bookingId ? Booking : null);
 

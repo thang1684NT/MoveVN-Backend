@@ -474,7 +474,12 @@ public class BookingRepository : IBookingRepository
             .Where(b => b.Status == "Returned"
                 && b.ReturnedAt.HasValue
                 && b.ReturnedAt < threshold
-                && !b.CompletedAt.HasValue)
+                && !b.CompletedAt.HasValue
+                && _context.InspectionReports.Any(report => report.BookingId == b.Id && report.Type == "CheckOut" && !report.RequiresRevision)
+                // Filter before Take so unpaid older bookings do not starve ready bookings.
+                && !_context.BookingSurcharges.Any(fee => fee.BookingId == b.Id && fee.Amount > 0
+                    && (fee.FeeType == "LateReturn" || fee.FeeType == "ExcessMileage" || fee.FeeType == "Cleaning" || fee.FeeType == "Deodorization" || fee.FeeType == "Custom")
+                    && (fee.Status == "PendingConfirmation" || fee.Status == "Unpaid" || fee.Status == "ExternalPending")))
             .OrderBy(b => b.ReturnedAt)
             .ThenBy(b => b.Id)
             .Take(batchSize)

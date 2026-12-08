@@ -615,6 +615,9 @@ public class AppDbContext : IdentityDbContext<ApplicationUser, ApplicationRole, 
             .HasForeignKey(entity => entity.VehicleId)
             .OnDelete(DeleteBehavior.Cascade);
         builder.Entity<Dispute>().Property(entity => entity.PlatformSettledAmount).HasDefaultValue(0);
+        builder.Entity<Dispute>().Property(entity => entity.CompensationTotalAmount).HasPrecision(18, 0);
+        builder.Entity<Dispute>().Property(entity => entity.CustomerResponsibilityPercent).HasPrecision(5, 2);
+        builder.Entity<Dispute>().Property(entity => entity.OwnerResponsibilityPercent).HasPrecision(5, 2);
         builder.Entity<Dispute>().Property(entity => entity.SettlementMethod).HasDefaultValue("ExternalOnly");
         builder.Entity<Dispute>().Property(entity => entity.UpdatedAt).IsConcurrencyToken();
         builder.Entity<Dispute>().Property(entity => entity.ExternalSettlementAmount).HasDefaultValue(0);

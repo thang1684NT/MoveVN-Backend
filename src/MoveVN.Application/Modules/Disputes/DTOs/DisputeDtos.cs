@@ -25,6 +25,11 @@ public class CreateDisputeRequest
 
 public class ResolveDisputeRequest
 {
+    public bool ContactAuthoritiesIfUnresolved { get; set; }
+    public bool AgreementFailed { get; set; }
+    public decimal? CompensationTotalAmount { get; set; }
+    public decimal? CustomerResponsibilityPercent { get; set; }
+    public decimal? OwnerResponsibilityPercent { get; set; }
     public MoveVN.Application.Modules.Bookings.DTOs.CheckoutAdjustmentRequest? CheckoutAdjustment { get; set; }
     public string? PaymentAdjustmentNote { get; set; }
     public string Resolution { get; set; } = string.Empty;
@@ -62,6 +67,10 @@ public class AdminCloseDisputeRequest
 
 public class DisputeListItem
 {
+    public bool ContactAuthoritiesIfUnresolved { get; set; }
+    public decimal? CompensationTotalAmount { get; set; }
+    public decimal? CustomerResponsibilityPercent { get; set; }
+    public decimal? OwnerResponsibilityPercent { get; set; }
     public string? TrafficFineStatus { get; set; }
     public decimal? TrafficFineAmount { get; set; }
     public DateTime? TrafficFineDueAt { get; set; }

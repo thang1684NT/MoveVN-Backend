@@ -59,7 +59,9 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
     public async Task VerifyAsync(long id, long actor, string role, TrafficFineActionRequest request, CancellationToken ct)
     {
         var (fine, parent, booking) = await LoadAsync(id, request.ExpectedVersion, ct);
-        Handler(parent, role);
+        DisputeHandlingRules.EnsureHandler(parent, actor, role);
+        await DisputeHandlingRules.EnsureReceivedAsync(parent, actor, role, disputes, ct);
+        await DisputeHandlingRules.EnsureEvidenceCompleteAsync(parent, role, disputes, ct);
         if (fine.Status is not ("Submitted" or "ResponsibilityDisputed")) throw Invalid("Hồ sơ hiện không chờ xác minh trách nhiệm.");
         var note = Text(request.Note, "kết quả đối chiếu thông báo, lịch thuê và chứng từ", 2000);
         if (note.Length < 10) throw Invalid("Kết quả đối chiếu cần ít nhất 10 ký tự.");
@@ -68,7 +70,8 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         await ChangeAsync(fine, parent, actor, role, "TrafficFineVerified", async () => {
             fine.VerifiedBy = actor; fine.VerifiedAt = DateTime.UtcNow; fine.VerificationNote = note;
             fine.Status = "AwaitingCustomerResponse";
-            parent.AssignedStaffId ??= actor; parent.AdminManaged |= role == "Admin";
+            if (role == "Staff") parent.AssignedStaffId ??= actor;
+            parent.AdminManaged |= role == "Admin";
             parent.Status = "Investigating";
             await Task.CompletedTask;
         }, ct);
@@ -137,7 +140,9 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
     public async Task ReviewPaymentAsync(long id, long actor, string role, ReviewTrafficFinePaymentRequest request, CancellationToken ct)
     {
         var (fine, parent, _) = await LoadAsync(id, request.ExpectedVersion, ct);
-        Handler(parent, role);
+        DisputeHandlingRules.EnsureHandler(parent, actor, role);
+        await DisputeHandlingRules.EnsureReceivedAsync(parent, actor, role, disputes, ct);
+        await DisputeHandlingRules.EnsureEvidenceCompleteAsync(parent, role, disputes, ct);
         if (fine.Status != "PaymentProofSubmitted") throw Invalid("Không có chứng từ đang chờ xác minh.");
         var proof = fine.PaymentProofs.SingleOrDefault(p => p.Id == request.ProofId && p.Status == "Pending")
             ?? throw Invalid("Chứng từ không thuộc hồ sơ hoặc đã được xử lý.");
@@ -157,7 +162,9 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
     public async Task RejectAsync(long id, long actor, string role, TrafficFineActionRequest request, CancellationToken ct)
     {
         var (fine, parent, _) = await LoadAsync(id, request.ExpectedVersion, ct);
-        Handler(parent, role);
+        DisputeHandlingRules.EnsureHandler(parent, actor, role);
+        await DisputeHandlingRules.EnsureReceivedAsync(parent, actor, role, disputes, ct);
+        await DisputeHandlingRules.EnsureEvidenceCompleteAsync(parent, role, disputes, ct);
         if (fine.Status == "PaymentProofSubmitted") throw Invalid("Cần xử lý chứng từ đang chờ trước khi từ chối hồ sơ.");
         var reason = Text(request.Note, "lý do từ chối hồ sơ", 2000);
         await ChangeAsync(fine, parent, actor, role, "TrafficFineCaseRejected", async () => {
@@ -175,12 +182,6 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         if (parent.Status == "Resolved" || fine.Status is "Resolved" or "Rejected") throw Invalid("Hồ sơ đã kết thúc.");
         var booking = await disputes.GetBookingByIdAsync(parent.BookingId, ct) ?? throw new NotFoundException("Không tìm thấy booking.");
         return (fine, parent, booking);
-    }
-
-    private static void Handler(Dispute parent, string role)
-    {
-        if (role is not ("Staff" or "Admin") || (role == "Staff" && (parent.AdminManaged || parent.Status == "Escalated")))
-            throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     private async Task RefreshRentalTimesAsync(TrafficFineCase fine, Booking booking, CancellationToken ct)
@@ -209,8 +210,11 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
     private async Task ChangeAsync(TrafficFineCase fine, Dispute parent, long actor, string role, string action, Func<Task> change, CancellationToken ct)
     {
         var before = JsonSerializer.Serialize(new { fine.Status, fine.Version });
+        var wasAdminManaged = DisputeHandlingRules.IsAdminManaged(parent);
         await disputes.ExecuteInTransactionAsync(async innerCt => {
             await change();
+            if (role == "Staff") parent.AssignedStaffId ??= actor;
+            if (role == "Admin") parent.AdminManaged = true;
             fine.UpdatedAt = DateTime.UtcNow; parent.UpdatedAt = fine.UpdatedAt; parent.IsTrafficFine = true;
             disputes.Update(parent);
             await disputes.SaveChangesAsync(innerCt);
@@ -222,6 +226,20 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
             }, innerCt);
             await disputes.SaveChangesAsync(innerCt);
         }, ct);
+        if (role == "Admin" && !wasAdminManaged && parent.Status != "Resolved" && parent.AssignedStaffId is long previousStaff && previousStaff != actor)
+        {
+            try
+            {
+                await notifications.CreateAsync(new CreateNotificationRequest {
+                    UserId = previousStaff, Type = "TrafficFine", Title = "Admin đã tiếp nhận hồ sơ phạt nguội",
+                    Body = "Admin tiếp tục xử lý hồ sơ. Bạn có thể theo dõi tiến trình và kết quả.", Channel = "InApp",
+                    DataJson = JsonSerializer.Serialize(new { disputeId = parent.Id, bookingId = parent.BookingId, targetPath = $"/staff/disputes?disputeId={parent.Id}" }),
+                    DeduplicationKey = $"traffic-fine:{fine.Id}:v{fine.Version}:admin-takeover:{previousStaff}",
+                }, ct);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            { logger.LogWarning(exception, "Không gửi được thông báo tiếp quản hồ sơ phạt nguội {FineId}", fine.Id); }
+        }
     }
 
     public async Task NotifyAsync(TrafficFineCase fine, Dispute parent, string title, string body, bool includeStaff, CancellationToken ct)
@@ -230,7 +248,7 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         if (booking is null) return;
         var recipients = new List<long> { booking.CustomerId, booking.OwnerId };
         var adminIds = includeStaff ? await disputes.GetAdminUserIdsAsync(ct) : [];
-        if (includeStaff) { recipients.AddRange(await disputes.GetStaffUserIdsAsync(ct)); recipients.AddRange(adminIds); }
+        if (includeStaff) recipients.AddRange(DisputeHandlingRules.NotificationHandlers(parent, await disputes.GetStaffUserIdsAsync(ct), adminIds));
         foreach (var userId in recipients.Where(id => id > 0).Distinct()) {
             try {
                 var prefix = userId == booking.CustomerId ? "customer" : userId == booking.OwnerId ? "owner" : adminIds.Contains(userId) ? "admin" : "staff";

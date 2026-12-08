@@ -2453,6 +2453,15 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("compensation_direction");
 
+                    b.Property<decimal?>("CompensationTotalAmount")
+                        .HasPrecision(18, 0)
+                        .HasColumnType("numeric(18,0)")
+                        .HasColumnName("compensation_total_amount");
+
+                    b.Property<bool>("ContactAuthoritiesIfUnresolved")
+                        .HasColumnType("boolean")
+                        .HasColumnName("contact_authorities_if_unresolved");
+
                     b.Property<DateTime>("CreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("created_at");
@@ -2472,6 +2481,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("CustomerExternalConfirmedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("customer_external_confirmed_at");
+
+                    b.Property<decimal?>("CustomerResponsibilityPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("customer_responsibility_percent");
 
                     b.Property<long?>("DecidedBy")
                         .HasColumnType("bigint")
@@ -2534,6 +2548,11 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                     b.Property<DateTime?>("OwnerExternalConfirmedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("owner_external_confirmed_at");
+
+                    b.Property<decimal?>("OwnerResponsibilityPercent")
+                        .HasPrecision(5, 2)
+                        .HasColumnType("numeric(5,2)")
+                        .HasColumnName("owner_responsibility_percent");
 
                     b.Property<string>("PaymentAdjustmentNote")
                         .HasColumnType("text")

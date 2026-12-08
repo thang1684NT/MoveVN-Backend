@@ -145,24 +145,26 @@ public partial class BookingWalletServiceTests
         var dispute = new Dispute { BookingId = booking.Id, ReportId = report.Id, OpenedBy = CustomerId, Status = "Investigating" };
         db.Disputes.Add(dispute); await db.SaveChangesAsync();
         var service = new DisputeService(new DisputeRepository(db), DispatchProxy.Create<INotificationService, CheckoutReminderTests.NotificationProxy>(), wallet, new CheckoutReportService(new BookingRepository(db), wallet));
-        await service.ResolveAsync(dispute.Id, 900, "Staff", new() {
+        await service.MarkInvestigatingAsync(dispute.Id, 900, "Staff");
+        await Assert.ThrowsAsync<ValidationException>(() => service.ResolveAsync(dispute.Id, 900, "Staff", new() {
             UpdatedAt = dispute.UpdatedAt, Resolution = "Miễn toàn bộ phụ thu", CompensationDirection = "NoCompensation",
             CheckoutAdjustment = new() { ExpectedVersion = 1, FinalLateReturnFee = 0, FinalExcessMileageFee = 0, AdditionalSurchargeAdjustments = [new() { TermId = cleaning, FinalAmount = 0 }] }
-        });
+        }));
+        await service.ResolveAsync(dispute.Id, 900, "Staff", new() { UpdatedAt = dispute.UpdatedAt, Resolution = "Đề xuất hai bên tự thỏa thuận phụ thu.", CompensationDirection = "NoCompensation" });
         db.WalletTransactions.Should().BeEmpty();
         await service.AcceptResolutionAsync(dispute.Id, CustomerId, "Customer", new() { UpdatedAt = dispute.UpdatedAt });
         db.WalletTransactions.Should().BeEmpty();
         await service.AcceptResolutionAsync(dispute.Id, OwnerId, "Owner", new() { UpdatedAt = dispute.UpdatedAt });
         dispute.Status.Should().Be("Resolved");
         report.Status.Should().Be("Closed");
-        (await db.BookingSurcharges.CountAsync(f => f.Status != "Cancelled")).Should().Be(0);
-        (await db.Wallets.SingleAsync(w => w.UserId == CustomerId)).Balance.Should().Be(280000);
+        (await db.BookingSurcharges.CountAsync(f => f.Status != "Cancelled")).Should().Be(3);
+        (await db.Wallets.SingleAsync(w => w.UserId == CustomerId)).Balance.Should().Be(100000);
         await service.AcceptResolutionAsync(dispute.Id, OwnerId, "Owner", new() { UpdatedAt = dispute.UpdatedAt });
-        (await db.WalletTransactions.CountAsync()).Should().Be(2);
+        (await db.WalletTransactions.CountAsync()).Should().Be(0);
     }
 
     [Fact]
-    public async Task DisputeMixedPayment_WalletShortfallAfterDirectConfirmationDoesNotAddASecondExternalDebt()
+    public async Task DisputeRecommendation_ExternalConfirmationDoesNotDependOnWalletBalance()
     {
         var (wallet, db, booking, _) = await SeedDisputeFees("Unpaid", "Completed");
         var report = new Report { BookingId = booking.Id, ReporterId = CustomerId, ReportType = "Damage", Status = "Open" };
@@ -170,21 +172,25 @@ public partial class BookingWalletServiceTests
         var dispute = new Dispute { BookingId = booking.Id, ReportId = report.Id, OpenedBy = CustomerId, Status = "Investigating" };
         db.Disputes.Add(dispute); await db.SaveChangesAsync();
         var service = new DisputeService(new DisputeRepository(db), DispatchProxy.Create<INotificationService, CheckoutReminderTests.NotificationProxy>(), wallet);
+        await service.MarkInvestigatingAsync(dispute.Id, 900, "Admin");
         await service.ResolveAsync(dispute.Id, 900, "Admin", new() { UpdatedAt = dispute.UpdatedAt, Resolution = "Bồi thường", CompensationDirection = "CustomerPaysOwner", CompensationAmount = 150000, SettlementMethod = "DepositThenExternal" });
+        await service.AcceptResolutionAsync(dispute.Id, CustomerId, "Customer", new() { UpdatedAt = dispute.UpdatedAt });
+        await service.AcceptResolutionAsync(dispute.Id, OwnerId, "Owner", new() { UpdatedAt = dispute.UpdatedAt });
         await service.ConfirmExternalSettlementAsync(dispute.Id, CustomerId, "Customer", new() { UpdatedAt = dispute.UpdatedAt });
         var customerWallet = await db.Wallets.SingleAsync(w => w.UserId == CustomerId);
         customerWallet.Balance = 0; await db.SaveChangesAsync();
-        await Assert.ThrowsAsync<ValidationException>(() => service.ConfirmExternalSettlementAsync(dispute.Id, OwnerId, "Owner", new() { UpdatedAt = dispute.UpdatedAt }));
+        await service.ConfirmExternalSettlementAsync(dispute.Id, OwnerId, "Owner", new() { UpdatedAt = dispute.UpdatedAt });
         db.ChangeTracker.Clear();
         dispute = await db.Disputes.SingleAsync();
-        dispute.Status.Should().Be("AwaitingExternalSettlement");
-        dispute.ExternalSettlementAmount.Should().Be(50000);
+        dispute.Status.Should().Be("Resolved");
+        dispute.ExternalSettlementAmount.Should().Be(150000);
         dispute.CustomerExternalConfirmed.Should().BeTrue();
-        dispute.OwnerExternalConfirmed.Should().BeFalse();
-        dispute.ClosedAt.Should().BeNull();
+        dispute.OwnerExternalConfirmed.Should().BeTrue();
+        dispute.ClosedAt.Should().NotBeNull();
+        db.WalletTransactions.Should().BeEmpty();
     }
     [Fact]
-    public async Task DisputeOwnerRefund_WalletPaymentMovesMoneyFromOwnerToCustomerExactlyOnce()
+    public async Task DisputeOwnerRefund_OnlyRecordsExternalAgreementAndConfirmation()
     {
         var (wallet, db, booking, _) = await SeedDisputeFees("Unpaid", "Completed");
         var report = new Report { BookingId = booking.Id, ReporterId = CustomerId, ReportType = "Other", Status = "Open" };
@@ -192,18 +198,22 @@ public partial class BookingWalletServiceTests
         var dispute = new Dispute { BookingId = booking.Id, ReportId = report.Id, OpenedBy = CustomerId, Status = "Investigating" };
         db.Disputes.Add(dispute); await db.SaveChangesAsync();
         var service = new DisputeService(new DisputeRepository(db), DispatchProxy.Create<INotificationService, CheckoutReminderTests.NotificationProxy>(), wallet);
+        await service.MarkInvestigatingAsync(dispute.Id, 900, "Staff");
         await service.ResolveAsync(dispute.Id, 900, "Staff", new() {
             UpdatedAt = dispute.UpdatedAt, Resolution = "Chủ xe bồi thường", CompensationDirection = "OwnerRefundsCustomer",
             CompensationAmount = 50000, SettlementMethod = "DepositThenExternal"
         });
         await service.AcceptResolutionAsync(dispute.Id, CustomerId, "Customer", new() { UpdatedAt = dispute.UpdatedAt });
         await service.AcceptResolutionAsync(dispute.Id, OwnerId, "Owner", new() { UpdatedAt = dispute.UpdatedAt });
-        (await db.Wallets.SingleAsync(w => w.UserId == OwnerId)).Balance.Should().Be(250000);
-        (await db.Wallets.SingleAsync(w => w.UserId == CustomerId)).Balance.Should().Be(150000);
+        dispute.Status.Should().Be("AwaitingExternalSettlement");
+        await service.ConfirmExternalSettlementAsync(dispute.Id, OwnerId, "Owner", new() { UpdatedAt = dispute.UpdatedAt });
+        await service.ConfirmExternalSettlementAsync(dispute.Id, CustomerId, "Customer", new() { UpdatedAt = dispute.UpdatedAt });
+        (await db.Wallets.SingleAsync(w => w.UserId == OwnerId)).Balance.Should().Be(300000);
+        (await db.Wallets.SingleAsync(w => w.UserId == CustomerId)).Balance.Should().Be(100000);
         dispute.Status.Should().Be("Resolved");
         report.Status.Should().Be("Closed");
         await service.AcceptResolutionAsync(dispute.Id, OwnerId, "Owner", new() { UpdatedAt = dispute.UpdatedAt });
-        (await db.WalletTransactions.CountAsync()).Should().Be(2);
+        (await db.WalletTransactions.CountAsync()).Should().Be(0);
     }
 
     [Theory]
@@ -260,10 +270,16 @@ public partial class BookingWalletServiceTests
         var dispute = new Dispute { BookingId = booking.Id, ReportId = report.Id, OpenedBy = CustomerId, Status = "Open" };
         db.Disputes.Add(dispute); await db.SaveChangesAsync();
         var service = new DisputeService(new DisputeRepository(db), DispatchProxy.Create<INotificationService, CheckoutReminderTests.NotificationProxy>(), wallet);
+        await service.MarkInvestigatingAsync(dispute.Id, 900, "Staff");
+        await service.ResolveAsync(dispute.Id, 900, "Staff", new() { UpdatedAt = dispute.UpdatedAt, Resolution = "Đã đối chiếu và gửi phương án cho hai bên." });
         await service.EscalateAsync(dispute.Id, CustomerId, "Customer", new() { UpdatedAt = dispute.UpdatedAt, Resolution = "Yêu cầu Admin xem xét" });
         dispute.AdminManaged.Should().BeTrue();
         await Assert.ThrowsAsync<AppException>(() => service.MarkInvestigatingAsync(dispute.Id, 900, "Staff"));
+        await service.MarkInvestigatingAsync(dispute.Id, 901, "Admin");
         await service.ResolveAsync(dispute.Id, 901, "Admin", new() { UpdatedAt = dispute.UpdatedAt, Resolution = "Đã kiểm tra, không phát sinh bồi thường", CompensationDirection = "NoCompensation" });
+        dispute.Status.Should().Be("DecisionIssued");
+        await service.AcceptResolutionAsync(dispute.Id, CustomerId, "Customer", new() { UpdatedAt = dispute.UpdatedAt });
+        await service.AcceptResolutionAsync(dispute.Id, OwnerId, "Owner", new() { UpdatedAt = dispute.UpdatedAt });
         dispute.Status.Should().Be("Resolved");
     }
 

@@ -10,13 +10,18 @@ internal sealed class FakeDisputeBookingWalletService : IBookingWalletService
     public int SurchargeCollectionCalls { get; private set; }
     public int EscrowReleaseCalls { get; private set; }
     public int TransferCalls { get; private set; }
+    public int BalanceReadCalls { get; private set; }
     public bool ForceTransferFailure { get; set; }
     public Dictionary<string, decimal> TransfersByKey { get; } = new();
     public HashSet<string> CompletedTransferKeys { get; } = [];
 
     public Task<decimal> GetPaidDepositAmountAsync(long bookingId, CancellationToken ct = default) => throw new NotImplementedException();
     public Task<decimal> GetOutstandingBalanceAsync(Booking booking, CancellationToken ct = default) => Task.FromResult(0m);
-    public Task<decimal> GetUserWalletBalanceAsync(long userId, CancellationToken ct = default) => Task.FromResult(PayerWalletBalance);
+    public Task<decimal> GetUserWalletBalanceAsync(long userId, CancellationToken ct = default)
+    {
+        BalanceReadCalls++;
+        return Task.FromResult(PayerWalletBalance);
+    }
     public BookingCancellationQuote BuildCancellationQuote(Booking booking, decimal paidDeposit, DateTime now) => throw new NotImplementedException();
     public BookingCancellationQuote BuildContractOverdueQuote(Booking booking, decimal paidDeposit, DateTime now, string? policyMessage = null) => throw new NotImplementedException();
     public BookingCancellationQuote BuildAutoCancellationQuote(Booking booking, decimal paidDeposit, DateTime now, bool customerFault, bool ownerFault, bool pickupDelayed) => throw new NotImplementedException();

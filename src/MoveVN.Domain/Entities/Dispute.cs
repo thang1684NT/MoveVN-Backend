@@ -12,6 +12,7 @@ public class Dispute
     public long? AssignedStaffId { get; set; }
     public string Status { get; set; } = "Open";
     public string? Resolution { get; set; }
+    public bool ContactAuthoritiesIfUnresolved { get; set; }
     public string CompensationDirection { get; set; } = "NoCompensation";
     public string SettlementMethod { get; set; } = "ExternalOnly";
     public string? PaymentScope { get; set; }
@@ -22,6 +23,9 @@ public class Dispute
     public DateTime? CustomerAcceptedAt { get; set; }
     public DateTime? OwnerAcceptedAt { get; set; }
     public decimal? CompensationAmount { get; set; }
+    public decimal? CompensationTotalAmount { get; set; }
+    public decimal? CustomerResponsibilityPercent { get; set; }
+    public decimal? OwnerResponsibilityPercent { get; set; }
     public decimal? AdminApprovedAmount { get; set; }
     public decimal PlatformSettledAmount { get; set; }
     public DateTime? PlatformSettlementCompletedAt { get; set; }
