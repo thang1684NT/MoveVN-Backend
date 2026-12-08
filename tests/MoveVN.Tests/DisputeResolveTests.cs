@@ -20,6 +20,12 @@ public class DisputeResolveTests
         public Dispute? Dispute { get; set; } = DefaultDispute();
         public Report? Report { get; set; } = new() { Id = 9, BookingId = 77, ReporterId = 10, ReportType = "Damage", Description = "Damage issue", Status = "Open", CreatedAt = DateTime.UtcNow.AddDays(-1) };
         public List<AuditLog> AuditLogs { get; } = [];
+        // Resolution tests start after the handler has explicitly received the case.
+        public HashSet<long> ReceivedAdminIds { get; } = [601];
+        public Task<bool> HasAdminReceivedAsync(long disputeId, long adminId, CancellationToken cancellationToken = default)
+            => Task.FromResult(Dispute?.Id == disputeId && (ReceivedAdminIds.Contains(adminId)
+                || AuditLogs.Any(log => log.EntityType == "Dispute" && log.EntityId == disputeId
+                    && log.ActorId == adminId && log.ActorRole == "Admin" && log.Action == "DisputeInvestigating")));
         public Dispute? Updated { get; private set; }
 
         public Task<Dispute?> GetByIdAsync(long id, CancellationToken cancellationToken = default)
@@ -121,6 +127,7 @@ public class DisputeResolveTests
         BookingId = 77,
         ReportId = 9,
         OpenedBy = 10,
+        AssignedStaffId = 501,
         Status = "Investigating",
         CompensationDirection = "NoCompensation",
         SettlementMethod = "ExternalOnly",
@@ -134,6 +141,106 @@ public class DisputeResolveTests
         CompensationDirection = direction,
         CompensationAmount = amount
     };
+
+    [Theory]
+    [InlineData("Staff", 501)]
+    [InlineData("Customer", 10)]
+    [InlineData("Owner", 20)]
+    public async Task Escalate_RequiresReasonBeforeChangingCaseOrNotifying(string role, long actorId)
+    {
+        var fx = new Fixture();
+        fx.Repository.Dispute!.Status = "DecisionIssued";
+        fx.Repository.Dispute.Resolution = "Phương án đã gửi cho hai bên.";
+        fx.Repository.Dispute.DecisionIssuedAt = DateTime.UtcNow.AddMinutes(-1);
+        var request = Request();
+        request.AgreementFailed = true;
+        request.Resolution = "   ";
+        request.UpdatedAt = fx.Repository.Dispute!.UpdatedAt;
+
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.EscalateAsync(44, actorId, role, request));
+
+        fx.Repository.Dispute.Status.Should().Be("DecisionIssued");
+        fx.Repository.Dispute.AdminManaged.Should().BeFalse();
+        fx.Repository.Dispute.EscalatedAt.Should().BeNull();
+        fx.Repository.Updated.Should().BeNull();
+        fx.Repository.AuditLogs.Should().BeEmpty();
+        fx.Notifications.Created.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData("DecisionIssued")]
+    public async Task Escalate_PreservesDecisionAndRecordsHandoffForAdminAndParticipants(string status)
+    {
+        var fx = new Fixture();
+        var dispute = fx.Repository.Dispute!;
+        dispute.Status = status;
+        dispute.DecisionIssuedAt = DateTime.UtcNow.AddMinutes(-2);
+        dispute.AssignedStaffId = 501;
+        dispute.Resolution = "Kết quả staff đã gửi trước đó";
+        dispute.CompensationDirection = "CustomerPaysOwner";
+        dispute.CompensationAmount = 250000m;
+        var request = Request();
+        request.Resolution = "  Hai bên chưa thống nhất bằng chứng bàn giao. Đề nghị Admin xem xét.  ";
+        request.AgreementFailed = true;
+        request.UpdatedAt = dispute.UpdatedAt;
+
+        await fx.Service.EscalateAsync(44, 501, "Staff", request);
+
+        dispute.Status.Should().Be("Escalated");
+        dispute.AdminManaged.Should().BeTrue();
+        dispute.EscalatedBy.Should().Be(501);
+        dispute.EscalatedAt.Should().NotBeNull();
+        dispute.Resolution.Should().Be("Kết quả staff đã gửi trước đó");
+        dispute.CompensationAmount.Should().Be(250000m);
+        fx.Repository.AuditLogs.Should().ContainSingle(log => log.Action == "DisputeEscalated"
+            && log.OldValue == status && log.NewValue == request.Resolution.Trim());
+        fx.Notifications.Created.Select(notification => notification.UserId).Should().BeEquivalentTo([601, 10, 20]);
+        fx.Notifications.Created.Should().OnlyContain(notification => notification.Body == request.Resolution.Trim());
+        fx.Wallet.TransferCalls.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Escalate_ByDifferentStaff_LeavesCaseWithAssignedHandler()
+    {
+        var fx = new Fixture();
+        fx.Repository.Dispute!.AssignedStaffId = 502;
+
+        var exception = await Assert.ThrowsAsync<AppException>(() => fx.Service.EscalateAsync(44, 501, "Staff", Request()));
+
+        exception.ErrorCode.Should().Be(ErrorCode.FORBIDDEN);
+        fx.Repository.Updated.Should().BeNull();
+        fx.Notifications.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task Escalate_RejectsStaleHandoffWithoutChangingCase()
+    {
+        var fx = new Fixture();
+        var request = Request();
+        request.UpdatedAt = fx.Repository.Dispute!.UpdatedAt.AddSeconds(-1);
+
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.EscalateAsync(44, 501, "Staff", request));
+
+        fx.Repository.Dispute.Status.Should().Be("Investigating");
+        fx.Repository.Updated.Should().BeNull();
+        fx.Notifications.Created.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task EscalatedCase_BlocksStaffAndAllowsAdminDecision()
+    {
+        var fx = new Fixture();
+        await fx.Service.ResolveAsync(44, 501, "Staff", Request());
+        var handoff = Request(); handoff.AgreementFailed = true;
+        await fx.Service.EscalateAsync(44, 501, "Staff", handoff);
+
+        var exception = await Assert.ThrowsAsync<AppException>(() => fx.Service.ResolveAsync(44, 501, "Staff", Request()));
+        exception.ErrorCode.Should().Be(ErrorCode.FORBIDDEN);
+
+        var result = await fx.Service.AdminOverrideAsync(44, 601, "Admin", Request());
+        result.Status.Should().Be("DecisionIssued");
+        result.ClosedBy.Should().BeNull();
+    }
 
     [Fact]
     public async Task UTCID01_StaffResolveDamageNoCompensation_FromInvestigating_IssuesDecision()
@@ -157,22 +264,23 @@ public class DisputeResolveTests
     }
 
     [Fact]
-    public async Task UTCID03_AdminResolveDamageOwnerRefundsCustomer_SetsAwaitingExternalSettlement()
+    public async Task UTCID03_AdminProposal_WaitsForBothPartiesBeforeExternalSettlement()
     {
         var fx = new Fixture();
         var result = await fx.Service.ResolveAsync(44, 601, "Admin", Request("OwnerRefundsCustomer", 50000m), CancellationToken.None);
-        result.Status.Should().Be("AwaitingExternalSettlement");
-        result.AdminApprovedAmount.Should().Be(50000m);
+        result.Status.Should().Be("DecisionIssued");
+        result.AdminApprovedAmount.Should().BeNull();
+        result.CompensationAmount.Should().Be(50000m);
         fx.Notifications.Created.Select(x => x.UserId).Should().BeEquivalentTo([10, 20, 501, 601]);
     }
 
     [Fact]
-    public async Task UTCID04_AdminResolveNoCompensation_ClosesAsResolved()
+    public async Task UTCID04_AdminProposalNoCompensation_StillWaitsForBothParties()
     {
         var fx = new Fixture();
         var result = await fx.Service.ResolveAsync(44, 601, "Admin", Request(), CancellationToken.None);
-        result.Status.Should().Be("Resolved");
-        result.ClosedBy.Should().Be(601);
+        result.Status.Should().Be("DecisionIssued");
+        result.ClosedBy.Should().BeNull();
     }
 
     [Fact]
@@ -274,13 +382,16 @@ public class DisputeResolveTests
     }
 
     [Fact]
-    public async Task UTCID17_ResolvePayment_WithCompensationFields_ThrowsValidation()
+    public async Task UTCID17_ResolvePayment_CanRecommendAnExternalRefund()
     {
         var fx = new Fixture();
         fx.Repository.Report!.ReportType = "Payment";
         var request = Request("OwnerRefundsCustomer", 1000m);
         request.PaymentAdjustmentNote = "Payment note";
-        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.ResolveAsync(44, 501, "Staff", request, CancellationToken.None));
+        var result = await fx.Service.ResolveAsync(44, 501, "Staff", request, CancellationToken.None);
+        result.ExternalSettlementAmount.Should().Be(1000m);
+        result.PlatformSettledAmount.Should().Be(0m);
+        fx.Wallet.TransferCalls.Should().Be(0);
     }
 
     [Fact]
@@ -296,16 +407,16 @@ public class DisputeResolveTests
     public void UTCID19_Calculator_CustomerPaysOwnerDepositThenExternal_SplitsHeldAndExternalAmounts()
     {
         var result = DisputeSettlementCalculator.Calculate("CustomerPaysOwner", "DepositThenExternal", 100000m, 70000m);
-        result.PlatformAmount.Should().Be(70000m);
-        result.ExternalAmount.Should().Be(30000m);
+        result.PlatformAmount.Should().Be(0m);
+        result.ExternalAmount.Should().Be(100000m);
     }
 
     [Fact]
     public void UTCID20_Calculator_DecisionLessThanHeldAmount_UsesOnlyDecisionAmount()
     {
         var result = DisputeSettlementCalculator.Calculate("CustomerPaysOwner", "DepositThenExternal", 50000m, 70000m);
-        result.PlatformAmount.Should().Be(50000m);
-        result.ExternalAmount.Should().Be(0m);
+        result.PlatformAmount.Should().Be(0m);
+        result.ExternalAmount.Should().Be(50000m);
     }
 
     [Fact]
@@ -331,7 +442,7 @@ public class DisputeResolveTests
     }
 
     [Fact]
-    public async Task UTCID23_ResolveCustomerPaysOwner_WhenPayerWalletHasBalance_UsesWalletFirst()
+    public async Task UTCID23_LegacyWalletMethod_RemainsAnExternalRecommendation()
     {
         var fx = new Fixture();
         fx.Wallet.PayerWalletBalance = 100_000m;
@@ -340,14 +451,15 @@ public class DisputeResolveTests
 
         var result = await fx.Service.ResolveAsync(44, 501, "Staff", request, CancellationToken.None);
 
-        result.PlatformSettledAmount.Should().Be(100_000m);
-        result.ExternalSettlementAmount.Should().Be(0m);
+        result.PlatformSettledAmount.Should().Be(0m);
+        result.ExternalSettlementAmount.Should().Be(100_000m);
+        result.SettlementMethod.Should().Be("ExternalOnly");
     }
 
     // --- Phase 1: chặn dead-end trước khi ghi nhận xác nhận ---
 
     [Fact]
-    public async Task UTCID24_ConfirmExternal_WhenPayerWalletShort_ThrowsAndKeepsPendingConfirmation()
+    public async Task UTCID24_ConfirmExternal_DoesNotDependOnWalletBalance()
     {
         var fx = new Fixture();
         var dispute = fx.Repository.Dispute!;
@@ -359,16 +471,16 @@ public class DisputeResolveTests
         dispute.UpdatedAt = DateTime.UtcNow;
         fx.Wallet.PayerWalletBalance = 40_000m;
 
-        await Assert.ThrowsAsync<ValidationException>(() =>
-            fx.Service.ConfirmExternalSettlementAsync(44, 20, "Owner", new ConfirmExternalSettlementRequest(), CancellationToken.None));
+        await fx.Service.ConfirmExternalSettlementAsync(44, 20, "Owner", new ConfirmExternalSettlementRequest(), CancellationToken.None);
 
-        dispute.OwnerExternalConfirmed.Should().BeFalse();
-        dispute.Status.Should().Be("AwaitingExternalSettlement");
+        dispute.OwnerExternalConfirmed.Should().BeTrue();
+        dispute.Status.Should().Be("Resolved");
+        fx.Wallet.PayerWalletBalance.Should().Be(40_000m);
         fx.Wallet.TransferCalls.Should().Be(0);
     }
 
     [Fact]
-    public async Task UTCID25_ConfirmExternal_WhenPayerWalletSufficient_ClosesAndTransfersOnce()
+    public async Task UTCID25_ConfirmExternal_ClosesWithoutTransferringMoney()
     {
         var fx = new Fixture();
         var dispute = fx.Repository.Dispute!;
@@ -385,12 +497,12 @@ public class DisputeResolveTests
 
         result.Status.Should().Be("Resolved");
         dispute.OwnerExternalConfirmed.Should().BeTrue();
-        fx.Wallet.TransferCalls.Should().Be(1);
-        fx.Wallet.PayerWalletBalance.Should().Be(0m);
+        fx.Wallet.TransferCalls.Should().Be(0);
+        fx.Wallet.PayerWalletBalance.Should().Be(100_000m);
     }
 
     [Fact]
-    public async Task UTCID26_AcceptResolution_WhenPayerWalletShort_ThrowsAndKeepsBothAcceptFlags()
+    public async Task UTCID26_AcceptResolution_WithLegacyWalletInstruction_TracksExternalSettlement()
     {
         var fx = new Fixture();
         var dispute = fx.Repository.Dispute!;
@@ -402,11 +514,11 @@ public class DisputeResolveTests
         dispute.UpdatedAt = DateTime.UtcNow;
         fx.Wallet.PayerWalletBalance = 0m;
 
-        await Assert.ThrowsAsync<ValidationException>(() =>
-            fx.Service.AcceptResolutionAsync(44, 20, "Owner", new ConfirmExternalSettlementRequest(), CancellationToken.None));
+        await fx.Service.AcceptResolutionAsync(44, 20, "Owner", new ConfirmExternalSettlementRequest(), CancellationToken.None);
 
-        dispute.OwnerAccepted.Should().BeFalse();
-        dispute.Status.Should().Be("DecisionIssued");
+        dispute.OwnerAccepted.Should().BeTrue();
+        dispute.Status.Should().Be("AwaitingExternalSettlement");
+        dispute.ExternalSettlementAmount.Should().Be(100_000m);
         fx.Wallet.TransferCalls.Should().Be(0);
     }
 
@@ -430,7 +542,7 @@ public class DisputeResolveTests
     }
 
     [Fact]
-    public async Task UTCID28_AdminClose_WhenPayerWalletShort_ThrowsAndDoesNotClose()
+    public async Task UTCID28_AdminClose_RecordsClosureWithoutCollectingMoney()
     {
         var fx = new Fixture();
         var dispute = fx.Repository.Dispute!;
@@ -440,11 +552,12 @@ public class DisputeResolveTests
         dispute.ExternalSettlementAmount = 0m;
         fx.Wallet.PayerWalletBalance = 0m;
 
-        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.AdminCloseAsync(
-            44, 601, new AdminCloseDisputeRequest { Reason = "Đóng hồ sơ" }, CancellationToken.None));
+        await fx.Service.AdminCloseAsync(44, 601, new AdminCloseDisputeRequest { Reason = "Đóng hồ sơ" }, CancellationToken.None);
 
-        dispute.Status.Should().Be("Investigating");
-        dispute.ClosedAt.Should().BeNull();
+        dispute.Status.Should().Be("Resolved");
+        dispute.ClosedAt.Should().NotBeNull();
+        dispute.OwnerExternalConfirmed.Should().BeFalse();
+        dispute.CustomerExternalConfirmed.Should().BeFalse();
         fx.Wallet.TransferCalls.Should().Be(0);
     }
 
@@ -473,7 +586,7 @@ public class DisputeResolveTests
     }
 
     [Fact]
-    public async Task UTCID30_AdminClose_WhenTransferFails_DoesNotSilentlyMoveAmountToExternal()
+    public async Task UTCID30_AdminClose_NeverInvokesTheTransferService()
     {
         var fx = new Fixture();
         var dispute = fx.Repository.Dispute!;
@@ -484,16 +597,17 @@ public class DisputeResolveTests
         fx.Wallet.PayerWalletBalance = 100_000m;
         fx.Wallet.ForceTransferFailure = true;
 
-        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.AdminCloseAsync(
-            44, 601, new AdminCloseDisputeRequest { Reason = "Đóng hồ sơ" }, CancellationToken.None));
+        await fx.Service.AdminCloseAsync(44, 601, new AdminCloseDisputeRequest { Reason = "Đóng hồ sơ" }, CancellationToken.None);
 
         dispute.PlatformSettledAmount.Should().Be(100_000m);
         dispute.ExternalSettlementAmount.Should().Be(0m);
         dispute.PlatformSettlementCompletedAt.Should().BeNull();
+        fx.Wallet.TransferCalls.Should().Be(0);
+        fx.Wallet.ForceTransferFailure.Should().BeTrue();
     }
 
     [Fact]
-    public async Task UTCID31_AdminClose_WhenTransferSucceeds_SetsSettlementCompletedFlag()
+    public async Task UTCID31_AdminClose_DoesNotMarkPlatformPaymentCompleted()
     {
         var fx = new Fixture();
         var dispute = fx.Repository.Dispute!;
@@ -507,9 +621,9 @@ public class DisputeResolveTests
             44, 601, new AdminCloseDisputeRequest { Reason = "Đóng hồ sơ" }, CancellationToken.None);
 
         result.Status.Should().Be("Resolved");
-        dispute.PlatformSettlementCompletedAt.Should().NotBeNull();
-        fx.Wallet.TransferCalls.Should().Be(1);
-        fx.Wallet.PayerWalletBalance.Should().Be(0m);
+        dispute.PlatformSettlementCompletedAt.Should().BeNull();
+        fx.Wallet.TransferCalls.Should().Be(0);
+        fx.Wallet.PayerWalletBalance.Should().Be(100_000m);
     }
 
     [Fact]
@@ -546,7 +660,7 @@ public class DisputeResolveTests
         var notifications = fx.Notifications.Created.Count;
 
         (await fx.Service.ConfirmExternalSettlementAsync(44, 20, "Owner", request)).Status.Should().Be("Resolved");
-        fx.Wallet.TransferCalls.Should().Be(1);
+        fx.Wallet.TransferCalls.Should().Be(0);
         fx.Notifications.Created.Count.Should().Be(notifications);
         await Assert.ThrowsAsync<AppException>(() => fx.Service.ConfirmExternalSettlementAsync(44, 999, "Customer", request));
     }

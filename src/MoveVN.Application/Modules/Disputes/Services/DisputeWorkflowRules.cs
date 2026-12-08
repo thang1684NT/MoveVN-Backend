@@ -3,7 +3,7 @@ namespace MoveVN.Application.Modules.Disputes.Services;
 public static class DisputeWorkflowRules
 {
     public static string DecisionStatus(bool isAdmin, decimal referenceAmount)
-        => !isAdmin ? "DecisionIssued" : referenceAmount > 0 ? "AwaitingExternalSettlement" : "Resolved";
+        => "DecisionIssued";
 
     public static void ValidateResolution(string reportType, string direction, decimal? amount, string? paymentNote)
     {
@@ -13,7 +13,7 @@ public static class DisputeWorkflowRules
             throw new MoveVN.Application.Common.Exceptions.ValidationException(["Amount is only applicable to a compensation direction and must be nonnegative."]);
         if (direction != "NoCompensation" && !amount.HasValue)
             throw new MoveVN.Application.Common.Exceptions.ValidationException(["Reference compensation amount is required."]);
-        if (reportType is "Payment" or "Accident" or "TrafficFine")
+        if (reportType == "TrafficFine")
         {
             if (direction != "NoCompensation" || amount.HasValue)
                 throw new MoveVN.Application.Common.Exceptions.ValidationException(["This problem type does not allow compensation fields."]);

@@ -50,7 +50,11 @@ public class TrafficFineWorkflowTests
             OwnerPaidAt = mode == "ReimburseOwner" ? Booking.EndDate.AddDays(1) : null, OwnerPaymentEvidenceUrls = mode == "ReimburseOwner" ? Evidence : null };
         public Task<DisputeDetailResponse> Create(CreateTrafficFineRequest? notice = null) => Disputes.CreateAsync(new() { BookingId = 88, ReportType = "TrafficFine", Description = "Thông báo phạt giao thông trong thời gian thuê", EvidenceUrls = Evidence, TrafficFine = notice ?? Notice() }, 8, "Owner");
         public Task<TrafficFineCase> Case(long id) => Db.Set<TrafficFineCase>().Include(f => f.PaymentProofs).SingleAsync(f => f.DisputeId == id);
-        public Task Verify(long id, int version) => Fine.VerifyAsync(id, 9, "Staff", new() { ExpectedVersion = version, Note = "Đã đối chiếu biển số, thời điểm bàn giao và thông báo." }, default);
+        public async Task Verify(long id, int version)
+        {
+            await Disputes.MarkInvestigatingAsync(id, 9, "Staff");
+            await Fine.VerifyAsync(id, 9, "Staff", new() { ExpectedVersion = version, Note = "Đã đối chiếu biển số, thời điểm bàn giao và thông báo." }, default);
+        }
         public async Task<TrafficFineCase> AwaitPayment(string mode = "CustomerPaysAuthority")
         {
             var detail = await Create(Notice(mode)); var f = await Case(detail.Id);
@@ -86,8 +90,64 @@ public class TrafficFineWorkflowTests
         (await x.Db.Wallets.OrderBy(w => w.UserId).Select(w => w.Balance).ToListAsync()).Should().Equal(456_000m, 123_000m);
         (await x.Db.WalletTransactions.CountAsync()).Should().Be(0); x.Booking.EscrowStatus.Should().Be("Released"); x.Booking.Revision.Should().Be(revision);
         x.Wallet.TransfersByKey.Should().BeEmpty(); x.Wallet.SurchargeCollectionCalls.Should().Be(0);
-        (await x.Db.AuditLogs.CountAsync()).Should().Be(mode == "ReimburseOwner" ? 6 : 5);
+        (await x.Db.AuditLogs.CountAsync()).Should().Be(mode == "ReimburseOwner" ? 7 : 6);
         x.Notifications.Requests.Should().Contain(n => n.Type == "TrafficFine" && n.DataJson!.Contains("/customer/disputes?disputeId="));
+    }
+
+    [Fact]
+    public async Task StaffMustReceiveFineBeforeVerification()
+    {
+        using var x = new Fixture();
+        var detail = await x.Create();
+        var fine = await x.Case(detail.Id);
+        await Assert.ThrowsAsync<ValidationException>(() => x.Fine.VerifyAsync(detail.Id, 9, "Staff", new() {
+            ExpectedVersion = fine.Version, Note = "Đã đối chiếu thông báo và biên bản bàn giao." }, default));
+        fine.Status.Should().Be("Submitted");
+        (await x.Db.Disputes.SingleAsync()).AssignedStaffId.Should().BeNull();
+        await x.Verify(detail.Id, fine.Version);
+        fine.Status.Should().Be("AwaitingCustomerResponse");
+    }
+
+    [Theory]
+    [InlineData("Staff", 9)]
+    [InlineData("Customer", 40)]
+    [InlineData("Owner", 8)]
+    public async Task Handoff_RequiresVerificationDisagreementAndCompletedEvidence(string role, long actor)
+    {
+        using var x = new Fixture();
+        var detail = await x.Create();
+        var fine = await x.Case(detail.Id);
+        var request = new ResolveDisputeRequest { Resolution = "Hai bên chưa thống nhất, cần Admin xem xét.", AgreementFailed = true };
+        await Assert.ThrowsAsync<ValidationException>(() => x.Disputes.EscalateAsync(detail.Id, actor, role, request));
+        await x.Verify(detail.Id, fine.Version);
+        await Assert.ThrowsAsync<ValidationException>(() => x.Disputes.EscalateAsync(detail.Id, actor, role, request));
+        await x.Fine.RespondAsync(detail.Id, 40, new() { ExpectedVersion = fine.Version, AcceptResponsibility = false, Note = "Khách cần đối chiếu thời điểm bàn giao." }, default);
+        await x.Disputes.RequestMoreEvidenceAsync(detail.Id, 9, "Staff", new() { RequestedFrom = "Customer", Message = "Gửi ảnh bàn giao gốc." });
+        await Assert.ThrowsAsync<ValidationException>(() => x.Disputes.EscalateAsync(detail.Id, actor, role, request));
+        await x.Disputes.AddEvidenceAsync(detail.Id, 40, "Customer", new() { Message = "Đã bổ sung giải trình bàn giao." });
+        var verifiedAt = fine.VerifiedAt;
+        var verificationNote = fine.VerificationNote;
+
+        var result = await x.Disputes.EscalateAsync(detail.Id, actor, role, request);
+
+        result.Status.Should().Be("Escalated");
+        result.AdminManaged.Should().BeTrue();
+        result.TrafficFine!.Status.Should().Be("ResponsibilityDisputed");
+        result.TrafficFine.VerifiedAt.Should().Be(verifiedAt);
+        result.TrafficFine.VerificationNote.Should().Be(verificationNote);
+        x.Db.WalletTransactions.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task FineHandoff_StillRequiresStaffFailedAgreementConfirmation()
+    {
+        using var x = new Fixture();
+        var detail = await x.Create();
+        var fine = await x.Case(detail.Id);
+        await x.Verify(detail.Id, fine.Version);
+        await x.Fine.RespondAsync(detail.Id, 40, new() { ExpectedVersion = fine.Version, AcceptResponsibility = false, Note = "Cần xem lại mốc thời gian." }, default);
+        await Assert.ThrowsAsync<ValidationException>(() => x.Disputes.EscalateAsync(detail.Id, 9, "Staff", new() { Resolution = "Cần Admin xem xét." }));
+        (await x.Db.Disputes.SingleAsync()).AdminManaged.Should().BeFalse();
     }
 
     [Fact]
@@ -97,6 +157,67 @@ public class TrafficFineWorkflowTests
         await x.Fine.ReviewPaymentAsync(f.DisputeId, 9, "Staff", new() { ExpectedVersion = f.Version, ProofId = proof.Id, Accept = false, Note = "Biên lai không thể hiện đúng cơ quan nhận tiền." }, default);
         f.Status.Should().Be("AwaitingPayment"); proof.Status.Should().Be("Rejected"); (await x.Db.Disputes.SingleAsync()).Status.Should().Be("Investigating");
         await x.Submit(f); f.PaymentProofs.Should().HaveCount(2); f.PaymentProofs.Count(p => p.Status == "Pending").Should().Be(1);
+    }
+
+    [Theory]
+    [InlineData("verify")]
+    [InlineData("reject")]
+    [InlineData("review")]
+    public async Task AdminMustReceiveFineBeforeModeration(string action)
+    {
+        using var x = new Fixture();
+        var fine = action == "verify" ? await x.Case((await x.Create()).Id) : await x.AwaitPayment();
+        if (action == "review") await x.Submit(fine);
+        var escalated = await x.Db.Disputes.SingleAsync(dispute => dispute.Id == fine.DisputeId);
+        escalated.Status = "Escalated"; escalated.AdminManaged = true; escalated.EscalatedAt = DateTime.UtcNow;
+        await x.Db.SaveChangesAsync();
+        var version = fine.Version;
+        var logs = await x.Db.AuditLogs.CountAsync();
+        Func<Task> call = action switch {
+            "verify" => () => x.Fine.VerifyAsync(fine.DisputeId, 55, "Admin", new() { ExpectedVersion = fine.Version, Note = "Đã kiểm tra thông báo và chứng từ." }, default),
+            "review" => () => x.Fine.ReviewPaymentAsync(fine.DisputeId, 55, "Admin", new() { ExpectedVersion = fine.Version, ProofId = fine.PaymentProofs.Single().Id, Accept = true, Note = "Đã đối chiếu biên lai." }, default),
+            _ => () => x.Fine.RejectAsync(fine.DisputeId, 55, "Admin", new() { ExpectedVersion = fine.Version, Note = "Không đủ căn cứ xác minh." }, default),
+        };
+        await Assert.ThrowsAsync<ValidationException>(call);
+        fine.Version.Should().Be(version);
+        (await x.Db.AuditLogs.CountAsync()).Should().Be(logs);
+        await x.Disputes.MarkInvestigatingAsync(fine.DisputeId, 55, "Admin");
+        fine.Version.Should().Be(version);
+        await call();
+        fine.Version.Should().Be(version + 1);
+    }
+
+    [Theory]
+    [InlineData("verify")]
+    [InlineData("reject")]
+    [InlineData("review")]
+    public async Task AssignedFine_OnlyItsStaffCanPerformModeration(string action)
+    {
+        using var x = new Fixture();
+        var fine = await x.AwaitPayment();
+        if (action == "review") await x.Submit(fine);
+        Func<Task> call = action switch {
+            "verify" => () => x.Fine.VerifyAsync(fine.DisputeId, 55, "Staff", new() { ExpectedVersion = fine.Version, Note = "Đã kiểm tra thông báo và chứng từ." }, default),
+            "review" => () => x.Fine.ReviewPaymentAsync(fine.DisputeId, 55, "Staff", new() { ExpectedVersion = fine.Version, ProofId = fine.PaymentProofs.Single().Id, Accept = true, Note = "Đã đối chiếu biên lai." }, default),
+            _ => () => x.Fine.RejectAsync(fine.DisputeId, 55, "Staff", new() { ExpectedVersion = fine.Version, Note = "Không đủ căn cứ xác minh." }, default),
+        };
+
+        await FluentActions.Invoking(call).Should().ThrowAsync<AppException>();
+        fine.Status.Should().Be(action == "review" ? "PaymentProofSubmitted" : "AwaitingPayment");
+    }
+
+    [Fact]
+    public async Task AdminReviewingProof_KeepsTheCaseUnderAdminControlAfterRejectingProof()
+    {
+        using var x = new Fixture();
+        var fine = await x.AwaitPayment(); await x.Submit(fine);
+        await x.Disputes.MarkInvestigatingAsync(fine.DisputeId, 55, "Admin");
+        await x.Fine.ReviewPaymentAsync(fine.DisputeId, 55, "Admin", new() { ExpectedVersion = fine.Version, ProofId = fine.PaymentProofs.Single().Id, Accept = false, Note = "Cần biên lai thể hiện rõ người nhận." }, default);
+
+        (await x.Db.Disputes.SingleAsync()).AdminManaged.Should().BeTrue();
+        x.Notifications.Requests.Should().Contain(request => request.UserId == 9 && request.Title == "Admin đã tiếp nhận tranh chấp" && request.DataJson!.Contains("/staff/disputes?disputeId="));
+        await FluentActions.Invoking(() => x.Fine.RejectAsync(fine.DisputeId, 9, "Staff", new() { ExpectedVersion = fine.Version, Note = "Nhân viên cũ không được tiếp tục đóng hồ sơ." }, default)).Should().ThrowAsync<AppException>();
+        fine.Status.Should().Be("AwaitingPayment");
     }
 
     [Fact]

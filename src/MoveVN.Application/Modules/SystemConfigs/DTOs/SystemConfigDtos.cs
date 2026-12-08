@@ -58,9 +58,9 @@ public static class SystemConfigKeys
 
     public static readonly IReadOnlyList<SystemConfigDefinition> Definitions =
     [
-        new(DisputeResponseHours, "Dispute", "Thời hạn phản hồi tranh chấp (giờ)", "int", "72", "Quá hạn phản hồi hoặc bổ sung bằng chứng: chuyển Admin, không tự chấp nhận kết quả.", 1, 720),
+        new(DisputeResponseHours, "Dispute", "Thời hạn phản hồi tranh chấp (giờ)", "int", "72", "Quá hạn thì nhắc việc; chỉ chuyển Admin khi đã có phương án xử lý được ghi nhận. Không tự chấp nhận kết quả.", 1, 720),
         new(DisputeSettlementHours, "Dispute", "Thời hạn theo dõi quyết toán (giờ)", "int", "72", "Quá hạn xác nhận tiền trực tiếp: yêu cầu Admin đối soát, không tự ghi đã trả.", 1, 720),
-        new(DisputeFollowUpEnabled, "Background jobs", "Theo dõi tranh chấp quá hạn", "bool", "true", "Nhắc việc và chuyển Admin khi hồ sơ quá hạn; không tự chuyển tiền hoặc đóng hồ sơ."),
+        new(DisputeFollowUpEnabled, "Background jobs", "Theo dõi tranh chấp quá hạn", "bool", "true", "Nhắc hồ sơ quá hạn; chỉ chuyển Admin sau khi đã có phương án và đang chờ xác nhận hoặc quyết toán. Không tự chuyển tiền hoặc đóng hồ sơ."),
         new(BookingAutoCancelEnabled, "Background jobs", "Auto-cancel booking", "bool", "true", "Cho phép job tự động hủy booking hết hạn."),
         new(AutoCancelHours, "Background jobs", "Giờ chờ owner phản hồi", "int", "24", "Số giờ booking Pending được giữ trước khi tự động từ chối."),
         new(OverdueCancelHours, "Background jobs", "Giờ trễ nhận xe trước khi hủy", "int", "24", "Số giờ sau StartDate mà không check-in thì booking DepositPaid tự động bị hủy."),

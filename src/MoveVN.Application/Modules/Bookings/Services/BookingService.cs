@@ -1621,6 +1621,11 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             if (await _disputeRepository.HasOpenDisputeForBookingAsync(booking.Id, cancellationToken))
                 continue;
 
+            var receiptReport = await _repo.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
+            if (receiptReport is null || receiptReport.RequiresRevision
+                || (await _repo.GetSurchargesAsync(booking.Id, cancellationToken)).Any(CheckoutReportService.BlocksOwnerReceipt))
+                continue;
+
             // Hệ thống chỉ thu cọc; phần tiền thuê còn lại khách trả trực tiếp cho chủ xe.
             var outstanding = await _walletService.GetOutstandingBalanceAsync(booking, cancellationToken);
 
@@ -2474,23 +2479,30 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var outstanding = await _walletService.GetOutstandingBalanceAsync(booking, cancellationToken);
 
         var oldStatus = booking.Status;
-        booking.Status = "Completed";
-        booking.CompletedAt = DateTime.UtcNow;
-        booking.UpdatedAt = DateTime.UtcNow;
-        _repo.Update(booking);
-
-        await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+        await _disputeRepository.ExecuteInTransactionAsync(async ct =>
         {
-            BookingId = booking.Id,
-            FromStatus = oldStatus,
-            ToStatus = "Completed",
-            ChangedBy = ownerId,
-            Note = outstanding > 0m
-                ? $"Chu xe xac nhan da nhan xe, chuyen di hoan tat. Con {outstanding:N0}d tien thue khach thanh toan truc tiep cho chu xe."
-                : "Chu xe xac nhan da nhan xe, chuyen di hoan tat.",
-        }, cancellationToken);
+            var report = await _repo.GetInspectionReportAsync(booking.Id, "CheckOut", ct);
+            if (report is null || report.RequiresRevision)
+                throw new ValidationException(["Cần hoàn tất biên bản check-out và khách xác nhận trước khi nhận lại xe."]);
+            if ((await _repo.GetSurchargesAsync(booking.Id, ct)).Any(CheckoutReportService.BlocksOwnerReceipt))
+                throw new ValidationException(["Cần hoàn tất thanh toán phụ phí trước khi xác nhận đã nhận xe. Nếu khách trả trực tiếp, hãy xác nhận đã nhận đủ tiền phụ thu trước."]);
+            booking.Status = "Completed";
+            booking.CompletedAt = DateTime.UtcNow;
+            booking.UpdatedAt = DateTime.UtcNow;
+            _repo.Update(booking);
 
-        await _repo.SaveChangesAsync(cancellationToken);
+            await _repo.AddStatusHistoryAsync(new BookingStatusHistory
+            {
+                BookingId = booking.Id,
+                FromStatus = oldStatus,
+                ToStatus = "Completed",
+                ChangedBy = ownerId,
+                Note = outstanding > 0m
+                    ? $"Chu xe xac nhan da nhan xe, chuyen di hoan tat. Con {outstanding:N0}d tien thue khach thanh toan truc tiep cho chu xe."
+                    : "Chu xe xac nhan da nhan xe, chuyen di hoan tat.",
+            }, ct);
+            await _repo.SaveChangesAsync(ct);
+        }, cancellationToken);
 
         await _auditLog.LogAsync(ownerId, "Owner", "Booking.OwnerReceipt", "Booking", booking.Id,
             oldStatus, JsonSerializer.Serialize(new { status = "Completed", rentPaidDirectly = outstanding }), ct: cancellationToken);

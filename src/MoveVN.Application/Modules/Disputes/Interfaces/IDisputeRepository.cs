@@ -16,6 +16,7 @@ public interface IDisputeRepository
     Task AddDisputeAsync(Dispute dispute, CancellationToken cancellationToken = default);
     Task AddReportAsync(Report report, CancellationToken cancellationToken = default);
     Task AddAuditLogAsync(AuditLog auditLog, CancellationToken cancellationToken = default);
+    Task<bool> HasAdminReceivedAsync(long disputeId, long adminId, CancellationToken cancellationToken = default);
     Task AddEvidenceSubmissionAsync(DisputeEvidenceSubmission submission, CancellationToken cancellationToken = default);
     void Update(Dispute dispute);
     Task<(List<DisputeListItem> Items, int TotalCount)> GetUserDisputesAsync(long userId, DisputeListRequest request, CancellationToken cancellationToken = default);

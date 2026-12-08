@@ -11,15 +11,8 @@ public static class DisputeSettlementCalculator
         decimal payerWalletBalance)
     {
         var normalizedDecision = Math.Max(decisionAmount, 0m);
-        var normalizedAvailable = Math.Max(payerWalletBalance, 0m);
-
-        // Cọc = tiền thuê trả trước nên KHÔNG dùng escrow để bồi thường tranh chấp:
-        // tiền di chuyển giữa bên thua và bên thắng qua ví nội bộ ("DepositThenExternal"
-        // giữ tên cũ nhưng nay nghĩa là "ví trước, ngoài sau"), hoặc thanh toán ngoài.
-        var platformAmount = settlementMethod == "DepositThenExternal"
-            ? Math.Min(normalizedDecision, normalizedAvailable)
-            : 0m;
-
-        return new DisputeSettlementBreakdown(platformAmount, normalizedDecision - platformAmount);
+        // Legacy method names remain accepted by older clients. Every amount is
+        // a recommendation for the parties to settle outside MoveVN.
+        return new DisputeSettlementBreakdown(0m, normalizedDecision);
     }
 }

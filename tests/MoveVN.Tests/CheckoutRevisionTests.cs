@@ -30,8 +30,12 @@ public partial class BookingServiceStaffCheckInTests
         await Assert.ThrowsAsync<ValidationException>(() => service.ConfirmCheckOutAsync(BookingId, CustomerId, expectedVersion: 1));
         await service.ConfirmCheckOutAsync(BookingId, CustomerId, expectedVersion: 2);
         wallet.SurchargeCollectionCalls.Should().Be(1);
+        await Assert.ThrowsAsync<ValidationException>(() => service.OwnerConfirmReceiptAsync(BookingId, OwnerId));
+        booking.Status.Should().Be("Returned");
+        await service.SettleCheckoutSurchargesAsync(BookingId, CustomerId, new() { ExpectedVersion = 2, Action = "External" });
+        await service.SettleCheckoutSurchargesAsync(BookingId, OwnerId, new() { ExpectedVersion = 2, Action = "ConfirmExternal", Note = "Đã nhận đủ phụ phí trả trễ." });
         var completed = await service.OwnerConfirmReceiptAsync(BookingId, OwnerId);
-        completed.OutstandingSurchargeAmount.Should().Be(10_000m);
+        completed.OutstandingSurchargeAmount.Should().Be(0);
         await Assert.ThrowsAsync<ValidationException>(() => service.AmendCheckoutAsync(BookingId, OwnerId, new AmendCheckoutRequest { ExpectedVersion = 2, Reason = "Sửa sau xác nhận" }));
     }
 

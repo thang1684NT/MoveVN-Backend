@@ -1,16 +1,16 @@
 using System.Text.Json;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Logging.Abstractions;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Bookings.Interfaces;
-using MoveVN.Application.Modules.Bookings.DTOs;
 using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Disputes.DTOs;
 using MoveVN.Application.Modules.Disputes.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Domain.Entities;
-using MoveVN.Domain.Enums;
 
 namespace MoveVN.Application.Modules.Disputes.Services;
 
@@ -19,25 +19,21 @@ public class DisputeService : IDisputeService
     private const int MaxPageSize = 50;
     private static readonly string[] ReportTypes = ["Damage", "Payment", "LateReturn", "Accident", "TrafficFine", "Other"];
     private static readonly string[] EvidenceTargets = ["Customer", "Owner", "Both"];
-    // "DepositThenExternal" giữ tên cũ cho tương thích FE, nhưng nay nghĩa là "ví trước, ngoài sau"
-    // (bồi thường chuyển từ ví bên thua sang bên thắng, thiếu thì ra ngoài). Không còn dùng escrow.
-    private static readonly string[] SettlementMethods = ["ExternalOnly", "DepositThenExternal"];
-
     private readonly IDisputeRepository _repository;
     private readonly INotificationService _notificationService;
-    private readonly IBookingWalletService _walletService;
-    private readonly CheckoutReportService? _checkout;
     private readonly TrafficFineService? _trafficFines;
     private readonly MoveVN.Application.Modules.SystemConfigs.Interfaces.ISystemConfigService? _config;
+    private readonly ILogger<DisputeService> _logger;
 
-    public DisputeService(IDisputeRepository repository, INotificationService notificationService, IBookingWalletService walletService, CheckoutReportService? checkout = null, TrafficFineService? trafficFines = null, MoveVN.Application.Modules.SystemConfigs.Interfaces.ISystemConfigService? config = null)
+    public DisputeService(IDisputeRepository repository, INotificationService notificationService, IBookingWalletService walletService, CheckoutReportService? checkout = null, TrafficFineService? trafficFines = null, MoveVN.Application.Modules.SystemConfigs.Interfaces.ISystemConfigService? config = null, ILogger<DisputeService>? logger = null)
     {
         _repository = repository;
         _notificationService = notificationService;
-        _walletService = walletService;
-        _checkout = checkout;
+        // Keep constructor compatibility for existing composition roots. Dispute
+        // proposals never read wallets, collect/refund money or apply checkout fees.
         _trafficFines = trafficFines;
         _config = config;
+        _logger = logger ?? NullLogger<DisputeService>.Instance;
     }
 
     public async Task<DisputeDetailResponse> CreateAsync(CreateDisputeRequest request, long userId, string actorRole, CancellationToken cancellationToken = default)
@@ -170,12 +166,17 @@ public class DisputeService : IDisputeService
     public async Task<DisputeDetailResponse> MarkInvestigatingAsync(long id, long staffId, string actorRole, CancellationToken cancellationToken = default)
     {
         var dispute = await GetMutableOrThrowAsync(id, cancellationToken);
-        EnsureHandler(dispute, actorRole);
-        EnsureStatus(dispute, ["Open", "Investigating"], "Dispute cannot be moved to investigating from its current status.");
+        DisputeHandlingRules.EnsureHandler(dispute, staffId, actorRole);
+        EnsureStatus(dispute, actorRole == "Admin"
+            ? ["Open", "Investigating", "Escalated", "NeedMoreEvidence", "DecisionIssued", "AwaitingExternalSettlement"]
+            : ["Open", "Investigating", "NeedMoreEvidence"], "Không thể tiếp nhận xử lý ở trạng thái hiện tại.");
+        if (actorRole == "Admin" ? await _repository.HasAdminReceivedAsync(id, staffId, cancellationToken)
+            : dispute.Status is "Investigating" or "NeedMoreEvidence" && dispute.AssignedStaffId == staffId)
+            return await GetDetailOrThrowAsync(id, cancellationToken);
         var oldStatus = dispute.Status;
-        dispute.Status = "Investigating";
+        if (dispute.Status is "Open" or "Escalated") dispute.Status = "Investigating";
         dispute.AdminManaged |= actorRole == "Admin";
-        dispute.AssignedStaffId ??= staffId;
+        if (actorRole == "Staff") dispute.AssignedStaffId ??= staffId;
         dispute.UpdatedAt = DateTime.UtcNow;
 
         await _repository.ExecuteInTransactionAsync(async ct =>
@@ -184,14 +185,17 @@ public class DisputeService : IDisputeService
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(dispute.Id, staffId, actorRole, "DisputeInvestigating", oldStatus, dispute.Status, ct);
         }, cancellationToken);
-        await NotifyParticipantsAsync(dispute, "Tranh chấp đang được xử lý", "Nhân viên đã bắt đầu điều tra tranh chấp.", cancellationToken);
+        await NotifyParticipantsAsync(dispute, "Tranh chấp đang được xử lý", actorRole == "Admin" ? "Admin đã tiếp nhận và đang xem xét hồ sơ." : "Nhân viên phụ trách đã bắt đầu xác minh hồ sơ.", cancellationToken);
+        if (actorRole == "Admin" && dispute.AssignedStaffId is long previousStaff && previousStaff != staffId)
+            await NotifyUserAsync(previousStaff, dispute, "Admin đã tiếp nhận tranh chấp", "Admin tiếp tục xử lý hồ sơ. Bạn có thể theo dõi tiến trình và kết quả.", "staff", cancellationToken);
         return await GetDetailOrThrowAsync(dispute.Id, cancellationToken);
     }
 
     public async Task<DisputeDetailResponse> RequestMoreEvidenceAsync(long id, long staffId, string actorRole, RequestMoreEvidenceRequest request, CancellationToken cancellationToken = default)
     {
         var dispute = await GetMutableOrThrowAsync(id, cancellationToken);
-        EnsureHandler(dispute, actorRole);
+        DisputeHandlingRules.EnsureHandler(dispute, staffId, actorRole);
+        await DisputeHandlingRules.EnsureReceivedAsync(dispute, staffId, actorRole, _repository, cancellationToken);
         EnsureStatus(dispute, actorRole == "Admin"
             ? ["Open", "Investigating", "NeedMoreEvidence", "Escalated", "DecisionIssued", "AwaitingExternalSettlement"]
             : ["Open", "Investigating", "NeedMoreEvidence"], "Không thể yêu cầu bằng chứng ở trạng thái hiện tại.");
@@ -208,9 +212,10 @@ public class DisputeService : IDisputeService
         }
 
         var oldStatus = dispute.Status;
+        var wasAdminManaged = DisputeHandlingRules.IsAdminManaged(dispute);
         dispute.Status = "NeedMoreEvidence";
         dispute.AdminManaged |= actorRole == "Admin";
-        dispute.AssignedStaffId ??= staffId;
+        if (actorRole == "Staff") dispute.AssignedStaffId ??= staffId;
         dispute.EvidenceRequestedFrom = requestedFrom;
         dispute.EvidenceRequestMessage = RequireText(request.Message, "Vui lòng nhập nội dung yêu cầu bổ sung.");
         dispute.EvidenceRequestedAt = DateTime.UtcNow;
@@ -228,6 +233,8 @@ public class DisputeService : IDisputeService
             }), ct);
         }, cancellationToken);
         await NotifyEvidenceTargetsAsync(dispute, requestedFrom, "Cần bổ sung bằng chứng", dispute.EvidenceRequestMessage, cancellationToken);
+        if (actorRole == "Admin" && !wasAdminManaged && dispute.AssignedStaffId is long previousStaff && previousStaff != staffId)
+            await NotifyUserAsync(previousStaff, dispute, "Admin đã tiếp nhận tranh chấp", "Admin đã yêu cầu bổ sung bằng chứng và sẽ tiếp tục xử lý hồ sơ.", "staff", cancellationToken);
         return await GetDetailOrThrowAsync(dispute.Id, cancellationToken);
     }
 
@@ -274,7 +281,8 @@ public class DisputeService : IDisputeService
             var previousSubmissions = (await _repository.GetEvidenceSubmissionsAsync(dispute.Id, ct))
                 .Where(item => !dispute.EvidenceRequestedAt.HasValue || item.CreatedAt >= dispute.EvidenceRequestedAt.Value)
                 .ToList();
-            var respondedRoles = previousSubmissions.Select(item => item.SubmittedRole).Append(submissionRole).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var respondedRoles = DisputeHandlingRules.EvidenceRespondedRoles(dispute.EvidenceRequestedAt, previousSubmissions);
+            respondedRoles.Add(submissionRole);
             var allRequestedPartiesResponded = DisputeWorkflowRules.HaveAllRequestedPartiesResponded(dispute.EvidenceRequestedFrom, respondedRoles);
             dispute.Status = allRequestedPartiesResponded ? (dispute.AdminManaged || dispute.EscalatedAt.HasValue ? "Escalated" : "Investigating") : "NeedMoreEvidence";
             dispute.EvidenceRespondedAt = allRequestedPartiesResponded ? DateTime.UtcNow : null;
@@ -299,53 +307,37 @@ public class DisputeService : IDisputeService
     {
         var dispute = await GetMutableOrThrowAsync(id, cancellationToken);
         await EnsureNotTrafficFineAsync(dispute, cancellationToken);
-        EnsureHandler(dispute, actorRole);
+        DisputeHandlingRules.EnsureHandler(dispute, actorId, actorRole);
+        await DisputeHandlingRules.EnsureReceivedAsync(dispute, actorId, actorRole, _repository, cancellationToken);
         EnsureFresh(dispute, request.UpdatedAt);
+        await DisputeHandlingRules.EnsureEvidenceCompleteAsync(dispute, actorRole, _repository, cancellationToken);
         if (actorRole != "Admin")
             EnsureStatus(dispute, ["Investigating", "NeedMoreEvidence"], "Cần bắt đầu điều tra trước khi ghi nhận kết quả.");
         var report = dispute.ReportId.HasValue ? await _repository.GetReportByIdAsync(dispute.ReportId.Value, cancellationToken) : null;
-        // Legacy clients resolving a late-return dispute with no compensation waive
-        // the late fee. New clients submit an explicit final fee, including "keep".
-        if (request.CheckoutAdjustment is null && report?.ReportType == "LateReturn"
-            && request.CompensationDirection == "NoCompensation" && _checkout is not null)
-        {
-            var checkOut = await _repository.GetInspectionReportAsync(dispute.BookingId, "CheckOut", cancellationToken);
-            if (checkOut is not null) request.CheckoutAdjustment = new CheckoutAdjustmentRequest
-                { ExpectedVersion = checkOut.Version, FinalLateReturnFee = 0m };
-        }
         if (request.CheckoutAdjustment is not null)
-        {
-            if (_checkout is null) throw new ValidationException(["Chưa cấu hình dịch vụ điều chỉnh checkout."]);
-            if (request.CompensationDirection != "NoCompensation" || request.CompensationAmount.HasValue)
-                throw new ValidationException(["Điều chỉnh phụ phí checkout đã bao gồm thu/hoàn chênh lệch. Không nhập thêm khoản bồi thường để tránh thanh toán hai lần."]);
-            var checkOut = await _repository.GetInspectionReportAsync(dispute.BookingId, "CheckOut", cancellationToken)
-                ?? throw new ValidationException(["Không có biên bản checkout để điều chỉnh."]);
-            if (checkOut.Version != request.CheckoutAdjustment.ExpectedVersion)
-                throw new ValidationException(["Biên bản đã thay đổi, vui lòng tải lại trước khi ra quyết định."]);
-            if (request.CheckoutAdjustment.FinalLateReturnFee < 0m
-                || request.CheckoutAdjustment.FinalLateReturnFee != decimal.Truncate(request.CheckoutAdjustment.FinalLateReturnFee))
-                throw new ValidationException(["Phụ phí cuối cùng phải là số nguyên VND không âm."]);
-            await _checkout.ValidateAdjustmentAsync(dispute.BookingId, request.CheckoutAdjustment, cancellationToken);
-        }
+            throw new ValidationException(["Tranh chấp chỉ ghi nhận đề xuất để hai bên tự thỏa thuận. Nhập số tiền tham khảo và nội dung đề xuất; không điều chỉnh hoặc hoàn phụ phí qua ví."]);
+        DisputeCompensationAllocation.Normalize(request);
         DisputeWorkflowRules.ValidateResolution(report?.ReportType ?? "Other", request.CompensationDirection, request.CompensationAmount, request.PaymentAdjustmentNote);
-        var settlementMethod = Normalize(request.SettlementMethod, SettlementMethods, "ExternalOnly");
-        var settlementBreakdown = await ComputeSettlementBreakdownAsync(dispute, request.CompensationDirection, settlementMethod, request.CompensationAmount, cancellationToken);
-        var booking = await _repository.GetBookingByIdAsync(dispute.BookingId, cancellationToken)
-            ?? throw new NotFoundException("Booking not found.");
+        var settlementBreakdown = DisputeSettlementCalculator.Calculate(request.CompensationDirection, "ExternalOnly", request.CompensationAmount ?? 0m, 0m);
         var oldStatus = dispute.Status;
         await _repository.ExecuteInTransactionAsync(async ct =>
         {
-            ApplyDecision(dispute, request, actorId, actorRole == "Admin", settlementMethod, settlementBreakdown);
-            dispute.AssignedStaffId ??= actorId;
-            await SettleResolvedDisputeAsync(dispute, booking, ct);
+            ApplyDecision(dispute, request, actorId, actorRole == "Admin", "ExternalOnly", settlementBreakdown);
+            if (actorRole == "Staff") dispute.AssignedStaffId ??= actorId;
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(id, actorId, actorRole, "DisputeDecisionIssued", oldStatus, JsonSerializer.Serialize(new {
-                dispute.Status, dispute.Resolution, dispute.CompensationDirection, dispute.CompensationAmount, dispute.SettlementMethod, dispute.PlatformSettledAmount, dispute.ExternalSettlementAmount, dispute.PaymentAdjustmentNote
+                dispute.Status, dispute.Resolution, dispute.CompensationDirection, dispute.CompensationAmount, dispute.CompensationTotalAmount,
+                dispute.CustomerResponsibilityPercent, dispute.OwnerResponsibilityPercent, dispute.SettlementMethod, dispute.PlatformSettledAmount, dispute.ExternalSettlementAmount, dispute.PaymentAdjustmentNote, dispute.ContactAuthoritiesIfUnresolved
             }), ct);
         }, cancellationToken);
-        await NotifyParticipantsAsync(dispute, "Kết quả xử lý tranh chấp", dispute.Resolution!, cancellationToken);
-        if (actorRole == "Admin") await NotifyStaffAsync(dispute, "Admin đã xử lý tranh chấp", dispute.Resolution!, cancellationToken);
+        await NotifyParticipantsAsync(dispute, "Đề xuất xử lý tranh chấp", $"{dispute.Resolution}\nĐây là phương án tham khảo. Hai bên xác nhận đồng ý và tự thanh toán bên ngoài MoveVN.", cancellationToken);
+        if (actorRole == "Admin")
+        {
+            await NotifyStaffAsync(dispute, "Admin đã xử lý tranh chấp", dispute.Resolution!, cancellationToken);
+            if (dispute.Status != "Resolved" && dispute.AssignedStaffId is long originalStaff && originalStaff != actorId)
+                await NotifyUserAsync(originalStaff, dispute, "Admin đã xử lý tranh chấp", dispute.Resolution!, "staff", cancellationToken);
+        }
         return await GetDetailOrThrowAsync(id, cancellationToken);
     }
 
@@ -360,9 +352,24 @@ public class DisputeService : IDisputeService
             ?? throw new NotFoundException("Booking not found.");
         if (actorRole != "Staff" && booking.CustomerId != staffId && booking.OwnerId != staffId)
             throw new AppException(ErrorCode.FORBIDDEN);
-        if (actorRole == "Staff" && dispute.AssignedStaffId.HasValue && dispute.AssignedStaffId != staffId)
-            throw new AppException(ErrorCode.FORBIDDEN);
-        var reason = actorRole == "Staff" ? NormalizeNullable(request.Resolution) : RequireText(request.Resolution, "Vui lòng nhập lý do chuyển Admin.");
+        if (actorRole == "Staff") DisputeHandlingRules.EnsureHandler(dispute, staffId, actorRole);
+        var report = dispute.ReportId.HasValue ? await _repository.GetReportByIdAsync(dispute.ReportId.Value, cancellationToken) : null;
+        if (dispute.IsTrafficFine || report?.ReportType == "TrafficFine")
+        {
+            var detail = await GetDetailOrThrowAsync(id, cancellationToken);
+            if (dispute.Status != "Investigating" || detail.TrafficFine?.Status != "ResponsibilityDisputed"
+                || !detail.TrafficFine.VerifiedAt.HasValue || string.IsNullOrWhiteSpace(detail.TrafficFine.VerificationNote))
+                throw new ValidationException(["Nhân viên phải tiếp nhận và xác minh hồ sơ phạt nguội trước. Chỉ chuyển Admin khi khách đã phản đối trách nhiệm và đã hoàn tất bổ sung bằng chứng."]);
+        }
+        else if (dispute.Status != "DecisionIssued" || !DisputeHandlingRules.HasRecordedProposal(dispute))
+            throw new ValidationException(["Nhân viên phải hoàn tất đối chiếu và ghi nhận phương án xử lý trước khi chuyển Admin."]);
+        if (actorRole == "Staff")
+        {
+            await DisputeHandlingRules.EnsureReceivedAsync(dispute, staffId, actorRole, _repository, cancellationToken);
+            if (!request.AgreementFailed)
+                throw new ValidationException(["Xác nhận đã trao đổi phương án với hai bên nhưng chưa đạt được thỏa thuận trước khi chuyển Admin."]);
+        }
+        var reason = RequireText(request.Resolution, "Vui lòng nhập lý do chuyển Admin.");
         var oldStatus = dispute.Status;
         dispute.Status = "Escalated";
         dispute.AdminManaged = true;
@@ -375,8 +382,10 @@ public class DisputeService : IDisputeService
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(id, staffId, actorRole, "DisputeEscalated", oldStatus, reason, ct);
         }, cancellationToken);
-        await NotifyAdminsAsync(dispute, "Tranh chấp cần Admin xử lý", reason ?? "Nhân viên chuyển hồ sơ.", cancellationToken);
-        await NotifyParticipantsAsync(dispute, "Tranh chấp đã chuyển Admin", reason ?? "Hồ sơ đang chờ Admin xem xét.", cancellationToken);
+        await NotifyAdminsAsync(dispute, "Tranh chấp cần Admin xử lý", reason, cancellationToken);
+        await NotifyParticipantsAsync(dispute, "Tranh chấp đã chuyển Admin", reason, cancellationToken);
+        if (dispute.AssignedStaffId is long assignedStaff && assignedStaff != staffId)
+            await NotifyUserAsync(assignedStaff, dispute, "Tranh chấp đã chuyển Admin", reason, "staff", cancellationToken);
         return await GetDetailOrThrowAsync(id, cancellationToken);
     }
 
@@ -398,13 +407,7 @@ public class DisputeService : IDisputeService
             return await GetDetailOrThrowAsync(id, cancellationToken);
         EnsureStatus(dispute, ["DecisionIssued"], "Tranh chấp hiện không chờ xác nhận kết quả.");
         EnsureFresh(dispute, request.UpdatedAt);
-        // Chỉ kiểm tra khi lượt chấp nhận này là lượt cuối và không còn phần trả ngoài
-        // (lúc đó settle mới thực sự chuyển tiền từ ví).
-        var completesAcceptance = booking.CustomerId == userId ? dispute.OwnerAccepted : dispute.CustomerAccepted;
-        if (completesAcceptance && dispute.ExternalSettlementAmount <= 0m)
-        {
-            await EnsurePayerCanSettleAsync(dispute, booking, cancellationToken);
-        }
+        UseExternalSettlement(dispute);
         var now = DateTime.UtcNow;
         if (booking.CustomerId == userId) { dispute.CustomerAccepted = true; dispute.CustomerAcceptedAt = now; }
         else { dispute.OwnerAccepted = true; dispute.OwnerAcceptedAt = now; }
@@ -417,13 +420,13 @@ public class DisputeService : IDisputeService
         dispute.UpdatedAt = now;
         await _repository.ExecuteInTransactionAsync(async ct =>
         {
-            await SettleResolvedDisputeAsync(dispute, booking, ct);
+            await CloseReportIfResolvedAsync(dispute, ct);
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(id, userId, actorRole, "DisputeResultAccepted", oldStatus, dispute.Status, ct);
         }, cancellationToken);
         await NotifyParticipantsAsync(dispute, "Đã ghi nhận chấp nhận kết quả", "Trạng thái hồ sơ đã được cập nhật.", cancellationToken);
-        if (dispute.Status == "Resolved") await NotifyStaffAsync(dispute, "Tranh chấp đã đóng", "Hai bên đã chấp nhận kết quả.", cancellationToken);
+        await NotifyStaffAsync(dispute, dispute.Status == "Resolved" ? "Tranh chấp đã đóng" : "Đã ghi nhận chấp nhận kết quả", dispute.Status == "Resolved" ? "Hai bên đã chấp nhận kết quả." : "Hồ sơ có xác nhận kết quả mới. Kiểm tra phản hồi và bước quyết toán tiếp theo.", cancellationToken);
         return await GetDetailOrThrowAsync(id, cancellationToken);
     }
 
@@ -457,13 +460,7 @@ public class DisputeService : IDisputeService
 
         EnsureStatus(dispute, ["AwaitingExternalSettlement"], "Tranh chấp hiện không chờ xác nhận quyết toán.");
         EnsureFresh(dispute, request.UpdatedAt);
-        // Lượt xác nhận cuối sẽ chốt hồ sơ và chuyển tiền ví ngay sau đó, nên phải
-        // kiểm tra số dư trước khi ghi cờ — tránh rollback làm mất xác nhận đã lưu.
-        var completesExternalSettlement = confirmationRole == "Customer" ? dispute.OwnerExternalConfirmed : dispute.CustomerExternalConfirmed;
-        if (completesExternalSettlement)
-        {
-            await EnsurePayerCanSettleAsync(dispute, booking, cancellationToken);
-        }
+        UseExternalSettlement(dispute);
         var now = DateTime.UtcNow;
         if (confirmationRole == "Customer")
         {
@@ -484,13 +481,13 @@ public class DisputeService : IDisputeService
                 CloseDispute(dispute, userId, null, now);
             }
             dispute.UpdatedAt = now;
-            await SettleResolvedDisputeAsync(dispute, booking, ct);
+            await CloseReportIfResolvedAsync(dispute, ct);
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(dispute.Id, userId, confirmationRole, "ExternalSettlementConfirmed", oldStatus, dispute.Status, ct);
         }, cancellationToken);
         await NotifyParticipantsAsync(dispute, "Đã ghi nhận quyết toán", "Đã lưu xác nhận thanh toán trực tiếp giữa hai bên.", cancellationToken);
-        if (dispute.Status == "Resolved") await NotifyStaffAsync(dispute, "Tranh chấp đã đóng", "Hai bên đã xác nhận quyết toán.", cancellationToken);
+        await NotifyStaffAsync(dispute, dispute.Status == "Resolved" ? "Tranh chấp đã đóng" : "Đã ghi nhận xác nhận quyết toán", dispute.Status == "Resolved" ? "Hai bên đã xác nhận quyết toán." : "Một bên đã xác nhận quyết toán. Hồ sơ vẫn chờ bên còn lại.", cancellationToken);
         return await GetDetailOrThrowAsync(dispute.Id, cancellationToken);
     }
 
@@ -498,21 +495,18 @@ public class DisputeService : IDisputeService
     {
         var dispute = await GetMutableOrThrowAsync(id, cancellationToken);
         await EnsureNotTrafficFineAsync(dispute, cancellationToken);
+        DisputeHandlingRules.EnsureHandler(dispute, adminId, "Admin");
+        await DisputeHandlingRules.EnsureReceivedAsync(dispute, adminId, "Admin", _repository, cancellationToken);
         EnsureFresh(dispute, request.UpdatedAt);
         EnsureNotResolved(dispute);
 
         var reason = RequireText(request.Reason, "Vui lòng nhập lý do đóng hồ sơ.");
-        var booking = await _repository.GetBookingByIdAsync(dispute.BookingId, cancellationToken)
-            ?? throw new NotFoundException("Booking not found.");
         var oldStatus = dispute.Status;
         await _repository.ExecuteInTransactionAsync(async ct =>
         {
-            // Admin đóng hồ sơ vẫn phải tất toán phần ví đã quyết. Thiếu tiền thì báo lỗi
-            // rõ ràng và rollback, thay vì đóng xong rồi bị settle ghi đè trạng thái.
-            await EnsurePayerCanSettleAsync(dispute, booking, ct);
             var now = DateTime.UtcNow;
             CloseDispute(dispute, adminId, reason, now);
-            await SettleResolvedDisputeAsync(dispute, booking, ct);
+            await CloseReportIfResolvedAsync(dispute, ct);
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);
             await AddAuditAsync(dispute.Id, adminId, "Admin", "DisputeAdminClosed", oldStatus, reason, ct);
@@ -598,14 +592,9 @@ public class DisputeService : IDisputeService
         var staffIds = (await _repository.GetStaffUserIdsAsync(cancellationToken)).Distinct().ToList();
         var adminIds = (await _repository.GetAdminUserIdsAsync(cancellationToken)).Distinct().ToList();
 
-        foreach (var userId in staffIds.Except(adminIds))
+        foreach (var userId in DisputeHandlingRules.NotificationHandlers(dispute, staffIds, adminIds))
         {
-            await NotifyUserAsync(userId, dispute, title, body, "staff", cancellationToken);
-        }
-
-        foreach (var userId in adminIds)
-        {
-            await NotifyUserAsync(userId, dispute, title, body, "admin", cancellationToken);
+            await NotifyUserAsync(userId, dispute, title, body, adminIds.Contains(userId) ? "admin" : "staff", cancellationToken);
         }
     }
 
@@ -619,6 +608,8 @@ public class DisputeService : IDisputeService
 
     private async Task NotifyUserAsync(long userId, Dispute dispute, string title, string body, string prefix, CancellationToken cancellationToken)
     {
+        try
+        {
         await _notificationService.CreateAsync(new CreateNotificationRequest
         {
             UserId = userId,
@@ -635,110 +626,23 @@ public class DisputeService : IDisputeService
             }),
             Channel = "InApp"
         }, cancellationToken);
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _logger.LogWarning(exception, "Không gửi được thông báo tranh chấp {DisputeId} cho người dùng {UserId}", dispute.Id, userId);
+        }
     }
 
-    private async Task<DisputeSettlementBreakdown> ComputeSettlementBreakdownAsync(Dispute dispute, string direction, string settlementMethod, decimal? compensationAmount, CancellationToken cancellationToken)
+    private static void UseExternalSettlement(Dispute dispute)
     {
-        var decisionAmount = Math.Max(compensationAmount ?? 0m, 0m);
-        if (dispute.BookingId == 0)
-        {
-            return new DisputeSettlementBreakdown(0m, decisionAmount);
-        }
-
-        var booking = await _repository.GetBookingByIdAsync(dispute.BookingId, cancellationToken);
-        if (booking is null)
-        {
-            return new DisputeSettlementBreakdown(0m, decisionAmount);
-        }
-
-        // Cọc = tiền thuê trả trước: bồi thường tranh chấp KHÔNG lấy từ escrow (tiền đã thuộc
-        // owner). Với phương thức "DepositThenExternal" (nay = ví trước/ngoài sau), phần trả qua
-        // ví = min(quyết định, số dư ví của bên PHẢI TRẢ); phần còn lại ra ngoài nền tảng.
-        if (settlementMethod == "ExternalOnly")
-        {
-            return new DisputeSettlementBreakdown(0m, decisionAmount);
-        }
-
-        var payerUserId = direction == "CustomerPaysOwner" ? booking.CustomerId : booking.OwnerId;
-        var payerWalletBalance = await _walletService.GetUserWalletBalanceAsync(payerUserId, cancellationToken);
-        return DisputeSettlementCalculator.Calculate(direction, settlementMethod, decisionAmount, payerWalletBalance);
-    }
-
-    // Kiểm tra số dư ví TRƯỚC khi ghi nhận chấp nhận/xác nhận. Nhờ vậy không bao giờ
-    // rơi vào cảnh đã set cờ rồi mới phát hiện ví thiếu => rollback mất cờ của người dùng.
-    private async Task EnsurePayerCanSettleAsync(Dispute dispute, Booking booking, CancellationToken cancellationToken)
-    {
-        if (dispute.PlatformSettledAmount <= 0m || dispute.PlatformSettlementCompletedAt.HasValue)
-        {
-            return;
-        }
-
-        var payerUserId = dispute.CompensationDirection == "CustomerPaysOwner" ? booking.CustomerId : booking.OwnerId;
-        var balance = await _walletService.GetUserWalletBalanceAsync(payerUserId, cancellationToken);
-        if (balance >= dispute.PlatformSettledAmount)
-        {
-            return;
-        }
-
-        var missing = dispute.PlatformSettledAmount - balance;
-        throw new ValidationException([
-            $"Ví bên phải trả còn thiếu {missing:N0}đ để tất toán phần nội bộ. Vui lòng nạp thêm rồi xác nhận lại."
-        ]);
-    }
-
-    private async Task SettleResolvedDisputeAsync(Dispute dispute, Booking booking, CancellationToken cancellationToken)
-    {
-        if (dispute.Status != "Resolved")
-        {
-            return;
-        }
-
-        var now = DateTime.UtcNow;
-        if (dispute.CheckoutAdjustmentJson is not null && dispute.CheckoutAdjustmentAppliedAt is null)
-        {
-            if (_checkout is null) throw new ValidationException(["Chưa cấu hình dịch vụ điều chỉnh checkout."]);
-            var adjustment = JsonSerializer.Deserialize<CheckoutAdjustmentRequest>(dispute.CheckoutAdjustmentJson)
-                ?? throw new ValidationException(["Không đọc được quyết định điều chỉnh checkout."]);
-            await _checkout.ApplyDecisionAsync(booking, dispute, adjustment, cancellationToken);
-            dispute.CheckoutAdjustmentAppliedAt = now;
-        }
-        if (dispute.PlatformSettledAmount <= 0m)
-        {
-            await CloseReportIfResolvedAsync(dispute, cancellationToken);
-            return;
-        }
-        // Đã chuyển phần ví ở lần settle trước (vd. hồ sơ được xác nhận lại) => không chuyển lần 2.
-        if (dispute.PlatformSettlementCompletedAt.HasValue)
-        {
-            await CloseReportIfResolvedAsync(dispute, cancellationToken);
-            return;
-        }
-
-        var payerUserId = dispute.CompensationDirection == "CustomerPaysOwner" ? booking.CustomerId : booking.OwnerId;
-        var payeeUserId = dispute.CompensationDirection == "CustomerPaysOwner" ? booking.OwnerId : booking.CustomerId;
-        var note = $"Bồi thường tranh chấp #{dispute.Id} (booking {booking.BookingCode}): {dispute.PlatformSettledAmount:N0}đ";
-        var transferred = await _walletService.TransferBetweenUsersAsync(
-            booking,
-            dispute.PlatformSettledAmount,
-            payerUserId,
-            payeeUserId,
-            WalletTransactionType.DisputeCompensation,
-            $"dispute_transfer_{dispute.Id}",
-            note,
-            now,
-            cancellationToken);
-
-        // Không tự đổi phần ví sang "trả ngoài": EnsurePayerCanSettleAsync đã chặn trước khi
-        // ghi nhận xác nhận, nên tới đây chỉ còn race hiếm. Fail to thay vì âm thầm đổi nghĩa vụ.
-        if (transferred != dispute.PlatformSettledAmount)
-        {
-            throw new ValidationException([
-                "Không thể chuyển phần bồi thường qua ví. Vui lòng kiểm tra lại số dư ví của bên phải trả."
-            ]);
-        }
-
-        dispute.PlatformSettlementCompletedAt = now;
-        await CloseReportIfResolvedAsync(dispute, cancellationToken);
+        // Never execute pending wallet instructions from historical records. Keep
+        // completed historical payments intact and track only the remaining amount.
+        var completed = dispute.PlatformSettlementCompletedAt.HasValue ? dispute.PlatformSettledAmount : 0m;
+        var proposed = dispute.AdminApprovedAmount ?? dispute.CompensationAmount
+            ?? dispute.ExternalSettlementAmount + dispute.PlatformSettledAmount;
+        dispute.SettlementMethod = "ExternalOnly";
+        dispute.PlatformSettledAmount = completed;
+        dispute.ExternalSettlementAmount = Math.Max(proposed - completed, 0m);
     }
 
     private async Task CloseReportIfResolvedAsync(Dispute dispute, CancellationToken ct)
@@ -752,13 +656,17 @@ public class DisputeService : IDisputeService
     {
         var now = DateTime.UtcNow;
         dispute.Resolution = RequireText(request.Resolution, "Vui lòng nhập nội dung kết quả xử lý.");
+        dispute.ContactAuthoritiesIfUnresolved = request.ContactAuthoritiesIfUnresolved;
         dispute.CheckoutAdjustmentJson = request.CheckoutAdjustment is null ? null : JsonSerializer.Serialize(request.CheckoutAdjustment);
         dispute.CheckoutAdjustmentAppliedAt = null;
         dispute.CompensationDirection = request.CompensationDirection;
         dispute.PaymentAdjustmentNote = NormalizeNullable(request.PaymentAdjustmentNote);
         dispute.SettlementMethod = settlementMethod;
         dispute.CompensationAmount = request.CompensationDirection == "NoCompensation" ? null : request.CompensationAmount;
-        dispute.AdminApprovedAmount = isAdmin ? dispute.CompensationAmount : null;
+        dispute.CompensationTotalAmount = request.CompensationTotalAmount;
+        dispute.CustomerResponsibilityPercent = request.CustomerResponsibilityPercent;
+        dispute.OwnerResponsibilityPercent = request.OwnerResponsibilityPercent;
+        dispute.AdminApprovedAmount = null;
         dispute.PlatformSettledAmount = settlementBreakdown.PlatformAmount;
         dispute.ExternalSettlementAmount = settlementBreakdown.ExternalAmount;
         dispute.PlatformSettlementCompletedAt = null;
@@ -772,13 +680,6 @@ public class DisputeService : IDisputeService
         dispute.UpdatedAt = now;
         dispute.Status = DisputeWorkflowRules.DecisionStatus(isAdmin, dispute.ExternalSettlementAmount);
         if (dispute.Status == "Resolved") CloseDispute(dispute, actorId, null, now);
-    }
-
-    private static void EnsureHandler(Dispute dispute, string actorRole)
-    {
-        EnsureNotResolved(dispute);
-        if (actorRole is not ("Staff" or "Admin") || ((dispute.AdminManaged || dispute.EscalatedAt.HasValue || dispute.Status == "Escalated") && actorRole != "Admin"))
-            throw new AppException(ErrorCode.FORBIDDEN);
     }
 
     private static string? ValidateEvidenceUrls(string? value)
@@ -798,8 +699,7 @@ public class DisputeService : IDisputeService
         dispute.ClosedBy = actorId;
         dispute.AdminCloseReason = adminReason;
         dispute.UpdatedAt = now;
-        // PlatformSettlementCompletedAt chỉ được set sau khi chuyển ví thành công
-        // (xem SettleResolvedDisputeAsync) để dùng làm guard idempotency.
+        // Closing a case records its support outcome only; no payment is executed.
     }
 
     private static void EnsureNotResolved(Dispute dispute)

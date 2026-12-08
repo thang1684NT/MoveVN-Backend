@@ -117,6 +117,14 @@ public class DisputesController : BaseApiController
         return Success(result, "Dispute moved to investigating.");
     }
 
+    [HttpGet("{id:long}/pdf")]
+    public async Task<IActionResult> DownloadPdf(long id, [FromServices] IDisputePdfGenerator generator, CancellationToken cancellationToken)
+    {
+        var detail = await _disputeService.GetByIdAsync(id, CurrentUserId(), IsStaffOrAdmin(), cancellationToken);
+        Response.Headers.CacheControl = "no-store";
+        return File(generator.Generate(detail), "application/pdf", $"MoveVN-tranh-chap-{id}.pdf");
+    }
+
     [Authorize(Roles = "Staff,Admin")]
     [HttpPut("{id:long}/request-more-evidence")]
     public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> RequestMoreEvidence(
