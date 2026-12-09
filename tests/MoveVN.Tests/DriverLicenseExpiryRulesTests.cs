@@ -47,6 +47,60 @@ public class DriverLicenseExpiryRulesTests
     }
 
     [Fact]
+    public void ExplicitUnknownStatus_StaysWarningOnlyEvenWithAParsedDate()
+    {
+        DriverLicenseExpiryRules.Evaluate(Today.AddDays(-30), "Unknown", Today)
+            .Should().Be(DriverLicenseExpiryState.Unknown);
+    }
+
+    [Fact]
+    public void RentalMustEndOnOrBeforeLicenseExpiryDate()
+    {
+        var today = DriverLicenseExpiryRules.TodayVietnam();
+        var expiry = today.AddDays(6);
+        var license = new CustomerDriverLicense
+        {
+            VehicleType = "Car",
+            LicenseExpiryDate = expiry,
+            LicenseExpiryStatus = "FixedDate",
+        };
+        var returnOnExpiryDay = new DateTimeOffset(expiry, TimeOnly.MinValue, TimeSpan.FromHours(7)).UtcDateTime;
+        var returnAfterExpiry = new DateTimeOffset(expiry.AddDays(1), TimeOnly.MinValue, TimeSpan.FromHours(7)).UtcDateTime;
+
+        BookingEligibilityRules.EnsureLicenseNotExpired(license, returnOnExpiryDay);
+        BookingEligibilityRules.EnsureLicenseNotExpired(license, returnAfterExpiry.AddTicks(-1));
+        var error = Assert.Throws<AppException>(() => BookingEligibilityRules.EnsureLicenseNotExpired(license, returnAfterExpiry));
+        error.ErrorCode.Should().BeSameAs(ErrorCode.DRIVER_LICENSE_EXPIRED);
+        error.Errors.Should().ContainSingle().Which.Should().Contain("trước ngày trả xe").And.NotContain("đã hết hạn");
+        var data = JsonSerializer.SerializeToElement(error.Data);
+        data.GetProperty("reason").GetString().Should().Be("ExpiresBeforeReturn");
+        data.GetProperty("rentalEndDate").GetString().Should().Be(expiry.AddDays(1).ToString("yyyy-MM-dd"));
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Unlimited")]
+    [InlineData("Unknown")]
+    public void RentalExpiryGuard_DoesNotBlockMissingDatesOrUnlimited(string? status)
+    {
+        var license = new CustomerDriverLicense
+        {
+            LicenseExpiryStatus = status,
+            LicenseExpiryDate = status is null ? null : DriverLicenseExpiryRules.TodayVietnam().AddDays(-10),
+        };
+        BookingEligibilityRules.EnsureLicenseNotExpired(license, DateTime.UtcNow.AddYears(2));
+    }
+
+    [Fact]
+    public void RentalExpiryGuard_StillRejectsAlreadyExpiredLicense()
+    {
+        var license = new CustomerDriverLicense { LicenseExpiryDate = DriverLicenseExpiryRules.TodayVietnam().AddDays(-1) };
+        var error = Assert.Throws<AppException>(() => BookingEligibilityRules.EnsureLicenseNotExpired(license, DateTime.UtcNow.AddDays(10)));
+        error.Errors.Should().ContainSingle().Which.Should().Contain("đã hết hạn");
+        JsonSerializer.SerializeToElement(error.Data).GetProperty("reason").GetString().Should().Be("Expired");
+    }
+
+    [Fact]
     public void RenewalBypassesCooldown_ButPendingStillBlocks()
     {
         var now = DateTime.UtcNow;
@@ -73,6 +127,32 @@ public class DriverLicenseExpiryRulesTests
         var error = await Assert.ThrowsAsync<AppException>(() => preflight.ValidateAsync(1, 1, default));
         error.ErrorCode.Should().BeSameAs(ErrorCode.DRIVER_LICENSE_EXPIRED);
         await preflight.ValidateAsync(2, 1, default);
+        db.CustomerProfiles.Single().DriverLicenseVerified.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task AssistantPreflight_UsesRentalReturnDateAndAllowsRenewedLicense()
+    {
+        using var db = CreateDb();
+        db.CustomerProfiles.Add(new CustomerProfile { UserId = 1, NationalIdVerified = true, DriverLicenseVerified = true });
+        db.Vehicles.AddRange(
+            new Vehicle { Id = 1, OwnerId = 2, VehicleType = "Car", Status = "Approved" },
+            new Vehicle { Id = 2, OwnerId = 2, VehicleType = "Motorbike", Status = "Approved" });
+        var expiry = DriverLicenseExpiryRules.TodayVietnam().AddDays(6);
+        var carLicense = new CustomerDriverLicense { UserId = 1, VehicleType = "Car", LicenseExpiryDate = expiry };
+        db.CustomerDriverLicenses.AddRange(carLicense,
+            new CustomerDriverLicense { UserId = 1, VehicleType = "Motorbike", LicenseExpiryStatus = "Unlimited" });
+        await db.SaveChangesAsync();
+        var preflight = new BookingPreflightService(db, DispatchProxy.Create<IBookingRepository, BookingProxy>());
+        var returnDate = new DateTimeOffset(expiry.AddDays(1), TimeOnly.MinValue, TimeSpan.FromHours(7)).UtcDateTime;
+
+        await preflight.ValidateAsync(1, 1, default, returnDate.AddTicks(-1));
+        var error = await Assert.ThrowsAsync<AppException>(() => preflight.ValidateAsync(1, 1, default, returnDate));
+        error.ErrorCode.Should().BeSameAs(ErrorCode.DRIVER_LICENSE_EXPIRED);
+        await preflight.ValidateAsync(2, 1, default, returnDate);
+        carLicense.LicenseExpiryDate = expiry.AddYears(1);
+        await db.SaveChangesAsync();
+        await preflight.ValidateAsync(1, 1, default, returnDate);
         db.CustomerProfiles.Single().DriverLicenseVerified.Should().BeTrue();
     }
 

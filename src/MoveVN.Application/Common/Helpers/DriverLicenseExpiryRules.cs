@@ -47,7 +47,7 @@ public static class DriverLicenseExpiryRules
             return DriverLicenseExpiryState.Unlimited;
         }
 
-        if (!expiryDate.HasValue)
+        if (!expiryDate.HasValue || string.Equals(expiryStatus, "Unknown", StringComparison.OrdinalIgnoreCase))
         {
             return DriverLicenseExpiryState.Unknown;
         }

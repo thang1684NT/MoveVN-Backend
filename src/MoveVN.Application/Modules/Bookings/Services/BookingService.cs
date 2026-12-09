@@ -177,8 +177,8 @@ public partial class BookingService : IBookingService
         if (customerLicense is null)
             throw new ValidationException(new[] { "Bạn chưa xác thực giấy phép lái xe cho loại xe này." });
 
-        // Phase 2: chặn đặt xe khi GPLX đã hết hạn. Không thời hạn/Unknown vẫn cho đặt.
-        BookingEligibilityRules.EnsureLicenseNotExpired(customerLicense);
+        // GPLX phải còn hạn đến ngày trả xe (giờ Việt Nam); Không thời hạn/Unknown vẫn cho đặt.
+        BookingEligibilityRules.EnsureLicenseNotExpired(customerLicense, request.EndDate);
 
         if (vehicle.VariantId.HasValue)
         {
