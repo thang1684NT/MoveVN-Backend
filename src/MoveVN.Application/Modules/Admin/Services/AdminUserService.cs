@@ -345,6 +345,10 @@ public class AdminUserService : IAdminUserService
                 FullName = result.Extracted.FullName,
                 DriverLicenseNumber = result.Extracted.DriverLicenseNumber,
                 LicenseClass = result.Extracted.LicenseClass,
+                IssueDate = result.Extracted.IssueDate,
+                ExpiryDate = result.LicenseExpiryDate?.ToString("dd/MM/yyyy"),
+                ExpiryStatus = result.LicenseExpiryStatus,
+                ExpiryState = result.ExpiryState,
                 Confidence = result.OcrConfidence,
                 Recommendation = result.Recommendation,
                 Flags = result.Flags

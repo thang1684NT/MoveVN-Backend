@@ -52,12 +52,14 @@ public class BookingActiveTripLimitTests
             => throw new NotSupportedException();
     }
 
-    private sealed class FakeLicenseRepo : ICustomerDriverLicenseRepository
+    private sealed class FakeLicenseRepo(CustomerDriverLicense? license = null) : ICustomerDriverLicenseRepository
     {
         public Task<List<CustomerDriverLicense>> GetByUserIdAsync(long userId, CancellationToken cancellationToken = default)
             => Task.FromResult(new List<CustomerDriverLicense>());
         public Task<CustomerDriverLicense?> GetByUserIdAndVehicleTypeAsync(long userId, string vehicleType, CancellationToken cancellationToken = default)
-            => Task.FromResult<CustomerDriverLicense?>(new CustomerDriverLicense());
+            => Task.FromResult<CustomerDriverLicense?>(license ?? new CustomerDriverLicense());
+        public Task<List<CustomerDriverLicense>> GetWithMissingExpiryDateAsync(int take, CancellationToken cancellationToken = default)
+            => Task.FromResult(new List<CustomerDriverLicense>());
         public Task<bool> HasAnyVerifiedAsync(long userId, CancellationToken cancellationToken = default)
             => Task.FromResult(true);
         public Task AddAsync(CustomerDriverLicense license, CancellationToken cancellationToken = default)
@@ -99,7 +101,7 @@ public class BookingActiveTripLimitTests
         }
     }
 
-    private static (BookingService Service, RecordingRedisLockService Locks) CreateService(string existingBookingStatus)
+    private static (BookingService Service, RecordingRedisLockService Locks) CreateService(string existingBookingStatus, CustomerDriverLicense? license = null)
     {
         var options = new DbContextOptionsBuilder<AppDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
@@ -158,7 +160,7 @@ public class BookingActiveTripLimitTests
             new FakeRiskScorer(),
             new FakeNotifications(),
             locks,
-            new FakeLicenseRepo(),
+            new FakeLicenseRepo(license),
             new FakeDisputeBookingWalletService(),
             new DisputeRepository(context),
             null!,
@@ -184,6 +186,20 @@ public class BookingActiveTripLimitTests
             PickupLatitude = 21.0m,
             PickupLongitude = 105.0m,
         };
+
+    [Fact]
+    public async Task CreateAsync_ExpiredLicenseIsRejectedBeforeLocksOrPricing()
+    {
+        var (service, locks) = CreateService("Completed", new CustomerDriverLicense
+        {
+            VehicleType = "Motorbike",
+            LicenseExpiryDate = MoveVN.Application.Common.Helpers.DriverLicenseExpiryRules.TodayVietnam().AddDays(-1),
+            LicenseExpiryStatus = "FixedDate"
+        });
+        var ex = await Assert.ThrowsAsync<AppException>(() => service.CreateAsync(NewRequest(), CustomerId));
+        ex.ErrorCode.Should().BeSameAs(MoveVN.Application.Common.Errors.ErrorCode.DRIVER_LICENSE_EXPIRED);
+        locks.Acquired.Should().BeEmpty();
+    }
 
     [Theory]
     [InlineData("Pending")]

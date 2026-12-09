@@ -278,6 +278,26 @@ public class SubmitDriverLicenseTests
         Extracted = new DriverLicenseExtractedResult { DriverLicenseNumber = number, LicenseClass = licenseClass },
     };
 
+    private static DriverLicenseVerificationResult PassAiWithExpiry(
+        string number,
+        string licenseClass,
+        string? expiryDate,
+        string? expiryStatus) => new()
+    {
+        Valid = true,
+        Recommendation = "Pass",
+        Message = "OK",
+        OcrConfidence = 0.95m,
+        RawResponse = "{}",
+        Extracted = new DriverLicenseExtractedResult
+        {
+            DriverLicenseNumber = number,
+            LicenseClass = licenseClass,
+            ExpiryDate = expiryDate,
+            ExpiryStatus = expiryStatus,
+        },
+    };
+
     private sealed class Harness : IDisposable
     {
         public readonly AppDbContext Context;
@@ -584,7 +604,238 @@ public class SubmitDriverLicenseTests
         row.DecisionReason.Should().Be("storage down");
     }
 
+    [Fact]
+    public async Task PassWithFixedExpiry_PersistsDateAndStatus()
+    {
+        using var h = new Harness(aiResult: PassAiWithExpiry(FullNumber, "B", "15/07/2035", "FixedDate"));
+
+        var response = await h.Submit("Car");
+
+        response.Status.Should().Be("Verified");
+        response.ExpiryDate.Should().Be("15/07/2035");
+        response.ExpiryStatus.Should().Be("FixedDate");
+        var row = await h.Context.CustomerDriverLicenses
+            .SingleAsync(x => x.UserId == 1 && x.VehicleType == "Car");
+        row.LicenseExpiryDate.Should().Be(new DateOnly(2035, 7, 15));
+        row.LicenseExpiryStatus.Should().Be("FixedDate");
+    }
+
+    [Fact]
+    public async Task PassWithUnlimitedExpiry_PersistsNullDateAndUnlimitedStatus()
+    {
+        using var h = new Harness(aiResult: PassAiWithExpiry(FullNumber, "B", "Không thời hạn", "Unlimited"));
+
+        var response = await h.Submit("Car");
+
+        response.Status.Should().Be("Verified");
+        response.ExpiryStatus.Should().Be("Unlimited");
+        var row = await h.Context.CustomerDriverLicenses
+            .SingleAsync(x => x.UserId == 1 && x.VehicleType == "Car");
+        row.LicenseExpiryDate.Should().BeNull();
+        row.LicenseExpiryStatus.Should().Be("Unlimited");
+    }
+
+    [Fact]
+    public async Task PassIndefiniteClassWithoutExpiryText_InfersUnlimited()
+    {
+        using var h = new Harness(aiResult: PassAi(FullNumber, "A1"));
+
+        var response = await h.Submit("Motorbike");
+        response.ExpiryStatus.Should().Be("Unlimited");
+        response.ExpiryState.Should().Be("Unlimited");
+
+        var row = await h.Context.CustomerDriverLicenses
+            .SingleAsync(x => x.UserId == 1 && x.VehicleType == "Motorbike");
+        row.LicenseExpiryDate.Should().BeNull();
+        row.LicenseExpiryStatus.Should().Be("Unlimited");
+    }
+
+    [Fact]
+    public async Task PassInvalidExpiry_DoesNotCrashOrStoreBadDate()
+    {
+        using var h = new Harness(aiResult: PassAiWithExpiry(FullNumber, "B", "31/02/2030", "FixedDate"));
+
+        var response = await h.Submit("Car");
+
+        response.Status.Should().Be("Verified");
+        response.ExpiryDate.Should().BeNull();
+        response.ExpiryStatus.Should().BeNull();
+        response.ExpiryState.Should().Be("Unknown");
+        var row = await h.Context.CustomerDriverLicenses
+            .SingleAsync(x => x.UserId == 1 && x.VehicleType == "Car");
+        row.LicenseExpiryDate.Should().BeNull();
+        row.LicenseExpiryStatus.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task PassWithoutExpiry_KeepsExistingExpiryDate()
+    {
+        using var h = new Harness(aiResult: PassAiWithExpiry(FullNumber, "B", null, null));
+        h.SeedLicense("Car", "480248001234", "B",
+            DateTime.UtcNow.AddDays(-40), DateTime.UtcNow.AddDays(-8));
+        var existing = h.Context.CustomerDriverLicenses.Local.Single();
+        existing.LicenseExpiryDate = new DateOnly(2030, 1, 1);
+        existing.LicenseExpiryStatus = "FixedDate";
+        await h.SaveAsync();
+
+        var response = await h.Submit("Car");
+        response.ExpiryDate.Should().Be("01/01/2030");
+        response.ExpiryStatus.Should().Be("FixedDate");
+
+        var row = await h.Context.CustomerDriverLicenses
+            .SingleAsync(x => x.UserId == 1 && x.VehicleType == "Car");
+        row.LicenseExpiryDate.Should().Be(new DateOnly(2030, 1, 1));
+        row.LicenseExpiryStatus.Should().Be("FixedDate");
+    }
+
+    [Theory]
+    [InlineData(null, "FixedDate")]
+    [InlineData("Không thời hạn", "Unlimited")]
+    public async Task RenewalOfIndefiniteClass_PreservesSavedDateUnlessOcrExplicitlyReadsUnlimited(string? expiryText, string expectedStatus)
+    {
+        using var h = new Harness(aiResult: PassAiWithExpiry(FullNumber, "A1", expiryText, null));
+        h.SeedLicense("Motorbike", FullNumber, "A1", DateTime.UtcNow.AddDays(-10), DateTime.UtcNow.AddDays(-10));
+        var existing = h.Context.CustomerDriverLicenses.Local.Single();
+        existing.LicenseExpiryDate = new DateOnly(2030, 1, 1);
+        existing.LicenseExpiryStatus = "FixedDate";
+        await h.SaveAsync();
+
+        var response = await h.Submit("Motorbike");
+
+        response.ExpiryStatus.Should().Be(expectedStatus);
+        existing.LicenseExpiryDate.Should().Be(expectedStatus == "Unlimited" ? null : new DateOnly(2030, 1, 1));
+    }
+
+    [Theory]
+    [InlineData("15/07/2035", "Unlimited", "FixedDate", "Valid")]
+    [InlineData("Không thời hạn", "FixedDate", "Unlimited", "Unlimited")]
+    [InlineData("31/02/2030", "Unlimited", null, "Unknown")]
+    public async Task ManualApproval_ReplacesStaleOcrExpiryStatus(string date, string staleStatus, string? expectedStatus, string expectedState)
+    {
+        using var h = new Harness();
+        h.SeedRequest("Car", "Pending");
+        var request = h.Context.VerificationRequests.Local.Single();
+        request.ExternalResultJson = new FakeEncryption().Encrypt(System.Text.Json.JsonSerializer.Serialize(
+            PassAiWithExpiry(FullNumber, "B", null, staleStatus)));
+        await h.SaveAsync();
+
+        await h.Service.ApproveAsync(request.Id, new DriverLicenseApproveRequest { ExpiryDate = date });
+
+        var license = await h.Context.CustomerDriverLicenses.SingleAsync();
+        license.LicenseExpiryStatus.Should().Be(expectedStatus);
+        license.LicenseExpiryDate.Should().Be(expectedStatus == "FixedDate" ? new DateOnly(2035, 7, 15) : null);
+        var status = await h.Service.GetCurrentAsync();
+        status.Licenses.Single().ExpiryState.Should().Be(expectedState);
+    }
+
+    [Theory]
+    [InlineData("B", "2035-07-15", "FixedDate", "Valid")]
+    [InlineData("A1", null, "Unlimited", "Unlimited")]
+    [InlineData("B", "31/02/2030", null, "Unknown")]
+    public async Task CustomerAndAdminRequests_ExposeResolvedExpiryFromEncryptedOcr(string licenseClass, string? date, string? expectedStatus, string expectedState)
+    {
+        var encryption = new AesEncryptionService(new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ENCRYPTION_KEY"] = "test-key",
+            ["ENCRYPTION_WRITE_GCM"] = "true"
+        }).Build());
+        var ocr = PassAiWithExpiry(FullNumber, licenseClass, date, null);
+        ocr.RawResponse = System.Text.Json.JsonSerializer.Serialize(ocr,
+            new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web));
+        using var h = new Harness(aiResult: ocr, encryption: encryption);
+        h.Context.Users.Add(h.Users.User!);
+        await h.Submit("Car");
+
+        var status = await h.Service.GetCurrentAsync();
+        status.LatestRequest!.ExpiryState.Should().Be(expectedState);
+        status.LatestRequest.LicenseExpiryStatus.Should().Be(expectedStatus);
+        status.LatestRequest.ExternalResultJson.Should().BeNull();
+        var repository = new DriverLicenseVerificationRepository(h.Context, encryption);
+        var detail = await repository.GetDetailAsync(status.LatestRequest.Id);
+        detail!.ExpiryState.Should().Be(expectedState);
+        detail.LicenseExpiryStatus.Should().Be(expectedStatus);
+        var list = await repository.GetPagedAsync(null, null, 1, 10);
+        list.Items.Should().ContainSingle().Which.ExpiryState.Should().Be(expectedState);
+    }
+
+    [Fact]
+    public async Task BackfillExpiry_ReExtractsFromStoredRawText()
+    {
+        using var h = new Harness();
+        var created = DateTime.UtcNow.AddDays(-10);
+        h.Context.CustomerDriverLicenses.Add(new CustomerDriverLicense
+        {
+            UserId = 1,
+            VehicleType = "Car",
+            LicenseNumber = "ENC:480248001234",
+            LicenseClass = "B",
+            FrontImageUrl = "https://img/old.jpg",
+            VerificationRequestId = 300,
+            VerifiedAt = created,
+            CreatedAt = created,
+        });
+        h.Context.VerificationRequests.Add(new VerificationRequest
+        {
+            Id = 300,
+            UserId = 1,
+            Type = "DriverLicense",
+            RequestedVehicleType = "Car",
+            Status = "Verified",
+            ExternalResultJson = """{"extracted":{"driverLicenseNumber":"480248001234","licenseClass":"B","rawText":["GIẤY PHÉP LÁI XE","Hạng: B","Có giá trị đến: 15/07/2035"]}}""",
+            CreatedAt = created,
+        });
+        await h.SaveAsync();
+
+        var service = new DriverLicenseExpiryBackfillService(
+            new CustomerDriverLicenseRepository(h.Context),
+            new DriverLicenseVerificationRepository(h.Context, new FakeEncryption()),
+            new FakeEncryption(),
+            new TestUow(h.Context),
+            NullLogger<DriverLicenseExpiryBackfillService>.Instance);
+
+        var result = await service.RunAsync(10, dryRun: false);
+
+        result.Updated.Should().Be(1);
+        var row = await h.Context.CustomerDriverLicenses.SingleAsync(x => x.Id == 1);
+        row.LicenseExpiryDate.Should().Be(new DateOnly(2035, 7, 15));
+        row.LicenseExpiryStatus.Should().Be("FixedDate");
+    }
+
     private static readonly System.Text.Json.JsonSerializerOptions WebJson = new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    [Fact]
+    public async Task ExpiredLicense_StatusKeepsVerificationAndAllowsImmediateRenewal()
+    {
+        using var h = new Harness(aiResult: PassAiWithExpiry(FullNumber, "B", "15/07/2035", "FixedDate"));
+        h.SeedLicense("Car", FullNumber, "B", DateTime.UtcNow.AddHours(-1), DateTime.UtcNow.AddHours(-1));
+        var existing = h.Context.CustomerDriverLicenses.Local.Single();
+        existing.LicenseExpiryDate = MoveVN.Application.Common.Helpers.DriverLicenseExpiryRules.TodayVietnam().AddDays(-1);
+        existing.LicenseExpiryStatus = "FixedDate";
+        await h.SaveAsync();
+
+        var status = await h.Service.GetCurrentAsync();
+        status.Verified.Should().BeTrue();
+        status.HasExpiredLicense.Should().BeTrue();
+        status.Licenses.Single().ExpiryState.Should().Be("Expired");
+        status.Licenses.Single().IsAllowedToUpdate.Should().BeTrue();
+
+        var response = await h.Submit("Car");
+        response.Status.Should().Be("Verified");
+        response.ExpiryState.Should().Be("Valid");
+        (await h.Service.GetCurrentAsync()).HasExpiredLicense.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task ExpiredOcrPass_RemainsVerifiedButReportsExpiryForBooking()
+    {
+        using var h = new Harness(aiResult: PassAiWithExpiry(FullNumber, "B", "01/01/2020", "FixedDate"));
+        var response = await h.Submit("Car");
+        response.Verified.Should().BeTrue();
+        response.ExpiryState.Should().Be("Expired");
+        var status = await h.Service.GetCurrentAsync();
+        status.Licenses.Single().IsExpired.Should().BeTrue();
+        status.Licenses.Single().IsAllowedToUpdate.Should().BeTrue();
+    }
 
     private const string CloudinaryUrl = "https://res.cloudinary.com/movevn/image/upload/v1/movevn/private/driver-licenses/1/206/front.jpg";
     private const string CloudinaryPublicId = "movevn/private/driver-licenses/1/206/front";

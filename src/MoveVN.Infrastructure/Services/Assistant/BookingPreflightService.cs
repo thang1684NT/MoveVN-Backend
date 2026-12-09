@@ -19,6 +19,7 @@ public sealed class BookingPreflightService(AppDbContext db, IBookingRepository 
         var license = await db.CustomerDriverLicenses.AsNoTracking()
             .SingleOrDefaultAsync(l => l.UserId == userId && l.VehicleType == vehicle.VehicleType, ct);
         if (license == null) throw new ValidationException(["Bạn chưa xác thực giấy phép lái xe cho loại xe này."]);
+        BookingEligibilityRules.EnsureLicenseNotExpired(license);
         var variant = vehicle.VariantId.HasValue ? await db.VehicleModelVariant.AsNoTracking().SingleOrDefaultAsync(v => v.Id == vehicle.VariantId, ct) : null;
         if (variant?.RequiredLicenseClassId is int required && !await bookings.IsLicenseClassCompatibleAsync(license.LicenseClass ?? "", required, ct))
         {
