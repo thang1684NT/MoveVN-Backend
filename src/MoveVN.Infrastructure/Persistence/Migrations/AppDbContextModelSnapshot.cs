@@ -2279,6 +2279,10 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("text")
                         .HasColumnName("license_class");
 
+                    b.Property<DateOnly?>("LicenseExpiryDate")
+                        .HasColumnType("date")
+                        .HasColumnName("license_expiry_date");
+
                     b.Property<string>("LicenseExpiryStatus")
                         .HasColumnType("text")
                         .HasColumnName("license_expiry_status");

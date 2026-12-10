@@ -97,6 +97,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IDriverLicenseVerificationRepository, DriverLicenseVerificationRepository>();
         services.AddScoped<ICustomerDriverLicenseRepository, CustomerDriverLicenseRepository>();
+        services.AddScoped<DriverLicenseExpiryReminderService>();
         services.AddScoped<IVehicleCatalogRepository, VehicleCatalogRepository>();
         services.AddScoped<INotificationRepository, NotificationRepository>();
         services.AddScoped<IRoleRepository, RoleRepository>();

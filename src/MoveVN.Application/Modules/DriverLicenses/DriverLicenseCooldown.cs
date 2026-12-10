@@ -33,11 +33,19 @@ public static class DriverLicenseCooldown
         DateTime? lastSubmittedAt,
         string? latestRequestStatus,
         bool hasPending,
-        DateTime utcNow)
+        DateTime utcNow,
+        bool isExpired = false)
     {
         if (hasPending)
         {
             return new CooldownEvaluation(false, null, null);
+        }
+
+        // Renewal of an expired licence must not be held up by the update cooldown.
+        // Pending requests and the upload-attempt limiter still apply.
+        if (isExpired)
+        {
+            return new CooldownEvaluation(true, null, null);
         }
 
         if (latestRequestStatus is not null && ResubmitBypassStatuses.Contains(latestRequestStatus))

@@ -12,10 +12,14 @@ namespace MoveVN.Api.Controllers.Admin;
 public class DriverLicenseVerificationsController : BaseApiController
 {
     private readonly IDriverLicenseService _driverLicenseService;
+    private readonly IDriverLicenseExpiryBackfillService _backfillService;
 
-    public DriverLicenseVerificationsController(IDriverLicenseService driverLicenseService)
+    public DriverLicenseVerificationsController(
+        IDriverLicenseService driverLicenseService,
+        IDriverLicenseExpiryBackfillService backfillService)
     {
         _driverLicenseService = driverLicenseService;
+        _backfillService = backfillService;
     }
 
     [HttpGet]
@@ -63,6 +67,20 @@ public class DriverLicenseVerificationsController : BaseApiController
     {
         var result = await _driverLicenseService.TestOcrAsync(id, cancellationToken);
         return Success(result, "OCR test completed without changing verification status.");
+    }
+
+    /// <summary>
+    /// Backfill ngày hết hạn từ JSON OCR đã lưu. Chạy từng batch, idempotent.
+    /// dryRun=true để chỉ đếm số hồ sơ xử lý được mà không ghi DB.
+    /// </summary>
+    [HttpPost("backfill-expiry")]
+    public async Task<ActionResult<ApiResponse<DriverLicenseExpiryBackfillResult>>> BackfillExpiry(
+        [FromQuery] int batchSize = 100,
+        [FromQuery] bool dryRun = false,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await _backfillService.RunAsync(batchSize, dryRun, cancellationToken);
+        return Success(result, "Driver license expiry backfill completed.");
     }
 
     [HttpPost("test-ocr-upload")]

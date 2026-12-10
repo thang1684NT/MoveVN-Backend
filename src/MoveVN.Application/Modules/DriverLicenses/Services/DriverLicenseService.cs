@@ -98,6 +98,8 @@ public class DriverLicenseService : IDriverLicenseService
             LicenseClass = latestLicense?.LicenseClass,
             VerifiedVehicleTypes = verifiedVehicleTypes,
             Licenses = licenseDtos,
+            HasExpiredLicense = licenseDtos.Any(x => x.IsExpired),
+            HasExpiringSoonLicense = licenseDtos.Any(x => x.IsExpiringSoon),
             VerifiedAt = latestLicense?.VerifiedAt,
             CanUpdateAfter = latestLicense is null
                 ? null
@@ -118,7 +120,8 @@ public class DriverLicenseService : IDriverLicenseService
             license.LastSubmittedAt,
             latestRequest?.Status,
             pending is not null,
-            DateTime.UtcNow);
+            DateTime.UtcNow,
+            DriverLicenseExpiryRules.IsExpired(license.LicenseExpiryDate, license.LicenseExpiryStatus));
     }
 
     public async Task<DriverLicenseSubmitResponse> SubmitAsync(Stream image, string fileName, string requestedVehicleType, CancellationToken cancellationToken = default)
@@ -155,7 +158,8 @@ public class DriverLicenseService : IDriverLicenseService
             currentLicense?.LastSubmittedAt,
             latestRequest?.Status,
             pending is not null,
-            DateTime.UtcNow);
+            DateTime.UtcNow,
+            DriverLicenseExpiryRules.IsExpired(currentLicense?.LicenseExpiryDate, currentLicense?.LicenseExpiryStatus));
         if (!evaluation.IsAllowed && evaluation.NextAllowedSubmitAt is not null)
         {
             var remaining = evaluation.RemainingCooldownSeconds ?? 0;
@@ -201,6 +205,9 @@ public class DriverLicenseService : IDriverLicenseService
                 Message = message,
                 DriverLicenseNumber = DocumentMask.Mask(aiResult.Extracted.DriverLicenseNumber),
                 LicenseClass = aiResult.Extracted.LicenseClass,
+                ExpiryDate = aiResult.LicenseExpiryDate?.ToString("dd/MM/yyyy"),
+                ExpiryStatus = aiResult.LicenseExpiryStatus,
+                ExpiryState = GetExpiryState(aiResult),
                 RequestedVehicleType = requestedVehicleType,
                 VerifiedVehicleTypes = profileVerifiedVehicleTypes,
                 OcrConfidence = aiResult.OcrConfidence,
@@ -232,6 +239,9 @@ public class DriverLicenseService : IDriverLicenseService
                 Message = aiResult.Message,
                 DriverLicenseNumber = DocumentMask.Mask(aiResult.Extracted.DriverLicenseNumber),
                 LicenseClass = aiResult.Extracted.LicenseClass,
+                ExpiryDate = aiResult.LicenseExpiryDate?.ToString("dd/MM/yyyy"),
+                ExpiryStatus = aiResult.LicenseExpiryStatus,
+                ExpiryState = GetExpiryState(aiResult),
                 RequestedVehicleType = requestedVehicleType,
                 VerifiedVehicleTypes = profileVerifiedVehicleTypes,
                 OcrConfidence = aiResult.OcrConfidence,
@@ -290,6 +300,12 @@ public class DriverLicenseService : IDriverLicenseService
             await LogAsync(userId, request.Id, fileName, aiResult, aiResult.Recommendation, upload.PublicId, null, cancellationToken);
             await NotifyDriverLicenseAsync(userId, request.Id, request.Status, request.DecisionReason, cancellationToken);
 
+            var savedLicense = request.Status == "Verified"
+                ? await _customerDriverLicenseRepository.GetByUserIdAndVehicleTypeAsync(userId, requestedVehicleType, cancellationToken)
+                : null;
+            var (effectiveDate, effectiveStatus) = savedLicense is not null
+                ? (savedLicense.LicenseExpiryDate, savedLicense.LicenseExpiryStatus)
+                : ResolveExpiry(aiResult);
             return new DriverLicenseSubmitResponse
             {
                 Status = request.Status,
@@ -297,6 +313,9 @@ public class DriverLicenseService : IDriverLicenseService
                 Message = request.DecisionReason,
                 DriverLicenseNumber = DocumentMask.Mask(aiResult.Extracted.DriverLicenseNumber),
                 LicenseClass = aiResult.Extracted.LicenseClass,
+                ExpiryDate = effectiveDate?.ToString("dd/MM/yyyy"),
+                ExpiryStatus = effectiveStatus,
+                ExpiryState = DriverLicenseExpiryRules.Evaluate(effectiveDate, effectiveStatus).ToString(),
                 RequestedVehicleType = requestedVehicleType,
                 VerifiedVehicleTypes = await GetVerifiedVehicleTypesAsync(userId, cancellationToken),
                 OcrConfidence = aiResult.OcrConfidence,
@@ -529,9 +548,7 @@ public class DriverLicenseService : IDriverLicenseService
         var previousPublicId = existing?.FrontImagePublicId;
         var previousRequestId = existing?.VerificationRequestId;
         var issueDate = A1GrandfatherRule.ParseIssueDate(result.Extracted.IssueDate);
-        var expiryStatus = string.IsNullOrWhiteSpace(result.Extracted.ExpiryStatus)
-            ? null
-            : result.Extracted.ExpiryStatus.Trim();
+        var (expiryDate, expiryStatus) = ResolveExpiry(result);
 
         if (existing is null)
         {
@@ -542,6 +559,7 @@ public class DriverLicenseService : IDriverLicenseService
                 LicenseNumber = _encryption.Encrypt(result.Extracted.DriverLicenseNumber),
                 LicenseClass = result.Extracted.LicenseClass,
                 LicenseIssueDate = issueDate,
+                LicenseExpiryDate = expiryDate,
                 LicenseExpiryStatus = expiryStatus,
                 FrontImageUrl = request.FrontImageUrl,
                 FrontImagePublicId = request.FrontImagePublicId,
@@ -560,9 +578,18 @@ public class DriverLicenseService : IDriverLicenseService
                 existing.LicenseIssueDate = issueDate;
             }
 
-            if (!string.IsNullOrWhiteSpace(expiryStatus))
+            // Chỉ cập nhật hạn khi đọc được dữ liệu mới; tránh xoá hạn cũ khi OCR mờ.
+            if (expiryDate.HasValue)
             {
-                existing.LicenseExpiryStatus = expiryStatus;
+                existing.LicenseExpiryDate = expiryDate;
+                existing.LicenseExpiryStatus = "FixedDate";
+            }
+            else if (string.Equals(expiryStatus, "Unlimited", StringComparison.OrdinalIgnoreCase)
+                && (!existing.LicenseExpiryDate.HasValue
+                    || DriverLicenseExpiryRules.Resolve(result.Extracted.ExpiryDate, result.Extracted.ExpiryStatus, null).Status == "Unlimited"))
+            {
+                existing.LicenseExpiryDate = null;
+                existing.LicenseExpiryStatus = "Unlimited";
             }
             existing.FrontImageUrl = request.FrontImageUrl;
             existing.FrontImagePublicId = request.FrontImagePublicId;
@@ -693,11 +720,34 @@ public class DriverLicenseService : IDriverLicenseService
         if (!string.IsNullOrWhiteSpace(request.ExpiryDate))
         {
             result.Extracted.ExpiryDate = request.ExpiryDate.Trim();
+            result.Extracted.ExpiryStatus = null;
+            result.Extracted.ExpiryStatus = ResolveExpiry(result).Status;
         }
+    }
+
+    /// <summary>
+    /// Xác định ngày hết hạn + trạng thái để lưu.
+    /// - Có ngày hợp lệ → FixedDate.
+    /// - OCR báo Unlimited → Unlimited.
+    /// - Hạng không thời hạn (A1/A/B1) mà OCR không đọc được chữ "Không thời hạn" → suy ra Unlimited.
+    /// - Có status FixedDate nhưng không parse được ngày → bỏ (tránh lưu dữ liệu sai).
+    /// </summary>
+    private static (DateOnly? Date, string? Status) ResolveExpiry(DriverLicenseVerificationResult result)
+        => DriverLicenseExpiryRules.Resolve(result.Extracted.ExpiryDate, result.Extracted.ExpiryStatus, result.Extracted.LicenseClass);
+
+    private static string GetExpiryState(DriverLicenseVerificationResult result)
+    {
+        var (date, status) = ResolveExpiry(result);
+        return DriverLicenseExpiryRules.Evaluate(date, status).ToString();
     }
 
     private DriverLicenseVerificationRequestDto ToDto(VerificationRequest request)
     {
+        var rawJson = FieldProtector.FromStoredJson(_encryption, request.ExternalResultJson);
+        DateOnly? expiryDate = null;
+        string? expiryStatus = null;
+        try { (expiryDate, expiryStatus) = ResolveExpiry(ParseResult(rawJson)); }
+        catch (JsonException) { }
         return new DriverLicenseVerificationRequestDto
         {
             Id = request.Id,
@@ -709,7 +759,10 @@ public class DriverLicenseService : IDriverLicenseService
                 : DocumentImageLink.Verification(request.Id, "front"),
             RequestedVehicleType = request.RequestedVehicleType,
             ExternalProvider = request.ExternalProvider,
-            ExternalResultJson = DocumentResponseRedactor.Json(FieldProtector.FromStoredJson(_encryption, request.ExternalResultJson)),
+            ExternalResultJson = DocumentResponseRedactor.Json(rawJson),
+            LicenseExpiryDate = expiryDate,
+            LicenseExpiryStatus = expiryStatus,
+            ExpiryState = DriverLicenseExpiryRules.Evaluate(expiryDate, expiryStatus).ToString(),
             Confidence = request.Confidence,
             DecisionReason = request.DecisionReason,
             ProcessedAt = request.ProcessedAt,
@@ -729,13 +782,19 @@ public class DriverLicenseService : IDriverLicenseService
 
     private CustomerDriverLicenseDto ToDto(CustomerDriverLicense license)
     {
+        var state = DriverLicenseExpiryRules.Evaluate(license.LicenseExpiryDate, license.LicenseExpiryStatus);
         return new CustomerDriverLicenseDto
         {
             VehicleType = license.VehicleType,
             DriverLicenseNumber = DocumentMask.Mask(_encryption.Decrypt(license.LicenseNumber)),
             LicenseClass = license.LicenseClass,
             LicenseIssueDate = license.LicenseIssueDate,
+            LicenseExpiryDate = license.LicenseExpiryDate,
             LicenseExpiryStatus = license.LicenseExpiryStatus,
+            ExpiryState = state.ToString(),
+            DaysUntilExpiry = state == DriverLicenseExpiryState.Unlimited ? null : DriverLicenseExpiryRules.DaysRemaining(license.LicenseExpiryDate),
+            IsExpired = state == DriverLicenseExpiryState.Expired,
+            IsExpiringSoon = state == DriverLicenseExpiryState.ExpiringSoon,
             FrontImageUrl = string.IsNullOrWhiteSpace(license.FrontImageUrl) && string.IsNullOrWhiteSpace(license.FrontImagePublicId)
                 ? null
                 : DocumentImageLink.Verification(license.VerificationRequestId, "front"),

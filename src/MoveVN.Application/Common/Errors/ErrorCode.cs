@@ -132,6 +132,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode DRIVER_LICENSE_MANUAL_OVERRIDE_NOT_ALLOWED = new("LICENSE_8309", "Chỉ có thể nhập tay bằng lái khi OCR không đọc được.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode DRIVER_LICENSE_MANUAL_FIELDS_REQUIRED = new("LICENSE_8310", "Số bằng và hạng bằng là bắt buộc khi duyệt OCR không đọc được.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode DRIVER_LICENSE_VEHICLE_TYPE_INVALID = new("LICENSE_8311", "Loại xe yêu cầu trên bằng lái không hợp lệ.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode DRIVER_LICENSE_EXPIRED = new("LICENSE_8312", "GPLX đã hết hạn. Vui lòng cập nhật GPLX mới trước khi đặt xe.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode VEHICLE_FEATURE_NOT_FOUND = new("FEATURE_8401", "Không tìm thấy tính năng xe.", HttpStatusCode.NotFound);
     public static readonly ErrorCode PRICING_REGION_NOT_FOUND = new("PRICE_8501", "Không tìm thấy vùng giá.", HttpStatusCode.NotFound);
     public static readonly ErrorCode AREA_NOT_FOUND = new("PRICE_8502", "Không tìm thấy khu vực.", HttpStatusCode.NotFound);

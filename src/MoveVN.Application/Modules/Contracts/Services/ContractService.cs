@@ -11,6 +11,7 @@ using MoveVN.Application.Modules.Bookings.Interfaces;
 using MoveVN.Application.Modules.Bookings.Services;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
+using MoveVN.Application.Modules.DriverLicenses.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.Payments.Interfaces;
@@ -45,6 +46,7 @@ public class ContractService : IContractService
     private readonly IContractAuditLogService _contractAuditLogService;
     private readonly IAuditLogService _auditLogService;
     private readonly IPayOsService _payOsService;
+    private readonly ICustomerDriverLicenseRepository? _customerLicenseRepository;
     private readonly string _frontendUrl;
 
     public ContractService(
@@ -65,7 +67,8 @@ public class ContractService : IContractService
         IContractAuditLogService contractAuditLogService,
         IAuditLogService auditLogService,
         IPayOsService? payOsService = null,
-        IConfiguration? configuration = null)
+        IConfiguration? configuration = null,
+        ICustomerDriverLicenseRepository? customerLicenseRepository = null)
     {
         _contractRepository = contractRepository;
         _bookingRepository = bookingRepository;
@@ -84,6 +87,7 @@ public class ContractService : IContractService
         _contractAuditLogService = contractAuditLogService;
         _auditLogService = auditLogService;
         _payOsService = payOsService;
+        _customerLicenseRepository = customerLicenseRepository;
         _frontendUrl = (configuration?["FRONTEND_URL"] ?? "http://localhost:5173").TrimEnd('/');
     }
 
@@ -181,6 +185,16 @@ public class ContractService : IContractService
                 throw new ValidationException(["Lịch xe đang được cập nhật. Vui lòng thử lại."]);
 
             var extendedEndDate = previousSnapshot.Schedule.EndDate.AddDays(additionalDays);
+
+            // Gia hạn cũng phải tuân luật GPLX còn hạn đến ngày trả mới; nếu không,
+            // khách có thể lách bằng cách đặt trong hạn rồi gia hạn vượt hạn GPLX.
+            if (_customerLicenseRepository is not null && !string.IsNullOrWhiteSpace(previousSnapshot.Vehicle.VehicleType))
+            {
+                var customerLicense = await _customerLicenseRepository.GetByUserIdAndVehicleTypeAsync(
+                    liveBooking.CustomerId, previousSnapshot.Vehicle.VehicleType, cancellationToken);
+                BookingEligibilityRules.EnsureLicenseNotExpired(customerLicense, extendedEndDate);
+            }
+
             var hasOverlap = await _bookingRepository.HasOverlapAsync(
                 previousSnapshot.Vehicle.VehicleId,
                 previousSnapshot.Schedule.StartDate,

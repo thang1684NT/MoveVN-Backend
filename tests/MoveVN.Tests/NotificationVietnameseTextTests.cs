@@ -96,6 +96,8 @@ public class NotificationVietnameseTextTests
 
     [Theory]
     [InlineData("System", "Nạp tiền thành công", "Bạn đã nạp thành công 500000đ vào ví.", "Top-up successful", "You have successfully topped up 500000 VND into your wallet.")]
+    [InlineData("DriverLicenseExpiry", "GPLX đã hết hạn", "GPLX của bạn đã hết hạn ngày 08/12/2026. Vui lòng cập nhật GPLX mới trước khi đặt xe cho loại xe tương ứng.", "Driver's license expired", "Your driver's license expired on 08/12/2026. Please update your license before booking the corresponding vehicle type.")]
+    [InlineData("DriverLicenseExpiry", "GPLX sắp hết hạn", "GPLX của bạn có giá trị đến 08/01/2027. Vui lòng gia hạn và cập nhật GPLX để tiếp tục đặt xe sau ngày này.", "Driver's license expiring soon", "Your driver's license is valid until 08/01/2027. Please renew and update your license to continue booking after this date.")]
     [InlineData("Payment", "Thanh toán cọc thành công", "BK-1: Bạn đã thanh toán cọc thành công.", "Deposit payment successful", "BK-1: You have successfully paid the deposit.")]
     [InlineData("Contract", "Yêu cầu gia hạn được duyệt", "Chủ xe đã duyệt yêu cầu gia hạn 2 ngày. Hợp đồng phiên bản 3 đang chờ hai bên ký lại.", "Extension request approved", "The owner approved your request to extend by 2 days. Contract version 3 is now waiting for both parties to sign again.")]
     [InlineData("SupportTicket", "Ticket hỗ trợ đã cập nhật", "TK-1 chuyển sang Đang xử lý.", "Support ticket updated", "TK-1 moved to Đang xử lý.")]

@@ -133,6 +133,7 @@ builder.Services.AddHostedService<BookingReminderBackgroundService>();
 builder.Services.AddHostedService<VehicleAvailabilityAlertBackgroundService>();
 builder.Services.AddHostedService<RemotePushBackgroundService>();
 builder.Services.AddHostedService<TrafficFineReminderBackgroundService>();
+builder.Services.AddHostedService<DriverLicenseExpiryReminderBackgroundService>();
 builder.Services.AddHostedService<DisputeFollowUpBackgroundService>();
 builder.Services.AddHostedService<AuditOutboxBackgroundService>();
 builder.Services.AddHostedService<ReportCenterBackgroundService>();

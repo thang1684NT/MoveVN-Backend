@@ -126,6 +126,8 @@ public class SponsorObligationBookingIntegrationTests
             => Task.FromResult(new List<CustomerDriverLicense>());
         public Task<CustomerDriverLicense?> GetByUserIdAndVehicleTypeAsync(long userId, string vehicleType, CancellationToken cancellationToken = default)
             => Task.FromResult<CustomerDriverLicense?>(new CustomerDriverLicense { UserId = userId, VehicleType = vehicleType });
+        public Task<List<CustomerDriverLicense>> GetWithMissingExpiryDateAsync(int take, CancellationToken cancellationToken = default)
+            => Task.FromResult(new List<CustomerDriverLicense>());
         public Task<bool> HasAnyVerifiedAsync(long userId, CancellationToken cancellationToken = default)
             => Task.FromResult(true);
         public Task AddAsync(CustomerDriverLicense license, CancellationToken cancellationToken = default)

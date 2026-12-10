@@ -110,6 +110,7 @@ public static class DependencyInjection
         services.AddScoped<IVehicleModelVariantService, VehicleModelVariantService>();
         services.AddScoped<IDriverLicenseClassService, DriverLicenseClassService>();
         services.AddScoped<IDriverLicenseService, DriverLicenseService>();
+        services.AddScoped<IDriverLicenseExpiryBackfillService, DriverLicenseExpiryBackfillService>();
         services.AddScoped<IVehicleFeatureService, VehicleFeatureService>();
         services.AddScoped<IVehicleService, VehicleService>();
         services.AddScoped<MoveVN.Application.Modules.Documents.Interfaces.IDocumentAccessService, MoveVN.Application.Modules.Documents.Services.DocumentAccessService>();

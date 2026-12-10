@@ -86,6 +86,9 @@ public class PinVerifyDocumentIdentityTests
         public Task<CustomerDriverLicense?> GetByUserIdAndVehicleTypeAsync(long userId, string vehicleType, CancellationToken cancellationToken = default)
             => Task.FromResult(_byVehicleType.TryGetValue(vehicleType, out var license) ? license : null);
 
+        public Task<List<CustomerDriverLicense>> GetWithMissingExpiryDateAsync(int take, CancellationToken cancellationToken = default)
+            => Task.FromResult(new List<CustomerDriverLicense>());
+
         public Task<bool> HasAnyVerifiedAsync(long userId, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public Task AddAsync(CustomerDriverLicense license, CancellationToken cancellationToken = default) => throw new NotImplementedException();
         public void Update(CustomerDriverLicense license) => throw new NotImplementedException();
