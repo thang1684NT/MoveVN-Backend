@@ -7,6 +7,7 @@ using MoveVN.Application.Modules.Promotions.DTOs;
 using MoveVN.Application.Modules.Promotions.Interfaces;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
+using MoveVN.Application.Modules.VoucherClaims.Interfaces;
 using MoveVN.Domain.Entities;
 
 namespace MoveVN.Application.Modules.Promotions.Services;
@@ -35,6 +36,7 @@ public class PromotionService : IPromotionService
     private readonly ISponsorObligationRepository? _sponsorObligationRepo;
     private readonly IOwnerPromotionParticipationRepository? _participationRepo;
     private readonly IUserRepository? _userRepo;
+    private readonly IVoucherClaimRepository? _voucherClaimRepo;
 
     public PromotionService(
         IPromotionRepository repo,
@@ -43,7 +45,8 @@ public class PromotionService : IPromotionService
         ISponsorBudgetRepository? sponsorBudgetRepo = null,
         ISponsorObligationRepository? sponsorObligationRepo = null,
         IOwnerPromotionParticipationRepository? participationRepo = null,
-        IUserRepository? userRepo = null)
+        IUserRepository? userRepo = null,
+        IVoucherClaimRepository? voucherClaimRepo = null)
     {
         _repo = repo;
         _pricingService = pricingService;
@@ -52,6 +55,7 @@ public class PromotionService : IPromotionService
         _sponsorObligationRepo = sponsorObligationRepo;
         _participationRepo = participationRepo;
         _userRepo = userRepo;
+        _voucherClaimRepo = voucherClaimRepo;
     }
 
     // ---------------------------------------------------------------- create
@@ -290,6 +294,12 @@ public class PromotionService : IPromotionService
         var promo = await _repo.GetByCodeAsync(code, ct);
         if (promo is null)
             return Fail("Mã khuyến mãi không tồn tại.");
+
+        if (_voucherClaimRepo is not null
+            && await _voucherClaimRepo.GetClaimAsync(customerId, promo.Id, ct) is { UsedAt: not null })
+        {
+            return Fail("Voucher này đã được sử dụng.");
+        }
 
         // One shared rule for preview AND creation, so the UI can never advertise a
         // code that checkout rejects (see PromotionEligibility).

@@ -17,6 +17,7 @@ using MoveVN.Application.Modules.Promotions.Interfaces;
 using MoveVN.Application.Modules.Promotions.Services;
 using MoveVN.Application.Modules.SystemConfigs.DTOs;
 using MoveVN.Application.Modules.SystemConfigs.Interfaces;
+using MoveVN.Application.Modules.VoucherClaims.Services;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
@@ -47,7 +48,7 @@ public class SponsorObligationBookingIntegrationTests
                 typeof(BookingStatusHistory), typeof(BookingSurchargeTerm), typeof(BookingSurcharge),
                 typeof(Payment),
                 typeof(Promotion), typeof(PromotionUsage), typeof(SponsorObligation),
-                typeof(OwnerPromotionParticipation),
+                typeof(OwnerPromotionParticipation), typeof(VoucherClaim),
                 typeof(SponsorBudgetCounter), typeof(SponsorBudgetReservation),
                 typeof(BlockedDate), typeof(InspectionReport), typeof(PlatformFeeRule),
             ];
@@ -218,7 +219,7 @@ public class SponsorObligationBookingIntegrationTests
                     budgetRepo: new SponsorBudgetRepository(ctx)),
                 sponsorObligationRepo: new SponsorObligationRepository(ctx),
                 sponsorBudgetRepo: new SponsorBudgetRepository(ctx),
-                voucherClaimRepo: null,
+                voucherClaimRepo: new VoucherClaimRepository(ctx),
                 participationRepo: new OwnerPromotionParticipationRepository(ctx));
         }
 
@@ -229,7 +230,15 @@ public class SponsorObligationBookingIntegrationTests
             sponsorBudgetRepo: new SponsorBudgetRepository(Db),
             sponsorObligationRepo: new SponsorObligationRepository(Db),
             participationRepo: new OwnerPromotionParticipationRepository(Db),
-            userRepo: new UserRepository(Db, null!));
+            userRepo: new UserRepository(Db, null!),
+            voucherClaimRepo: new VoucherClaimRepository(Db));
+
+        public VoucherClaimService NewVoucherService() => new(
+            new VoucherClaimRepository(Db),
+            systemConfig: Config,
+            sponsorBudgetRepo: new SponsorBudgetRepository(Db),
+            sponsorObligationRepo: new SponsorObligationRepository(Db),
+            pricingService: new FixedPricingService());
 
         public static async Task<Fixture> CreateAsync(
             bool sponsorRecording,
@@ -635,6 +644,55 @@ public class SponsorObligationBookingIntegrationTests
         var obligation = await fx.Db.Set<SponsorObligation>().SingleAsync();
         Assert.Equal(200_000m, obligation.ObligatedAmount);
         Assert.Equal("Pending", obligation.Status);
+    }
+
+    [Fact]
+    public async Task UsedWalletVoucher_IsRejectedByPreviewAndByAnotherBooking()
+    {
+        const long customerId = 3;
+        const string code = "SYS200";
+        await using var fx = await Fixture.CreateAsync(
+            sponsorRecording: false, SponsorConfig(true, 1_000_000m, 500_000m));
+        var voucherService = fx.NewVoucherService();
+        var claim = await voucherService.ClaimVoucherAsync(customerId, 8);
+        var request = fx.NewRequest(code);
+        request.VoucherClaimId = claim.Id;
+        var previewRequest = new ApplyPromotionRequest
+        {
+            Code = code,
+            VehicleId = request.VehicleId,
+            StartDate = request.StartDate,
+            EndDate = request.EndDate,
+        };
+
+        var promotionService = fx.NewPromotionService();
+        var available = await promotionService.ValidateAndCalculateAsync(previewRequest, customerId, CancellationToken.None);
+        Assert.True(available.Success);
+
+        var bookingService = fx.NewService();
+        var booking = await bookingService.CreateAsync(request, customerId, CancellationToken.None);
+        Assert.Equal(200_000m, booking.PromotionDiscount);
+        fx.Db.ChangeTracker.Clear();
+
+        var usedClaim = await fx.Db.VoucherClaims.AsNoTracking().SingleAsync();
+        Assert.Equal(booking.Id, usedClaim.BookingId);
+        Assert.NotNull(usedClaim.UsedAt);
+        var wallet = await voucherService.GetEligibleForBookingAsync(customerId, request.VehicleId, request.StartDate, request.EndDate);
+        Assert.False(Assert.Single(wallet).IsEligible);
+
+        var used = await promotionService.ValidateAndCalculateAsync(previewRequest, customerId, CancellationToken.None);
+        Assert.False(used.Success);
+        Assert.Equal("Voucher này đã được sử dụng.", used.Message);
+
+        // Complete the original trip so the active-trip guard cannot mask voucher reuse.
+        var created = await fx.Db.Bookings.SingleAsync();
+        created.Status = "Completed";
+        await fx.Db.SaveChangesAsync();
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() =>
+            bookingService.CreateAsync(fx.NewRequest(code, vehicleId: 11), customerId, CancellationToken.None));
+        Assert.Contains("Voucher này đã được sử dụng.", error.Errors);
+        Assert.Single(await fx.Db.PromotionUsages.ToListAsync());
     }
 
     [Fact]
