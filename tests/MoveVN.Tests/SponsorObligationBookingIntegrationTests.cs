@@ -345,6 +345,85 @@ public class SponsorObligationBookingIntegrationTests
         Assert.Equal(0m, usage.SystemPaidAmount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MinimumOrder_PreviewAndBookingAcceptPreVoucherRentalAtThreshold(bool useClaim)
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        var promotion = await fx.Db.Promotions.SingleAsync(p => p.Code == "OWNER200");
+        promotion.MinOrderAmount = 1_000_000m;
+        await fx.Db.SaveChangesAsync();
+
+        var request = fx.NewRequest("OWNER200");
+        request.EndDate = request.StartDate.AddDays(2);
+        if (useClaim)
+        {
+            var claim = await fx.NewVoucherService().ClaimVoucherAsync(3, promotion.Id);
+            request.VoucherClaimId = claim.Id;
+            request.PromotionCode = null;
+        }
+
+        var preview = await fx.NewPromotionService().ValidateAndCalculateAsync(new ApplyPromotionRequest
+        {
+            Code = promotion.Code,
+            VehicleId = request.VehicleId,
+            StartDate = request.StartDate,
+            EndDate = request.EndDate,
+        }, 3, CancellationToken.None);
+        Assert.True(preview.Success);
+        Assert.Equal(200_000m, preview.DiscountAmount);
+
+        var booking = await fx.NewService().CreateAsync(request, 3, CancellationToken.None);
+        Assert.Equal(800_000m, booking.TotalAmount);
+        Assert.Equal(800_000m, booking.DepositAmount);
+        Assert.Equal(80_000m, booking.PlatformFee);
+        Assert.Equal(200_000m, booking.PromotionDiscount);
+        Assert.Single(await fx.Db.Bookings.ToListAsync());
+        Assert.Single(await fx.Db.PromotionUsages.ToListAsync());
+        if (useClaim)
+        {
+            var usedClaim = await fx.Db.VoucherClaims.AsNoTracking().SingleAsync();
+            Assert.Equal(booking.Id, usedClaim.BookingId);
+            Assert.NotNull(usedClaim.UsedAt);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task MinimumOrder_PreviewAndBookingRejectRentalBelowThreshold(bool useClaim)
+    {
+        await using var fx = await Fixture.CreateAsync(sponsorRecording: false);
+        var promotion = await fx.Db.Promotions.SingleAsync(p => p.Code == "OWNER200");
+        promotion.MinOrderAmount = 1_000_001m;
+        await fx.Db.SaveChangesAsync();
+
+        var request = fx.NewRequest("OWNER200");
+        request.EndDate = request.StartDate.AddDays(2);
+        if (useClaim)
+        {
+            var claim = await fx.NewVoucherService().ClaimVoucherAsync(3, promotion.Id);
+            request.VoucherClaimId = claim.Id;
+            request.PromotionCode = null;
+        }
+
+        var preview = await fx.NewPromotionService().ValidateAndCalculateAsync(new ApplyPromotionRequest
+        {
+            Code = promotion.Code,
+            VehicleId = request.VehicleId,
+            StartDate = request.StartDate,
+            EndDate = request.EndDate,
+        }, 3, CancellationToken.None);
+        Assert.False(preview.Success);
+
+        var error = await Assert.ThrowsAsync<ValidationException>(() =>
+            fx.NewService().CreateAsync(request, 3, CancellationToken.None));
+        Assert.Contains(error.Errors, message => message.Contains("Đơn hàng tối thiểu"));
+        Assert.Empty(await fx.Db.Bookings.ToListAsync());
+        Assert.Empty(await fx.Db.PromotionUsages.ToListAsync());
+    }
+
     [Fact]
     public async Task PlatformFee_ExcludesDeliveryFee_AndUsesPostVoucherRental()
     {

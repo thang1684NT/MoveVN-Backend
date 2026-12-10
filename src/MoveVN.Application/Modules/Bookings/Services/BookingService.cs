@@ -572,8 +572,9 @@ public partial class BookingService : IBookingService
                     var participation = await _participationRepo.GetAsync(promo2.Id, vehicle.OwnerId, ct);
                     participationStatus = participation?.Status ?? OwnerPromotionParticipationStatuses.Pending;
                 }
+                // Recheck the same rental amount as preview, before voucher and delivery.
                 var eligibilityFailure = PromotionEligibility.Check(
-                    promoForBooking, DateTime.UtcNow, vehicle, totalAmount,
+                    promoForBooking, DateTime.UtcNow, vehicle, afterDiscount,
                     participationStatus, requiresParticipation);
                 if (eligibilityFailure is not null)
                     throw new ValidationException([eligibilityFailure]);
