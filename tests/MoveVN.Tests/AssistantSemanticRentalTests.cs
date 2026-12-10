@@ -192,6 +192,37 @@ public class AssistantSemanticRentalTests
     }
 
     private static AssistantToolResult Detail() => new("vehicles.detail", JsonSerializer.SerializeToElement(new { id = 24, brandName = "Lexus", modelName = "NX" }));
+
+    [Theory]
+    [InlineData("Pending", "chờ chủ xe duyệt")]
+    [InlineData("Approved", "thanh toán đặt cọc")]
+    [InlineData("DepositPaid", "chữ ký hai bên")]
+    [InlineData("InProgress", "chuyến thuê đang diễn ra")]
+    [InlineData("Completed", "đã hoàn tất")]
+    public void Booking_next_steps_follow_authenticated_status(string status, string expected)
+    {
+        var fact = new AssistantToolResult("bookings.detail", JsonSerializer.SerializeToElement(new { id = 71, bookingCode = "B71", status }));
+        var answer = AssistantBookingStatus.Render(fact, "vi")!;
+        Assert.Contains(expected, answer.Content);
+        Assert.Equal("OpenBooking", answer.Actions.Single().Type);
+        Assert.Equal("71", answer.Actions.Single().ResourceId);
+    }
+
+    [Theory]
+    [InlineData("Pending")]
+    [InlineData("Approved")]
+    [InlineData("DepositPaid")]
+    [InlineData("InProgress")]
+    [InlineData("Completed")]
+    public void Authenticated_booking_guidance_survives_the_final_guard_in_both_languages(string status)
+    {
+        var fact = new AssistantToolResult("bookings.detail", JsonSerializer.SerializeToElement(new { id = 71, bookingCode = "B71", status }));
+        foreach (var locale in new[] { "vi", "en" })
+        {
+            var answer = AssistantBookingStatus.Render(fact, locale)!;
+            Assert.Equal(answer.Content, AssistantBusinessNarrativeGuard.Apply(answer).Content);
+        }
+    }
     private sealed class TestLogger : ILogger<AssistantProcessor>
     {
         public string? Warning;

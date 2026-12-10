@@ -17,6 +17,7 @@ public sealed class ConversationState
     public string ReplyLocale { get; set; } = "vi";
     public ConversationMemory Memory { get; set; } = new();
     public AssistantBookingProgress? BookingProgress { get; set; }
+    public long? ActiveBookingId { get; set; }
     public Dictionary<string, SlotEvidence> SlotEvidence { get; set; } = [];
     public JsonObject InferredCandidates { get; set; } = new();
     public int StateSchemaVersion { get; set; } = 3;
@@ -32,6 +33,13 @@ public sealed class AssistantBookingProgress
     public string? PickupTime { get; set; }
     public string? ReturnTime { get; set; }
     public string? PickupMode { get; set; }
+    public string? PickupAddress { get; set; }
+    public decimal? PickupLatitude { get; set; }
+    public decimal? PickupLongitude { get; set; }
+    public string? ReturnAddress { get; set; }
+    public decimal? ReturnLatitude { get; set; }
+    public decimal? ReturnLongitude { get; set; }
+    public string? PromoCode { get; set; }
     public Dictionary<string, SlotEvidence> Evidence { get; set; } = [];
     public string? Issue { get; set; }
     public string? ProposedTime { get; set; }

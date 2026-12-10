@@ -12,7 +12,7 @@ namespace MoveVN.Infrastructure.Services.Assistant;
 /// </summary>
 public static class AssistantRentalUnderstanding
 {
-    private static readonly string[] Fields = ["pickupDate", "returnDate", "pickupTime", "returnTime", "pickupMode"];
+    private static readonly string[] Fields = ["pickupDate", "returnDate", "pickupTime", "returnTime", "pickupMode", "pickupAddress", "returnAddress", "promoCode"];
 
     public static bool Apply(ConversationState state, JsonElement? proposal, string latest,
         Guid messageId, long sequence, DateTime acceptedAt)
@@ -37,7 +37,8 @@ public static class AssistantRentalUnderstanding
                 ? DateOnly.TryParseExact(text, "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
                 : property.Name.EndsWith("Time", StringComparison.Ordinal)
                     ? TimeOnly.TryParseExact(text, "HH:mm", CultureInfo.InvariantCulture, DateTimeStyles.None, out _)
-                    : text is "self_pickup" or "delivery");
+                    : property.Name == "pickupMode" ? text is "self_pickup" or "delivery"
+                    : !string.IsNullOrWhiteSpace(text) && text.Length <= (property.Name == "promoCode" ? 50 : 500));
             if (!valid) throw new AssistantProviderException("AI_INVALID_RESPONSE");
             updates[property.Name] = (text, span);
         }
@@ -51,7 +52,16 @@ public static class AssistantRentalUnderstanding
                 case "returnDate": progress.ReturnDate = update.Value; break;
                 case "pickupTime": progress.PickupTime = update.Value; break;
                 case "returnTime": progress.ReturnTime = update.Value; break;
-                case "pickupMode": progress.PickupMode = update.Value; break;
+                case "pickupMode":
+                    if (progress.PickupMode != update.Value) { progress.PickupLatitude = null; progress.PickupLongitude = null; }
+                    progress.PickupMode = update.Value; break;
+                case "pickupAddress":
+                    if (progress.PickupAddress != update.Value) { progress.PickupLatitude = null; progress.PickupLongitude = null; }
+                    progress.PickupAddress = update.Value; break;
+                case "returnAddress":
+                    if (progress.ReturnAddress != update.Value) { progress.ReturnLatitude = null; progress.ReturnLongitude = null; }
+                    progress.ReturnAddress = update.Value; break;
+                case "promoCode": progress.PromoCode = update.Value; break;
             }
             progress.Evidence[field] = new("user_provided", "Confirmed", messageId, sequence,
                 AssistantInputPolicy.Redact(update.Evidence), acceptedAt);
@@ -63,7 +73,7 @@ public static class AssistantRentalUnderstanding
         state.BookingProgress = progress;
         Synchronize(state, progress, true);
         Synchronize(state, progress, false);
-        if (updates.Keys.Any(field => field != "pickupMode"))
+        if (updates.Keys.Any(field => field.EndsWith("Date", StringComparison.Ordinal) || field.EndsWith("Time", StringComparison.Ordinal)))
             state.Memory.BlockedFields.RemoveAll(field => field.Field == "dates");
         state.Memory.PendingQuestion = null;
         return true;
@@ -114,7 +124,8 @@ public static class AssistantRentalUnderstanding
     {
         var result = new JsonObject();
         foreach (var (source, target) in new[] { ("start_date", "pickupDate"), ("end_date", "returnDate"),
-            ("start_time", "pickupTime"), ("end_time", "returnTime"), ("delivery_requested", "pickupMode") })
+            ("start_time", "pickupTime"), ("end_time", "returnTime"), ("delivery_requested", "pickupMode"),
+            ("delivery_address", "pickupAddress"), ("return_delivery_address", "returnAddress"), ("promo_code", "promoCode") })
         {
             if (!updates.ContainsKey(source) || evidence?[source] is not JsonObject proof) continue;
             // Calendar arithmetic (relative days/duration) may be labelled inferred
@@ -133,7 +144,7 @@ public static class AssistantRentalUnderstanding
     public static JsonElement? DraftPatch(ConversationState state)
     {
         var progress = state.BookingProgress;
-        if (progress is not { VehicleId: > 0, Issue: null, PickupMode: "self_pickup" }
+        if (progress is not { VehicleId: > 0, Issue: null, PickupMode: "self_pickup" or "delivery" }
             || state.FocusVehicleId != progress.VehicleId || state.Memory.BlockedFields.Count > 0
             || AssistantBookingContinuation.PendingField(progress) != "ready"
             || !progress.Evidence.ContainsKey("pickupMode")) return null;
@@ -143,7 +154,10 @@ public static class AssistantRentalUnderstanding
                 || !DateTimeOffset.TryParse(state.ActiveFilters[key]?.ToString(), out var date)
                 || !DateTimeOffset.TryParse(key == "startAt" ? period.StartAt : period.EndAt, out var requested) || date != requested) return null;
         return JsonSerializer.SerializeToElement(new { vehicleId = progress.VehicleId, startAt = period.StartAt,
-            endAt = period.EndAt, pickupMode = progress.PickupMode });
+            endAt = period.EndAt, pickupMode = progress.PickupMode, pickupAddress = progress.PickupAddress,
+            pickupLatitude = progress.PickupLatitude, pickupLongitude = progress.PickupLongitude,
+            returnAddress = progress.ReturnAddress, returnLatitude = progress.ReturnLatitude, returnLongitude = progress.ReturnLongitude,
+            promoCode = progress.PromoCode });
     }
 
     public static void SynchronizeExistingDraft(DraftSlots slots, ConversationState state, Guid messageId)
@@ -155,6 +169,11 @@ public static class AssistantRentalUnderstanding
         slots.EndAt = Read("endAt", period?.EndAt);
         if (progress.VehicleId > 0 && state.FocusVehicleId == progress.VehicleId) slots.VehicleId = progress.VehicleId;
         if (progress.Evidence.GetValueOrDefault("pickupMode")?.SourceMessageId == messageId) slots.PickupMode = progress.PickupMode;
+        if (progress.Evidence.GetValueOrDefault("pickupAddress")?.SourceMessageId == messageId)
+        { slots.PickupAddress = progress.PickupAddress; slots.PickupLatitude = null; slots.PickupLongitude = null; }
+        if (progress.Evidence.GetValueOrDefault("returnAddress")?.SourceMessageId == messageId)
+        { slots.ReturnAddress = progress.ReturnAddress; slots.ReturnLatitude = null; slots.ReturnLongitude = null; }
+        if (progress.Evidence.GetValueOrDefault("promoCode")?.SourceMessageId == messageId) slots.PromoCode = progress.PromoCode;
         DateTimeOffset? Read(string key, string? value) => progress.Issue == null
             && state.SlotEvidence.GetValueOrDefault(key) is { Origin: "user_provided" or "CustomerForm", Confirmation: "Confirmed", Precision: "DateTime" }
             && value is { Length: > 10 } && DateTimeOffset.TryParse(value, out var date) ? date : null;

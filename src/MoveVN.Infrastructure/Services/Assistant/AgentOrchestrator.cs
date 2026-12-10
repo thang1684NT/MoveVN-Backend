@@ -32,6 +32,9 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         var finalUnavailable = false;
         AgentRepairFeedback? repairFeedback = null;
         var schemas = ToolRegistry.Schemas(role);
+        if (state.BookingProgress is { PickupMode: "delivery" } delivery
+            && (!delivery.PickupLatitude.HasValue || !delivery.PickupLongitude.HasValue))
+            schemas = schemas.Where(schema => schema.Name is not ("booking.draft.prepare" or "pricing.quote" or "promotions.validate")).ToList();
         if (state.Memory.BlockedFields.Count > 0) schemas = schemas.Where(schema => !schema.Name.StartsWith("booking.", StringComparison.Ordinal)
             && schema.Name is not ("pricing.quote" or "promotions.validate" or "vehicles.availability")
             && !(schema.Name == "vehicles.search" && AssistantConversationObligations.SearchNeedsClarification(state))).ToList();
@@ -163,6 +166,10 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             await MineAsync("unmet_or_grounding", ct);
         await store.SaveAsync(conversationId, userId, state, ct);
         await db.SaveChangesAsync(ct);
+        if (state.LastIntent == "BOOKING_STATUS" && sources.Count == 0 && cards.Count == 1
+            && scratch.All(entry => entry.Tool == "bookings.detail" && entry.Result.Ok)
+            && AssistantBookingStatus.Render(cards[0], AssistantLanguage.Current) is { } bookingStatus)
+            return bookingStatus with { Blocks = blocks };
         return AssistantBusinessNarrativeGuard.Apply(new(content, sources, cards, final.SuggestHandoff ? [new("RequestHandoff")] : []) {
             Blocks = blocks, QuickReplies = quick, PolicyVerified = true,
             ReasonCode = !policyVerified ? "POLICY_UNVERIFIED" : rendered.Rejected ? "UNGROUNDED_OUTPUT" : finalUnavailable ? "AI_FINAL_UNAVAILABLE"
@@ -177,7 +184,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             var start = Stopwatch.StartNew();
             var referenceTime = AssistantTurnExecution.Current?.AcceptedAt ?? DateTime.UtcNow;
             var response = await ai.StepAsync(new(new DateTimeOffset(DateTime.SpecifyKind(referenceTime, DateTimeKind.Utc)).ToOffset(TimeSpan.FromHours(7)).ToString("O"), role,
-                new { state.ActiveFilters, state.SearchQuery, state.ShownVehicles, state.FocusVehicleId, state.SelectedVehicle, state.BookingProgress, state.LastIntent, state.SlotEvidence, state.InferredCandidates, state.Memory, state.ReplyLocale, draft = draftContext },
+                new { state.ActiveFilters, state.SearchQuery, state.ShownVehicles, state.FocusVehicleId, state.SelectedVehicle, state.BookingProgress, state.ActiveBookingId, state.LastIntent, state.SlotEvidence, state.InferredCandidates, state.Memory, state.ReplyLocale, draft = draftContext },
                 compactHistory, scratch, force ? [] : schemas, iteration, force, GroundingRenderer.Facts(scratch).Keys.Take(500).ToList()) {
                     ReplyLocale = AssistantLanguage.Current, RepairFeedback = repairFeedback }, cancellation);
             documents.Add(new AssistantTrace() { ConversationId = conversationId, MessageId = messageId, Step = iteration, Tool = "llm.step",

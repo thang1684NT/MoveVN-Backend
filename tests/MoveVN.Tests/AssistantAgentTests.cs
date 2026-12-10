@@ -562,6 +562,85 @@ public class AssistantAgentTests
         f.Created.Should().Be(0);
     }
 
+    [Fact]
+    public async Task Chat_delivery_keeps_the_transcript_then_quotes_only_after_the_customer_selects_coordinates()
+    {
+        await using var f = await Fixture.Create();
+        var state = ChatDeliveryState();
+        var flow = new AssistantBookingFlowService(f.Service);
+        var result = await flow.ContinueAsync(new("Booking", [], [], []), state, f.ConversationId, 1, default);
+        result.ReasonCode.Should().Be("BOOKING_LOCATION_REQUIRED");
+        var card = result.Blocks.Single(); card.Type.Should().Be("addressCard");
+        card.Data.GetProperty("query").GetString().Should().Be("72 Núi Thành, Đà Nẵng");
+        var pending = await f.Service.GetAsync(f.ConversationId, 1, default);
+        pending!.Missing.Should().Contain("pickupCoordinates");
+        pending.Quote.Should().BeNull(); f.Created.Should().Be(0);
+        await f.Service.PatchAsync(f.ConversationId, 1, pending.Version, JsonSerializer.SerializeToElement(new {
+            pickupAddress = "72 Núi Thành, Đà Nẵng", pickupLatitude = 16.1m, pickupLongitude = 108m }), default);
+        var store = new ConversationContextStore(f.Db, new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance));
+        state = await store.LoadAsync(f.ConversationId, 1, default);
+        state.BookingProgress!.PickupLatitude.Should().Be(16.1m);
+        result = await flow.ContinueAsync(new("Continue", [], [], []), state, f.ConversationId, 1, default);
+        result.ReasonCode.Should().Be("BOOKING_READY");
+        var quote = result.Blocks.Single().Data.GetProperty("quote");
+        quote.GetProperty("deliveryFee").GetDecimal().Should().Be(61000m);
+        quote.GetProperty("total").GetDecimal().Should().Be(1061000m);
+        result.Blocks.Single().Type.Should().Be("confirmCard");
+        f.Created.Should().Be(0); // Preparing and selecting a location never creates a booking.
+    }
+
+    [Fact]
+    public async Task Editing_a_delivery_address_clears_coordinates_and_the_old_confirmation_becomes_stale()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.PrepareDelivery();
+        var store = new ConversationContextStore(f.Db, new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance));
+        var state = await store.LoadAsync(f.ConversationId, 1, default);
+        const string message = "giao ở 74 Núi Thành, Đà Nẵng";
+        AssistantRentalUnderstanding.Apply(state, JsonSerializer.SerializeToElement(new { pickupAddress = new { value = "74 Núi Thành, Đà Nẵng", evidence = message } }),
+            message, Guid.NewGuid(), 1, DateTime.UtcNow);
+        state.BookingProgress!.PickupLatitude.Should().BeNull();
+        await f.Service.InvalidateForStateChangeAsync(f.ConversationId, 1, default);
+        var result = await new AssistantBookingFlowService(f.Service).ContinueAsync(new("Edit", [], [], []), state, f.ConversationId, 1, default);
+        result.Blocks.Single().Type.Should().Be("addressCard");
+        await FluentActions.Awaiting(() => f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default)).Should().ThrowAsync<AppException>();
+        f.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Address_card_version_cannot_overwrite_a_newer_trip_and_owner_account_cannot_prepare_a_customer_draft()
+    {
+        await using var f = await Fixture.Create();
+        var first = await f.Service.PatchAsync(f.ConversationId, 1, 0, JsonSerializer.SerializeToElement(new { vehicleId = 12, pickupMode = "delivery" }), default);
+        await f.Service.PatchAsync(f.ConversationId, 1, first.Version, JsonSerializer.SerializeToElement(new { customerNote = "newer change" }), default);
+        await FluentActions.Awaiting(() => f.Service.PatchAsync(f.ConversationId, 1, first.Version, JsonSerializer.SerializeToElement(new {
+            pickupAddress = "Old address", pickupLatitude = 16.1m, pickupLongitude = 108m }), default)).Should().ThrowAsync<AppException>();
+        await FluentActions.Awaiting(() => f.Service.PatchAsync(f.ConversationId, 3, null, JsonSerializer.SerializeToElement(new { vehicleId = 12 }), default)).Should().ThrowAsync<AppException>();
+        f.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Chat_reports_the_real_delivery_validation_problem_without_claiming_a_quote_or_creation()
+    {
+        await using var f = await Fixture.Create();
+        var state = ChatDeliveryState();
+        state.BookingProgress!.PickupLatitude = 17m; state.BookingProgress.PickupLongitude = 108m;
+        var answer = await new AssistantBookingFlowService(f.Service).ContinueAsync(new("Booking", [], [], []), state, f.ConversationId, 1, default);
+        answer.ReasonCode.Should().Be("BOOKING_VALIDATION_REQUIRED");
+        answer.Blocks.Should().BeEmpty(); f.Created.Should().Be(0);
+    }
+
+    private static ConversationState ChatDeliveryState()
+    {
+        var state = new ConversationState { FocusVehicleId = 12, SelectedVehicle = new(12, "Fortuner") };
+        const string message = "nhận 1/1/2070 8h trả 3/1/2070 8h, giao ở 72 Núi Thành, Đà Nẵng";
+        var values = new Dictionary<string, string> { ["pickupDate"] = "2070-01-01", ["returnDate"] = "2070-01-03", ["pickupTime"] = "08:00",
+            ["returnTime"] = "08:00", ["pickupMode"] = "delivery", ["pickupAddress"] = "72 Núi Thành, Đà Nẵng" };
+        AssistantRentalUnderstanding.Apply(state, JsonSerializer.SerializeToElement(values.ToDictionary(item => item.Key, item => new { value = item.Value, evidence = message })),
+            message, Guid.NewGuid(), 1, DateTime.UtcNow);
+        return state;
+    }
+
     private sealed class Fixture : IAsyncDisposable
     {
         public AppDbContext Db { get; } = new(new DbContextOptionsBuilder<AppDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString())

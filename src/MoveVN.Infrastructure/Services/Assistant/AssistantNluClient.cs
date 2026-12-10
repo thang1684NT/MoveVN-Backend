@@ -132,8 +132,12 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
                 && state.FocusVehicleId is { } focused && state.ShownVehicles.FirstOrDefault(vehicle => vehicle.Id == focused) is { Name: { Length: > 0 } name }
                 && state.SlotEvidence.GetValueOrDefault("focusVehicleId")?.SourceMessageId == (turn?.MessageId ?? history[^1].MessageId))
                 AssistantVehicleSelection.Set(state, new(focused, name));
-            var rentalChanged = AssistantRentalUnderstanding.Apply(state, AssistantRentalUnderstanding.FromNlu(updates, evidence), latest,
+            var rentalChanged = Text(result["action"]) is not ("GET_BOOKING" or "UPDATE_BOOKING" or "CANCEL_BOOKING")
+                && AssistantRentalUnderstanding.Apply(state, AssistantRentalUnderstanding.FromNlu(updates, evidence), latest,
                 turn?.MessageId ?? history[^1].MessageId ?? Guid.Empty, turn?.TurnSequence ?? 0, acceptedAt);
+            if (turn != null) turn.BookingRequested = Text(result["action"]) == "CREATE_BOOKING"
+                || rentalChanged && (Text(result["action"]) == "NO_TOOL_REQUIRED"
+                    || updates.ContainsKey("delivery_address") || updates.ContainsKey("delivery_requested") || updates.ContainsKey("promo_code"));
             var intent = Text(result["intent"]);
             if (intent is { Length: > 0 and <= 80 } && intent.All(character => char.IsAsciiLetterUpper(character) || character is '_' || char.IsDigit(character)))
                 state.LastIntent = rentalChanged && Text(result["action"]) == "NO_TOOL_REQUIRED" ? "BOOKING_REQUEST" : intent;
@@ -172,6 +176,7 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
         if (Text(filters["transmission"]) is string transmission) result["transmission"] = transmission.ToLowerInvariant() switch {
             "automatic" or "at" => "automatic", "manual" or "mt" => "manual", _ => null };
         if (state.FocusVehicleId.HasValue) result["car_id"] = state.FocusVehicleId.Value;
+        if (state.ActiveBookingId.HasValue) result["booking_id"] = state.ActiveBookingId.Value;
         foreach (var (filter, dateSlot, timeSlot) in new[] { ("startAt", "start_date", "start_time"), ("endAt", "end_date", "end_time") })
             if (DateTimeOffset.TryParse(Text(filters[filter]), out var date))
             {
@@ -187,6 +192,9 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
         if (progress.PickupTime != null) result["start_time"] = progress.PickupTime;
         if (progress.ReturnTime != null) result["end_time"] = progress.ReturnTime;
         if (progress.PickupMode != null) result["delivery_requested"] = progress.PickupMode == "delivery";
+        if (progress.PickupAddress != null) result["delivery_address"] = progress.PickupAddress;
+        if (progress.ReturnAddress != null) result["return_delivery_address"] = progress.ReturnAddress;
+        if (progress.PromoCode != null) result["promo_code"] = progress.PromoCode;
         return result;
     }
 

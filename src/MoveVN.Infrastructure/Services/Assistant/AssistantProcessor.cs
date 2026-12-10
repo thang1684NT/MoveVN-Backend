@@ -173,6 +173,8 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 var state = contextStore == null
                     ? JsonSerializer.Deserialize<ConversationState>(ready.Conversation.StateJson, AgentJson.Options) ?? new()
                     : await contextStore.LoadAsync(conversationId, receipt.ActorId, token);
+                if (draftService != null && (await draftService.GetAsync(conversationId, receipt.ActorId, token))?.BookingId is { } activeBookingId)
+                    state.ActiveBookingId = activeBookingId;
                 state.ReplyLocale = execution.ReplyLocale;
                 var priorVehicle = state.SelectedVehicle?.Id ?? state.FocusVehicleId;
                 await ApplyViewedVehicleAsync(state, snapshot, token);
@@ -262,6 +264,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                     AssistantPlan plan;
                     using (var planBudget = execution.Budget(token, 18, 18))
                         plan = await ai.PlanAsync(history, planBudget.Token);
+                    execution.BookingRequested = plan.Intent is "BOOKING_REQUEST" or "CREATE_BOOKING";
                     var beforeRental = JsonSerializer.Serialize(state.BookingProgress, AgentJson.Options);
                     if (AssistantRentalUnderstanding.Apply(state, plan.RentalUpdate, snapshot.Content, messageId, receipt.TurnSequence, receipt.AcceptedAt)
                         && beforeRental != JsonSerializer.Serialize(state.BookingProgress, AgentJson.Options))
@@ -413,9 +416,10 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                     }
                     if (selectionBeforePlan != state.SelectedVehicle?.Id && draftService != null)
                         await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
-                    if (answer?.ReasonCode == "BOOKING_READY" && draftService != null)
-                        answer = await PrepareConversationalBookingAsync(answer, state, conversationId, receipt.ActorId, token);
                 }
+                if (answer != null && execution.BookingRequested && draftService != null
+                    && execution.StateContext is ConversationState bookingState)
+                    answer = await new AssistantBookingFlowService(draftService).ContinueAsync(answer, bookingState, conversationId, receipt.ActorId, token);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (OperationCanceledException) { error = execution.V3Disabled ? "AI_V3_DISABLED" : "AI_TIMEOUT"; }
@@ -635,6 +639,8 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
     private static AssistantAnswer? SelectedVehicleAnswer(AssistantPlan plan, IReadOnlyList<AssistantToolResult> results,
         IReadOnlyList<AssistantSource> sources, AssistantRentalPeriod? period, ConversationState state, string content, DateTime acceptedAt)
     {
+        if (plan.Intent == "BOOKING_STATUS" && plan.PolicyQuery == null && sources.Count == 0 && results.Count == 1)
+            return AssistantBookingStatus.Render(results[0], AssistantLanguage.Current);
         if (plan.Intent == "VEHICLE_DETAIL" && plan.PolicyQuery == null && sources.Count == 0
             && results.Count == 1 && results[0].Name == "vehicles.detail"
             && AssistantVehicleOverview.Render(results[0].Data, AssistantLanguage.Current) is { } overview)
@@ -670,42 +676,6 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         state.BookingProgress = progress;
         AssistantBookingContinuation.ValidateProgress(progress, acceptedAt);
         return AssistantBookingContinuation.Answer(results[0], AssistantBookingContinuation.ProgressPeriod(progress), AssistantLanguage.Current, progress, continued);
-    }
-
-    private async Task<AssistantAnswer> PrepareConversationalBookingAsync(AssistantAnswer answer, ConversationState state,
-        Guid conversationId, long userId, CancellationToken ct)
-    {
-        var progress = state.BookingProgress!;
-        if (progress.Issue != null || state.Memory.BlockedFields.Count > 0) return answer;
-        if (progress.PickupMode == null)
-            return answer with { Content = answer.Content.Split("\n\n")[0] + "\n\n" + AssistantLanguage.Pick(
-                "Bạn tự đến nhận xe hay muốn giao xe?", "Will you collect the vehicle or request delivery?"),
-                Outcome = "clarification", QuickReplies = [AssistantLanguage.Pick("Tôi tự đến nhận xe", "I will collect it"),
-                    AssistantLanguage.Pick("Tôi muốn giao xe", "I need delivery")] };
-        // Delivery coordinates must come from the address picker. Natural prose
-        // never grants a made-up address/coordinate or an authoritative delivery fee.
-        if (progress.PickupMode == "delivery") return answer;
-        var patch = AssistantRentalUnderstanding.DraftPatch(state);
-        if (patch == null) return answer;
-        try
-        {
-            var existing = await draftService!.GetAsync(conversationId, userId, ct);
-            var draft = await draftService.PatchAsync(conversationId, userId, existing?.Version ?? 0, patch.Value, ct);
-            draft = await draftService.PrepareAsync(conversationId, userId, draft.Version, ct);
-            return answer with { Content = AssistantLanguage.Pick(
-                "Mình đã kiểm tra lịch và lấy báo giá hiện tại. Bạn xem thông tin bên dưới rồi bấm xác nhận nếu muốn đặt xe.",
-                "Availability and the current quote have been checked. Review the details below and press confirm to book."),
-                Blocks = [new("confirmCard", JsonSerializer.SerializeToElement(draft, AgentJson.Options))], QuickReplies = [] };
-        }
-        catch (AppException)
-        {
-            // The existing form exposes business validation details (licence,
-            // eligibility, unavailable dates, etc.); never claim an unchecked quote.
-            return answer with { Content = AssistantLanguage.Pick(
-                "Mình đã ghi nhận lịch thuê, nhưng chưa hoàn tất kiểm tra điều kiện đặt xe. Bạn mở Đặt xe nhanh để xem điều kiện cần xử lý hoặc chọn lại lịch nhé.",
-                "Your rental period is recorded, but booking validation is incomplete. Open Quick booking to review the requirements or change the dates."),
-                Outcome = "clarification", ReasonCode = "BOOKING_VALIDATION_REQUIRED" };
-        }
     }
 
     private static AssistantAnswer? CatalogAnswer(AssistantPlan plan, IReadOnlyList<AssistantToolResult> results, IReadOnlyList<AssistantSource> sources)

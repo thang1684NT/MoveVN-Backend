@@ -125,7 +125,7 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
         if (AssistantTurnExecution.Current != null) return;
         var fields = new[] { (Key: "startAt", Value: slots.StartAt), (Key: "endAt", Value: slots.EndAt) }
             .Where(field => patch.TryGetProperty(field.Key, out _)).ToList();
-        if (fields.Count == 0 && !patch.TryGetProperty("pickupMode", out _) && !patch.TryGetProperty("vehicleId", out _)) return;
+        if (fields.Count == 0 && !new[] { "pickupMode", "vehicleId", "pickupAddress", "pickupLatitude", "pickupLongitude", "returnAddress", "returnLatitude", "returnLongitude", "promoCode" }.Any(key => patch.TryGetProperty(key, out _))) return;
         var state = JsonSerializer.Deserialize<ConversationState>(conversation.StateJson, AgentJson.Options) ?? new();
         var progress = AssistantRentalUnderstanding.Current(state);
         foreach (var field in fields)
@@ -154,6 +154,21 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
             progress.Evidence["pickupMode"] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow);
         }
         state.BookingProgress = progress;
+        if (new[] { "pickupAddress", "pickupLatitude", "pickupLongitude" }.Any(key => patch.TryGetProperty(key, out _)))
+        {
+            progress.PickupAddress = slots.PickupAddress; progress.PickupLatitude = slots.PickupLatitude; progress.PickupLongitude = slots.PickupLongitude;
+            progress.Evidence["pickupAddress"] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow);
+        }
+        if (new[] { "returnAddress", "returnLatitude", "returnLongitude" }.Any(key => patch.TryGetProperty(key, out _)))
+        {
+            progress.ReturnAddress = slots.ReturnAddress; progress.ReturnLatitude = slots.ReturnLatitude; progress.ReturnLongitude = slots.ReturnLongitude;
+            progress.Evidence["returnAddress"] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow);
+        }
+        if (patch.TryGetProperty("promoCode", out _))
+        {
+            progress.PromoCode = slots.PromoCode;
+            progress.Evidence["promoCode"] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow);
+        }
         if (patch.TryGetProperty("vehicleId", out _))
         {
             progress.VehicleId = slots.VehicleId ?? 0;
