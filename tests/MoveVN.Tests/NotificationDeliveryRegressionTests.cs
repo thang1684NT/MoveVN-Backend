@@ -1,6 +1,7 @@
 using System.Reflection;
 using FluentAssertions;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging.Abstractions;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Interfaces;
@@ -11,6 +12,7 @@ using MoveVN.Application.Modules.SystemConfigs.Interfaces;
 using MoveVN.Domain.Entities;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Persistence.Repositories;
+using MoveVN.Infrastructure.Services;
 
 namespace MoveVN.Tests;
 
@@ -128,6 +130,31 @@ public class NotificationDeliveryRegressionTests
 
     private static CreateNotificationRequest Request() => new() {
         UserId = 1, Type = "Booking", Title = "Audit", Body = "Body", Channel = "Both", DeduplicationKey = "audit:delivery" };
+
+    [Fact]
+    public async Task DriverLicenseReminders_PersistDeduplicationAcrossScansAndExpiryWindows()
+    {
+        using var fx = new Fixture();
+        var expiry = new DateOnly(2027, 1, 8);
+        var license = new CustomerDriverLicense { UserId = 1, VehicleType = "Car", LicenseExpiryDate = expiry };
+        fx.Db.CustomerDriverLicenses.Add(license);
+        await fx.Db.SaveChangesAsync();
+        foreach (var days in new[] { 30, 30, 7, 7, 1, 0, -1, -2 })
+        {
+            var scan = new DriverLicenseExpiryReminderService(fx.Db, fx.Service, NullLogger<DriverLicenseExpiryReminderService>.Instance);
+            await scan.SendRemindersAsync(default, expiry.AddDays(-days));
+        }
+        var reminders = await fx.Db.Notifications.ToListAsync();
+        reminders.Should().HaveCount(4);
+        reminders.Select(x => x.DeduplicationKey).Should().OnlyHaveUniqueItems();
+        reminders.Should().OnlyContain(x => x.Type == "DriverLicenseExpiry" && x.Channel == "InApp");
+
+        license.VerificationRequestId++;
+        await fx.Db.SaveChangesAsync();
+        await new DriverLicenseExpiryReminderService(fx.Db, fx.Service, NullLogger<DriverLicenseExpiryReminderService>.Instance)
+            .SendRemindersAsync(default, expiry.AddDays(2));
+        (await fx.Db.Notifications.CountAsync()).Should().Be(4);
+    }
 }
 
 public class DeliveryTestProxy : DispatchProxy

@@ -12,6 +12,8 @@ public class DriverLicenseStatusResponse
     public List<CustomerDriverLicenseDto> Licenses { get; set; } = [];
     public DateTime? VerifiedAt { get; set; }
     public DateTime? CanUpdateAfter { get; set; }
+    public bool HasExpiredLicense { get; set; }
+    public bool HasExpiringSoonLicense { get; set; }
     public DriverLicenseVerificationRequestDto? LatestRequest { get; set; }
 }
 
@@ -21,7 +23,13 @@ public class CustomerDriverLicenseDto
     public string? DriverLicenseNumber { get; set; }
     public string? LicenseClass { get; set; }
     public DateOnly? LicenseIssueDate { get; set; }
+    public DateOnly? LicenseExpiryDate { get; set; }
     public string? LicenseExpiryStatus { get; set; }
+    /// <summary>Unknown | Unlimited | Valid | ExpiringSoon | Expired.</summary>
+    public string ExpiryState { get; set; } = "Unknown";
+    public int? DaysUntilExpiry { get; set; }
+    public bool IsExpired { get; set; }
+    public bool IsExpiringSoon { get; set; }
     public string? FrontImageUrl { get; set; }
     public long VerificationRequestId { get; set; }
     public decimal? OcrConfidence { get; set; }
@@ -39,6 +47,10 @@ public class DriverLicenseSubmitResponse
     public string? Message { get; set; }
     public string? DriverLicenseNumber { get; set; }
     public string? LicenseClass { get; set; }
+    public string? ExpiryDate { get; set; }
+    public string? ExpiryStatus { get; set; }
+    /// <summary>Unknown | Unlimited | Valid | ExpiringSoon | Expired.</summary>
+    public string? ExpiryState { get; set; }
     public string? RequestedVehicleType { get; set; }
     public List<string> VerifiedVehicleTypes { get; set; } = [];
     public decimal? OcrConfidence { get; set; }
@@ -58,6 +70,10 @@ public class DriverLicenseVerificationRequestDto
     public string? ExternalProvider { get; set; }
     public string? ExternalResultJson { get; set; }
     public decimal? Confidence { get; set; }
+    public DateOnly? LicenseExpiryDate { get; set; }
+    public string? LicenseExpiryStatus { get; set; }
+    /// <summary>Unknown | Unlimited | Valid | ExpiringSoon | Expired.</summary>
+    public string? ExpiryState { get; set; }
     public string? DecisionReason { get; set; }
     public DateTime? ProcessedAt { get; set; }
     public long? ReviewedBy { get; set; }
@@ -76,6 +92,9 @@ public class DriverLicenseVerificationListItem
     public decimal? Confidence { get; set; }
     public string? DecisionReason { get; set; }
     public string? LicenseClass { get; set; }
+    public DateOnly? LicenseExpiryDate { get; set; }
+    /// <summary>Unknown | Unlimited | Valid | ExpiringSoon | Expired.</summary>
+    public string? ExpiryState { get; set; }
     public string? RequestedVehicleType { get; set; }
     public DateTime CreatedAt { get; set; }
 }

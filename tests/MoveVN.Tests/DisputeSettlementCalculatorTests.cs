@@ -6,12 +6,12 @@ namespace MoveVN.Tests;
 public class DisputeSettlementCalculatorTests
 {
     [Fact]
-    public void CustomerPaysOwner_SplitsWalletFirstAndExternalAmounts()
+    public void CustomerPaysOwner_LegacyWalletMethod_IsEntirelyExternal()
     {
         var result = DisputeSettlementCalculator.Calculate("CustomerPaysOwner", "DepositThenExternal", 100_000m, 70_000m);
 
-        result.PlatformAmount.Should().Be(70_000m);
-        result.ExternalAmount.Should().Be(30_000m);
+        result.PlatformAmount.Should().Be(0m);
+        result.ExternalAmount.Should().Be(100_000m);
     }
 
     [Fact]
@@ -19,8 +19,8 @@ public class DisputeSettlementCalculatorTests
     {
         var result = DisputeSettlementCalculator.Calculate("CustomerPaysOwner", "DepositThenExternal", 50_000m, 70_000m);
 
-        result.PlatformAmount.Should().Be(50_000m);
-        result.ExternalAmount.Should().Be(0m);
+        result.PlatformAmount.Should().Be(0m);
+        result.ExternalAmount.Should().Be(50_000m);
     }
 
     [Fact]
@@ -28,8 +28,8 @@ public class DisputeSettlementCalculatorTests
     {
         var result = DisputeSettlementCalculator.Calculate("OwnerRefundsCustomer", "DepositThenExternal", 50_000m, 30_000m);
 
-        result.PlatformAmount.Should().Be(30_000m);
-        result.ExternalAmount.Should().Be(20_000m);
+        result.PlatformAmount.Should().Be(0m);
+        result.ExternalAmount.Should().Be(50_000m);
     }
 
     [Fact]

@@ -62,19 +62,19 @@ public sealed class DisputeFollowUpBackgroundService(IServiceScopeFactory scopes
                     if (deadline is null || deadline.Value.DueAt > now) continue;
                     var booking = await db.Bookings.AsNoTracking().SingleOrDefaultAsync(b => b.Id == dispute.BookingId, ct);
                     if (booking is null) continue;
-                    var handlers = await (from ur in db.UserRoles.AsNoTracking()
+                    var admins = await (from ur in db.UserRoles.AsNoTracking()
                         join role in db.Roles.AsNoTracking() on ur.RoleId equals role.Id
                         join user in db.Users.AsNoTracking() on ur.UserId equals user.Id
-                        where (role.Name == "Staff" || role.Name == "Admin") && user.Status == "Active"
+                        where role.Name == "Admin" && user.Status == "Active"
                         select ur.UserId).Distinct().ToListAsync(ct);
                     var oldStatus = dispute.Status;
                     await using var transaction = await db.Database.BeginTransactionAsync(ct);
-                    if (!dispute.AdminManaged)
+                    if (DisputeHandlingRules.CanAutomaticallyEscalate(dispute))
                     {
                         dispute.AdminManaged = true;
                         dispute.EscalatedAt = now;
-                        // Evidence and payment confirmations remain available after escalation.
-                        if (dispute.Status is "Open" or "Investigating" or "DecisionIssued") dispute.Status = "Escalated";
+                        // Keep payment confirmations available after a recorded proposal times out.
+                        if (dispute.Status == "DecisionIssued") dispute.Status = "Escalated";
                         dispute.UpdatedAt = now;
                         db.AuditLogs.Add(new AuditLog {
                             ActorRole = "System", Action = "DisputeResponseOverdue", EntityType = "Dispute", EntityId = dispute.Id,
@@ -84,13 +84,19 @@ public sealed class DisputeFollowUpBackgroundService(IServiceScopeFactory scopes
                         });
                         await db.SaveChangesAsync(ct);
                     }
+                    var handlers = admins.AsEnumerable();
+                    if (dispute.AssignedStaffId is long assignedStaff && await db.Users.AnyAsync(user => user.Id == assignedStaff && user.Status == "Active", ct))
+                        handlers = handlers.Append(assignedStaff);
                     foreach (var userId in handlers.Append(booking.CustomerId).Append(booking.OwnerId).Where(u => u > 0).Distinct())
                         await notifications.CreateAsync(new CreateNotificationRequest {
                             UserId = userId, Type = "Dispute",
                             Title = "Tranh chấp quá hạn cần xử lý",
-                            Body = $"{booking.BookingCode}: Hồ sơ #{id} quá hạn phản hồi/quyết toán, Admin cần theo dõi. Không tự chấp nhận kết quả hoặc ghi đã thanh toán.",
+                            Body = DisputeHandlingRules.IsAdminManaged(dispute)
+                                ? $"{booking.BookingCode}: Hồ sơ #{id} quá hạn phản hồi/quyết toán, Admin cần theo dõi. Không tự chấp nhận kết quả hoặc ghi đã thanh toán."
+                                : $"{booking.BookingCode}: Hồ sơ #{id} quá hạn phản hồi. Nhân viên phụ trách cần tiếp tục đối chiếu và ghi nhận phương án; hồ sơ chưa được chuyển Admin.",
                             Channel = "InApp",
-                            DataJson = JsonSerializer.Serialize(new { disputeId = id, bookingId = booking.Id, stage = deadline.Value.Stage, dueAt = deadline.Value.DueAt }),
+                            DataJson = JsonSerializer.Serialize(new { disputeId = id, bookingId = booking.Id, stage = deadline.Value.Stage, dueAt = deadline.Value.DueAt,
+                                targetPath = $"/{(userId == booking.CustomerId ? "customer" : userId == booking.OwnerId ? "owner" : admins.Contains(userId) ? "admin" : "staff")}/disputes?disputeId={id}" }),
                             DeduplicationKey = $"dispute:overdue:{id}:{deadline.Value.Stage}:{deadline.Value.DueAt.Ticks}:{now:yyyyMMdd}:{userId}"
                         }, ct);
                     await transaction.CommitAsync(ct);

@@ -27,6 +27,25 @@ public class ReviewService : IReviewService
         _logger = logger;
     }
 
+    public Task<AccountReviewPageResponse> GetMineAsync(long userId, AccountReviewQuery query, CancellationToken cancellationToken = default)
+    {
+        if (query.Direction is not ("received" or "written"))
+            throw new ValidationException(new[] { "Loại danh sách đánh giá không hợp lệ." });
+        if (query.Role is not (null or "owner" or "customer"))
+            throw new ValidationException(new[] { "Vai trò đánh giá không hợp lệ." });
+        if (query.Rating is < 1 or > 5)
+            throw new ValidationException(new[] { "Điểm đánh giá phải từ 1 đến 5." });
+
+        return _repo.GetAccountReviewsAsync(userId, new AccountReviewQuery
+        {
+            Direction = query.Direction,
+            Role = query.Role,
+            Rating = query.Rating,
+            Page = Math.Max(1, query.Page),
+            PageSize = Math.Clamp(query.PageSize, 1, 20),
+        }, cancellationToken);
+    }
+
     public async Task<ReviewResponse> CreateCustomerReviewAsync(long bookingId, long customerId, CreateReviewRequest request, CancellationToken cancellationToken = default)
     {
         var booking = await _repo.GetByIdAsync(bookingId, cancellationToken)

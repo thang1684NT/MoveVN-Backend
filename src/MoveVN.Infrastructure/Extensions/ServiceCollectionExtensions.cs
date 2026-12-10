@@ -97,6 +97,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IUserRepository, UserRepository>();
         services.AddScoped<IDriverLicenseVerificationRepository, DriverLicenseVerificationRepository>();
         services.AddScoped<ICustomerDriverLicenseRepository, CustomerDriverLicenseRepository>();
+        services.AddScoped<DriverLicenseExpiryReminderService>();
         services.AddScoped<IVehicleCatalogRepository, VehicleCatalogRepository>();
         services.AddScoped<INotificationRepository, NotificationRepository>();
         services.AddScoped<IRoleRepository, RoleRepository>();
@@ -195,6 +196,7 @@ public static class ServiceCollectionExtensions
         }
         services.AddScoped<IAdminUserActivityRepository, AdminUserActivityRepository>();
         services.AddScoped<IInspectionPdfGenerator, Services.InspectionPdfGenerator>();
+        services.AddScoped<MoveVN.Application.Modules.Disputes.Interfaces.IDisputePdfGenerator, Services.DisputePdfGenerator>();
         services.AddHttpClient<IInspectionPdfImageLoader, Services.InspectionPdfImageLoader>(client => client.Timeout = TimeSpan.FromSeconds(15))
             .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .RemoveAllLoggers();

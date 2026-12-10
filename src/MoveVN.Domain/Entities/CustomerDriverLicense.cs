@@ -9,6 +9,8 @@ public class CustomerDriverLicense
     public string? LicenseClass { get; set; }
     /// <summary>Ngày cấp/trúng tuyển GPLX (từ OCR hoặc staff nhập) — dùng xét quyền cũ A1 tiền 2025.</summary>
     public DateOnly? LicenseIssueDate { get; set; }
+    /// <summary>Ngày hết hạn GPLX (từ OCR hoặc staff nhập). Null khi không thời hạn hoặc chưa đọc được.</summary>
+    public DateOnly? LicenseExpiryDate { get; set; }
     /// <summary>Trạng thái hạn GPLX từ OCR ("Unlimited" = không thời hạn = bằng cũ) — dùng xét quyền cũ A1.</summary>
     public string? LicenseExpiryStatus { get; set; }
     public string? FrontImageUrl { get; set; }

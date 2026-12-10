@@ -4,6 +4,7 @@ namespace MoveVN.Application.Modules.Reviews.Interfaces;
 
 public interface IReviewService
 {
+    Task<AccountReviewPageResponse> GetMineAsync(long userId, AccountReviewQuery query, CancellationToken cancellationToken = default);
     Task<ReviewResponse> CreateCustomerReviewAsync(long bookingId, long customerId, CreateReviewRequest request, CancellationToken cancellationToken = default);
     Task<ReviewResponse> CreateOwnerReviewAsync(long bookingId, long ownerId, CreateReviewRequest request, CancellationToken cancellationToken = default);
     Task<List<ReviewResponse>> GetBookingReviewsAsync(long bookingId, CancellationToken cancellationToken = default);

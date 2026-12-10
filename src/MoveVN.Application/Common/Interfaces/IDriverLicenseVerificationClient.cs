@@ -25,6 +25,12 @@ public class DriverLicenseVerificationResult
     public List<string> Flags { get; set; } = [];
     public string Recommendation { get; set; } = string.Empty;
     public string? Message { get; set; }
+    private (DateOnly? Date, string? Status) ResolvedExpiry => MoveVN.Application.Common.Helpers.DriverLicenseExpiryRules.Resolve(
+        Extracted.ExpiryDate, Extracted.ExpiryStatus, Extracted.LicenseClass);
+    public DateOnly? LicenseExpiryDate => ResolvedExpiry.Date;
+    public string? LicenseExpiryStatus => ResolvedExpiry.Status;
+    public string ExpiryState => MoveVN.Application.Common.Helpers.DriverLicenseExpiryRules.Evaluate(
+        LicenseExpiryDate, LicenseExpiryStatus).ToString();
     public string RawResponse { get; set; } = "{}";
 }
 

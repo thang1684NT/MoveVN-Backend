@@ -48,6 +48,7 @@ public class BookingResponse
     public string? VehicleName { get; set; }
     public string? VehicleType { get; set; }
     public string? VehicleImage { get; set; }
+    public string? VehicleLicensePlate { get; set; }
     public BookingVehicleDetails? VehicleDetails { get; set; }
     public long OwnerId { get; set; }
     public string? OwnerName { get; set; }
@@ -76,6 +77,15 @@ public class BookingResponse
     public DateTime? CustomerReportedReturnAt { get; set; }
     public DateTime? ReturnedAt { get; set; }
     public DateTime? CompletedAt { get; set; }
+    /// <summary>First recorded InProgress confirmation, not a separately declared physical handover time.</summary>
+    public DateTime? PickupConfirmedAt { get; set; }
+    public bool PickupAutomaticallyConfirmed { get; set; }
+    /// <summary>Return time declared on the latest checkout report; distinct from ReturnedAt.</summary>
+    public DateTime? ActualReturnAt { get; set; }
+    /// <summary>Net verified booking payments, excluding security deposits and surcharges.</summary>
+    public decimal? VerifiedRentalPaidAmount { get; set; }
+    /// <summary>Direct rental receipts explicitly recorded by the owner; null means not reconciled.</summary>
+    public decimal? DirectRentalReceivedAmount { get; set; }
     public string PickupAddress { get; set; } = string.Empty;
     public string? ReturnAddress { get; set; }
     public string? CustomerNote { get; set; }
@@ -175,6 +185,15 @@ public class BookingListRequest
     public string? Keyword { get; set; }
     public DateOnly? FromDate { get; set; }
     public DateOnly? ToDate { get; set; }
+    public DateTimeOffset? FromAt { get; set; }
+    public DateTimeOffset? ToAt { get; set; }
+    public string? DateBasis { get; set; }
+    public string? VehicleType { get; set; }
+    /// <summary>Paid, Partial or Unpaid, compared with the required booking deposit.</summary>
+    public string? DepositStatus { get; set; }
+    public string? Stage { get; set; }
+    public string? Queue { get; set; }
+    public string? SortBy { get; set; }
     public int Page { get; set; } = 1;
     public int PageSize { get; set; } = 10;
 }

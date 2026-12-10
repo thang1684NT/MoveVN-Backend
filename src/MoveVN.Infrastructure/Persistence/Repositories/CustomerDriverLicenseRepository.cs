@@ -28,6 +28,17 @@ public class CustomerDriverLicenseRepository : ICustomerDriverLicenseRepository
             .FirstOrDefaultAsync(x => x.UserId == userId && x.VehicleType == vehicleType, cancellationToken);
     }
 
+    public Task<List<CustomerDriverLicense>> GetWithMissingExpiryDateAsync(int take, CancellationToken cancellationToken = default)
+    {
+        var limit = Math.Clamp(take, 1, 500);
+        return _context.CustomerDriverLicenses
+            .Where(x => x.LicenseExpiryDate == null
+                && (x.LicenseExpiryStatus == null || x.LicenseExpiryStatus != "Unlimited"))
+            .OrderBy(x => x.Id)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+    }
+
     public Task<bool> HasAnyVerifiedAsync(long userId, CancellationToken cancellationToken = default)
     {
         return _context.CustomerDriverLicenses.AnyAsync(x => x.UserId == userId, cancellationToken);

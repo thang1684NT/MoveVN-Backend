@@ -17,7 +17,7 @@ public partial class BookingWalletServiceTests
     [Theory]
     [InlineData("Staff")]
     [InlineData("Admin")]
-    public async Task CheckoutDispute_FinalDecisionWaivesFeeExactlyOnce_StaffWaitsForBothParties(string role)
+    public async Task CheckoutDispute_ProposalDoesNotWaiveFeesOrChangeTheReport(string role)
     {
         var (wallet, db) = CreateService(Guid.NewGuid().ToString());
         var booking = await SeedDepositPaidBookingAsync(db, DateTime.UtcNow.AddDays(-2)); booking.Status = "Returning";
@@ -30,25 +30,22 @@ public partial class BookingWalletServiceTests
         var service = new DisputeService(new DisputeRepository(db),
             DispatchProxy.Create<INotificationService, CheckoutReminderTests.NotificationProxy>(), wallet,
             new CheckoutReportService(new BookingRepository(db), wallet));
+        await service.MarkInvestigatingAsync(dispute.Id, 900, role);
         await service.ResolveAsync(dispute.Id, 900, role, new ResolveDisputeRequest
         {
             Resolution = "Không phạt trả trễ", CompensationDirection = "NoCompensation", UpdatedAt = dispute.UpdatedAt,
-            // Also verify the fallback for an old admin client.
-            CheckoutAdjustment = role == "Admin" ? null : new CheckoutAdjustmentRequest { ExpectedVersion = 1, FinalLateReturnFee = 0 }
         });
-        if (role == "Staff")
-        {
+        dispute.Status.Should().Be("DecisionIssued");
             (await db.BookingSurcharges.SingleAsync()).Status.Should().Be("PendingConfirmation");
             (await db.InspectionReports.SingleAsync()).Version.Should().Be(1);
             await service.AcceptResolutionAsync(dispute.Id, CustomerId, "Customer", new ConfirmExternalSettlementRequest { UpdatedAt = dispute.UpdatedAt });
             (await db.BookingSurcharges.SingleAsync()).Status.Should().Be("PendingConfirmation");
             await service.AcceptResolutionAsync(dispute.Id, OwnerId, "Owner", new ConfirmExternalSettlementRequest { UpdatedAt = dispute.UpdatedAt });
             await service.AcceptResolutionAsync(dispute.Id, OwnerId, "Owner", new ConfirmExternalSettlementRequest { UpdatedAt = dispute.UpdatedAt });
-        }
-        dispute.Status.Should().Be("Resolved"); dispute.CheckoutAdjustmentAppliedAt.Should().NotBeNull();
-        (await db.BookingSurcharges.SingleAsync()).Status.Should().Be("Cancelled");
-        (await db.InspectionReports.SingleAsync()).Version.Should().Be(2);
-        (await db.Set<InspectionReportRevision>().CountAsync()).Should().Be(2);
+        dispute.Status.Should().Be("Resolved"); dispute.CheckoutAdjustmentAppliedAt.Should().BeNull();
+        (await db.BookingSurcharges.SingleAsync()).Status.Should().Be("PendingConfirmation");
+        (await db.InspectionReports.SingleAsync()).Version.Should().Be(1);
+        (await db.Set<InspectionReportRevision>().CountAsync()).Should().Be(0);
         (await db.WalletTransactions.CountAsync()).Should().Be(0);
     }
 }

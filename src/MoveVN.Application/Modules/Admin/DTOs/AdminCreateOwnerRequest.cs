@@ -61,6 +61,10 @@ public sealed class AdminDriverLicenseOcrPreview
     public string? FullName { get; set; }
     public string? DriverLicenseNumber { get; set; }
     public string? LicenseClass { get; set; }
+    public string? IssueDate { get; set; }
+    public string? ExpiryDate { get; set; }
+    public string? ExpiryStatus { get; set; }
+    public string ExpiryState { get; set; } = "Unknown";
     public decimal? Confidence { get; set; }
     public string? Recommendation { get; set; }
     public List<string> Flags { get; set; } = [];

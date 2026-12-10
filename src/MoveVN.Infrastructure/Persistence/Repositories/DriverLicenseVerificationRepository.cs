@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Interfaces;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Common.Security;
 using MoveVN.Application.Modules.DriverLicenses.DTOs;
@@ -135,6 +136,8 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
         var mapped = items.Select(x =>
         {
             string? licenseClass = null;
+            DateOnly? expiryDate = null;
+            string? expiryStatus = null;
             var rawJson = _encryption.Decrypt(x.ExternalResultJson);
             if (!string.IsNullOrWhiteSpace(rawJson))
             {
@@ -145,6 +148,13 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
                         && extracted.TryGetProperty("licenseClass", out var lc))
                     {
                         licenseClass = lc.GetString();
+                    }
+                    if (doc.RootElement.TryGetProperty("extracted", out extracted))
+                    {
+                        (expiryDate, expiryStatus) = DriverLicenseExpiryRules.Resolve(
+                            extracted.TryGetProperty("expiryDate", out var ed) ? ed.GetString() : null,
+                            extracted.TryGetProperty("expiryStatus", out var es) ? es.GetString() : null,
+                            licenseClass);
                     }
                 }
                 catch { }
@@ -161,6 +171,8 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
                 Confidence = x.Confidence,
                 DecisionReason = x.DecisionReason,
                 LicenseClass = licenseClass,
+                LicenseExpiryDate = expiryDate,
+                ExpiryState = DriverLicenseExpiryRules.Evaluate(expiryDate, expiryStatus).ToString(),
                 CreatedAt = x.CreatedAt
             };
         }).ToList();
@@ -207,6 +219,22 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
             return null;
         }
 
+        DateOnly? expiryDate = null;
+        string? expiryStatus = null;
+        var rawJson = _encryption.Decrypt(item.ExternalResultJson);
+        if (!string.IsNullOrWhiteSpace(rawJson))
+        {
+            try
+            {
+                var result = JsonSerializer.Deserialize<DriverLicenseVerificationResult>(rawJson,
+                    new JsonSerializerOptions(JsonSerializerDefaults.Web));
+                if (result?.Extracted is not null)
+                    (expiryDate, expiryStatus) = DriverLicenseExpiryRules.Resolve(
+                        result.Extracted.ExpiryDate, result.Extracted.ExpiryStatus, result.Extracted.LicenseClass);
+            }
+            catch (JsonException) { }
+        }
+
         return new DriverLicenseVerificationRequestDto
         {
             Id = item.Id,
@@ -222,6 +250,9 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
             ExternalProvider = item.ExternalProvider,
             ExternalResultJson = MoveVN.Application.Common.Security.DocumentResponseRedactor.Json(_encryption.Decrypt(item.ExternalResultJson)),
             Confidence = item.Confidence,
+            LicenseExpiryDate = expiryDate,
+            LicenseExpiryStatus = expiryStatus,
+            ExpiryState = DriverLicenseExpiryRules.Evaluate(expiryDate, expiryStatus).ToString(),
             DecisionReason = item.DecisionReason,
             ProcessedAt = item.ProcessedAt,
             ReviewedBy = item.ReviewedBy,

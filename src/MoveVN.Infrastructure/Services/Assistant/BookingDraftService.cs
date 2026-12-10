@@ -157,7 +157,7 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
             "returnCoordinates" => "chọn địa chỉ trả từ danh sách gợi ý", _ => key })) + ".");
         await BookingWriteGuard.LockVehicleAsync(db, slots.VehicleId!.Value, ct);
         await ValidateAsync(slots, conversation, ct);
-        if (preflight != null) await preflight.ValidateAsync(slots.VehicleId!.Value, userId, ct);
+        if (preflight != null) await preflight.ValidateAsync(slots.VehicleId!.Value, userId, ct, slots.EndAt?.UtcDateTime);
         var quote = await QuoteAsync(slots, userId, ct);
         draft.PreviousTotal = ReadQuote(draft)?.Total ?? draft.PreviousTotal;
         draft.QuoteJson = JsonSerializer.Serialize(quote, AgentJson.Options);
@@ -336,7 +336,7 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
                 var slots = ReadSlots(draft);
                 await BookingWriteGuard.LockVehicleAsync(db, slots.VehicleId!.Value, ct);
                 await ValidateAsync(slots, conversation, ct);
-                if (preflight != null) await preflight.ValidateAsync(slots.VehicleId!.Value, userId, ct);
+                if (preflight != null) await preflight.ValidateAsync(slots.VehicleId!.Value, userId, ct, slots.EndAt?.UtcDateTime);
                 var fresh = await QuoteAsync(slots, userId, ct);
                 if (QuoteHash(fresh) != action.QuoteHash)
                 {
