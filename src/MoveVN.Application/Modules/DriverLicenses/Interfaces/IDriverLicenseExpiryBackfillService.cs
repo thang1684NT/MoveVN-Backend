@@ -4,7 +4,8 @@ public sealed record DriverLicenseExpiryBackfillResult(
     int Scanned,
     int Updated,
     int Skipped,
-    int Failed);
+    int Failed,
+    int WouldUpdate = 0);
 
 /// <summary>
 /// Backfill ngày hết hạn GPLX từ dữ liệu OCR đã lưu (không upload lại ảnh,

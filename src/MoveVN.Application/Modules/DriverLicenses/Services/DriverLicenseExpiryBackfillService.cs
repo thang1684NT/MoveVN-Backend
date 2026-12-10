@@ -51,6 +51,7 @@ public class DriverLicenseExpiryBackfillService : IDriverLicenseExpiryBackfillSe
         var rows = await _licenses.GetWithMissingExpiryDateAsync(batchSize, cancellationToken);
         var scanned = 0;
         var updated = 0;
+        var wouldUpdate = 0;
         var skipped = 0;
         var failed = 0;
 
@@ -90,9 +91,12 @@ public class DriverLicenseExpiryBackfillService : IDriverLicenseExpiryBackfillSe
                     row.UpdatedAt = DateTime.UtcNow;
                     _licenses.Update(row);
                     await _unitOfWork.SaveChangesAsync(cancellationToken);
+                    updated++;
                 }
-
-                updated++;
+                else
+                {
+                    wouldUpdate++;
+                }
             }
             catch (Exception ex)
             {
@@ -101,7 +105,7 @@ public class DriverLicenseExpiryBackfillService : IDriverLicenseExpiryBackfillSe
             }
         }
 
-        return new DriverLicenseExpiryBackfillResult(scanned, updated, skipped, failed);
+        return new DriverLicenseExpiryBackfillResult(scanned, updated, skipped, failed, wouldUpdate);
     }
 
     private static DriverLicenseVerificationResult Parse(string? rawJson)

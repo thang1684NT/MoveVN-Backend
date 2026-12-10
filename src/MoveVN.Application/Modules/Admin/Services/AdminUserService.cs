@@ -6,6 +6,7 @@ using AutoMapper;
 using MoveVN.Application.Common.Errors;
 using MoveVN.Application.Common.Exceptions;
 using MoveVN.Application.Common.Encryption;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Interfaces;
@@ -486,6 +487,9 @@ public class AdminUserService : IAdminUserService
                 VehicleType = request.DriverLicenseVehicleType,
                 LicenseNumber = _encryption.Encrypt(request.DriverLicenseNumber.Trim()),
                 LicenseClass = request.DriverLicenseClass.Trim(),
+                LicenseIssueDate = A1GrandfatherRule.ParseIssueDate(driverLicenseOcrResult?.Extracted.IssueDate),
+                LicenseExpiryDate = driverLicenseOcrResult?.LicenseExpiryDate,
+                LicenseExpiryStatus = driverLicenseOcrResult?.LicenseExpiryStatus,
                 FrontImageUrl = _encryption.ProtectDocument(licenseFront.Url),
                 FrontImagePublicId = _encryption.ProtectDocument(licenseFront.PublicId),
                 VerificationRequestId = driverVerification.Id,
