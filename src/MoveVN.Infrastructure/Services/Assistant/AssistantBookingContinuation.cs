@@ -273,7 +273,7 @@ public static class AssistantBookingContinuation
 
     }
 
-    private static void ValidateProgress(AssistantBookingProgress progress, DateTime acceptedAt)
+    public static void ValidateProgress(AssistantBookingProgress progress, DateTime acceptedAt)
     {
         if (DateOnly.TryParseExact(progress.PickupDate, "yyyy-MM-dd", out var first) && DateOnly.TryParseExact(progress.ReturnDate, "yyyy-MM-dd", out var last) && last < first)
         { progress.Issue = "returnDateBeforePickup"; return; }
@@ -283,7 +283,7 @@ public static class AssistantBookingContinuation
             progress.Issue = "returnBeforePickup";
     }
 
-    private static void MergePeriod(AssistantBookingProgress progress, AssistantRentalPeriod period)
+    public static void MergePeriod(AssistantBookingProgress progress, AssistantRentalPeriod period)
     {
         Read(period.StartAt, true); Read(period.EndAt, false);
         void Read(string? value, bool pickup)

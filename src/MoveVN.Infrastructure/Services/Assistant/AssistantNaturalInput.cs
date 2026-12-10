@@ -15,7 +15,7 @@ public static class AssistantNaturalInput
         var text = AssistantInputPolicy.Fold(AssistantInputPolicy.Normalize(content));
         return Regex.Replace(text, @"\b(?:" + string.Join('|', Numbers.Keys) + @")\b", match => Numbers[match.Value].ToString(CultureInfo.InvariantCulture));
     }
-    public static bool AmbiguousSlashes(string text, string locale) => Regex.Matches(text, @"(?<!\d)(\d{1,2})/(\d{1,2})(?:/\d{4})?(?!\d)")
+    public static bool AmbiguousSlashes(string text, string locale) => locale != "vi" && Regex.Matches(text, @"(?<!\d)(\d{1,2})/(\d{1,2})(?:/\d{4})?(?!\d)")
             .Any(match => int.Parse(match.Groups[1].Value) <= 12 && int.Parse(match.Groups[2].Value) <= 12
                 && int.Parse(match.Groups[1].Value) != int.Parse(match.Groups[2].Value));
 

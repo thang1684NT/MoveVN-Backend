@@ -31,6 +31,8 @@ public sealed class AssistantBookingProgress
     public string? ReturnDate { get; set; }
     public string? PickupTime { get; set; }
     public string? ReturnTime { get; set; }
+    public string? PickupMode { get; set; }
+    public Dictionary<string, SlotEvidence> Evidence { get; set; } = [];
     public string? Issue { get; set; }
     public string? ProposedTime { get; set; }
     public string? ProposedReturnDate { get; set; }

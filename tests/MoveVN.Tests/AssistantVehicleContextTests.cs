@@ -259,7 +259,9 @@ public sealed class AssistantVehicleContextTests
             if (index == 4) Assert.Equal("12:00", state.BookingProgress!.ReturnTime);
             if (index == 5)
             {
-                Assert.Equal("returnDateChoice", state.BookingProgress!.Issue);
+                // A pickup edit changes only pickup. The semantic planner may
+                // subsequently apply an explicit request to keep the duration.
+                Assert.Null(state.BookingProgress!.Issue);
                 Assert.Equal(accepted.AddHours(7).AddDays(1).ToString("yyyy-MM-dd"), state.BookingProgress.PickupDate);
                 Assert.Equal(accepted.AddHours(7).AddDays(2).ToString("yyyy-MM-dd"), state.BookingProgress.ReturnDate);
             }
@@ -338,7 +340,31 @@ public sealed class AssistantVehicleContextTests
 
     private sealed class ClarifyingClient : IAssistantAiClient, IAssistantRetrievalClient
     {
-        public Task<AssistantPlan> PlanAsync(IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct) => Task.FromResult(new AssistantPlan("", []) { Intent = "CLARIFICATION" });
+        public Task<AssistantPlan> PlanAsync(IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct)
+        {
+            // Script the model boundary; date interpretation is no longer done
+            // by a hidden regex shortcut in AssistantProcessor.
+            var text = history[^1].Content;
+            var turn = AssistantTurnExecution.Current!;
+            var state = (ConversationState)turn.StateContext!;
+            var today = DateOnly.FromDateTime(turn.AcceptedAt.AddHours(7));
+            var slots = new Dictionary<string, string>();
+            var booking = true;
+            if (text is "đặt xe" or "đặt xe này") { }
+            else if (text == "tôi muốn đặt hôm nay lun" || text.StartsWith("tôi đặt chiếc ", StringComparison.Ordinal)) slots["pickupDate"] = today.ToString("yyyy-MM-dd");
+            else if (text == "trả ngày mai lúc 16h") { slots["returnDate"] = today.AddDays(1).ToString("yyyy-MM-dd"); slots["returnTime"] = "16:00"; }
+            else if (text == "nhận xe hôm này và trả vào 2 ngày tới") { slots["pickupDate"] = today.ToString("yyyy-MM-dd"); slots["returnDate"] = today.AddDays(2).ToString("yyyy-MM-dd"); }
+            else if (text == "lấy xe vào 12h trưa và trả xe vào 2 ngày tới") { slots["pickupTime"] = "12:00"; slots["returnDate"] = today.AddDays(2).ToString("yyyy-MM-dd"); }
+            else if (text == "nhận xe vào lúc 12h") slots["pickupTime"] = "12:00";
+            else if (text is "12h" or "12h đi" or "12h lun") slots[state.BookingProgress?.PickupTime == null ? "pickupTime" : "returnTime"] = "12:00";
+            else if (text == "đổi ngày thuê qua ngày mai được không") slots["pickupDate"] = today.AddDays(1).ToString("yyyy-MM-dd");
+            else if (text == "giữ 2 ngày") slots["returnDate"] = DateOnly.Parse(state.BookingProgress!.PickupDate!).AddDays(2).ToString("yyyy-MM-dd");
+            else booking = false;
+            return Task.FromResult(booking ? new AssistantPlan(text, [new("vehicles.detail", JsonSerializer.SerializeToElement(new { id = state.FocusVehicleId }))]) {
+                Intent = "BOOKING_REQUEST", RentalUpdate = JsonSerializer.SerializeToElement(slots.ToDictionary(slot => slot.Key,
+                    slot => new { value = slot.Value, evidence = text })) }
+                : new AssistantPlan("clarification", []) { Intent = "CLARIFICATION" });
+        }
         public Task<AssistantCompletion> CompleteAsync(AssistantGenerationRequest request, CancellationToken ct) => Task.FromResult(new AssistantCompletion("Which rental dates would you prefer?", [], false));
         public Task<IReadOnlyList<AssistantRetrievalHit>> RetrieveAsync(string query, CancellationToken ct) => Task.FromResult<IReadOnlyList<AssistantRetrievalHit>>([]);
     }

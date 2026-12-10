@@ -73,6 +73,7 @@ public record AssistantAnswer(string Content, IReadOnlyList<AssistantSource> Sou
     public string ReplyLocale { get; init; } = "vi";
     public string? ReasonCode { get; init; }
     public AssistantRentalPeriod? RentalPeriod { get; init; }
+    public bool RentalPeriodIsSnapshot { get; init; }
     public IReadOnlyList<AssistantBlock> Blocks { get; init; } = [];
     public IReadOnlyList<string> QuickReplies { get; init; } = [];
     public string? Outcome { get; init; }
@@ -85,6 +86,7 @@ public record AssistantAnswer(string Content, IReadOnlyList<AssistantSource> Sou
 }
 public record AssistantPlan(string Query, IReadOnlyList<AssistantToolCall> Tools)
 {
+    public JsonElement? RentalUpdate { get; init; }
     public JsonElement? RentalPeriod { get; init; }
     public string? PolicyQuery { get; init; }
     public string? Intent { get; init; }

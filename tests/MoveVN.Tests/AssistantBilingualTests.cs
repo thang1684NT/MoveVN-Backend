@@ -275,9 +275,8 @@ public sealed class AssistantBilingualTests
     }
 
     [Theory]
-    [InlineData("Nhận xe 03/04", "vi")]
     [InlineData("Pickup 03/04", "en")]
-    public void Ambiguous_numeric_dates_require_confirmation_in_both_languages(string text, string locale)
+    public void Ambiguous_English_numeric_dates_require_confirmation(string text, string locale)
     {
         var state = new ConversationState { ReplyLocale = locale };
         AssistantConversationObligations.Observe(state, text, Guid.NewGuid(), 1, DateTime.UtcNow);
@@ -511,9 +510,9 @@ public sealed class AssistantBilingualTests
     [Fact]
     public void A_mixed_ambiguous_pickup_and_explicit_return_cannot_authorize_a_guessed_pickup()
     {
-        var state = new ConversationState { ReplyLocale = "vi", ActiveFilters = new() { ["startAt"] = "2027-04-01T08:00:00+07:00", ["endAt"] = "2027-04-06T10:00:00+07:00" } };
+        var state = new ConversationState { ReplyLocale = "en", ActiveFilters = new() { ["startAt"] = "2027-04-01T08:00:00+07:00", ["endAt"] = "2027-04-06T10:00:00+07:00" } };
         var messageId = Guid.NewGuid();
-        const string content = "Nhận xe 03/04 lúc 8h; trả xe 2027-04-05 lúc 10h";
+        const string content = "Pickup 03/04 at 8 am; return 2027-04-05 at 10 am";
         AssistantConversationObligations.Observe(state, content, messageId, 1, DateTime.UtcNow);
         AssistantStateReducer.Apply(state, new() { ["startAt"] = "2027-04-05T08:00:00+07:00", ["endAt"] = "2027-04-05T10:00:00+07:00" }, content, messageId, 1);
         AssistantConversationObligations.ResolveEvidencedFields(state, messageId);

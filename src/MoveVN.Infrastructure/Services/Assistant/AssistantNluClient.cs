@@ -96,6 +96,7 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
             var mappedEvidence = new JsonObject();
             foreach (var (slot, value) in updates)
             {
+                if (slot is "start_date" or "end_date" or "start_time" or "end_time" or "delivery_requested") continue;
                 var mapped = Map(slot, latest, state);
                 if (slot == "car_type" && Text(value) is string carType
                     && (carType.Equals("Car", StringComparison.OrdinalIgnoreCase) || carType.Equals("Motorbike", StringComparison.OrdinalIgnoreCase))) continue;
@@ -109,11 +110,6 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
                         converted = JsonValue.Create(seats);
                     }
                     else if (slot == "transmission") converted = JsonValue.Create(Text(value) switch { "automatic" => "Automatic", "manual" => "Manual", _ => Text(value) });
-                    else if (slot is "start_date" or "end_date" or "start_time" or "end_time")
-                    {
-                        converted = ComposeDate(slot, value, updates, state);
-                        if (converted == null) { state.InferredCandidates[slot] = value.DeepClone(); continue; }
-                    }
                 }
                 patch[mapped] = converted;
                 if (evidence?[slot] is JsonObject proof) mappedEvidence[mapped] = proof.DeepClone();
@@ -132,9 +128,15 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
             }
             // Sparse absent fields retain their values and provenance. No summary or model ID grants authority.
             AssistantStateReducer.Apply(state, patch, latest, turn?.MessageId, turn?.TurnSequence, mappedEvidence, acceptedAt);
+            if (Text(result["action"]) is "GET_CAR_DETAILS" or "CREATE_BOOKING" or "CHECK_AVAILABILITY" or "CALCULATE_PRICE"
+                && state.FocusVehicleId is { } focused && state.ShownVehicles.FirstOrDefault(vehicle => vehicle.Id == focused) is { Name: { Length: > 0 } name }
+                && state.SlotEvidence.GetValueOrDefault("focusVehicleId")?.SourceMessageId == (turn?.MessageId ?? history[^1].MessageId))
+                AssistantVehicleSelection.Set(state, new(focused, name));
+            var rentalChanged = AssistantRentalUnderstanding.Apply(state, AssistantRentalUnderstanding.FromNlu(updates, evidence), latest,
+                turn?.MessageId ?? history[^1].MessageId ?? Guid.Empty, turn?.TurnSequence ?? 0, acceptedAt);
             var intent = Text(result["intent"]);
             if (intent is { Length: > 0 and <= 80 } && intent.All(character => char.IsAsciiLetterUpper(character) || character is '_' || char.IsDigit(character)))
-                state.LastIntent = intent;
+                state.LastIntent = rentalChanged && Text(result["action"]) == "NO_TOOL_REQUIRED" ? "BOOKING_REQUEST" : intent;
             AssistantReadPlan.Observe(turn, history, result);
             return state;
         }
@@ -179,6 +181,12 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
                 if (state.SlotEvidence.TryGetValue(filter, out var proof) && proof.Confirmation == "Confirmed" && proof.Precision != "DateOnly")
                     result[timeSlot] = date.ToString("HH:mm", CultureInfo.InvariantCulture);
             }
+        var progress = AssistantRentalUnderstanding.Current(state);
+        if (progress.PickupDate != null) result["start_date"] = progress.PickupDate;
+        if (progress.ReturnDate != null) result["end_date"] = progress.ReturnDate;
+        if (progress.PickupTime != null) result["start_time"] = progress.PickupTime;
+        if (progress.ReturnTime != null) result["end_time"] = progress.ReturnTime;
+        if (progress.PickupMode != null) result["delivery_requested"] = progress.PickupMode == "delivery";
         return result;
     }
 
@@ -195,20 +203,6 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
     {
         var text = AssistantInputPolicy.Fold(latest);
         return text.Contains("/ngay") || text.Contains("moi ngay") || text.Contains("mot ngay") || text.Contains("per day") || text.Contains("/day") || text.Contains("daily");
-    }
-
-    private static JsonNode? ComposeDate(string slot, JsonNode value, JsonObject updates, ConversationState state)
-    {
-        var start = slot.StartsWith("start", StringComparison.Ordinal);
-        var filter = start ? "startAt" : "endAt";
-        DateTimeOffset.TryParse(Text(state.ActiveFilters[filter]), out var prior);
-        var dateText = Text(updates[start ? "start_date" : "end_date"]) ?? (prior == default ? null : prior.ToOffset(TimeSpan.FromHours(7)).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture));
-        if (dateText == null) return null;
-        var timeText = Text(updates[start ? "start_time" : "end_time"])
-            ?? (prior == default || !state.SlotEvidence.TryGetValue(filter, out var proof) || proof.Confirmation != "Confirmed" || proof.Precision == "DateOnly"
-                ? "08:00" : prior.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm", CultureInfo.InvariantCulture));
-        return DateTimeOffset.TryParseExact(dateText + "T" + timeText + ":00+07:00", "yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture,
-            DateTimeStyles.None, out var date) ? JsonValue.Create(date.ToString("yyyy-MM-dd'T'HH:mm:sszzz", CultureInfo.InvariantCulture)) : null;
     }
 
     private static string? Text(JsonNode? value) => value is JsonValue scalar && scalar.TryGetValue<string>(out var text) ? text : value?.ToJsonString();

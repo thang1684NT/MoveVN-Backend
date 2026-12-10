@@ -27,7 +27,12 @@ public static class AssistantVehicleSelection
     public static void Set(ConversationState state, AssistantSelectedVehicle vehicle)
     {
         if (state.SelectedVehicle?.Id != vehicle.Id && state.BookingProgress?.VehicleId != vehicle.Id)
-            state.BookingProgress = null;
+        {
+            // Rental dates belong to the trip. A different vehicle still needs a
+            // fresh live quote; it does not erase customer-provided dates/times.
+            if (state.BookingProgress is { Evidence.Count: > 0 } rental) rental.VehicleId = vehicle.Id;
+            else state.BookingProgress = null;
+        }
         state.SelectedVehicle = vehicle;
         state.VehicleSelectionCleared = false;
         state.FocusVehicleId = vehicle.Id;

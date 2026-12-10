@@ -504,6 +504,8 @@ public class AssistantAgentTests
         state.SlotEvidence["startAt"].Origin.Should().Be("CustomerForm");
         state.SlotEvidence["startAt"].Confirmation.Should().Be("Confirmed");
         state.SlotEvidence["startAt"].Precision.Should().Be("DateTime");
+        state.BookingProgress!.PickupTime.Should().Be(editedStart.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm"));
+        state.BookingProgress.ReturnTime.Should().Be(editedStart.AddDays(3).ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm"));
         var after = (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single();
         after.StateVersion.Should().BeGreaterThan(initial.StateVersion);
         draft = await f.Service.PatchAsync(f.ConversationId, 1, draft.Version, JsonSerializer.SerializeToElement(new { endAt = (DateTimeOffset?)null }), default);
@@ -511,6 +513,8 @@ public class AssistantAgentTests
         DateTimeOffset.Parse(state.ActiveFilters["startAt"]!.GetValue<string>()).Should().Be(editedStart);
         state.ActiveFilters["endAt"].Should().BeNull();
         state.SlotEvidence.Should().NotContainKey("endAt");
+        state.BookingProgress!.ReturnDate.Should().BeNull();
+        state.BookingProgress.ReturnTime.Should().BeNull();
         var beforeUnrelated = (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single().StateVersion;
         await f.Service.PatchAsync(f.ConversationId, 1, draft.Version, JsonSerializer.SerializeToElement(new { customerNote = "Keep dates" }), default);
         (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single().StateVersion.Should().Be(beforeUnrelated);

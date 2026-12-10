@@ -130,6 +130,11 @@ public static class AssistantStateReducer
                 }
             }
             var current = key == "focusVehicleId" ? JsonValue.Create(state.FocusVehicleId) : state.ActiveFilters[key];
+            // Interpret dates once in planner/NLU. Tool arguments cannot reparse
+            // or overwrite slots already evidenced in this customer turn.
+            if (key is "startAt" or "endAt" && state.BookingProgress is { Evidence.Count: > 0 } rental
+                && rental.Evidence.Values.Any(item => messageId.HasValue && item.SourceMessageId == messageId
+                    || turnSequence is > 0 && item.SourceTurnSequence == turnSequence)) continue;
             if (key is "startAt" or "endAt" && state.SlotEvidence.TryGetValue(key, out var acceptedProof)
                 && acceptedProof.Origin is "inferred" or "derived"
                 && (messageId.HasValue && acceptedProof.SourceMessageId == messageId
@@ -150,7 +155,10 @@ public static class AssistantStateReducer
                     AssistantInputPolicy.Redact(span ?? latest), DateTime.UtcNow);
                 continue;
             }
-            var verified = validSpan && origin is not ("assumed" or "legacy_unverified" or "user_confirmed")
+            var semanticReference = key == "focusVehicleId" && validSpan && !string.IsNullOrWhiteSpace(span)
+                && origin == "user_provided" && long.TryParse(Text(value), out var reference)
+                && (state.ShownVehicles.Any(vehicle => vehicle.Id == reference) || state.SelectedVehicle?.Id == reference);
+            var verified = semanticReference || validSpan && origin is not ("assumed" or "legacy_unverified" or "user_confirmed")
                 && ProvesValue(state, key, value, text, accepted, out _);
             var derived = false;
             if (verified) ProvesValue(state, key, value, text, accepted, out derived);
