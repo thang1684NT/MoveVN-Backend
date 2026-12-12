@@ -14,9 +14,18 @@ public sealed class AssistantBookingFlowService(BookingDraftService drafts)
         if (progress == null || progress.Issue != null || state.Memory.BlockedFields.Count > 0
             || AssistantBookingContinuation.PendingField(progress) != "ready"
             || answer.Blocks.Any(block => block.Type == "confirmCard")) return answer;
+        var summary = AssistantBookingContinuation.Summary(progress,
+            state.SelectedVehicle?.Name ?? AssistantLanguage.Pick("Xe đã chọn", "Selected vehicle"), AssistantLanguage.Current);
         AssistantAnswer Say(string vi, string en, string reason) => answer with {
-            Content = answer.Sources.Count == 0 ? AssistantLanguage.Pick(vi, en) : answer.Content + "\n\n" + AssistantLanguage.Pick(vi, en),
-            ReasonCode = reason, Outcome = "clarification", QuickReplies = [] };
+            Content = (answer.Sources.Count == 0 ? "" : answer.Content + "\n\n") + summary + "\n\n" + AssistantLanguage.Pick(vi, en),
+            // With no policy sources the entire prose is replaced by application-owned
+            // workflow copy and accepted customer slots. "Check delivery fees" makes no
+            // policy claim and must not be rejected for containing the word "fees".
+            // Mixed policy answers retain their existing verification boundary.
+            PolicyVerified = answer.Sources.Count == 0 || answer.PolicyVerified,
+            VerificationDigest = answer.Sources.Count == 0 ? null : answer.VerificationDigest,
+            ReasonCode = reason, Outcome = "clarification", QuickReplies = [],
+            RentalPeriod = AssistantBookingContinuation.ProgressPeriod(progress) };
         if (progress.PickupMode == null)
             return Say("Bạn tự đến nhận xe hay muốn giao xe?", "Will you collect the vehicle or request delivery?", "BOOKING_PICKUP_MODE_REQUIRED")
                 with { QuickReplies = [AssistantLanguage.Pick("Tôi tự đến nhận xe", "I will collect it"), AssistantLanguage.Pick("Tôi muốn giao xe", "I need delivery")] };

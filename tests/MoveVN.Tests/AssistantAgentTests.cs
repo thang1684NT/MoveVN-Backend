@@ -563,6 +563,114 @@ public class AssistantAgentTests
     }
 
     [Fact]
+    public async Task Honda_city_booking_repeats_the_schedule_and_accepts_a_repeated_delivery_reply_through_final_validation()
+    {
+        await using var f = await Fixture.Create();
+        var vehicle = await f.Db.Vehicles.SingleAsync();
+        vehicle.Brand = new VehicleBrand { Id = 1, Name = "Honda" };
+        vehicle.Model = new VehicleModel { Id = 1, BrandId = 1, Name = "City" };
+        vehicle.Area = new Area { Id = 1, Province = "Thành phố Đà Nẵng", District = "Phường Hòa Cường" };
+        f.Db.Add(vehicle.Brand);
+        f.Db.Add(vehicle.Model);
+        f.Db.Add(vehicle.Area);
+        await f.Db.SaveChangesAsync();
+        var session = new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance);
+        var store = new ConversationContextStore(f.Db, session);
+        await store.SaveAsync(f.ConversationId, 1, new ConversationState {
+            FocusVehicleId = 12, SelectedVehicle = new(12, "Honda City"),
+            ShownVehicles = [new(1, 12, 525000, "Honda City")]
+        }, default);
+        var service = new AssistantService(f.Db, session, new TestAssistantScheduler(), new MoveVN.Infrastructure.Persistence.Repositories.SupportTickets.SupportTicketRepository(f.Db));
+        var ai = new HondaBookingClient();
+        var processor = new AssistantProcessor(f.Db, session, ai, ai, ai, new FakeAssistantNotifications(),
+            NullLogger<AssistantProcessor>.Instance, contextStore: store, draftService: f.Service);
+        var first = await Reply("hondacity đi , tôi muốn đặt 8 giờ ngày mai, trả 8 giờ ngày 12/12");
+        first.Content.Should().Contain("Honda City").And.Contain(ai.PickupDay.ToString("dd/MM/yyyy") + " 08:00")
+            .And.Contain(ai.ReturnDay.ToString("dd/MM/yyyy") + " 08:00").And.Contain("Bạn tự đến nhận xe hay muốn giao xe?");
+        first.ReasonCode.Should().Be("BOOKING_PICKUP_MODE_REQUIRED");
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            var answer = await Reply("Giao ở 72 Núi Thành, Hòa Cường, Đà Nẵng.");
+            answer.ReasonCode.Should().Be("BOOKING_LOCATION_REQUIRED", answer.Content);
+            answer.Content.Should().Contain("72 Núi Thành, Hòa Cường, Đà Nẵng")
+                .And.Contain(ai.PickupDay.ToString("dd/MM/yyyy") + " 08:00")
+                .And.Contain(ai.ReturnDay.ToString("dd/MM/yyyy") + " 08:00")
+                .And.NotContain("nguồn chính sách");
+            answer.Blocks.Should().ContainSingle(block => block.Type == "addressCard");
+            answer.Actions.Should().NotContain(action => action.Type == "RequestHandoff");
+            answer.RentalPeriod!.StartAt.Should().EndWith("T08:00:00+07:00");
+        }
+        ai.Plans.Should().Be(3); // One semantic interpretation per reply; no prose generation or policy verification call.
+        var draft = await f.Service.GetAsync(f.ConversationId, 1, default);
+        draft!.Quote.Should().BeNull();
+        f.Created.Should().Be(0);
+
+        async Task<AssistantAnswer> Reply(string text)
+        {
+            var sent = await service.SendAsync(f.ConversationId, 1, new(Guid.NewGuid(), text), default);
+            await processor.ProcessMessageAsync(sent.Id, default);
+            var result = await service.GetMessageAsync(f.ConversationId, sent.Id, 1, default);
+            result.Status.Should().Be("Completed", result.ErrorCode);
+            return result.Answer!;
+        }
+    }
+
+    private sealed class HondaBookingClient : IAssistantAiClient, IAssistantTools, IAssistantRetrievalClient
+    {
+        public DateOnly PickupDay { get; } = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7).AddDays(1));
+        public DateOnly ReturnDay => PickupDay.AddDays(1);
+        public int Plans { get; private set; }
+        public Task<AssistantPlan> PlanAsync(IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct)
+        {
+            Plans++;
+            var text = history[^1].Content;
+            var values = text.StartsWith("Giao", StringComparison.Ordinal)
+                ? new Dictionary<string, string> { ["pickupMode"] = "delivery", ["pickupAddress"] = "72 Núi Thành, Hòa Cường, Đà Nẵng" }
+                : new Dictionary<string, string> { ["pickupDate"] = PickupDay.ToString("yyyy-MM-dd"), ["returnDate"] = ReturnDay.ToString("yyyy-MM-dd"),
+                    ["pickupTime"] = "08:00", ["returnTime"] = "08:00" };
+            return Task.FromResult(new AssistantPlan(text, [new("vehicles.detail", JsonSerializer.SerializeToElement(new { id = 12 }))]) {
+                Intent = "BOOKING_REQUEST", RentalUpdate = JsonSerializer.SerializeToElement(values.ToDictionary(item => item.Key,
+                    item => new { value = item.Value, evidence = text })) });
+        }
+        public Task<AssistantCompletion> CompleteAsync(AssistantGenerationRequest request, CancellationToken ct) => throw new InvalidOperationException("Booking replies should not need another model call");
+        public Task<IReadOnlyList<AssistantRetrievalHit>> RetrieveAsync(string query, CancellationToken ct) => throw new InvalidOperationException("Supplying a delivery address does not need policy retrieval");
+        public Task<AssistantToolResult> ExecuteAsync(long userId, AssistantToolCall call, CancellationToken ct) => Task.FromResult(new AssistantToolResult("vehicles.detail",
+            JsonSerializer.SerializeToElement(new { id = 12, brandName = "Honda", modelName = "City", pricePerDay = 525000 })));
+    }
+
+    [Fact]
+    public async Task A_booking_step_does_not_mark_an_inherited_policy_answer_as_verified()
+    {
+        await using var f = await Fixture.Create();
+        var answer = new AssistantAnswer("Unverified delivery terms", [new(1, 1, "Delivery", "delivery", "Delivery terms")], [], []);
+        var result = await new AssistantBookingFlowService(f.Service).ContinueAsync(answer, ChatDeliveryState(), f.ConversationId, 1, default);
+        result.Content.Should().Contain(answer.Content).And.Contain("72 Núi Thành");
+        result.PolicyVerified.Should().BeFalse();
+        result.Sources.Should().Equal(answer.Sources);
+    }
+
+    [Theory]
+    [InlineData("vi", "Nhận xe: 01/01/2070 08:00", "Địa chỉ yêu cầu giao xe: 72 Núi Thành", "Bạn tự đến nhận xe hay muốn giao xe?")]
+    [InlineData("en", "Pickup: 2070-01-01 08:00", "Requested delivery address: 72 Núi Thành", "Will you collect the vehicle or request delivery?")]
+    public async Task Application_booking_instructions_keep_the_customer_schedule_and_address_in_both_languages(string locale, string pickup, string address, string instruction)
+    {
+        await using var f = await Fixture.Create();
+        using var turn = new AssistantTurnExecution(Guid.NewGuid(), f.ConversationId, 1, Guid.NewGuid(), 1,
+            DateTime.UtcNow, DateTime.UtcNow.AddMinutes(1), 0, null, 0) { ReplyLocale = locale };
+        // Render the pickup-mode question without a draft write/active turn receipt.
+        var state = ChatDeliveryState();
+        state.BookingProgress!.PickupMode = null;
+        var result = await new AssistantBookingFlowService(f.Service).ContinueAsync(new("Booking", [], [], []), state, f.ConversationId, 1, default);
+        result.Content.Should().Contain(pickup).And.Contain(instruction);
+        result.PolicyVerified.Should().BeTrue();
+        result.QuickReplies.Should().HaveCount(2);
+        // The address branch is covered through the real draft service and final
+        // processor in the Honda transcript test; rendering itself needs no AI call.
+        var summary = AssistantBookingContinuation.Summary(ChatDeliveryState().BookingProgress!, "Honda City", locale);
+        summary.Should().Contain(pickup).And.Contain(address);
+    }
+
+    [Fact]
     public async Task Chat_delivery_keeps_the_transcript_then_quotes_only_after_the_customer_selects_coordinates()
     {
         await using var f = await Fixture.Create();
