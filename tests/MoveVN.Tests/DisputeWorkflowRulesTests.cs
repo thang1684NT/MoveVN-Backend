@@ -13,10 +13,10 @@ public class DisputeWorkflowRulesTests
     }
 
     [Fact]
-    public void DamageWindow_ClosesFortyEightHoursAfterConfirmation()
+    public void DisputeWindow_ClosesFortyEightHoursAfterConfirmation()
     {
         var confirmedAt = new DateTime(2026, 7, 14, 0, 0, 0, DateTimeKind.Utc);
-        DisputeWorkflowRules.IsDamageDisputeWindowOpen(confirmedAt.AddHours(-1), confirmedAt, confirmedAt.AddHours(48)).Should().BeTrue();
-        DisputeWorkflowRules.IsDamageDisputeWindowOpen(confirmedAt.AddHours(-1), confirmedAt, confirmedAt.AddHours(48).AddSeconds(1)).Should().BeFalse();
+        DisputeWorkflowRules.IsDisputeWindowOpen(confirmedAt, confirmedAt.AddHours(48)).Should().BeTrue();
+        DisputeWorkflowRules.IsDisputeWindowOpen(confirmedAt, confirmedAt.AddHours(48).AddTicks(1)).Should().BeFalse();
     }
 }

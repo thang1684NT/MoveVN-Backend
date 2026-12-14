@@ -26,6 +26,7 @@ public class CreateDisputeRequest
 public class ResolveDisputeRequest
 {
     public bool ContactAuthoritiesIfUnresolved { get; set; }
+    public bool RequestAdminReview { get; set; }
     public bool AgreementFailed { get; set; }
     public decimal? CompensationTotalAmount { get; set; }
     public decimal? CustomerResponsibilityPercent { get; set; }

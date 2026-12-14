@@ -28,7 +28,7 @@ public sealed class DisputePdfGenerator : IDisputePdfGenerator
     {
         "DisputeCreated" => "Mở tranh chấp", "DisputeInvestigating" => "Tiếp nhận xử lý",
         "DisputeNeedMoreEvidence" => "Yêu cầu bổ sung bằng chứng", "DisputeEvidenceSubmitted" => "Bổ sung bằng chứng",
-        "DisputeDecisionIssued" => "Ghi nhận phương án xử lý", "DisputeEscalated" => "Bàn giao cho Admin",
+        "DisputeDecisionIssued" => "Ghi nhận phương án xử lý", "DisputeReviewRequested" => "Đề nghị Admin xem xét lại", "DisputeEscalated" => "Bàn giao cho Admin",
         "DisputeResultAccepted" => "Chấp nhận phương án", "ExternalSettlementConfirmed" => "Xác nhận quyết toán",
         "DisputeAdminClosed" => "Admin đóng hồ sơ", _ => value
     };

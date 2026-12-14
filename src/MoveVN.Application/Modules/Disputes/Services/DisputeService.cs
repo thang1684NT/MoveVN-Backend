@@ -63,15 +63,20 @@ public class DisputeService : IDisputeService
         if (reportType == "Payment" && (request.PaymentScope is not ("BookingDeposit" or "PlatformCommission")
             || !await _repository.HasPlatformPaymentAsync(booking.Id, request.PaymentScope, cancellationToken)))
             throw new ValidationException(["Chỉ tiếp nhận khoản cọc booking hoặc phí đã ghi nhận qua nền tảng. Tiền thế chấp và tiền thuê còn lại do hai bên giải quyết trực tiếp."]);
-        if (reportType == "Damage")
+        if (reportType != "TrafficFine" && !pendingCheckout)
         {
-            var checkOut = await _repository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken)
-                ?? throw new ValidationException(["Tranh chấp hư hại xe cần có biên bản trả xe."]);
-            var completionAnchor = booking.CompletedAt ?? booking.ReturnedAt ?? checkOut.CreatedAt;
-            if (!pendingCheckout && !DisputeWorkflowRules.IsDamageDisputeWindowOpen(checkOut.CreatedAt, completionAnchor, now))
+            var completedAt = booking.CompletedAt ?? booking.ReturnedAt;
+            if (reportType == "Damage" || !completedAt.HasValue)
             {
-                throw new ValidationException(["Đã quá 48 giờ kể từ khi hoàn tất trả xe, không thể tạo tranh chấp hư hại."]);
+                var checkOut = await _repository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken);
+                if (reportType == "Damage" && checkOut is null)
+                    throw new ValidationException(["Tranh chấp hư hại xe cần có biên bản trả xe."]);
+                completedAt ??= checkOut?.CreatedAt;
             }
+            if (!completedAt.HasValue)
+                throw new ValidationException(["Không xác định được thời điểm hoàn tất trả xe để kiểm tra hạn tạo tranh chấp."]);
+            if (!DisputeWorkflowRules.IsDisputeWindowOpen(completedAt.Value, now))
+                throw new ValidationException(["Chỉ có thể tạo tranh chấp trong vòng 48 giờ kể từ khi hoàn tất trả xe, trừ phạt nguội."]);
         }
         var report = new Report
         {
@@ -346,12 +351,22 @@ public class DisputeService : IDisputeService
         var dispute = await GetMutableOrThrowAsync(id, cancellationToken);
         EnsureNotResolved(dispute);
         EnsureFresh(dispute, request.UpdatedAt);
-        if (dispute.AdminManaged || dispute.EscalatedAt.HasValue) throw new ValidationException(["Hồ sơ này do Admin xử lý."]);
+        var review = request.RequestAdminReview;
+        if (review != DisputeHandlingRules.IsAdminManaged(dispute))
+            throw new ValidationException(["Vui lòng kiểm tra lại người phụ trách hồ sơ trước khi gửi phản hồi."]);
+        if (review && (actorRole is not ("Customer" or "Owner") || !request.UpdatedAt.HasValue))
+            throw new ValidationException(["Chỉ khách thuê và chủ xe được phản hồi phương án hiện tại của Admin."]);
         EnsureStatus(dispute, ["Open", "Investigating", "NeedMoreEvidence", "DecisionIssued"], "Không thể chuyển Admin ở trạng thái hiện tại.");
         var booking = await _repository.GetBookingByIdAsync(dispute.BookingId, cancellationToken)
             ?? throw new NotFoundException("Booking not found.");
         if (actorRole != "Staff" && booking.CustomerId != staffId && booking.OwnerId != staffId)
             throw new AppException(ErrorCode.FORBIDDEN);
+        if (review)
+        {
+            await EnsureNotTrafficFineAsync(dispute, cancellationToken);
+            if (booking.CustomerId == staffId ? dispute.CustomerAccepted : dispute.OwnerAccepted)
+                throw new ValidationException(["Bạn đã đồng ý với phương án này."]);
+        }
         if (actorRole == "Staff") DisputeHandlingRules.EnsureHandler(dispute, staffId, actorRole);
         var report = dispute.ReportId.HasValue ? await _repository.GetReportByIdAsync(dispute.ReportId.Value, cancellationToken) : null;
         if (dispute.IsTrafficFine || report?.ReportType == "TrafficFine")
@@ -371,21 +386,25 @@ public class DisputeService : IDisputeService
         }
         var reason = RequireText(request.Resolution, "Vui lòng nhập lý do chuyển Admin.");
         var oldStatus = dispute.Status;
-        dispute.Status = "Escalated";
+        dispute.Status = review ? "Investigating" : "Escalated";
         dispute.AdminManaged = true;
-        dispute.EscalatedBy = staffId;
-        dispute.EscalatedAt = DateTime.UtcNow;
+        if (!review)
+        {
+            dispute.EscalatedBy = staffId;
+            dispute.EscalatedAt = DateTime.UtcNow;
+        }
         dispute.UpdatedAt = DateTime.UtcNow;
         await _repository.ExecuteInTransactionAsync(async ct =>
         {
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);
-            await AddAuditAsync(id, staffId, actorRole, "DisputeEscalated", oldStatus, reason, ct);
+            await AddAuditAsync(id, staffId, actorRole, review ? "DisputeReviewRequested" : "DisputeEscalated", oldStatus, reason, ct);
         }, cancellationToken);
         await NotifyAdminsAsync(dispute, "Tranh chấp cần Admin xử lý", reason, cancellationToken);
-        await NotifyParticipantsAsync(dispute, "Tranh chấp đã chuyển Admin", reason, cancellationToken);
+        var title = review ? "Đề nghị Admin xem xét lại phương án" : "Tranh chấp đã chuyển Admin";
+        await NotifyParticipantsAsync(dispute, title, reason, cancellationToken);
         if (dispute.AssignedStaffId is long assignedStaff && assignedStaff != staffId)
-            await NotifyUserAsync(assignedStaff, dispute, "Tranh chấp đã chuyển Admin", reason, "staff", cancellationToken);
+            await NotifyUserAsync(assignedStaff, dispute, title, reason, "staff", cancellationToken);
         return await GetDetailOrThrowAsync(id, cancellationToken);
     }
 
