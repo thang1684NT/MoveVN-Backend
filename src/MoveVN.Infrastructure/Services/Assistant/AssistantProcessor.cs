@@ -213,6 +213,26 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                     answer = await new AssistantBookingFlowService(draftService)
                         .ContinueAddressAsync(currentDraft!, state, conversationId, receipt.ActorId, token);
                 }
+                if (answer == null && draftService != null
+                    && AssistantRentalTurn.TryPickupMode(state, snapshot.Content, messageId, receipt.TurnSequence, receipt.AcceptedAt))
+                {
+                    stage = "RentalForm";
+                    execution.BookingRequested = true;
+                    await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
+                    answer = AssistantBookingContinuation.FormAnswer(state, execution.ReplyLocale);
+                    answerSource = "rental_form";
+                }
+                if (answer == null)
+                {
+                    stage = "VehicleLicense";
+                    answer = await AssistantVehicleLicense.TryAnswerAsync(state, snapshot.Content, tools, receipt.ActorId, execution.ReplyLocale, token);
+                    if (answer != null)
+                    {
+                        state.LastIntent = "VEHICLE_LICENSE";
+                        execution.BookingRequested = false;
+                        answerSource = "catalog";
+                    }
+                }
                 // Natural date/time replies must reach the semantic planner/NLU. The
                 // old booking shortcut reparsed them before the model could see them.
                 if (answer == null && state.FocusVehicleId is > 0 && AssistantVehicleOverview.IsOverview(snapshot.Content))
@@ -295,139 +315,148 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                         && AssistantConversationObligations.PolicyQuery(state) is { } pendingPolicy)
                         plan = plan with { PolicyQuery = string.IsNullOrWhiteSpace(plan.PolicyQuery) ? pendingPolicy
                             : plan.PolicyQuery[..Math.Min(plan.PolicyQuery.Length, 1200)] + " " + pendingPolicy[..Math.Min(pendingPolicy.Length, 799)] };
-                    cacheablePolicyTurn = plan.Tools is { Count: 0 } && plan.Intent is not ("CLARIFICATION" or "GENERAL_ADVICE");
-                    state.LastIntent = plan.Intent ?? plan.Tools.FirstOrDefault()?.Name;
-                    receipt.WorkClass = plan.Tools.Count > 1 || plan.Tools.Count > 0 && plan.PolicyQuery != null ? "complex" : "business";
-                    execution.WorkClass = receipt.WorkClass;
-                    stage = "Retrieval";
-                    IReadOnlyList<AssistantRetrievalHit> hits = [];
-                    var retrievalFailed = false;
-                    using (var lookupBudget = execution.Budget(token, 6, 18))
+                    if (AssistantRentalTurn.CanRender(state, plan, messageId))
                     {
-                        try
-                        {
-                            if (plan.PolicyQuery != null || plan.Tools.Count == 0 && plan.Intent is not ("CLARIFICATION" or "GENERAL_ADVICE"))
-                                hits = await retrieval.RetrieveAsync(plan.PolicyQuery ?? plan.Query, lookupBudget.Token);
-                        }
-                        catch (AssistantProviderException ex) when (ex.Code is not ("AI_INVALID_SOURCE" or "AI_POLICY_CONFLICT"))
-                        { retrievalFailed = true; }
+                        state.LastIntent = "BOOKING_REQUEST";
+                        answer = AssistantBookingContinuation.FormAnswer(state, execution.ReplyLocale);
+                        answerSource = "rental_form";
                     }
-                    if (hits == null || hits.Count > 6) throw new AssistantProviderException("AI_INVALID_RESPONSE");
-                    var sources = await VerifySourcesAsync(hits, token);
-                    var results = new List<AssistantToolResult>();
-                    if (retrievalFailed && plan.Tools.Count < 3) results.Add(Unavailable("policies.lookup"));
-                    stage = "Tools";
-                    foreach (var tool in plan.Tools)
+                    if (answer == null)
                     {
-                        var call = tool;
-                        if (tool.Name == "vehicles.search" && tool.Arguments.ValueKind == JsonValueKind.Object)
+                        cacheablePolicyTurn = plan.Tools is { Count: 0 } && plan.Intent is not ("CLARIFICATION" or "GENERAL_ADVICE");
+                        state.LastIntent = plan.Intent ?? plan.Tools.FirstOrDefault()?.Name;
+                        receipt.WorkClass = plan.Tools.Count > 1 || plan.Tools.Count > 0 && plan.PolicyQuery != null ? "complex" : "business";
+                        execution.WorkClass = receipt.WorkClass;
+                        stage = "Retrieval";
+                        IReadOnlyList<AssistantRetrievalHit> hits = [];
+                        var retrievalFailed = false;
+                        using (var lookupBudget = execution.Budget(token, 6, 18))
                         {
-                            var beforeFilters = AssistantBookingFlowService.QuoteFilters(state);
-                            AssistantStateReducer.Apply(state, System.Text.Json.Nodes.JsonNode.Parse(tool.Arguments.GetRawText())!.AsObject(),
-                                snapshot.Content, messageId, receipt.TurnSequence, acceptedAt: receipt.AcceptedAt);
-                            AssistantSearchContext.Prepare(state, plan.Query, snapshot.Content, messageId);
-                            AssistantConversationObligations.ResolveEvidencedFields(state, messageId);
-                            if (beforeFilters != AssistantBookingFlowService.QuoteFilters(state) && draftService != null)
-                                await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
-                            call = tool with { Arguments = LegacySearchFilters(state) };
+                            try
+                            {
+                                if (plan.PolicyQuery != null || plan.Tools.Count == 0 && plan.Intent is not ("CLARIFICATION" or "GENERAL_ADVICE"))
+                                    hits = await retrieval.RetrieveAsync(plan.PolicyQuery ?? plan.Query, lookupBudget.Token);
+                            }
+                            catch (AssistantProviderException ex) when (ex.Code is not ("AI_INVALID_SOURCE" or "AI_POLICY_CONFLICT"))
+                            { retrievalFailed = true; }
                         }
-                        if (tool.Name == "vehicles.search" && AssistantConversationObligations.SearchNeedsClarification(state))
+                        if (hits == null || hits.Count > 6) throw new AssistantProviderException("AI_INVALID_RESPONSE");
+                        var sources = await VerifySourcesAsync(hits, token);
+                        var results = new List<AssistantToolResult>();
+                        if (retrievalFailed && plan.Tools.Count < 3) results.Add(Unavailable("policies.lookup"));
+                        stage = "Tools";
+                        foreach (var tool in plan.Tools)
                         {
-                            results.Add(new(tool.Name, JsonSerializer.SerializeToElement(new { lookupStatus = "clarification_required", availabilityChecked = false, items = Array.Empty<object>() })));
-                            continue;
+                            var call = tool;
+                            if (tool.Name == "vehicles.search" && tool.Arguments.ValueKind == JsonValueKind.Object)
+                            {
+                                var beforeFilters = AssistantBookingFlowService.QuoteFilters(state);
+                                AssistantStateReducer.Apply(state, System.Text.Json.Nodes.JsonNode.Parse(tool.Arguments.GetRawText())!.AsObject(),
+                                    snapshot.Content, messageId, receipt.TurnSequence, acceptedAt: receipt.AcceptedAt);
+                                AssistantSearchContext.Prepare(state, plan.Query, snapshot.Content, messageId);
+                                AssistantConversationObligations.ResolveEvidencedFields(state, messageId);
+                                if (beforeFilters != AssistantBookingFlowService.QuoteFilters(state) && draftService != null)
+                                    await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
+                                call = tool with { Arguments = LegacySearchFilters(state) };
+                            }
+                            if (tool.Name == "vehicles.search" && AssistantConversationObligations.SearchNeedsClarification(state))
+                            {
+                                results.Add(new(tool.Name, JsonSerializer.SerializeToElement(new { lookupStatus = "clarification_required", availabilityChecked = false, items = Array.Empty<object>() })));
+                                continue;
+                            }
+                            using var toolBudget = execution.Budget(token, 20, 18);
+                            try
+                            {
+                                var result = await tools.ExecuteAsync(receipt.ActorId, call, toolBudget.Token);
+                                results.Add(result);
+                                FoldPipelineReferences(state, result);
+                                if (result.Name == "vehicles.detail") AssistantVehicleSelection.ObserveDetail(state, result.Data, snapshot.Content);
+                            }
+                            catch (AssistantProviderException ex) when (ex.Code is not ("AI_INVALID_TOOL" or "AI_INVALID_SOURCE" or "AI_POLICY_CONFLICT")) { results.Add(Unavailable(tool.Name)); }
+                            catch (OperationCanceledException) when (!token.IsCancellationRequested) { results.Add(Unavailable(tool.Name)); }
+                            catch (HttpRequestException) { results.Add(Unavailable(tool.Name)); }
+                            catch (ValidationException ex)
+                            {
+                                results.Add(new(tool.Name, JsonSerializer.SerializeToElement(new {
+                                    lookupStatus = "clarification_required", availabilityChecked = false, items = Array.Empty<object>(),
+                                    clarificationQuestion = ex.Errors.FirstOrDefault() ?? "Bạn nói rõ điều kiện tìm xe giúp mình nhé?" })));
+                            }
+                            catch (AppException) { results.Add(Unavailable(tool.Name)); }
                         }
-                        using var toolBudget = execution.Budget(token, 20, 18);
-                        try
+                        if (contextStore != null) await contextStore.SaveAsync(conversationId, receipt.ActorId, state, token);
+                        var invalidFilter = results.FirstOrDefault(result => result.Data.ValueKind == JsonValueKind.Object
+                            && result.Data.TryGetProperty("lookupStatus", out var lookup) && lookup.GetString() == "clarification_required"
+                            && result.Data.TryGetProperty("clarificationQuestion", out _));
+                        if (invalidFilter != null)
+                            answer = new(invalidFilter.Data.GetProperty("clarificationQuestion").GetString()!, [], [], []) { Outcome = "clarification", ReasonCode = "CLARIFY_FILTER" };
+                        else if (sources.Count == 0 && plan.Tools.Any(t => t.Name == "vehicles.search") && AssistantConversationObligations.SearchNeedsClarification(state))
+                            answer = new(AssistantLanguage.Pick("Mình cần làm rõ điều kiện tìm kiếm trước khi tìm xe tiếp.", "I need to clarify the search requirements before searching again."), [], [], []) { Outcome = "clarification" };
+                        else if (sources.Count == 0 && results.Count > 0 && results.All(AssistantEvidenceGuard.LookupUnavailable)) answer = Partial(results, sources);
+                        else if ((SelectedVehicleAnswer(plan, results, sources, FormPeriod(plan.RentalPeriod, history), state, snapshot.Content, receipt.AcceptedAt) ?? CatalogAnswer(plan, results, sources)) is { } catalogAnswer) answer = catalogAnswer;
+                        else if (execution.RemainingMs < 8000) answer = Partial(results, sources);
+                        else
                         {
-                            var result = await tools.ExecuteAsync(receipt.ActorId, call, toolBudget.Token);
-                            results.Add(result);
-                            FoldPipelineReferences(state, result);
-                            if (result.Name == "vehicles.detail") AssistantVehicleSelection.ObserveDetail(state, result.Data, snapshot.Content);
+                            stage = "Completion";
+                            AssistantCompletion? completion = null;
+                            try
+                            {
+                                using var finalBudget = execution.Budget(token, 10, 8);
+                                completion = await ai.CompleteAsync(new(history, sources, results), finalBudget.Token);
+                            }
+                            catch (AssistantProviderException ex) when (ex.Code is "AI_TIMEOUT" or "AI_RATE_LIMITED" or "AI_PROVIDER_ERROR" or "AI_UNAVAILABLE" or "AI_INVALID_KEY"
+                                or "AI_INVALID_RESPONSE" or "AI_REQUEST_REJECTED" or "AI_INPUT_TOO_LARGE" or "AI_CALL_BUDGET_EXCEEDED")
+                            {
+                                await VerifySourcesAsync(hits, token);
+                                answer = Partial(results, sources);
+                                degradationReason = ex.Code;
+                            }
+                            catch (OperationCanceledException) when (!token.IsCancellationRequested)
+                            {
+                                await VerifySourcesAsync(hits, token);
+                                answer = Partial(results, sources);
+                                degradationReason = "AI_TIMEOUT";
+                            }
+                            if (completion != null)
+                            {
+                            stage = "Validation";
+                            if (string.IsNullOrWhiteSpace(completion.Content) || completion.Content.Length > 8000 || completion.Sources == null
+                                || completion.Sources.Any(x => x == null || !sources.Any(s => s.Id == x.Id && s.Version == x.Version)))
+                                throw new AssistantProviderException("AI_INVALID_RESPONSE");
+                            if (sources.Count > 0 && completion.Sources.Count == 0 && !IsClarification(completion.Content, history))
+                                throw new AssistantProviderException("AI_MISSING_SOURCES");
+                            if (sources.Count == 0 && results.Count == 0 && plan.Intent != "GENERAL_ADVICE"
+                                && !completion.SafeRefusal && !IsClarification(completion.Content, history))
+                                throw new AssistantProviderException("AI_NO_EVIDENCE");
+                            sources = await VerifySourcesAsync(hits, token);
+                            var actions = results.SelectMany(Actions).ToList();
+                            if (completion.SuggestHandoff) actions.Add(new("RequestHandoff"));
+                            answer = new(completion.Content.Trim(), sources.Where(s => completion.Sources.Any(x => x.Id == s.Id && x.Version == s.Version)).ToList(),
+                                results, actions) { Outcome = IsClarification(completion.Content, history) ? "clarification" : retrievalFailed ? "partial" : "answered", BusinessEvidence = results };
+                            if (completion.SafeRefusal)
+                                answer = answer with { Outcome = "partial", ReasonCode = "POLICY_UNVERIFIED", PolicyVerified = true };
+                            if (answer.Outcome != "clarification" && !completion.SafeRefusal)
+                            {
+                                var reused = AssistantVerificationReceipt.Matches(completion.VerificationDigest, answer.Content, answer.Sources, snapshot.Content);
+                                if (!reused && !await AssistantEvidenceGuard.VerifyAsync(ai, null, answer.Content, answer.Sources, token, answer.Sources.Count > 0))
+                                    answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, results);
+                                else if (answer.Sources.Count > 0)
+                                    answer = answer with { VerificationDigest = AssistantVerificationReceipt.Create(answer.Content, answer.Sources, snapshot.Content) };
+                                logger.LogInformation("Assistant verification {Mode} for turn {TurnId}", reused ? "reused" : "checked", messageId);
+                            }
+                            answer = answer with { PolicyVerified = true };
+                            answer = AssistantBusinessNarrativeGuard.Apply(answer, results);
+                            }
                         }
-                        catch (AssistantProviderException ex) when (ex.Code is not ("AI_INVALID_TOOL" or "AI_INVALID_SOURCE" or "AI_POLICY_CONFLICT")) { results.Add(Unavailable(tool.Name)); }
-                        catch (OperationCanceledException) when (!token.IsCancellationRequested) { results.Add(Unavailable(tool.Name)); }
-                        catch (HttpRequestException) { results.Add(Unavailable(tool.Name)); }
-                        catch (ValidationException ex)
+                        if (answer != null && answer.ReasonCode is not ("BOOKING_DETAILS_REQUIRED" or "BOOKING_READY"))
                         {
-                            results.Add(new(tool.Name, JsonSerializer.SerializeToElement(new {
-                                lookupStatus = "clarification_required", availabilityChecked = false, items = Array.Empty<object>(),
-                                clarificationQuestion = ex.Errors.FirstOrDefault() ?? "Bạn nói rõ điều kiện tìm xe giúp mình nhé?" })));
+                            var currentPeriod = state.BookingProgress is { Issue: null } rental
+                                ? AssistantBookingContinuation.ProgressPeriod(rental) : FormPeriod(plan.RentalPeriod, history);
+                            answer = answer with { RentalPeriod = currentPeriod == null ? (state.BookingProgress == null ? knownFormPeriod : null)
+                                : new(currentPeriod.StartAt ?? knownFormPeriod?.StartAt, currentPeriod.EndAt ?? knownFormPeriod?.EndAt) };
                         }
-                        catch (AppException) { results.Add(Unavailable(tool.Name)); }
+                        if (selectionBeforePlan != state.SelectedVehicle?.Id && draftService != null)
+                            await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
                     }
-                    if (contextStore != null) await contextStore.SaveAsync(conversationId, receipt.ActorId, state, token);
-                    var invalidFilter = results.FirstOrDefault(result => result.Data.ValueKind == JsonValueKind.Object
-                        && result.Data.TryGetProperty("lookupStatus", out var lookup) && lookup.GetString() == "clarification_required"
-                        && result.Data.TryGetProperty("clarificationQuestion", out _));
-                    if (invalidFilter != null)
-                        answer = new(invalidFilter.Data.GetProperty("clarificationQuestion").GetString()!, [], [], []) { Outcome = "clarification", ReasonCode = "CLARIFY_FILTER" };
-                    else if (sources.Count == 0 && plan.Tools.Any(t => t.Name == "vehicles.search") && AssistantConversationObligations.SearchNeedsClarification(state))
-                        answer = new(AssistantLanguage.Pick("Mình cần làm rõ điều kiện tìm kiếm trước khi tìm xe tiếp.", "I need to clarify the search requirements before searching again."), [], [], []) { Outcome = "clarification" };
-                    else if (sources.Count == 0 && results.Count > 0 && results.All(AssistantEvidenceGuard.LookupUnavailable)) answer = Partial(results, sources);
-                    else if ((SelectedVehicleAnswer(plan, results, sources, FormPeriod(plan.RentalPeriod, history), state, snapshot.Content, receipt.AcceptedAt) ?? CatalogAnswer(plan, results, sources)) is { } catalogAnswer) answer = catalogAnswer;
-                    else if (execution.RemainingMs < 8000) answer = Partial(results, sources);
-                    else
-                    {
-                        stage = "Completion";
-                        AssistantCompletion? completion = null;
-                        try
-                        {
-                            using var finalBudget = execution.Budget(token, 10, 8);
-                            completion = await ai.CompleteAsync(new(history, sources, results), finalBudget.Token);
-                        }
-                        catch (AssistantProviderException ex) when (ex.Code is "AI_TIMEOUT" or "AI_RATE_LIMITED" or "AI_PROVIDER_ERROR" or "AI_UNAVAILABLE" or "AI_INVALID_KEY"
-                            or "AI_INVALID_RESPONSE" or "AI_REQUEST_REJECTED" or "AI_INPUT_TOO_LARGE" or "AI_CALL_BUDGET_EXCEEDED")
-                        {
-                            await VerifySourcesAsync(hits, token);
-                            answer = Partial(results, sources);
-                            degradationReason = ex.Code;
-                        }
-                        catch (OperationCanceledException) when (!token.IsCancellationRequested)
-                        {
-                            await VerifySourcesAsync(hits, token);
-                            answer = Partial(results, sources);
-                            degradationReason = "AI_TIMEOUT";
-                        }
-                        if (completion != null)
-                        {
-                        stage = "Validation";
-                        if (string.IsNullOrWhiteSpace(completion.Content) || completion.Content.Length > 8000 || completion.Sources == null
-                            || completion.Sources.Any(x => x == null || !sources.Any(s => s.Id == x.Id && s.Version == x.Version)))
-                            throw new AssistantProviderException("AI_INVALID_RESPONSE");
-                        if (sources.Count > 0 && completion.Sources.Count == 0 && !IsClarification(completion.Content, history))
-                            throw new AssistantProviderException("AI_MISSING_SOURCES");
-                        if (sources.Count == 0 && results.Count == 0 && plan.Intent != "GENERAL_ADVICE"
-                            && !completion.SafeRefusal && !IsClarification(completion.Content, history))
-                            throw new AssistantProviderException("AI_NO_EVIDENCE");
-                        sources = await VerifySourcesAsync(hits, token);
-                        var actions = results.SelectMany(Actions).ToList();
-                        if (completion.SuggestHandoff) actions.Add(new("RequestHandoff"));
-                        answer = new(completion.Content.Trim(), sources.Where(s => completion.Sources.Any(x => x.Id == s.Id && x.Version == s.Version)).ToList(),
-                            results, actions) { Outcome = IsClarification(completion.Content, history) ? "clarification" : retrievalFailed ? "partial" : "answered", BusinessEvidence = results };
-                        if (completion.SafeRefusal)
-                            answer = answer with { Outcome = "partial", ReasonCode = "POLICY_UNVERIFIED", PolicyVerified = true };
-                        if (answer.Outcome != "clarification" && !completion.SafeRefusal)
-                        {
-                            var reused = AssistantVerificationReceipt.Matches(completion.VerificationDigest, answer.Content, answer.Sources, snapshot.Content);
-                            if (!reused && !await AssistantEvidenceGuard.VerifyAsync(ai, null, answer.Content, answer.Sources, token, answer.Sources.Count > 0))
-                                answer = AssistantEvidenceGuard.VerifiedExcerpts(answer.Sources, results);
-                            else if (answer.Sources.Count > 0)
-                                answer = answer with { VerificationDigest = AssistantVerificationReceipt.Create(answer.Content, answer.Sources, snapshot.Content) };
-                            logger.LogInformation("Assistant verification {Mode} for turn {TurnId}", reused ? "reused" : "checked", messageId);
-                        }
-                        answer = answer with { PolicyVerified = true };
-                        answer = AssistantBusinessNarrativeGuard.Apply(answer, results);
-                        }
-                    }
-                    if (answer != null && answer.ReasonCode is not ("BOOKING_DETAILS_REQUIRED" or "BOOKING_READY"))
-                    {
-                        var currentPeriod = state.BookingProgress is { Issue: null } rental
-                            ? AssistantBookingContinuation.ProgressPeriod(rental) : FormPeriod(plan.RentalPeriod, history);
-                        answer = answer with { RentalPeriod = currentPeriod == null ? (state.BookingProgress == null ? knownFormPeriod : null)
-                            : new(currentPeriod.StartAt ?? knownFormPeriod?.StartAt, currentPeriod.EndAt ?? knownFormPeriod?.EndAt) };
-                    }
-                    if (selectionBeforePlan != state.SelectedVehicle?.Id && draftService != null)
-                        await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
                 }
                 if (answer != null && execution.BookingRequested && draftService != null
                     && execution.StateContext is ConversationState bookingState)
@@ -668,13 +697,8 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             return new(overview, [], results, results.SelectMany(Actions).ToList())
                 { Outcome = "answered", BusinessEvidence = results };
         }
-        if (plan.Intent == "VEHICLE_LICENSE" && results.Count == 1 && results[0].Name == "vehicles.detail"
-            && results[0].Data.TryGetProperty("requiredLicenseClassCode", out var requiredClass)
-            && requiredClass.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(requiredClass.GetString()))
-            return new(AssistantLanguage.Pick(
-                $"Hạng GPLX yêu cầu trong cấu hình của xe này là {requiredClass.GetString()}. Hệ thống sẽ kiểm tra bằng lái tương thích khi bạn đặt xe.",
-                $"This vehicle's configured required licence class is {requiredClass.GetString()}. Licence compatibility is checked when you book."),
-                [], results, results.SelectMany(Actions).ToList()) { Outcome = "answered", PolicyVerified = true, BusinessEvidence = results };
+        if (plan.Intent == "VEHICLE_LICENSE" && plan.PolicyQuery == null && sources.Count == 0 && results.Count == 1)
+            return AssistantVehicleLicense.Render(results[0], AssistantLanguage.Current);
         if (!AssistantVehicleSelection.ShouldQuote(plan) || plan.PolicyQuery != null
             || sources.Count != 0 || results.Count != 1 || results[0].Name != "vehicles.detail") return null;
         var data = results[0].Data;

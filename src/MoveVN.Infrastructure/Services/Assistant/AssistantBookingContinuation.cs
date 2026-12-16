@@ -307,12 +307,25 @@ public static class AssistantBookingContinuation
         string? Field(string name) => data.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         var name = AssistantVehicleOverview.Name(Field("brandName"), Field("modelName"), Field("variantName"));
         if (name.Length == 0) name = locale == "en" ? "this vehicle" : "xe này";
-        var en = locale == "en";
         if (progress == null)
         {
             progress = new() { VehicleId = data.GetProperty("id").GetInt64() };
             if (period != null) MergePeriod(progress, period);
         }
+        var answer = Describe(progress, name, locale, continued);
+        // Intermediate slot replies need no repeated catalog card.
+        var cardData = System.Text.Json.Nodes.JsonNode.Parse(data.GetRawText())!.AsObject();
+        cardData.Remove("description"); cardData.Remove("features");
+        var card = detail with { Data = JsonSerializer.SerializeToElement(cardData) };
+        return answer with { Cards = continued && answer.ReasonCode != "BOOKING_READY" ? [] : [card], BusinessEvidence = [detail] };
+    }
+
+    internal static AssistantAnswer FormAnswer(ConversationState state, string locale) =>
+        Describe(state.BookingProgress!, state.SelectedVehicle!.Name, locale, true);
+
+    private static AssistantAnswer Describe(AssistantBookingProgress progress, string name, string locale, bool continued)
+    {
+        var en = locale == "en";
         var field = PendingField(progress);
         var complete = field == "ready" && progress.Issue == null;
         var question = field switch {
@@ -332,13 +345,9 @@ public static class AssistantBookingContinuation
         var next = en ? "Use Quick booking to review these details, check availability and get a quote before confirming."
             : "Bạn bấm Đặt xe nhanh để kiểm tra lịch trống và báo giá theo lịch này trước khi xác nhận nhé.";
         var content = summary + "\n\n" + issue + (complete ? next : question + (!continued ? "\n\n" + next : ""));
-        // Keep the booking card compact; the owner description and features were
-        // already shown during vehicle discovery. Intermediate slot replies need no repeated card.
-        var cardData = System.Text.Json.Nodes.JsonNode.Parse(data.GetRawText())!.AsObject();
-        cardData.Remove("description"); cardData.Remove("features");
-        var card = detail with { Data = JsonSerializer.SerializeToElement(cardData) };
-        return new(content, [], continued && !complete ? [] : [card], [])
-            { Outcome = complete ? "answered" : "clarification", ReasonCode = complete ? "BOOKING_READY" : "BOOKING_DETAILS_REQUIRED", RentalPeriod = ProgressPeriod(progress), BusinessEvidence = [detail] };
+        return new(content, [], [], []) { Outcome = complete ? "answered" : "clarification",
+            ReasonCode = complete ? "BOOKING_READY" : "BOOKING_DETAILS_REQUIRED",
+            RentalPeriod = ProgressPeriod(progress), PolicyVerified = true };
     }
 
     // Customer requirements, not a claim that availability, delivery or a booking is confirmed.
