@@ -14,7 +14,8 @@ using MoveVN.Application.Modules.Vehicles.Services;
 
 namespace MoveVN.Infrastructure.Services.Assistant;
 
-public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IPublicVehicleService vehicles) : IAssistantTools
+public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IPublicVehicleService vehicles,
+    IAssistantModelResolver? models = null) : IAssistantTools
 {
     public async Task<AssistantToolResult> ExecuteAsync(long userId, AssistantToolCall call, CancellationToken ct)
     {
@@ -130,12 +131,8 @@ public sealed class AssistantTools(AppDbContext db, IBookingService bookings, IP
                     Transmission = Text(call.Arguments, "transmission"), FuelType = Text(call.Arguments, "fuelType"),
                     District = Text(call.Arguments, "district"), BodyType = Text(call.Arguments, "bodyType") };
                 var keyword = Text(call.Arguments, "keyword") ?? "";
-                var semanticQuery = AssistantSearchContext.Query(AssistantTurnExecution.Current?.StateContext as ConversationState,
-                    keyword, AssistantTurnExecution.Current?.LatestMessage ?? "");
-                var search = await vehicles.SearchWithAiAsync(new PublicVehicleAiSearchRequest {
-                    Query = keyword, SemanticQuery = semanticQuery.Length > 0 ? semanticQuery : null,
-                    CurrentFilters = filters, FiltersAreAuthoritative = true,
-                    Page = (int)searchPage, PageSize = 5, SortBy = sort }, ct);
+                var request = await AssistantSearchContext.RequestAsync(models, filters, keyword, (int)searchPage, sort, ct);
+                var search = await vehicles.SearchWithAiAsync(request, ct);
                 var items = search.Result.Items.Take(5).ToList();
                 var isEnglish = AssistantLanguage.Current == "en";
                 var featureNames = new Dictionary<long, List<string>>();

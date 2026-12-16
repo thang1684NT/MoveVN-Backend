@@ -27,6 +27,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         var role = roles.Contains("Customer") ? "Customer" : roles.Contains("Owner") ? "Owner" : "Provider";
         var scratch = new List<AgentScratch>();
         var cache = new Dictionary<string, ToolEnvelope>();
+        var browsing = false;
         JsonObject? hardConstraints = null;
         AgentStep? final = null;
         var finalUnavailable = false;
@@ -67,8 +68,14 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
             var readCalls = step.Calls.Where(x => !ToolRegistry.IsMutation(x.Name))
                 .GroupBy(x => x.Name == "vehicles.search" ? x.Name : x.Id).Select(x => x.First()).ToList();
             var search = readCalls.FirstOrDefault(x => x.Name == "vehicles.search");
+            if (search != null && !browsing)
+            {
+                browsing = true;
+                schemas = schemas.Where(tool => !AssistantVehicleSelection.RequiresChoiceAfterSearch(tool.Name)).ToList();
+            }
             if (search != null && AssistantTurnExecution.Current is { } activeTurn)
             {
+                activeTurn.BookingRequested = false;
                 AssistantStateReducer.Apply(state, JsonNode.Parse(search.Args.GetRawText())!.AsObject(), activeTurn.LatestMessage,
                     activeTurn.MessageId, activeTurn.TurnSequence, acceptedAt: activeTurn.AcceptedAt);
                 AssistantConversationObligations.ResolveEvidencedFields(state, activeTurn.MessageId);
@@ -144,7 +151,7 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         var cards = scratch.Where(x => x.Result.Ok && (x.Tool.StartsWith("vehicles.") || x.Tool.StartsWith("bookings.") || x.Tool == "promotions.list"))
             .GroupBy(x => x.Tool).Select(x => x.Last()).Select(x => new AssistantToolResult(x.Tool, x.Result.Data)).ToList();
         var blocks = Blocks(scratch);
-        var draft = await drafts.GetAsync(conversationId, userId, ct);
+        var draft = browsing ? null : await drafts.GetAsync(conversationId, userId, ct);
         var quick = QuickReplies(draft, state);
         var disclosures = scratch.Where(x => x.Tool == "vehicles.search" && x.Result.Relaxations.Count > 0).LastOrDefault();
         var content = rendered.Content;
@@ -196,12 +203,14 @@ public sealed class AgentOrchestrator(AppDbContext db, AssistantDocumentSession 
         }
         async Task<AgentScratch> ExecuteAsync(AgentCall call, int step, CancellationToken cancellation)
         {
+            // Same-step calls are already in the model response when the schemas change.
+            if (browsing && AssistantVehicleSelection.RequiresChoiceAfterSearch(call.Name))
+                return new(call.Id, call.Name, call.Args, ToolEnvelope.Error("Ask the customer to choose a vehicle before changing or quoting a draft."));
             if (call.Name == "vehicles.search" && AssistantTurnExecution.Current != null)
             {
                 var allowed = ToolRegistry.Schemas(role).Single(x => x.Name == "vehicles.search").Parameters.GetProperty("properties");
                 var safe = new JsonObject(AssistantConversationObligations.SearchFilters(state).Where(x => allowed.TryGetProperty(x.Key, out _))
                     .Select(x => new KeyValuePair<string, JsonNode?>(x.Key, x.Value?.DeepClone())));
-                if (call.Args.TryGetProperty("page", out var page) && page.TryGetInt32(out var pageNumber)) safe["page"] = Math.Clamp(pageNumber, 1, 50);
                 call = call with { Args = JsonSerializer.SerializeToElement(safe, AgentJson.Options) };
             }
             if (call.Name == "vehicles.search" && hardConstraints != null && call.Args.ValueKind == JsonValueKind.Object)

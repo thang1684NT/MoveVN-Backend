@@ -4,16 +4,17 @@ using Microsoft.AspNetCore.RateLimiting;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Assistant;
 using MoveVN.Application.Modules.Auth.Interfaces;
-using MoveVN.Infrastructure.Services.Assistant;
 
 namespace MoveVN.Api.Controllers;
 
 [Authorize(Roles = "Customer")]
 [Route("api/assistant")]
-public sealed class AssistantDraftController(BookingDraftService drafts, ConversationContextStore state, ICurrentUserContext user) : BaseApiController
+public sealed class AssistantDraftController(IAssistantDraftService drafts, IAssistantConversationStateReader state,
+    ICurrentUserContext user) : BaseApiController
 {
     [HttpGet("conversations/{id:guid}/draft")]
-    public async Task<ActionResult<ApiResponse<DraftResponse?>>> Get(Guid id, CancellationToken ct) => Success(await drafts.GetAsync(id, user.UserId!.Value, ct));
+    public async Task<ActionResult<ApiResponse<DraftResponse?>>> Get(Guid id, CancellationToken ct) =>
+        Success<DraftResponse?>(await drafts.GetAsync(id, user.UserId!.Value, ct));
 
     [HttpGet("conversations/{id:guid}/state")]
     public async Task<ActionResult<ApiResponse<ConversationState>>> State(Guid id, CancellationToken ct) => Success(await state.LoadAsync(id, user.UserId!.Value, ct));

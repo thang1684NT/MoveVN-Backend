@@ -104,6 +104,7 @@ public static class AssistantStateReducer
         var oldDateEvidence = new[] { "startAt", "endAt" }.ToDictionary(key => key, key => state.SlotEvidence.GetValueOrDefault(key));
         var oldProvince = state.ActiveFilters.ContainsKey("province") ? Text(state.ActiveFilters["province"]) : null;
         var provinceChanged = false;
+        var oldKeyword = Text(state.ActiveFilters["keyword"]);
         foreach (var (key, value) in patch)
         {
             if (!allowed.Contains(key)) continue;
@@ -158,10 +159,9 @@ public static class AssistantStateReducer
             var semanticReference = key == "focusVehicleId" && validSpan && !string.IsNullOrWhiteSpace(span)
                 && origin == "user_provided" && long.TryParse(Text(value), out var reference)
                 && (state.ShownVehicles.Any(vehicle => vehicle.Id == reference) || state.SelectedVehicle?.Id == reference);
-            var verified = semanticReference || validSpan && origin is not ("assumed" or "legacy_unverified" or "user_confirmed")
-                && ProvesValue(state, key, value, text, accepted, out _);
             var derived = false;
-            if (verified) ProvesValue(state, key, value, text, accepted, out derived);
+            var verified = semanticReference || validSpan && origin is not ("assumed" or "legacy_unverified" or "user_confirmed")
+                && ProvesValue(state, key, value, text, accepted, out derived);
             if (!verified)
             {
                 state.InferredCandidates[key] = value.DeepClone();
@@ -185,6 +185,15 @@ public static class AssistantStateReducer
             state.SlotEvidence[key] = new(verifiedOrigin, confirmation,
                 messageId, turnSequence, AssistantInputPolicy.Redact(span ?? latest), DateTime.UtcNow, precision);
             state.InferredCandidates.Remove(key);
+        }
+        if (Compact(AssistantInputPolicy.Fold(oldKeyword ?? "")) != Compact(AssistantInputPolicy.Fold(Text(state.ActiveFilters["keyword"]) ?? "")))
+        {
+            state.ActiveFilters.Remove("page");
+            state.SlotEvidence.Remove("page");
+            state.InferredCandidates.Remove("page");
+            // A follow-up can introduce a new model even when it also asks for more results.
+            state.SearchQuery = null;
+            state.SearchQueryMessageId = null;
         }
         // A budget stated for one market must not silently constrain a different
         // city the customer has just re-targeted.
@@ -246,7 +255,11 @@ public static class AssistantStateReducer
                 folded = Regex.Replace(folded, @"^(?:thanh pho|tinh|tp[.]?)\s*", "", RegexOptions.None, TimeSpan.FromMilliseconds(50));
                 return ContainsWords(text, folded) || folded == "ho chi minh" && Match(text, @"\b(?:hcm|hcmc|sai gon|saigon|tphcm)\b")
                     || folded == "ha noi" && Match(text, @"\b(?:hn|hanoi)\b") || folded == "da nang" && Match(text, @"\bdanang\b");
-            case "keyword": case "district":
+            case "keyword":
+                var name = Compact(folded);
+                if (raw.Length > 120 || name.Length < 2 || name is "xe" or "thuexe" or "timxe" or "oto" or "car") return false;
+                return PositiveMatch(text, @"(?<!\w)" + string.Join(@"[\s.\-]*", name.ToCharArray()) + @"(?!\w)");
+            case "district":
                 return raw.Length is >= 2 and <= 120 && !new[] { "xe", "thue xe", "tim xe", "o to", "car" }.Contains(folded)
                     && Compact(text).Contains(Compact(folded), StringComparison.Ordinal);
             case "priceFrom": case "priceTo": case "dailyPriceTo":

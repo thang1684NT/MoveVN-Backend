@@ -8,7 +8,7 @@ using MoveVN.Infrastructure.Persistence;
 
 namespace MoveVN.Infrastructure.Services.Assistant;
 
-public sealed class ConversationContextStore(AppDbContext db, AssistantDocumentSession documents)
+public sealed class ConversationContextStore(AppDbContext db, AssistantDocumentSession documents) : IAssistantConversationStateReader
 {
     private readonly Dictionary<Guid, int> versions = [];
     public async Task<ConversationState> LoadAsync(Guid id, long userId, CancellationToken ct)

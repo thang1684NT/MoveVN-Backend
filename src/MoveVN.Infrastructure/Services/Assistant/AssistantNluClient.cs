@@ -127,20 +127,23 @@ public sealed class AssistantNluClient(IHttpClientFactory factory, IConfiguratio
                 if (evidence?[proofKey] is JsonObject proof) mappedEvidence["keyword"] = proof.DeepClone();
             }
             // Sparse absent fields retain their values and provenance. No summary or model ID grants authority.
-            AssistantStateReducer.Apply(state, patch, latest, turn?.MessageId, turn?.TurnSequence, mappedEvidence, acceptedAt);
-            if (Text(result["action"]) is "GET_CAR_DETAILS" or "CREATE_BOOKING" or "CHECK_AVAILABILITY" or "CALCULATE_PRICE"
+            var messageId = turn?.MessageId ?? history[^1].MessageId;
+            AssistantStateReducer.Apply(state, patch, latest, messageId, turn?.TurnSequence, mappedEvidence, acceptedAt);
+            var action = Text(result["action"]);
+            if (action is "GET_CAR_DETAILS" or "CREATE_BOOKING" or "CHECK_AVAILABILITY" or "CALCULATE_PRICE"
+                && (state.SelectedVehicle == null || action == "CREATE_BOOKING")
                 && state.FocusVehicleId is { } focused && state.ShownVehicles.FirstOrDefault(vehicle => vehicle.Id == focused) is { Name: { Length: > 0 } name }
-                && state.SlotEvidence.GetValueOrDefault("focusVehicleId")?.SourceMessageId == (turn?.MessageId ?? history[^1].MessageId))
+                && messageId.HasValue && state.SlotEvidence.GetValueOrDefault("focusVehicleId")?.SourceMessageId == messageId)
                 AssistantVehicleSelection.Set(state, new(focused, name));
-            var rentalChanged = Text(result["action"]) is not ("GET_BOOKING" or "UPDATE_BOOKING" or "CANCEL_BOOKING")
+            var rentalChanged = action is not ("GET_BOOKING" or "UPDATE_BOOKING" or "CANCEL_BOOKING")
                 && AssistantRentalUnderstanding.Apply(state, AssistantRentalUnderstanding.FromNlu(updates, evidence), latest,
-                turn?.MessageId ?? history[^1].MessageId ?? Guid.Empty, turn?.TurnSequence ?? 0, acceptedAt);
-            if (turn != null) turn.BookingRequested = Text(result["action"]) == "CREATE_BOOKING"
-                || rentalChanged && (Text(result["action"]) == "NO_TOOL_REQUIRED"
+                messageId ?? Guid.Empty, turn?.TurnSequence ?? 0, acceptedAt);
+            if (turn != null) turn.BookingRequested = action == "CREATE_BOOKING"
+                || action != "SEARCH_CARS" && rentalChanged && (action == "NO_TOOL_REQUIRED"
                     || updates.ContainsKey("delivery_address") || updates.ContainsKey("delivery_requested") || updates.ContainsKey("promo_code"));
             var intent = Text(result["intent"]);
             if (intent is { Length: > 0 and <= 80 } && intent.All(character => char.IsAsciiLetterUpper(character) || character is '_' || char.IsDigit(character)))
-                state.LastIntent = rentalChanged && Text(result["action"]) == "NO_TOOL_REQUIRED" ? "BOOKING_REQUEST" : intent;
+                state.LastIntent = rentalChanged && action == "NO_TOOL_REQUIRED" ? "BOOKING_REQUEST" : intent;
             AssistantReadPlan.Observe(turn, history, result);
             return state;
         }

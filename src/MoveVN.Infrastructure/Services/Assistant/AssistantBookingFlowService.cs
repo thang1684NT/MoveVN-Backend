@@ -5,10 +5,48 @@ using MoveVN.Application.Modules.Assistant;
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 /// <summary>Connects conversational proposals to the existing booking workflow. Never confirms a booking.</summary>
-public sealed class AssistantBookingFlowService(BookingDraftService drafts)
+public sealed class AssistantBookingFlowService(IAssistantDraftService drafts)
 {
-    public async Task<AssistantAnswer> ContinueAsync(AssistantAnswer answer, ConversationState state,
-        Guid conversationId, long userId, CancellationToken ct)
+    // Browsing another page, sort order or model leaves the current quote intact.
+    // Selection, rental evidence and blocked fields are checked separately by the processor.
+    internal static string QuoteFilters(ConversationState state) => JsonSerializer.Serialize(
+        state.ActiveFilters.Where(pair => pair.Key is not ("page" or "sortBy" or "keyword")));
+
+    internal static AssistantAnswer? RecoverPlan(string stage, string code, DraftResponse? draft, string locale, DateTime nowUtc,
+        ConversationState? state = null)
+    {
+        if (stage != "Plan" || state?.ActiveBookingId != null) return null;
+        // Rental details may be collected before a persisted draft exists.
+        var collecting = draft == null && state?.BookingProgress is { VehicleId: > 0 } trip
+            && trip.VehicleId == state.SelectedVehicle?.Id
+            && trip.Evidence.Values.Any(proof => proof is { Confirmation: "Confirmed", Origin: "user_provided" or "CustomerForm" });
+        if (!collecting && (draft is not { BookingId: null, Status: "Collecting" or "ReadyToQuote" or "AwaitingConfirm" }
+            || draft.ExpiresAt <= nowUtc)) return null;
+        if (code is "AI_UNAVAILABLE" or "AI_TOOLS_UNSUPPORTED")
+            return new(locale == "en"
+                ? "The assistant is temporarily unavailable. I couldn't process this request. Please try again in a moment."
+                : "Trợ lý đang tạm gián đoạn. Mình chưa xử lý được yêu cầu này. Bạn thử lại sau ít phút nhé.",
+                [], [], []) { Outcome = "clarification", PolicyVerified = true };
+        if (code is not ("AI_INVALID_RESPONSE" or "AI_CALL_BUDGET_EXCEEDED")) return null;
+        return new(locale == "en"
+            ? "I couldn't tell which change you want. Would you like to continue with the selected vehicle, edit the trip, or search for another model?"
+            : "Mình chưa hiểu rõ yêu cầu. Bạn muốn tiếp tục với xe đang chọn, sửa thông tin thuê hay tìm dòng xe khác?",
+            [], [], []) { Outcome = "clarification", PolicyVerified = true };
+    }
+
+    public Task<AssistantAnswer> ContinueAsync(AssistantAnswer answer, ConversationState state,
+        Guid conversationId, long userId, CancellationToken ct) =>
+        ContinueCoreAsync(answer, state, conversationId, userId, ct, null);
+
+    // Only used after AssistantAddressContinuation matched the saved customer form to the last card.
+    internal Task<AssistantAnswer> ContinueAddressAsync(DraftResponse draft, ConversationState state,
+        Guid conversationId, long userId, CancellationToken ct) =>
+        ContinueCoreAsync(new(AssistantLanguage.Pick("Vui lòng kiểm tra lại thông tin thuê xe.",
+            "Please review the rental details."), [], [], []) { Outcome = "clarification" },
+            state, conversationId, userId, ct, draft);
+
+    private async Task<AssistantAnswer> ContinueCoreAsync(AssistantAnswer answer, ConversationState state,
+        Guid conversationId, long userId, CancellationToken ct, DraftResponse? confirmedAddressDraft)
     {
         var progress = state.BookingProgress;
         if (progress == null || progress.Issue != null || state.Memory.BlockedFields.Count > 0
@@ -31,16 +69,20 @@ public sealed class AssistantBookingFlowService(BookingDraftService drafts)
                 with { QuickReplies = [AssistantLanguage.Pick("Tôi tự đến nhận xe", "I will collect it"), AssistantLanguage.Pick("Tôi muốn giao xe", "I need delivery")] };
         if (progress.PickupMode == "delivery" && string.IsNullOrWhiteSpace(progress.PickupAddress))
             return Say("Bạn muốn giao xe tới địa chỉ nào?", "What address should the vehicle be delivered to?", "BOOKING_ADDRESS_REQUIRED");
-        var patch = AssistantRentalUnderstanding.DraftPatch(state);
-        if (patch == null) return answer;
         try
         {
-            var existing = await drafts.GetAsync(conversationId, userId, ct);
-            if (existing?.BookingId is { } bookingId)
-                return Say("Đơn thuê đã được tạo. Bạn mở đơn để xem trạng thái và bước tiếp theo nhé.",
-                    "Your booking has been created. Open it for the current status and next step.", "BOOKING_ALREADY_CREATED")
-                    with { Actions = [new("OpenBooking", bookingId.ToString())] };
-            var draft = await drafts.PatchAsync(conversationId, userId, existing?.Version ?? 0, patch.Value, ct);
+            var draft = confirmedAddressDraft;
+            if (draft == null)
+            {
+                var patch = AssistantRentalUnderstanding.DraftPatch(state);
+                if (patch == null) return answer;
+                var existing = await drafts.GetAsync(conversationId, userId, ct);
+                if (existing?.BookingId is { } bookingId)
+                    return Say("Đơn thuê đã được tạo. Bạn mở đơn để xem trạng thái và bước tiếp theo nhé.",
+                        "Your booking has been created. Open it for the current status and next step.", "BOOKING_ALREADY_CREATED")
+                        with { Actions = [new("OpenBooking", bookingId.ToString())] };
+                draft = await drafts.PatchAsync(conversationId, userId, existing?.Version ?? 0, patch.Value, ct);
+            }
             var field = progress.PickupMode == "delivery" && (!progress.PickupLatitude.HasValue || !progress.PickupLongitude.HasValue) ? "pickup"
                 : !string.IsNullOrWhiteSpace(progress.ReturnAddress) && (!progress.ReturnLatitude.HasValue || !progress.ReturnLongitude.HasValue) ? "return" : null;
             if (field != null)

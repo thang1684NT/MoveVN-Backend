@@ -139,6 +139,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             execution.WorkClass = receipt.WorkClass ?? "business";
             using var monitorStop = CancellationTokenSource.CreateLinkedTokenSource(ct);
             Task? monitor = null;
+            DraftResponse? currentDraft = null;
             try
             {
                 if (execution.RemainingMs <= 0) throw new AssistantProviderException("AI_TIMEOUT");
@@ -154,10 +155,12 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 previous = previous.TakeLast(10).ToList();
                 var history = new List<AssistantHistoryItem>();
                 AssistantRentalPeriod? knownFormPeriod = null;
+                AssistantAnswer? latestAnswer = null;
                 foreach (var item in previous)
                 {
                     history.Add(new("user", item.Content) { MessageId = item.Id, ReceivedAt = DateTime.SpecifyKind(item.CreatedAt, DateTimeKind.Utc) });
                     var historical = item.Status == "Completed" ? AssistantService.ReadAnswer(item.ResultJson) : null;
+                    latestAnswer = historical;
                     if (historical?.RentalPeriod is { } storedPeriod)
                         knownFormPeriod = new(storedPeriod.StartAt ?? knownFormPeriod?.StartAt, storedPeriod.EndAt ?? knownFormPeriod?.EndAt);
                     if (historical != null)
@@ -173,27 +176,27 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 var state = contextStore == null
                     ? JsonSerializer.Deserialize<ConversationState>(ready.Conversation.StateJson, AgentJson.Options) ?? new()
                     : await contextStore.LoadAsync(conversationId, receipt.ActorId, token);
-                if (draftService != null && (await draftService.GetAsync(conversationId, receipt.ActorId, token))?.BookingId is { } activeBookingId)
+                currentDraft = draftService == null ? null : await draftService.GetAsync(conversationId, receipt.ActorId, token);
+                if (currentDraft?.BookingId is { } activeBookingId)
                     state.ActiveBookingId = activeBookingId;
                 state.ReplyLocale = execution.ReplyLocale;
                 var priorVehicle = state.SelectedVehicle?.Id ?? state.FocusVehicleId;
-                await ApplyViewedVehicleAsync(state, snapshot, token);
+                var clearSelection = AssistantVehicleSelection.IsClear(snapshot.Content);
+                if (clearSelection) AssistantVehicleSelection.Clear(state);
+                else await ApplyViewedVehicleAsync(state, snapshot, token);
                 execution.StateContext = state;
-                var beforeObservedFilters = state.ActiveFilters.ToJsonString();
+                var beforeObservedFilters = AssistantBookingFlowService.QuoteFilters(state);
                 var beforeBlockedFields = JsonSerializer.Serialize(state.Memory.BlockedFields, AgentJson.Options);
                 AssistantConversationObligations.Observe(state, snapshot.Content, messageId, receipt.TurnSequence, receipt.AcceptedAt);
                 if (contextStore != null) await contextStore.SaveAsync(conversationId, receipt.ActorId, state, token);
                 if ((priorVehicle != (state.SelectedVehicle?.Id ?? state.FocusVehicleId)
-                    || AssistantVehicleSelection.IsClear(snapshot.Content)
-                    || beforeObservedFilters != state.ActiveFilters.ToJsonString()
+                    || clearSelection
+                    || beforeObservedFilters != AssistantBookingFlowService.QuoteFilters(state)
                     || beforeBlockedFields != JsonSerializer.Serialize(state.Memory.BlockedFields, AgentJson.Options)) && draftService != null)
                     await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
                 answer = AssistantInputPolicy.SmallTalk(snapshot.Content);
-                if (AssistantVehicleSelection.IsClear(snapshot.Content))
+                if (clearSelection)
                 {
-                    state.SelectedVehicle = null; state.FocusVehicleId = null; state.BookingProgress = null;
-                    state.VehicleSelectionCleared = true;
-                    state.LastIntent = null;
                     answer = new(execution.ReplyLocale == "en" ? "Vehicle selection cleared. Choose another vehicle when you are ready."
                         : "Đã bỏ chọn xe. Bạn có thể chọn xe khác để tiếp tục nhé.", [], [], []) { Outcome = "clarification", ReasonCode = "VEHICLE_SELECTION_CLEARED", PolicyVerified = true };
                 }
@@ -202,6 +205,14 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 receipt.Variant = v3 ? "v3" : "v2";
                 execution.IsV3 = v3;
                 if (v3 && scopes != null) monitor = WatchRolloutAsync(scopes, execution, work, monitorStop.Token);
+                if (answer == null && draftService != null && snapshot.ContextJson == null
+                    && AssistantAddressContinuation.CanContinue(snapshot.Content, state, currentDraft, execution.DraftVersion,
+                        latestAnswer, DateTime.UtcNow))
+                {
+                    stage = "AddressContinuation";
+                    answer = await new AssistantBookingFlowService(draftService)
+                        .ContinueAddressAsync(currentDraft!, state, conversationId, receipt.ActorId, token);
+                }
                 // Natural date/time replies must reach the semantic planner/NLU. The
                 // old booking shortcut reparsed them before the model could see them.
                 if (answer == null && state.FocusVehicleId is > 0 && AssistantVehicleOverview.IsOverview(snapshot.Content))
@@ -231,14 +242,14 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 if (answer == null && v3 && nlu != null && contextStore != null)
                 {
                     stage = "Understanding";
-                    var before = state.ActiveFilters.ToJsonString();
+                    var before = AssistantBookingFlowService.QuoteFilters(state);
                     var beforeVehicle = state.SelectedVehicle?.Id;
                     var beforeProgress = JsonSerializer.Serialize(state.BookingProgress, AgentJson.Options);
                     state = await nlu.UnderstandAsync(state, history, token);
                     AssistantVehicleSelection.RestoreFocus(state);
                     AssistantConversationObligations.ResolveEvidencedFields(state, messageId);
                     await contextStore.SaveAsync(conversationId, receipt.ActorId, state, token);
-                    if ((before != state.ActiveFilters.ToJsonString() || beforeVehicle != state.SelectedVehicle?.Id
+                    if ((before != AssistantBookingFlowService.QuoteFilters(state) || beforeVehicle != state.SelectedVehicle?.Id
                         || beforeProgress != JsonSerializer.Serialize(state.BookingProgress, AgentJson.Options)) && draftService != null)
                         await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
                 }
@@ -264,7 +275,15 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                     AssistantPlan plan;
                     using (var planBudget = execution.Budget(token, 18, 18))
                         plan = await ai.PlanAsync(history, planBudget.Token);
-                    execution.BookingRequested = plan.Intent is "BOOKING_REQUEST" or "CREATE_BOOKING";
+                    if (plan.Intent == "CLARIFICATION" && plan.Tools is { Count: 0 } && string.IsNullOrWhiteSpace(plan.Query))
+                        plan = plan with { Query = "clarification" };
+                    if (plan.Tools == null || plan.Tools.Count > 3 || string.IsNullOrWhiteSpace(plan.Query)
+                        || plan.Query.Length > 2000 || plan.PolicyQuery is { Length: > 2000 })
+                        throw new AssistantProviderException("AI_INVALID_RESPONSE");
+                    if (plan.Intent == "OUT_OF_SCOPE" && plan.Tools.Count == 0)
+                        throw new AssistantProviderException("AI_OUT_OF_SCOPE");
+                    execution.BookingRequested = AssistantVehicleSelection.ShouldQuote(plan);
+                    stage = "RentalUpdate";
                     var beforeRental = JsonSerializer.Serialize(state.BookingProgress, AgentJson.Options);
                     if (AssistantRentalUnderstanding.Apply(state, plan.RentalUpdate, snapshot.Content, messageId, receipt.TurnSequence, receipt.AcceptedAt)
                         && beforeRental != JsonSerializer.Serialize(state.BookingProgress, AgentJson.Options))
@@ -276,13 +295,6 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                         && AssistantConversationObligations.PolicyQuery(state) is { } pendingPolicy)
                         plan = plan with { PolicyQuery = string.IsNullOrWhiteSpace(plan.PolicyQuery) ? pendingPolicy
                             : plan.PolicyQuery[..Math.Min(plan.PolicyQuery.Length, 1200)] + " " + pendingPolicy[..Math.Min(pendingPolicy.Length, 799)] };
-                    if (plan.Intent == "CLARIFICATION" && plan.Tools is { Count: 0 } && string.IsNullOrWhiteSpace(plan.Query))
-                        plan = plan with { Query = "clarification" };
-                    if (plan.Tools == null || plan.Tools.Count > 3 || string.IsNullOrWhiteSpace(plan.Query)
-                        || plan.Query.Length > 2000 || plan.PolicyQuery is { Length: > 2000 })
-                        throw new AssistantProviderException("AI_INVALID_RESPONSE");
-                    if (plan.Intent == "OUT_OF_SCOPE" && plan.Tools.Count == 0)
-                        throw new AssistantProviderException("AI_OUT_OF_SCOPE");
                     cacheablePolicyTurn = plan.Tools is { Count: 0 } && plan.Intent is not ("CLARIFICATION" or "GENERAL_ADVICE");
                     state.LastIntent = plan.Intent ?? plan.Tools.FirstOrDefault()?.Name;
                     receipt.WorkClass = plan.Tools.Count > 1 || plan.Tools.Count > 0 && plan.PolicyQuery != null ? "complex" : "business";
@@ -310,12 +322,12 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                         var call = tool;
                         if (tool.Name == "vehicles.search" && tool.Arguments.ValueKind == JsonValueKind.Object)
                         {
-                            AssistantSearchContext.Prepare(state, plan.Query, snapshot.Content, messageId);
-                            var beforeFilters = state.ActiveFilters.ToJsonString();
+                            var beforeFilters = AssistantBookingFlowService.QuoteFilters(state);
                             AssistantStateReducer.Apply(state, System.Text.Json.Nodes.JsonNode.Parse(tool.Arguments.GetRawText())!.AsObject(),
                                 snapshot.Content, messageId, receipt.TurnSequence, acceptedAt: receipt.AcceptedAt);
+                            AssistantSearchContext.Prepare(state, plan.Query, snapshot.Content, messageId);
                             AssistantConversationObligations.ResolveEvidencedFields(state, messageId);
-                            if (beforeFilters != state.ActiveFilters.ToJsonString() && draftService != null)
+                            if (beforeFilters != AssistantBookingFlowService.QuoteFilters(state) && draftService != null)
                                 await draftService.InvalidateForStateChangeAsync(conversationId, receipt.ActorId, token);
                             call = tool with { Arguments = LegacySearchFilters(state) };
                         }
@@ -423,7 +435,13 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (OperationCanceledException) { error = execution.V3Disabled ? "AI_V3_DISABLED" : "AI_TIMEOUT"; }
-            catch (AssistantProviderException ex) { error = ex.Code; }
+            catch (AssistantProviderException ex)
+            {
+                answer = AssistantBookingFlowService.RecoverPlan(stage, ex.Code, currentDraft, execution.ReplyLocale,
+                    DateTime.UtcNow, execution.StateContext as ConversationState);
+                if (answer == null) error = ex.Code;
+                else degradationReason = ex.Code;
+            }
             catch (AppException ex) { error = ex.ErrorCode.Code; }
             catch (Exception ex)
             {
@@ -580,7 +598,6 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
 
     private async Task ApplyViewedVehicleAsync(ConversationState state, AssistantMessage message, CancellationToken ct)
     {
-        if (AssistantVehicleSelection.IsClear(message.Content)) return;
         var context = message.ContextJson == null ? null : JsonSerializer.Deserialize<AssistantVehicleContext>(message.ContextJson, AssistantService.Json);
         var selectedId = AssistantVehicleSelection.Resolve(state, message.Content, context);
         if (selectedId == null) return;
@@ -646,7 +663,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
             && AssistantVehicleOverview.Render(results[0].Data, AssistantLanguage.Current) is { } overview)
         {
             var detailVehicleId = results[0].Data.GetProperty("id").GetInt64();
-            if (state.ShownVehicles.FirstOrDefault(vehicle => vehicle.Id == detailVehicleId) is { Name: { Length: > 0 } name })
+            if (state.SelectedVehicle == null && state.ShownVehicles.FirstOrDefault(vehicle => vehicle.Id == detailVehicleId) is { Name: { Length: > 0 } name })
                 AssistantVehicleSelection.Set(state, new(detailVehicleId, name));
             return new(overview, [], results, results.SelectMany(Actions).ToList())
                 { Outcome = "answered", BusinessEvidence = results };
@@ -658,7 +675,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
                 $"Hạng GPLX yêu cầu trong cấu hình của xe này là {requiredClass.GetString()}. Hệ thống sẽ kiểm tra bằng lái tương thích khi bạn đặt xe.",
                 $"This vehicle's configured required licence class is {requiredClass.GetString()}. Licence compatibility is checked when you book."),
                 [], results, results.SelectMany(Actions).ToList()) { Outcome = "answered", PolicyVerified = true, BusinessEvidence = results };
-        if (plan.Intent is not ("CREATE_BOOKING" or "BOOKING_REQUEST") || plan.PolicyQuery != null
+        if (!AssistantVehicleSelection.ShouldQuote(plan) || plan.PolicyQuery != null
             || sources.Count != 0 || results.Count != 1 || results[0].Name != "vehicles.detail") return null;
         var data = results[0].Data;
         if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("id", out var id) || !id.TryGetInt64(out var vehicleId) || vehicleId <= 0
@@ -682,18 +699,11 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
     {
         if (plan.PolicyQuery != null || sources.Count != 0 || results.Count != 1 || results[0].Name != "vehicles.search") return null;
         var data = results[0].Data;
-        if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array
-            || !data.TryGetProperty("lookupStatus", out var status) || status.GetString() is not ("success" or "empty")
-            || !data.TryGetProperty("availabilityChecked", out var availability) || availability.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
-        // A relaxed search needs an explanation of the changed constraints.
-        // Falling back from vector ranking to the same public filters does not
-        // change those constraints, so catalog results still support this answer.
-        if (data.TryGetProperty("relaxedFilters", out var relaxed) && relaxed.ValueKind == JsonValueKind.Array && relaxed.GetArrayLength() > 0) return null;
-        var content = items.GetArrayLength() > 0
-            ? AssistantCatalogCopy.Matches(data, AssistantLanguage.Current)
-            : availability.GetBoolean()
-                ? "Mình chưa tìm thấy xe khớp đồng thời lịch thuê và các bộ lọc đã chọn (gồm ngân sách nếu có). Kết quả này không có nghĩa tất cả xe đều bận. Bạn muốn kiểm tra riêng chiếc xe vừa xem hay điều chỉnh ngân sách?"
-                : "Mình chưa tìm thấy xe khớp bộ lọc này trong danh sách hiện tại; lịch trống chưa được kiểm tra. Bạn muốn mở rộng số chỗ hoặc khu vực tìm xe không?";
+        // Keep the full explanation path for relaxed or mixed searches.
+        if (data.ValueKind != JsonValueKind.Object || data.TryGetProperty("relaxedFilters", out var relaxed)
+            && relaxed.ValueKind == JsonValueKind.Array && relaxed.GetArrayLength() > 0) return null;
+        var content = AssistantCatalogReadResponse.Content(data, AssistantLanguage.Current, relaxed: false);
+        if (content == null) return null;
         return new(content, [], results, results.SelectMany(Actions).ToList()) { Outcome = "answered", BusinessEvidence = results };
     }
 

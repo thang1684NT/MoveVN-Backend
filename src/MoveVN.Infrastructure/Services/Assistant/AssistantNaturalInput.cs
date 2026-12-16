@@ -76,12 +76,15 @@ public static class AssistantNaturalInput
     public static int Ordinal(string text)
     {
         var names = new[] { "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth" };
-        for (var index = 0; index < names.Length; index++) if (Regex.IsMatch(text, @"\b" + names[index] + @"\b")) return index + 1;
-        if (Regex.IsMatch(text, @"\b(?:dau tien|thu nhat)\b")) return 1;
-        if (Regex.IsMatch(text, @"\bthu hai\b")) return 2;
-        if (Regex.IsMatch(text, @"\bthu ba\b")) return 3;
-        var numeric = Regex.Match(text, @"\b(?:(?:thu|chiec|xe|car)\s+(\d{1,2})|(\d{1,2})(?:st|nd|rd|th)\s+(?:car|vehicle))\b");
-        return numeric.Success && int.TryParse(numeric.Groups[1].Success ? numeric.Groups[1].Value : numeric.Groups[2].Value, out var value) && value is >= 1 and <= 20 ? value : 0;
+        var match = Regex.Match(text,
+            @"\b(?:(?<!nhan )(?<!tra )(?<!giao )(?:xe|chiec|car|vehicle)\s+(?:thu\s+(?<index>nhat|hai|ba|\d{1,2})|(?:so\s+)?(?<index>\d{1,2}|dau tien))" +
+            @"|(?:(?<index>\d{1,2})(?:st|nd|rd|th)|(?<index>" + string.Join('|', names) + @"))\s+(?:car|vehicle|one|1))\b" +
+            @"(?![\s-]*(?:cho|ghe|seats?|seaters?|nguoi|people|passengers?|ngay|days?|gio|hours?)\b|[/:]\d)",
+            RegexOptions.None, TimeSpan.FromMilliseconds(100));
+        if (!match.Success) return 0;
+        var token = match.Groups["index"].Value;
+        if (int.TryParse(token, out var value)) return value is >= 1 and <= 20 ? value : 0;
+        return token switch { "dau tien" or "nhat" => 1, "hai" => 2, "ba" => 3, _ => Array.IndexOf(names, token) + 1 };
     }
     public static bool RejectsTransmission(string text, string? value)
     {

@@ -26,7 +26,7 @@ namespace MoveVN.Infrastructure.Services.Assistant;
 public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSession documents, IDynamicPricingService pricing, IPromotionService promotions,
     IBookingRepository bookingRepository, IBookingService bookings, IPaymentService payments,
     IConfiguration configuration, IAssistantEvents? events = null, AssistantBusinessMutationStore? mutations = null,
-    BookingPreflightService? preflight = null, ISystemConfigService? systemConfigs = null)
+    BookingPreflightService? preflight = null, ISystemConfigService? systemConfigs = null) : IAssistantDraftService
 {
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     public static string QuoteHash(AssistantQuote q) => Hash(JsonSerializer.Serialize(new {
