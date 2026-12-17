@@ -26,7 +26,7 @@ namespace MoveVN.Infrastructure.Services.Assistant;
 public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSession documents, IDynamicPricingService pricing, IPromotionService promotions,
     IBookingRepository bookingRepository, IBookingService bookings, IPaymentService payments,
     IConfiguration configuration, IAssistantEvents? events = null, AssistantBusinessMutationStore? mutations = null,
-    BookingPreflightService? preflight = null, ISystemConfigService? systemConfigs = null)
+    BookingPreflightService? preflight = null, ISystemConfigService? systemConfigs = null) : IAssistantDraftService
 {
     public static string Hash(string value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)));
     public static string QuoteHash(AssistantQuote q) => Hash(JsonSerializer.Serialize(new {
@@ -46,11 +46,21 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
     public async Task InvalidateForStateChangeAsync(Guid conversationId, long userId, CancellationToken ct)
     {
         await using var tx = await documents.BeginAsync(ct);
-        await CustomerAsync(await AssistantTransactions.ConversationAsync(db, documents, conversationId, ct), userId, ct);
-        await documents.AssertTurnAsync(conversationId, userId, ct);
+        var conversation = await AssistantTransactions.ConversationAsync(db, documents, conversationId, ct);
+        if (conversation.UserId != userId) throw new AppException(ErrorCode.NOT_FOUND);
         var draft = await documents.FindAsync<AssistantBookingDraft>(d => d.ConversationId == conversationId, ct);
         if (draft == null || draft.BookingId.HasValue) return;
+        // Read-only owner/provider conversations have no customer draft to invalidate.
+        // Existing drafts still require the complete customer/turn mutation guard.
+        await CustomerAsync(conversation, userId, ct);
+        await documents.AssertTurnAsync(conversationId, userId, ct);
         documents.Track(draft);
+        if (AssistantTurnExecution.Current is { StateContext: ConversationState state } turn)
+        {
+            var slots = ReadSlots(draft);
+            AssistantRentalUnderstanding.SynchronizeExistingDraft(slots, state, turn.MessageId);
+            draft.SlotsJson = JsonSerializer.Serialize(slots, AgentJson.Options);
+        }
         draft.PreviousTotal = ReadQuote(draft)?.Total ?? draft.PreviousTotal;
         draft.QuoteJson = null;
         draft.Status = "Collecting";
@@ -115,8 +125,9 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
         if (AssistantTurnExecution.Current != null) return;
         var fields = new[] { (Key: "startAt", Value: slots.StartAt), (Key: "endAt", Value: slots.EndAt) }
             .Where(field => patch.TryGetProperty(field.Key, out _)).ToList();
-        if (fields.Count == 0) return;
+        if (fields.Count == 0 && !new[] { "pickupMode", "vehicleId", "pickupAddress", "pickupLatitude", "pickupLongitude", "returnAddress", "returnLatitude", "returnLongitude", "promoCode" }.Any(key => patch.TryGetProperty(key, out _))) return;
         var state = JsonSerializer.Deserialize<ConversationState>(conversation.StateJson, AgentJson.Options) ?? new();
+        var progress = AssistantRentalUnderstanding.Current(state);
         foreach (var field in fields)
         {
             if (field.Value.HasValue)
@@ -130,7 +141,44 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
                 state.SlotEvidence.Remove(field.Key);
             }
             state.InferredCandidates.Remove(field.Key);
+            var local = field.Value?.ToOffset(TimeSpan.FromHours(7));
+            var dateField = field.Key == "startAt" ? "pickupDate" : "returnDate";
+            var timeField = field.Key == "startAt" ? "pickupTime" : "returnTime";
+            if (field.Key == "startAt") { progress.PickupDate = local?.ToString("yyyy-MM-dd"); progress.PickupTime = local?.ToString("HH:mm"); }
+            else { progress.ReturnDate = local?.ToString("yyyy-MM-dd"); progress.ReturnTime = local?.ToString("HH:mm"); }
+            progress.Evidence[dateField] = progress.Evidence[timeField] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow, "DateTime");
         }
+        if (patch.TryGetProperty("pickupMode", out _))
+        {
+            progress.PickupMode = slots.PickupMode;
+            progress.Evidence["pickupMode"] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow);
+        }
+        state.BookingProgress = progress;
+        if (new[] { "pickupAddress", "pickupLatitude", "pickupLongitude" }.Any(key => patch.TryGetProperty(key, out _)))
+        {
+            progress.PickupAddress = slots.PickupAddress; progress.PickupLatitude = slots.PickupLatitude; progress.PickupLongitude = slots.PickupLongitude;
+            progress.Evidence["pickupAddress"] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow);
+        }
+        if (new[] { "returnAddress", "returnLatitude", "returnLongitude" }.Any(key => patch.TryGetProperty(key, out _)))
+        {
+            progress.ReturnAddress = slots.ReturnAddress; progress.ReturnLatitude = slots.ReturnLatitude; progress.ReturnLongitude = slots.ReturnLongitude;
+            progress.Evidence["returnAddress"] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow);
+        }
+        if (patch.TryGetProperty("promoCode", out _))
+        {
+            progress.PromoCode = slots.PromoCode;
+            progress.Evidence["promoCode"] = new("CustomerForm", "Confirmed", null, null, null, DateTime.UtcNow);
+        }
+        if (patch.TryGetProperty("vehicleId", out _))
+        {
+            progress.VehicleId = slots.VehicleId ?? 0;
+            if (slots.VehicleId is { } vehicleId && state.ShownVehicles.FirstOrDefault(vehicle => vehicle.Id == vehicleId) is { Name: { Length: > 0 } name })
+                AssistantVehicleSelection.Set(state, new(vehicleId, name));
+            else { state.FocusVehicleId = slots.VehicleId; state.SelectedVehicle = null; }
+        }
+        progress.Issue = null;
+        AssistantBookingContinuation.ValidateProgress(progress, DateTime.UtcNow);
+        state.Memory.PendingQuestion = null;
         if (slots.StartAt.HasValue && slots.EndAt.HasValue) state.Memory.BlockedFields.RemoveAll(field => field.Field == "dates");
         conversation.StateJson = JsonSerializer.Serialize(state, AgentJson.Options);
         conversation.StateVersion++;

@@ -273,7 +273,7 @@ public static class AssistantBookingContinuation
 
     }
 
-    private static void ValidateProgress(AssistantBookingProgress progress, DateTime acceptedAt)
+    public static void ValidateProgress(AssistantBookingProgress progress, DateTime acceptedAt)
     {
         if (DateOnly.TryParseExact(progress.PickupDate, "yyyy-MM-dd", out var first) && DateOnly.TryParseExact(progress.ReturnDate, "yyyy-MM-dd", out var last) && last < first)
         { progress.Issue = "returnDateBeforePickup"; return; }
@@ -283,7 +283,7 @@ public static class AssistantBookingContinuation
             progress.Issue = "returnBeforePickup";
     }
 
-    private static void MergePeriod(AssistantBookingProgress progress, AssistantRentalPeriod period)
+    public static void MergePeriod(AssistantBookingProgress progress, AssistantRentalPeriod period)
     {
         Read(period.StartAt, true); Read(period.EndAt, false);
         void Read(string? value, bool pickup)
@@ -307,12 +307,25 @@ public static class AssistantBookingContinuation
         string? Field(string name) => data.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
         var name = AssistantVehicleOverview.Name(Field("brandName"), Field("modelName"), Field("variantName"));
         if (name.Length == 0) name = locale == "en" ? "this vehicle" : "xe này";
-        var en = locale == "en";
         if (progress == null)
         {
             progress = new() { VehicleId = data.GetProperty("id").GetInt64() };
             if (period != null) MergePeriod(progress, period);
         }
+        var answer = Describe(progress, name, locale, continued);
+        // Intermediate slot replies need no repeated catalog card.
+        var cardData = System.Text.Json.Nodes.JsonNode.Parse(data.GetRawText())!.AsObject();
+        cardData.Remove("description"); cardData.Remove("features");
+        var card = detail with { Data = JsonSerializer.SerializeToElement(cardData) };
+        return answer with { Cards = continued && answer.ReasonCode != "BOOKING_READY" ? [] : [card], BusinessEvidence = [detail] };
+    }
+
+    internal static AssistantAnswer FormAnswer(ConversationState state, string locale) =>
+        Describe(state.BookingProgress!, state.SelectedVehicle!.Name, locale, true);
+
+    private static AssistantAnswer Describe(AssistantBookingProgress progress, string name, string locale, bool continued)
+    {
+        var en = locale == "en";
         var field = PendingField(progress);
         var complete = field == "ready" && progress.Issue == null;
         var question = field switch {
@@ -328,21 +341,30 @@ public static class AssistantBookingContinuation
             "pastPickup" => en ? "The pickup time has already passed. Please choose a future time. " : "Giờ nhận xe đã qua. Bạn chọn thời gian nhận trong tương lai nhé. ",
             "returnBeforePickup" or "returnDateBeforePickup" => en ? "Return must be after pickup. " : "Thời gian trả xe cần sau thời gian nhận xe. ",
             "invalidClock" => en ? "Please use a valid time, for example 12:00 or 14:30. " : "Giờ chưa hợp lệ. Bạn nhập giờ như 12:00 hoặc 14:30 nhé. ", _ => "" };
+        var summary = Summary(progress, name, locale);
+        var next = en ? "Use Quick booking to review these details, check availability and get a quote before confirming."
+            : "Bạn bấm Đặt xe nhanh để kiểm tra lịch trống và báo giá theo lịch này trước khi xác nhận nhé.";
+        var content = summary + "\n\n" + issue + (complete ? next : question + (!continued ? "\n\n" + next : ""));
+        return new(content, [], [], []) { Outcome = complete ? "answered" : "clarification",
+            ReasonCode = complete ? "BOOKING_READY" : "BOOKING_DETAILS_REQUIRED",
+            RentalPeriod = ProgressPeriod(progress), PolicyVerified = true };
+    }
+
+    // Customer requirements, not a claim that availability, delivery or a booking is confirmed.
+    public static string Summary(AssistantBookingProgress progress, string name, string locale)
+    {
+        var en = locale == "en";
         string When(string? date, string? time) => date == null ? (en ? "date not chosen" : "chưa chọn ngày") + (time == null ? "" : ", " + time)
             : (DateOnly.TryParseExact(date, "yyyy-MM-dd", out var day) ? day.ToString(en ? "yyyy-MM-dd" : "dd/MM/yyyy", CultureInfo.InvariantCulture) : date)
                 + (time == null ? en ? " (time not chosen)" : " (chưa chọn giờ)" : " " + time);
         var summary = en ? $"{name}\nPickup: {When(progress.PickupDate, progress.PickupTime)}\nReturn: {When(progress.ReturnDate, progress.ReturnTime)}"
             : $"{name}\nNhận xe: {When(progress.PickupDate, progress.PickupTime)}\nTrả xe: {When(progress.ReturnDate, progress.ReturnTime)}";
-        var next = en ? "Use Quick booking to review these details, check availability and get a quote before confirming."
-            : "Bạn bấm Đặt xe nhanh để kiểm tra lịch trống và báo giá theo lịch này trước khi xác nhận nhé.";
-        var content = summary + "\n\n" + issue + (complete ? next : question + (!continued ? "\n\n" + next : ""));
-        // Keep the booking card compact; the owner description and features were
-        // already shown during vehicle discovery. Intermediate slot replies need no repeated card.
-        var cardData = System.Text.Json.Nodes.JsonNode.Parse(data.GetRawText())!.AsObject();
-        cardData.Remove("description"); cardData.Remove("features");
-        var card = detail with { Data = JsonSerializer.SerializeToElement(cardData) };
-        return new(content, [], continued && !complete ? [] : [card], [])
-            { Outcome = complete ? "answered" : "clarification", ReasonCode = complete ? "BOOKING_READY" : "BOOKING_DETAILS_REQUIRED", RentalPeriod = ProgressPeriod(progress), BusinessEvidence = [detail] };
+        if (progress.PickupMode == "self_pickup") summary += en ? "\nCollection: self pickup" : "\nNhận xe: tự đến nhận";
+        if (progress.PickupMode == "delivery" && !string.IsNullOrWhiteSpace(progress.PickupAddress))
+            summary += (en ? "\nRequested delivery address: " : "\nĐịa chỉ yêu cầu giao xe: ") + progress.PickupAddress;
+        if (!string.IsNullOrWhiteSpace(progress.ReturnAddress))
+            summary += (en ? "\nRequested return address: " : "\nĐịa chỉ yêu cầu trả xe: ") + progress.ReturnAddress;
+        return summary;
     }
 
     public static AssistantAnswer ChooseVehicle(string locale) => new(locale == "en"

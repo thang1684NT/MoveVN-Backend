@@ -23,7 +23,12 @@ public static class AssistantCatalogReadResponse
         if (!result.Ok)
             return en ? "The catalog lookup was interrupted, so I cannot confirm the result. Would you like to retry or ask staff for help?"
                 : "Phần tra cứu đang bị gián đoạn nên mình chưa thể kết luận kết quả. Bạn muốn thử lại hay gặp nhân viên hỗ trợ?";
-        var data = result.Data;
+        return Content(result.Data, locale, result.Relaxations.Count > 0);
+    }
+
+    internal static string? Content(JsonElement data, string locale, bool relaxed)
+    {
+        var en = locale == "en";
         if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array
             || !data.TryGetProperty("lookupStatus", out var status) || status.ValueKind != JsonValueKind.String || status.GetString() is not ("success" or "empty")
             || !data.TryGetProperty("availabilityChecked", out var availability) || availability.ValueKind is not (JsonValueKind.True or JsonValueKind.False)) return null;
@@ -33,7 +38,7 @@ public static class AssistantCatalogReadResponse
                     : "Mình chưa tìm thấy xe khớp đồng thời lịch thuê và các bộ lọc đã chọn. Kết quả này không có nghĩa tất cả xe đều bận. Bạn muốn điều chỉnh lịch thuê hoặc bộ lọc tìm xe không?"
                 : en ? "I haven't found cars matching these filters in the current catalog. Rental availability has not been checked. Would you like to adjust the search filters?"
                     : "Mình chưa tìm thấy xe khớp bộ lọc này trong danh sách hiện tại; lịch trống chưa được kiểm tra. Bạn muốn điều chỉnh bộ lọc tìm xe không?";
-        if (result.Relaxations.Count > 0)
+        if (relaxed)
             return en ? "Here are some alternatives after broadening the search conditions. Take a look at the cars below."
                 : "Mình tìm được một số phương án sau khi mở rộng điều kiện tìm kiếm. Bạn xem các xe bên dưới nhé.";
         // Keep details and numeric facts in the trusted cards. This copy does not

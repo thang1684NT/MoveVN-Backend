@@ -15,7 +15,8 @@ using MoveVN.Application.Modules.Vehicles.Services;
 namespace MoveVN.Infrastructure.Services.Assistant;
 
 public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPublicVehicleService vehicles,
-    IBookingRepository bookings, BookingDraftService drafts, IAssistantRetrievalClient retrieval, IAssistantService assistant)
+    IBookingRepository bookings, BookingDraftService drafts, IAssistantRetrievalClient retrieval, IAssistantService assistant,
+    IAssistantModelResolver? models = null)
 {
     public static bool IsMutation(string name) => name.StartsWith("booking.", StringComparison.Ordinal) || name == "support.handoff";
     private static object Str(int max = 200) => new { type = new[] { "string", "null" }, maxLength = max };
@@ -264,17 +265,15 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
             var totalCap = Decimal(applied, "priceTo");
             if (dailyCap.HasValue) totalCap = totalCap.HasValue ? Math.Min(totalCap.Value, dailyCap.Value * days) : dailyCap * days;
             var keyword = Text(applied, "keyword") ?? "";
-            var semanticQuery = AssistantSearchContext.Query(AssistantTurnExecution.Current?.StateContext as ConversationState,
-                keyword, AssistantTurnExecution.Current?.LatestMessage ?? "");
-            result = await vehicles.SearchWithAiAsync(new PublicVehicleAiSearchRequest {
-                Query = keyword, SemanticQuery = semanticQuery.Length > 0 ? semanticQuery : null,
-                FiltersAreAuthoritative = true, Page = applied["page"]?.GetValue<int>() ?? 1, PageSize = 5,
-                SortBy = Text(applied, "sortBy"), CurrentFilters = new() {
-                    Type = Text(applied, "type"), Province = Text(applied, "province"), District = Text(applied, "district"),
-                    StartDate = start, EndDate = end, PriceFrom = Decimal(applied, "priceFrom"), PriceTo = totalCap,
-                    SeatCount = applied["seatsMin"] == null ? null : (exactSeats ? "" : ">=") + applied["seatsMin"], Transmission = Text(applied, "transmission"),
-                    FuelType = Text(applied, "fuelType"), BodyType = Text(applied, "bodyType"), BrandId = applied["brandId"]?.GetValue<int>() } }, ct);
-            if (result.Result.Items.Count > 0) break;
+            var filters = new PublicVehicleAiSearchFilters {
+                Type = Text(applied, "type"), Province = Text(applied, "province"), District = Text(applied, "district"),
+                StartDate = start, EndDate = end, PriceFrom = Decimal(applied, "priceFrom"), PriceTo = totalCap,
+                SeatCount = applied["seatsMin"] == null ? null : (exactSeats ? "" : ">=") + applied["seatsMin"], Transmission = Text(applied, "transmission"),
+                FuelType = Text(applied, "fuelType"), BodyType = Text(applied, "bodyType"), BrandId = applied["brandId"]?.GetValue<int>() };
+            var request = await AssistantSearchContext.RequestAsync(models, filters, keyword,
+                applied["page"]?.GetValue<int>() ?? 1, Text(applied, "sortBy"), ct);
+            result = await vehicles.SearchWithAiAsync(request, ct);
+            if (filters.ModelId.HasValue || result.Result.Items.Count > 0) break;
         }
         var cards = new List<AssistantVehicleCard>();
         foreach (var v in result.Result.Items)
@@ -288,9 +287,12 @@ public sealed class ToolRegistry(AppDbContext db, IAssistantTools legacy, IPubli
                 TotalDynamicPrice = DateValue(applied, "startAt").HasValue ? v.TotalDynamicPrice : null,
                 RentalDays = DateValue(applied, "startAt").HasValue ? v.RentalDays : null });
         }
+        var verified = result.AppliedFilters;
         var data = JsonSerializer.SerializeToElement(new { items = cards, result.Result.TotalCount, hasMore = result.Result.TotalCount > result.Result.Page * 5,
             page = result.Result.Page, lookupStatus = cards.Count == 0 ? "empty" : "success", availabilityChecked = applied["startAt"] != null,
-            requestedFilters = requested, nearMisses = cards.Count == 0 ? new[] { "Có thể hỏi khách đổi ngày hoặc tỉnh; chưa tự áp dụng." } : [] }, AgentJson.Options);
+            requestedFilters = requested, appliedFilters = new { verified.ModelId, verified.SeatCount, verified.FuelType,
+                verified.FuelTypes, verified.Transmission, verified.Transmissions, verified.BodyType, verified.BodyTypes },
+            nearMisses = cards.Count == 0 ? new[] { "Có thể hỏi khách đổi ngày hoặc tỉnh; chưa tự áp dụng." } : [] }, AgentJson.Options);
         return new(true, cards.Count == 0 ? "empty" : relaxations.Count > 0 ? "partial" : "ok", data, applied, relaxations, unmet,
             cards.Count == 0 ? "Không có xe thỏa điều kiện cứng. Hỏi khách đổi ngày/khu vực; không tự đổi." : relaxations.Count > 0 ? "Phải nói rõ các điều kiện đã nới." : null);
     }

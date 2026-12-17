@@ -207,12 +207,17 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantService, Services.Assistant.AssistantService>();
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantProcessor, Services.Assistant.AssistantProcessor>();
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantTools, Services.Assistant.AssistantTools>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantModelResolver, Services.Assistant.AssistantModelResolver>();
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantTicketGuard, Services.Assistant.AssistantTicketGuard>();
         services.AddScoped<Services.Assistant.HttpAssistantClient>();
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantAgentClient>(sp => sp.GetRequiredService<Services.Assistant.HttpAssistantClient>());
         services.AddScoped<MoveVN.Application.Modules.Assistant.IAgentOrchestrator, Services.Assistant.AgentOrchestrator>();
         services.AddScoped<Services.Assistant.ConversationContextStore>();
         services.AddScoped<Services.Assistant.BookingDraftService>();
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantConversationStateReader>(sp =>
+            sp.GetRequiredService<Services.Assistant.ConversationContextStore>());
+        services.AddScoped<MoveVN.Application.Modules.Assistant.IAssistantDraftService>(sp =>
+            sp.GetRequiredService<Services.Assistant.BookingDraftService>());
         services.AddScoped<Services.Assistant.ToolRegistry>();
         services.AddScoped<Services.Assistant.AssistantCaseMiner>();
         services.AddScoped<Services.Assistant.AssistantDocumentSession>();

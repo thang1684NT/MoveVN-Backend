@@ -42,6 +42,32 @@ public class AssistantHttpClientTests
         (await Client(factory).PlanAsync([new("user", "hello")], default)).Query.Should().Be("policy");
     }
 
+    [Theory]
+    [InlineData("AI_UNAVAILABLE")]
+    [InlineData("AI_TOOLS_UNSUPPORTED")]
+    public async Task Plan_503_preserves_the_provider_code_and_the_unfinished_trip(string detail)
+    {
+        var factory = new Factory(_ => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)
+            { Content = JsonContent.Create(new { detail }) });
+        var exception = await Assert.ThrowsAsync<AssistantProviderException>(() => Client(factory)
+            .PlanAsync([new("user", "Đổi sang xe khác , ở đây có vf3 k")], default));
+        Assert.Equal(detail, exception.Code);
+        var now = DateTime.UtcNow;
+        var state = new ConversationState { SelectedVehicle = new(42, "Fortuner"), FocusVehicleId = 42,
+            BookingProgress = new() { VehicleId = 42, PickupMode = "delivery" } };
+        AssistantAnswer? Recover() => AssistantBookingFlowService.RecoverPlan("Plan", exception.Code, null, "vi", now, state);
+        Assert.Null(Recover());
+        state.BookingProgress.Evidence["pickupMode"] = new("user_provided", "Confirmed", Guid.NewGuid(), 1, "giao xe", now);
+        var before = JsonSerializer.Serialize(state);
+        var answer = Assert.IsType<AssistantAnswer>(Recover());
+        Assert.Contains("gián đoạn", answer.Content);
+        Assert.Empty(answer.Cards);
+        Assert.Empty(answer.Actions);
+        Assert.Equal(before, JsonSerializer.Serialize(state));
+        state.ActiveBookingId = 25;
+        Assert.Null(Recover());
+    }
+
     [Fact]
     public async Task Oversized_body_is_rejected()
     {
