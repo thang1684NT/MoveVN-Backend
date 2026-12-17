@@ -140,6 +140,43 @@ public class DisputeCreateTests
 
     private static Booking DefaultBooking() => new() { Id = 77, BookingCode = "BK77", CustomerId = 10, OwnerId = 20, Status = "Completed" };
 
+    [Theory]
+    [InlineData("Damage")]
+    [InlineData("Payment")]
+    [InlineData("LateReturn")]
+    [InlineData("Accident")]
+    [InlineData("Other")]
+    public async Task OrdinaryDisputes_EnforceReturnWindowForBothParties(string type)
+    {
+        foreach (var (id, role) in new[] { (10, "Customer"), (20, "Owner") })
+        {
+            var fx = new Fixture();
+            var booking = fx.Repository.Booking!;
+            var request = Request(type);
+            if (type == "Payment") request.PaymentScope = "BookingDeposit";
+            booking.ReturnedAt = DateTime.UtcNow.AddHours(-50);
+            await Assert.ThrowsAsync<ValidationException>(() => fx.Service.CreateAsync(request, id, role));
+            booking.CompletedAt = DateTime.UtcNow.AddHours(-49);
+            await Assert.ThrowsAsync<ValidationException>(() => fx.Service.CreateAsync(request, id, role));
+            fx.Repository.Disputes.Should().BeEmpty();
+            fx.Repository.Reports.Should().BeEmpty();
+            booking.CompletedAt = DateTime.UtcNow.AddHours(-47);
+            (await fx.Service.CreateAsync(request, id, role)).Status.Should().Be("Open");
+        }
+    }
+
+    [Fact]
+    public async Task MissingBookingDates_UseCheckoutAndRejectUnknownOrExpiredReturns()
+    {
+        var fx = new Fixture();
+        fx.Repository.CheckOutReport!.CreatedAt = DateTime.UtcNow.AddDays(-3);
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.CreateAsync(Request(), 10, "Customer"));
+        fx.Repository.CheckOutReport = null;
+        await Assert.ThrowsAsync<ValidationException>(() => fx.Service.CreateAsync(Request(), 10, "Customer"));
+        fx.Repository.Booking!.ReturnedAt = DateTime.UtcNow.AddHours(-1);
+        (await fx.Service.CreateAsync(Request(), 10, "Customer")).Status.Should().Be("Open");
+    }
+
     [Fact]
     public async Task PendingCheckout_CanDisputeBeforeAcceptingEvenWhenReportIsOld()
     {

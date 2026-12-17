@@ -9,11 +9,14 @@ public static class AssistantCatalogCopy
     public static string Matches(JsonElement data, string locale)
     {
         var en = locale == "en";
+        var exactModel = false;
         var parts = new List<string>();
         if (data.TryGetProperty("appliedFilters", out var filters) && filters.ValueKind == JsonValueKind.Object)
         {
             string? Read(string name) => filters.TryGetProperty(name, out var value)
                 && value.ValueKind is JsonValueKind.String or JsonValueKind.Number ? value.ToString() : null;
+            exactModel = filters.TryGetProperty("modelId", out var model) && model.ValueKind == JsonValueKind.Number
+                && model.TryGetInt32(out var modelId) && modelId > 0;
             var seats = Read("seatCount");
             if (seats != null && Regex.IsMatch(seats, @"^(?:>=)?[1-9][0-9]?$") && int.Parse(seats.Replace(">=", "")) <= 50)
                 parts.Add(seats.StartsWith(">=")
@@ -40,9 +43,12 @@ public static class AssistantCatalogCopy
             if (parts.Count < 3 && body is "SUV" or "Sedan" or "Hatchback" or "Coupe" or "Convertible" or "Wagon" or "Pickup" or "MPV/Minivan")
                 parts.Add(body);
         }
-        var description = parts.Count == 0 ? "" : " " + string.Join(", ", parts.Take(3));
-        return en
-            ? $"Here are cars matching your search{(parts.Count == 0 ? "" : " (" + string.Join(", ", parts.Take(3)) + ")")}. Take a look below; choose Quick booking when you're ready to check a car's rental details."
-            : $"Mình tìm được xe{description} theo điều kiện bạn chọn. Bạn xem bên dưới nhé; khi ưng xe nào, bấm Đặt xe nhanh để kiểm tra chi tiết thuê xe đó.";
+        var description = parts.Count == 0 ? "" : " (" + string.Join(", ", parts.Take(3)) + ")";
+        var intro = exactModel
+            ? en ? "I found the model you asked about" : "Mình tìm thấy đúng dòng xe bạn hỏi"
+            : en ? "Here are some vehicles to consider" : "Mình tìm được xe để bạn tham khảo và so sánh";
+        return intro + description + (en
+            ? ". Choose Quick booking to review the rental details for a vehicle."
+            : ". Bạn có thể bấm Đặt xe nhanh để xem chi tiết thuê từng xe.");
     }
 }

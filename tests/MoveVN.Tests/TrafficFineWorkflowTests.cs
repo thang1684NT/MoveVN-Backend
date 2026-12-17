@@ -251,6 +251,16 @@ public class TrafficFineWorkflowTests
     }
 
     [Fact]
+    public async Task FineCreation_RemainsAvailableBeyondOrdinaryDisputeWindow()
+    {
+        using var x = new Fixture();
+        x.Booking.Status = "Completed";
+        x.Booking.CompletedAt = x.Booking.EndDate.AddHours(2);
+        await x.Db.SaveChangesAsync();
+        (await x.Create()).TrafficFine!.Status.Should().Be("Submitted");
+    }
+
+    [Fact]
     public async Task FineCreation_DoesNotBlockCheckoutOrOtherDisputes_AndAllowsDifferentNotices()
     {
         using var x = new Fixture(); await x.Create(); var second = x.Notice(); second.NoticeNumber = "BB-002"; await x.Create(second);

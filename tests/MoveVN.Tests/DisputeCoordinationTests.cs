@@ -17,6 +17,79 @@ namespace MoveVN.Tests;
 
 public class DisputeCoordinationTests
 {
+    [Theory]
+    [InlineData("CustomerPaysOwner", 10, 10)]
+    [InlineData("CustomerPaysOwner", 10, 20)]
+    [InlineData("CustomerPaysOwner", 20, 10)]
+    [InlineData("CustomerPaysOwner", 20, 20)]
+    [InlineData("OwnerRefundsCustomer", 10, 10)]
+    [InlineData("OwnerRefundsCustomer", 10, 20)]
+    [InlineData("OwnerRefundsCustomer", 20, 10)]
+    [InlineData("OwnerRefundsCustomer", 20, 20)]
+    public async Task SettlementRequiresTwoDistinctPartiesInEitherOrder(string direction, long firstAccept, long firstConfirm)
+    {
+        using var fixture = new Fixture();
+        var proposal = fixture.Decision();
+        proposal.CompensationDirection = direction;
+        proposal.CompensationAmount = 150000m;
+        await fixture.Service.ResolveAsync(44, 501, "Staff", proposal);
+        static string Role(long id) => id == 10 ? "Customer" : "Owner";
+        static long Other(long id) => id == 10 ? 20 : 10;
+        Task Accept(long id) => fixture.Service.AcceptResolutionAsync(44, id, Role(id), new() { UpdatedAt = fixture.Case.UpdatedAt });
+        Task Confirm(long id) => fixture.Service.ConfirmExternalSettlementAsync(44, id, Role(id), new() { UpdatedAt = fixture.Case.UpdatedAt });
+
+        await Accept(firstAccept);
+        await Accept(firstAccept);
+        await Assert.ThrowsAsync<ValidationException>(() => Confirm(firstConfirm));
+        fixture.Case.Status.Should().Be("DecisionIssued");
+        await Accept(Other(firstAccept));
+        fixture.Case.Status.Should().Be("AwaitingExternalSettlement");
+        fixture.Case.ExternalSettlementAmount.Should().Be(150000m);
+        await Confirm(firstConfirm);
+        var notifications = fixture.Recorder.Requests.Count;
+        await Confirm(firstConfirm);
+        fixture.Recorder.Requests.Should().HaveCount(notifications);
+        fixture.Case.Status.Should().Be("AwaitingExternalSettlement");
+        await Confirm(Other(firstConfirm));
+        fixture.Case.Status.Should().Be("Resolved");
+        fixture.Case.CustomerExternalConfirmed.Should().BeTrue();
+        fixture.Case.OwnerExternalConfirmed.Should().BeTrue();
+        (await fixture.Db.Reports.SingleAsync()).Status.Should().Be("Closed");
+        fixture.Db.AuditLogs.Count(log => log.Action == "DisputeResultAccepted").Should().Be(2);
+        fixture.Wallet.TransferCalls.Should().Be(0);
+        fixture.Db.WalletTransactions.Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(10, "Customer", 20, "Owner")]
+    [InlineData(20, "Owner", 10, "Customer")]
+    public async Task RevisedAdminProposalRequiresFreshAcceptanceFromBothParties(
+        long accepted, string acceptedRole, long objected, string objectedRole)
+    {
+        using var fixture = new Fixture();
+        await fixture.Service.MarkInvestigatingAsync(44, 601, "Admin");
+        await fixture.Service.AdminOverrideAsync(44, 601, "Admin", fixture.Decision());
+        await fixture.Service.AcceptResolutionAsync(44, accepted, acceptedRole, new() { UpdatedAt = fixture.Case.UpdatedAt });
+        var review = fixture.Decision();
+        review.RequestAdminReview = true;
+        review.Resolution = "Vui lòng đối chiếu lại ảnh trả xe.";
+        await fixture.Service.EscalateAsync(44, objected, objectedRole, review);
+        var revision = fixture.Decision();
+        revision.Resolution = "Sau khi xem lại ảnh, hai bên không phải bồi thường.";
+        await fixture.Service.AdminOverrideAsync(44, 601, "Admin", revision);
+        fixture.Case.CustomerAccepted.Should().BeFalse();
+        fixture.Case.OwnerAccepted.Should().BeFalse();
+        fixture.Case.CustomerAcceptedAt.Should().BeNull();
+        fixture.Case.OwnerAcceptedAt.Should().BeNull();
+        await Assert.ThrowsAsync<ValidationException>(() => fixture.Service.AcceptResolutionAsync(
+            44, accepted, acceptedRole, new() { UpdatedAt = review.UpdatedAt }));
+        await fixture.Service.AcceptResolutionAsync(44, objected, objectedRole, new() { UpdatedAt = fixture.Case.UpdatedAt });
+        fixture.Case.Status.Should().Be("DecisionIssued");
+        await fixture.Service.AcceptResolutionAsync(44, accepted, acceptedRole, new() { UpdatedAt = fixture.Case.UpdatedAt });
+        fixture.Case.Status.Should().Be("Resolved");
+        fixture.Db.WalletTransactions.Should().BeEmpty();
+    }
+
     public class NotificationRecorder : DispatchProxy
     {
         public List<CreateNotificationRequest> Requests { get; } = [];
@@ -489,5 +562,38 @@ public class DisputeCoordinationTests
         fixture.Case.CheckoutAdjustmentJson.Should().BeNull();
         fixture.Wallet.TransferCalls.Should().Be(0);
         fixture.Db.AuditLogs.Should().OnlyContain(log => log.Action == "DisputeInvestigating");
+    }
+
+    [Theory]
+    [InlineData(10, "Customer")]
+    [InlineData(20, "Owner")]
+    public async Task ParticipantCanReturnAdminProposalForReview(long id, string role)
+    {
+        using var fixture = new Fixture();
+        await fixture.Service.MarkInvestigatingAsync(44, 601, "Admin");
+        await fixture.Service.AdminOverrideAsync(44, 601, "Admin", fixture.Decision());
+        var previous = fixture.Case.Resolution;
+        var request = fixture.Decision();
+        request.RequestAdminReview = true;
+        request.Resolution = " ";
+        await Assert.ThrowsAsync<ValidationException>(() => fixture.Service.EscalateAsync(44, id, role, request));
+        request.Resolution = "Vui lòng xem lại biên bản.";
+        await Assert.ThrowsAsync<ValidationException>(() => fixture.Service.EscalateAsync(44, 501, "Staff", request));
+        await Assert.ThrowsAsync<AppException>(() => fixture.Service.EscalateAsync(44, 999, role, request));
+        await fixture.Service.EscalateAsync(44, id, role, request);
+        fixture.Case.Status.Should().Be("Investigating");
+        fixture.Case.Resolution.Should().Be(previous);
+        fixture.Case.AdminManaged.Should().BeTrue();
+        fixture.Db.AuditLogs.Should().ContainSingle(x => x.Action == "DisputeReviewRequested" && x.NewValue == request.Resolution);
+        request.UpdatedAt = fixture.Case.UpdatedAt;
+        await Assert.ThrowsAsync<ValidationException>(() => fixture.Service.EscalateAsync(44, id, role, request));
+        await fixture.Service.AdminOverrideAsync(44, 601, "Admin", fixture.Decision());
+        await fixture.Service.AcceptResolutionAsync(44, id, role, new() { UpdatedAt = fixture.Case.UpdatedAt });
+        request.UpdatedAt = fixture.Case.UpdatedAt;
+        await Assert.ThrowsAsync<ValidationException>(() => fixture.Service.EscalateAsync(44, id, role, request));
+        await fixture.Service.AdminCloseAsync(44, 601, new() { Reason = "Hai bên chưa đạt thỏa thuận.", UpdatedAt = fixture.Case.UpdatedAt });
+        fixture.Case.Status.Should().Be("Resolved");
+        fixture.Case.AdminCloseReason.Should().Be("Hai bên chưa đạt thỏa thuận.");
+        fixture.Wallet.TransferCalls.Should().Be(0);
     }
 }

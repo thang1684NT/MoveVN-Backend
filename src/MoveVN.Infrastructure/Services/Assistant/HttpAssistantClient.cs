@@ -11,7 +11,9 @@ public sealed class HttpAssistantClient(IHttpClientFactory factory, IConfigurati
     public Task<AgentStep> StepAsync(AgentStepRequest request, CancellationToken ct) =>
         PostAsync<AgentStep>("assistant/step", request with { Messages = AssistantHistoryWindow.Compact(request.Messages, 7) }, ct);
     public Task<AssistantPlan> PlanAsync(IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct) =>
-        PostAsync<AssistantPlan>("assistant/plan", new { taskCode = "vehicle_chatbot", history = AssistantHistoryWindow.Compact(history), state = AssistantTurnExecution.Current?.StateContext, replyLocale = AssistantLanguage.Current }, ct);
+        PostAsync<AssistantPlan>("assistant/plan", new { taskCode = "vehicle_chatbot", history = AssistantHistoryWindow.Compact(history),
+            currentUtc = AssistantTurnExecution.Current?.AcceptedAt ?? DateTime.UtcNow,
+            state = AssistantTurnExecution.Current?.StateContext, replyLocale = AssistantLanguage.Current }, ct);
 
     public async Task<AssistantCompletion> CompleteAsync(AssistantGenerationRequest request, CancellationToken ct)
     {

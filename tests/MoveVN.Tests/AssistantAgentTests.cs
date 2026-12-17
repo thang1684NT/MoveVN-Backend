@@ -504,6 +504,8 @@ public class AssistantAgentTests
         state.SlotEvidence["startAt"].Origin.Should().Be("CustomerForm");
         state.SlotEvidence["startAt"].Confirmation.Should().Be("Confirmed");
         state.SlotEvidence["startAt"].Precision.Should().Be("DateTime");
+        state.BookingProgress!.PickupTime.Should().Be(editedStart.ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm"));
+        state.BookingProgress.ReturnTime.Should().Be(editedStart.AddDays(3).ToOffset(TimeSpan.FromHours(7)).ToString("HH:mm"));
         var after = (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single();
         after.StateVersion.Should().BeGreaterThan(initial.StateVersion);
         draft = await f.Service.PatchAsync(f.ConversationId, 1, draft.Version, JsonSerializer.SerializeToElement(new { endAt = (DateTimeOffset?)null }), default);
@@ -511,6 +513,8 @@ public class AssistantAgentTests
         DateTimeOffset.Parse(state.ActiveFilters["startAt"]!.GetValue<string>()).Should().Be(editedStart);
         state.ActiveFilters["endAt"].Should().BeNull();
         state.SlotEvidence.Should().NotContainKey("endAt");
+        state.BookingProgress!.ReturnDate.Should().BeNull();
+        state.BookingProgress.ReturnTime.Should().BeNull();
         var beforeUnrelated = (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single().StateVersion;
         await f.Service.PatchAsync(f.ConversationId, 1, draft.Version, JsonSerializer.SerializeToElement(new { customerNote = "Keep dates" }), default);
         (await f.Documents.ReadAsync<AssistantConversation>(item => item.Id == f.ConversationId, default)).Single().StateVersion.Should().Be(beforeUnrelated);
@@ -556,6 +560,193 @@ public class AssistantAgentTests
         after.Status.Should().Be("Collecting");
         after.Quote.Should().BeNull();
         f.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Honda_city_booking_repeats_the_schedule_and_accepts_a_repeated_delivery_reply_through_final_validation()
+    {
+        await using var f = await Fixture.Create();
+        var vehicle = await f.Db.Vehicles.SingleAsync();
+        vehicle.Brand = new VehicleBrand { Id = 1, Name = "Honda" };
+        vehicle.Model = new VehicleModel { Id = 1, BrandId = 1, Name = "City" };
+        vehicle.Area = new Area { Id = 1, Province = "Thành phố Đà Nẵng", District = "Phường Hòa Cường" };
+        f.Db.Add(vehicle.Brand);
+        f.Db.Add(vehicle.Model);
+        f.Db.Add(vehicle.Area);
+        await f.Db.SaveChangesAsync();
+        var session = new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance);
+        var store = new ConversationContextStore(f.Db, session);
+        await store.SaveAsync(f.ConversationId, 1, new ConversationState {
+            FocusVehicleId = 12, SelectedVehicle = new(12, "Honda City"),
+            ShownVehicles = [new(1, 12, 525000, "Honda City")]
+        }, default);
+        var service = new AssistantService(f.Db, session, new TestAssistantScheduler(), new MoveVN.Infrastructure.Persistence.Repositories.SupportTickets.SupportTicketRepository(f.Db));
+        var ai = new HondaBookingClient();
+        var processor = new AssistantProcessor(f.Db, session, ai, ai, ai, new FakeAssistantNotifications(),
+            NullLogger<AssistantProcessor>.Instance, contextStore: store, draftService: f.Service);
+        var first = await Reply("hondacity đi , tôi muốn đặt 8 giờ ngày mai, trả 8 giờ ngày 12/12");
+        first.Content.Should().Contain("Honda City").And.Contain(ai.PickupDay.ToString("dd/MM/yyyy") + " 08:00")
+            .And.Contain(ai.ReturnDay.ToString("dd/MM/yyyy") + " 08:00").And.Contain("Bạn tự đến nhận xe hay muốn giao xe?");
+        first.ReasonCode.Should().Be("BOOKING_PICKUP_MODE_REQUIRED");
+        foreach (var _ in Enumerable.Range(0, 2))
+        {
+            var answer = await Reply("Giao ở 72 Núi Thành, Hòa Cường, Đà Nẵng.");
+            answer.ReasonCode.Should().Be("BOOKING_LOCATION_REQUIRED", answer.Content);
+            answer.Content.Should().Contain("72 Núi Thành, Hòa Cường, Đà Nẵng")
+                .And.Contain(ai.PickupDay.ToString("dd/MM/yyyy") + " 08:00")
+                .And.Contain(ai.ReturnDay.ToString("dd/MM/yyyy") + " 08:00")
+                .And.NotContain("nguồn chính sách");
+            answer.Blocks.Should().ContainSingle(block => block.Type == "addressCard");
+            answer.Actions.Should().NotContain(action => action.Type == "RequestHandoff");
+            answer.RentalPeriod!.StartAt.Should().EndWith("T08:00:00+07:00");
+        }
+        ai.Plans.Should().Be(3); // One semantic interpretation per reply; no prose generation or policy verification call.
+        var draft = await f.Service.GetAsync(f.ConversationId, 1, default);
+        draft!.Quote.Should().BeNull();
+        f.Created.Should().Be(0);
+
+        async Task<AssistantAnswer> Reply(string text)
+        {
+            var sent = await service.SendAsync(f.ConversationId, 1, new(Guid.NewGuid(), text), default);
+            await processor.ProcessMessageAsync(sent.Id, default);
+            var result = await service.GetMessageAsync(f.ConversationId, sent.Id, 1, default);
+            result.Status.Should().Be("Completed", result.ErrorCode);
+            return result.Answer!;
+        }
+    }
+
+    private sealed class HondaBookingClient : IAssistantAiClient, IAssistantTools, IAssistantRetrievalClient
+    {
+        public DateOnly PickupDay { get; } = DateOnly.FromDateTime(DateTime.UtcNow.AddHours(7).AddDays(1));
+        public DateOnly ReturnDay => PickupDay.AddDays(1);
+        public int Plans { get; private set; }
+        public Task<AssistantPlan> PlanAsync(IReadOnlyList<AssistantHistoryItem> history, CancellationToken ct)
+        {
+            Plans++;
+            var text = history[^1].Content;
+            var values = text.StartsWith("Giao", StringComparison.Ordinal)
+                ? new Dictionary<string, string> { ["pickupMode"] = "delivery", ["pickupAddress"] = "72 Núi Thành, Hòa Cường, Đà Nẵng" }
+                : new Dictionary<string, string> { ["pickupDate"] = PickupDay.ToString("yyyy-MM-dd"), ["returnDate"] = ReturnDay.ToString("yyyy-MM-dd"),
+                    ["pickupTime"] = "08:00", ["returnTime"] = "08:00" };
+            return Task.FromResult(new AssistantPlan(text, [new("vehicles.detail", JsonSerializer.SerializeToElement(new { id = 12 }))]) {
+                Intent = "BOOKING_REQUEST", RentalUpdate = JsonSerializer.SerializeToElement(values.ToDictionary(item => item.Key,
+                    item => new { value = item.Value, evidence = text })) });
+        }
+        public Task<AssistantCompletion> CompleteAsync(AssistantGenerationRequest request, CancellationToken ct) => throw new InvalidOperationException("Booking replies should not need another model call");
+        public Task<IReadOnlyList<AssistantRetrievalHit>> RetrieveAsync(string query, CancellationToken ct) => throw new InvalidOperationException("Supplying a delivery address does not need policy retrieval");
+        public Task<AssistantToolResult> ExecuteAsync(long userId, AssistantToolCall call, CancellationToken ct) => Task.FromResult(new AssistantToolResult("vehicles.detail",
+            JsonSerializer.SerializeToElement(new { id = 12, brandName = "Honda", modelName = "City", pricePerDay = 525000 })));
+    }
+
+    [Fact]
+    public async Task A_booking_step_does_not_mark_an_inherited_policy_answer_as_verified()
+    {
+        await using var f = await Fixture.Create();
+        var answer = new AssistantAnswer("Unverified delivery terms", [new(1, 1, "Delivery", "delivery", "Delivery terms")], [], []);
+        var result = await new AssistantBookingFlowService(f.Service).ContinueAsync(answer, ChatDeliveryState(), f.ConversationId, 1, default);
+        result.Content.Should().Contain(answer.Content).And.Contain("72 Núi Thành");
+        result.PolicyVerified.Should().BeFalse();
+        result.Sources.Should().Equal(answer.Sources);
+    }
+
+    [Theory]
+    [InlineData("vi", "Nhận xe: 01/01/2070 08:00", "Địa chỉ yêu cầu giao xe: 72 Núi Thành", "Bạn tự đến nhận xe hay muốn giao xe?")]
+    [InlineData("en", "Pickup: 2070-01-01 08:00", "Requested delivery address: 72 Núi Thành", "Will you collect the vehicle or request delivery?")]
+    public async Task Application_booking_instructions_keep_the_customer_schedule_and_address_in_both_languages(string locale, string pickup, string address, string instruction)
+    {
+        await using var f = await Fixture.Create();
+        using var turn = new AssistantTurnExecution(Guid.NewGuid(), f.ConversationId, 1, Guid.NewGuid(), 1,
+            DateTime.UtcNow, DateTime.UtcNow.AddMinutes(1), 0, null, 0) { ReplyLocale = locale };
+        // Render the pickup-mode question without a draft write/active turn receipt.
+        var state = ChatDeliveryState();
+        state.BookingProgress!.PickupMode = null;
+        var result = await new AssistantBookingFlowService(f.Service).ContinueAsync(new("Booking", [], [], []), state, f.ConversationId, 1, default);
+        result.Content.Should().Contain(pickup).And.Contain(instruction);
+        result.PolicyVerified.Should().BeTrue();
+        result.QuickReplies.Should().HaveCount(2);
+        // The address branch is covered through the real draft service and final
+        // processor in the Honda transcript test; rendering itself needs no AI call.
+        var summary = AssistantBookingContinuation.Summary(ChatDeliveryState().BookingProgress!, "Honda City", locale);
+        summary.Should().Contain(pickup).And.Contain(address);
+    }
+
+    [Fact]
+    public async Task Chat_delivery_keeps_the_transcript_then_quotes_only_after_the_customer_selects_coordinates()
+    {
+        await using var f = await Fixture.Create();
+        var state = ChatDeliveryState();
+        var flow = new AssistantBookingFlowService(f.Service);
+        var result = await flow.ContinueAsync(new("Booking", [], [], []), state, f.ConversationId, 1, default);
+        result.ReasonCode.Should().Be("BOOKING_LOCATION_REQUIRED");
+        var card = result.Blocks.Single(); card.Type.Should().Be("addressCard");
+        card.Data.GetProperty("query").GetString().Should().Be("72 Núi Thành, Đà Nẵng");
+        var pending = await f.Service.GetAsync(f.ConversationId, 1, default);
+        pending!.Missing.Should().Contain("pickupCoordinates");
+        pending.Quote.Should().BeNull(); f.Created.Should().Be(0);
+        await f.Service.PatchAsync(f.ConversationId, 1, pending.Version, JsonSerializer.SerializeToElement(new {
+            pickupAddress = "72 Núi Thành, Đà Nẵng", pickupLatitude = 16.1m, pickupLongitude = 108m }), default);
+        var store = new ConversationContextStore(f.Db, new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance));
+        state = await store.LoadAsync(f.ConversationId, 1, default);
+        state.BookingProgress!.PickupLatitude.Should().Be(16.1m);
+        result = await flow.ContinueAsync(new("Continue", [], [], []), state, f.ConversationId, 1, default);
+        result.ReasonCode.Should().Be("BOOKING_READY");
+        var quote = result.Blocks.Single().Data.GetProperty("quote");
+        quote.GetProperty("deliveryFee").GetDecimal().Should().Be(61000m);
+        quote.GetProperty("total").GetDecimal().Should().Be(1061000m);
+        result.Blocks.Single().Type.Should().Be("confirmCard");
+        f.Created.Should().Be(0); // Preparing and selecting a location never creates a booking.
+    }
+
+    [Fact]
+    public async Task Editing_a_delivery_address_clears_coordinates_and_the_old_confirmation_becomes_stale()
+    {
+        await using var f = await Fixture.Create();
+        var prepared = await f.PrepareDelivery();
+        var store = new ConversationContextStore(f.Db, new AssistantDocumentSession(f.Db, f.Documents, NullLogger<AssistantDocumentSession>.Instance));
+        var state = await store.LoadAsync(f.ConversationId, 1, default);
+        const string message = "giao ở 74 Núi Thành, Đà Nẵng";
+        AssistantRentalUnderstanding.Apply(state, JsonSerializer.SerializeToElement(new { pickupAddress = new { value = "74 Núi Thành, Đà Nẵng", evidence = message } }),
+            message, Guid.NewGuid(), 1, DateTime.UtcNow);
+        state.BookingProgress!.PickupLatitude.Should().BeNull();
+        await f.Service.InvalidateForStateChangeAsync(f.ConversationId, 1, default);
+        var result = await new AssistantBookingFlowService(f.Service).ContinueAsync(new("Edit", [], [], []), state, f.ConversationId, 1, default);
+        result.Blocks.Single().Type.Should().Be("addressCard");
+        await FluentActions.Awaiting(() => f.Service.ConfirmAsync(prepared.ConfirmToken!, 1, new(), default)).Should().ThrowAsync<AppException>();
+        f.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Address_card_version_cannot_overwrite_a_newer_trip_and_owner_account_cannot_prepare_a_customer_draft()
+    {
+        await using var f = await Fixture.Create();
+        var first = await f.Service.PatchAsync(f.ConversationId, 1, 0, JsonSerializer.SerializeToElement(new { vehicleId = 12, pickupMode = "delivery" }), default);
+        await f.Service.PatchAsync(f.ConversationId, 1, first.Version, JsonSerializer.SerializeToElement(new { customerNote = "newer change" }), default);
+        await FluentActions.Awaiting(() => f.Service.PatchAsync(f.ConversationId, 1, first.Version, JsonSerializer.SerializeToElement(new {
+            pickupAddress = "Old address", pickupLatitude = 16.1m, pickupLongitude = 108m }), default)).Should().ThrowAsync<AppException>();
+        await FluentActions.Awaiting(() => f.Service.PatchAsync(f.ConversationId, 3, null, JsonSerializer.SerializeToElement(new { vehicleId = 12 }), default)).Should().ThrowAsync<AppException>();
+        f.Created.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Chat_reports_the_real_delivery_validation_problem_without_claiming_a_quote_or_creation()
+    {
+        await using var f = await Fixture.Create();
+        var state = ChatDeliveryState();
+        state.BookingProgress!.PickupLatitude = 17m; state.BookingProgress.PickupLongitude = 108m;
+        var answer = await new AssistantBookingFlowService(f.Service).ContinueAsync(new("Booking", [], [], []), state, f.ConversationId, 1, default);
+        answer.ReasonCode.Should().Be("BOOKING_VALIDATION_REQUIRED");
+        answer.Blocks.Should().BeEmpty(); f.Created.Should().Be(0);
+    }
+
+    private static ConversationState ChatDeliveryState()
+    {
+        var state = new ConversationState { FocusVehicleId = 12, SelectedVehicle = new(12, "Fortuner") };
+        const string message = "nhận 1/1/2070 8h trả 3/1/2070 8h, giao ở 72 Núi Thành, Đà Nẵng";
+        var values = new Dictionary<string, string> { ["pickupDate"] = "2070-01-01", ["returnDate"] = "2070-01-03", ["pickupTime"] = "08:00",
+            ["returnTime"] = "08:00", ["pickupMode"] = "delivery", ["pickupAddress"] = "72 Núi Thành, Đà Nẵng" };
+        AssistantRentalUnderstanding.Apply(state, JsonSerializer.SerializeToElement(values.ToDictionary(item => item.Key, item => new { value = item.Value, evidence = message })),
+            message, Guid.NewGuid(), 1, DateTime.UtcNow);
+        return state;
     }
 
     private sealed class Fixture : IAsyncDisposable

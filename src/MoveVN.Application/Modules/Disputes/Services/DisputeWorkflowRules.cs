@@ -35,6 +35,6 @@ public static class DisputeWorkflowRules
         };
     }
 
-    public static bool IsDamageDisputeWindowOpen(DateTime checkOutCreatedAt, DateTime? customerConfirmedAt, DateTime now)
-        => now >= (customerConfirmedAt ?? checkOutCreatedAt) && now <= (customerConfirmedAt ?? checkOutCreatedAt).AddHours(48);
+    public static bool IsDisputeWindowOpen(DateTime completedAt, DateTime now)
+        => now >= completedAt && now - completedAt <= TimeSpan.FromHours(48);
 }

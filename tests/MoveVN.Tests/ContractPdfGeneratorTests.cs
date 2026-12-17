@@ -132,4 +132,36 @@ public class ContractPdfGeneratorTests
         var header = System.Text.Encoding.ASCII.GetString(result, 0, 5);
         header.Should().Be("%PDF-");
     }
+
+    [Fact]
+    public void LateReturnClause_StatesGraceHourlyDailyThresholdAndCap()
+    {
+        var description = ContractSurchargeText.Describe(new ContractSurchargeTerm
+        {
+            FeeType = "LateReturn",
+            Name = "Phí trả xe trễ",
+            CalculationMethod = "PerHour",
+            UnitPrice = 40_000m,
+            LateGraceHours = 2m,
+            LateDayThresholdHours = 6m,
+            LateDailyRate = 150_000m,
+            MaxAmount = 500_000m,
+        });
+
+        description.Should().Contain("Miễn phí trong 2 giờ đầu");
+        description.Should().Contain("40.000 VNĐ/giờ");
+        description.Should().Contain("vượt 6 giờ");
+        description.Should().Contain("150.000 VNĐ/ngày");
+        description.Should().Contain("tổng số giờ trễ / 24, làm tròn lên");
+        description.Should().Contain("không cộng thêm phí theo giờ");
+        description.Should().Contain("tối đa: 500.000 VNĐ");
+    }
+
+    [Fact]
+    public void LateReturnClause_ExplicitlyDisclosesMissingPolicy()
+    {
+        ContractSurchargeText.MissingLateReturnPolicy.Should().Contain("chưa có căn cứ tính tự động");
+        ContractSurchargeText.IsLateReturn(new ContractSurchargeTerm { FeeType = "LateReturn" }).Should().BeTrue();
+        ContractSurchargeText.IsLateReturn(new ContractSurchargeTerm { FeeType = "Cleaning" }).Should().BeFalse();
+    }
 }

@@ -32,6 +32,15 @@ public class AssistantAnswerCacheTests
     }
 
     [Fact]
+    public void Discovery_questions_do_not_reuse_guide_answers_cached_before_the_routing_fix()
+    {
+        const string question = "tôi muốn thuê xe đi trong đô thị nhỏ";
+        var previousKey = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("vehicle-advice-v3\nvi\n" + AssistantInputPolicy.Fold(AssistantInputPolicy.Normalize(question)))));
+        AssistantAnswerCache.Key(question, "vi").Should().NotBe(previousKey);
+    }
+
+    [Fact]
     public async Task Answers_from_the_old_guide_contract_are_not_reused()
     {
         const string question = "hướng dẫn tôi quy trình thuê xe";
