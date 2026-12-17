@@ -169,7 +169,9 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
             {
                 SurchargeRow(table, "Phí khác", "Không có khoản phí phát sinh được chốt trước.");
             }
-            else foreach (var term in terms) SurchargeRow(table, term.Name, SurchargeDescription(term));
+            else foreach (var term in terms) SurchargeRow(table, term.Name, ContractSurchargeText.Describe(term));
+            if (!terms.Any(ContractSurchargeText.IsLateReturn))
+                SurchargeRow(table, "Phí trả xe trễ", ContractSurchargeText.MissingLateReturnPolicy);
         });
         Text(column, "Nguyên tắc: Tổng phí phát sinh = tổng các khoản phí được xác định sau Check-out. Giá trị này được tạo thành Additional Charge/Phụ phí phát sinh trên hệ thống MoveVN và không làm thay đổi nội dung hợp đồng đã ký.");
     }
@@ -220,7 +222,6 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
     private static void MoneyRow(TableDescriptor table, string label, decimal amount) { table.Cell().Element(Cell).Text(label); table.Cell().Element(Cell).Text(Money(amount)); }
     private static void SurchargeRow(TableDescriptor table, string name, string description) { table.Cell().Element(Cell).Text(name); table.Cell().Element(Cell).Text(description); }
     private static void SignatureCell(IContainer cell, string title, string? fullName, string status, DateTime? signedAt) => cell.Padding(8).Column(column => { column.Item().AlignCenter().Text(title).Bold(); column.Item().AlignCenter().Text(status == "Signed" ? "(Đã ký điện tử)" : "(Chưa ký)"); column.Item().PaddingTop(10).Text($"Họ tên: {fullName.OrDash()}"); column.Item().Text($"Thời gian ký: {(signedAt.HasValue ? DateTimeText(signedAt.Value) : "-")}"); column.Item().Text(text => { text.Span("Trạng thái: "); if (status == "Signed") text.Span("ĐÃ KÝ").Bold().FontColor("#047857"); else text.Span("CHƯA KÝ"); }); });
-    private static string SurchargeDescription(ContractSurchargeTerm term) => !string.IsNullOrWhiteSpace(term.Description) ? term.Description : $"{Money(term.UnitPrice)}{(term.CalculationMethod == "PerHour" ? "/giờ" : term.CalculationMethod == "PerKm" ? "/km" : string.Empty)}{(term.LateDayThresholdHours.HasValue ? $"; nếu vượt {term.LateDayThresholdHours} giờ thì tính thêm 01 ngày thuê theo chính sách" : string.Empty)}";
     private static string Money(decimal value) => value.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " VNĐ";
     private static string Date(DateTime value) => value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
     private static string DateTimeText(DateTime value) => value.ToString("HH:mm, dd/MM/yyyy", CultureInfo.InvariantCulture);
