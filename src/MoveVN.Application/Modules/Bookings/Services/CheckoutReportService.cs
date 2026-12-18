@@ -145,7 +145,7 @@ public class CheckoutReportService(IBookingRepository repo, IBookingWalletServic
     public async Task<InspectionReport> AmendAsync(Booking booking, long actor, AmendCheckoutRequest request, CancellationToken ct)
     {
         if (booking.OwnerId != actor) throw new ValidationException(["Chỉ chủ xe được sửa biên bản này."]);
-        if (booking.Status != "Returning") throw new ValidationException(["Chỉ sửa biên bản trước khi khách xác nhận. Biên bản đã xác nhận cần xử lý qua tranh chấp."]);
+        if (booking.Status != "Returning" && booking.Status != "InProgress") throw new ValidationException(["Chỉ sửa biên bản trước khi khách xác nhận. Biên bản đã xác nhận cần xử lý qua tranh chấp."]);
         if (string.IsNullOrWhiteSpace(request.Reason)) throw new ValidationException(["Cần nhập lý do sửa biên bản."]);
         var report = await repo.GetInspectionReportAsync(booking.Id, "CheckOut", ct)
             ?? throw new NotFoundException("Chưa có biên bản trả xe.");
@@ -158,10 +158,14 @@ public class CheckoutReportService(IBookingRepository repo, IBookingWalletServic
         if (fees.Any(f => f.FeeType == "LateReturn" && f.Status is "Charged" or "Unpaid"))
             throw new ValidationException(["Phụ phí đã xác nhận hoặc đã thu cần điều chỉnh qua tranh chấp."]);
         await EnsureOriginalSnapshotAsync(report, fees, ct);
+        if (booking.Status == "InProgress" && !report.RequiresRevision)
+            throw new ValidationException(["Chưa có yêu cầu lập lại biên bản trả xe."]);
+        booking.Status = "Returning";
         report.ActualReturnAt = at; report.OdometerKm = request.OdometerKm;
         report.FuelLevel = request.FuelLevel?.Trim(); report.DamageNoted = request.DamageNoted;
         report.DamageDescription = request.DamageNoted ? request.DamageDescription!.Trim() : null;
         report.ReportPdfUrl = null; report.CustomerSignatureUrl = null;
+        report.RequiresRevision = false; report.RevisionReason = null;
         var term = (await repo.GetSurchargeTermsAsync(booking.Id, ct)).FirstOrDefault(t => t.FeeType.Equals("LateReturn", StringComparison.OrdinalIgnoreCase));
         if (request.ApplyCurrentLateReturnPolicy)
         {
@@ -283,6 +287,7 @@ public class CheckoutReportService(IBookingRepository repo, IBookingWalletServic
         }
         if (request.ActualReturnAt.HasValue) report.ActualReturnAt = await ValidateReturnAtAsync(booking, request.ActualReturnAt.Value, ct);
         report.ReportPdfUrl = null; report.CustomerSignatureUrl = null;
+        report.RequiresRevision = false; report.RevisionReason = null;
         report.Version++;
         booking.UpdatedAt = DateTime.UtcNow; repo.Update(booking);
         await repo.AddInspectionRevisionAsync(Snapshot(report,
