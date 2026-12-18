@@ -24,6 +24,31 @@ public sealed class ViolationReportsController(IViolationReportService service, 
     [Authorize(Roles = "Customer,Owner")]
     [HttpPost]
     public Task<IActionResult> Create(CreateViolationRequest req, CancellationToken ct) => Handle(() => service.CreateAsync(Actor, req, ct), 201);
+    [Authorize(Roles = "Customer,Owner")]
+    [HttpPost("chat-message")]
+    public Task<IActionResult> CreateChat(CreateChatViolationRequest req, CancellationToken ct) => Handle(() => service.CreateChatAsync(Actor, req, ct), 201);
+    [Authorize(Roles = "Owner")]
+    [HttpGet("vehicles/{vehicleId:long}/restriction")]
+    public Task<IActionResult> Restriction(long vehicleId, CancellationToken ct) => Handle(() => service.GetVehicleRestrictionAsync(Actor, vehicleId, ct));
+    [Authorize(Roles = "Owner")]
+    [HttpPost("vehicles/{vehicleId:long}/appeal")]
+    public Task<IActionResult> Appeal(long vehicleId, SubmitVehicleAppealRequest req, CancellationToken ct)
+        => Handle(() => service.SubmitVehicleAppealAsync(Actor, vehicleId, req, ct));
+    [Authorize(Roles = "Admin,Staff")]
+    [HttpGet("{id:guid}/chat-evidence/{index:int}")]
+    public async Task<IActionResult> ChatEvidence(Guid id, int index, CancellationToken ct)
+    {
+        try
+        {
+            var image = await service.GetChatEvidenceImageAsync(id, Actor, index, ct);
+            Response.Headers.CacheControl = "no-store";
+            return File(image.Bytes, image.ContentType);
+        }
+        catch (ViolationException ex)
+        {
+            return StatusCode(ex.Status, ApiResponse<object>.Failed("VIOLATION_ERROR", ex.Message));
+        }
+    }
     [Authorize(Roles = "Admin,Staff")]
     [HttpPost("{id:guid}/actions")]
     public Task<IActionResult> Change(Guid id, ChangeViolationRequest req, CancellationToken ct) => Handle(() => service.ChangeAsync(id, Actor, req, ct));

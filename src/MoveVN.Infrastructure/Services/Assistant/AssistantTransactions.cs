@@ -65,20 +65,20 @@ public sealed class AssistantTicketGuard(AppDbContext db, AssistantDocumentSessi
             var ticket = await AssistantTransactions.TicketAsync(db, ticketId, ct);
             if (conversation != null && staff && ticket.AssignedStaffId != actorId)
                 throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
-            return new Lease(db, transaction, conversation, ticket, scheduler);
+            return new Lease(db, transaction, conversation, ticket, staff && ticket.ReopenRequestedAt.HasValue, scheduler);
         }
         catch { await transaction.DisposeAsync(); throw; }
     }
 
     private sealed class Lease(AppDbContext db, AssistantDocumentSession.Transaction transaction,
-        AssistantConversation? conversation, SupportTicket ticket, IAssistantScheduler? scheduler) : IAssistantTicketLease
+        AssistantConversation? conversation, SupportTicket ticket, bool canReopen, IAssistantScheduler? scheduler) : IAssistantTicketLease
     {
         public bool IsAssistantTicket => conversation != null;
         public async Task CommitAsync(CancellationToken ct)
         {
             if (conversation != null)
             {
-                if (conversation.Status == "Closed" && ticket.Status is not ("Closed" or "Resolved"))
+                if (conversation.Status == "Closed" && ticket.Status is not ("Closed" or "Resolved") && !canReopen)
                     throw new AppException(ErrorCode.ASSISTANT_CONFLICT);
                 conversation.Status = AssistantTransactions.State(ticket);
                 await db.SaveChangesAsync(ct);

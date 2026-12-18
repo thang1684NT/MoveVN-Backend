@@ -6,6 +6,7 @@ using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
 using MoveVN.Application.Modules.Bookings.Services;
+using MoveVN.Application.Modules.Chats.Interfaces;
 using MoveVN.Application.Modules.Notifications.DTOs;
 using MoveVN.Application.Modules.ViolationReports;
 using MoveVN.Domain.Entities;
@@ -14,8 +15,9 @@ using Npgsql;
 
 namespace MoveVN.Infrastructure.Services;
 
-public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService tokens, ICloudinaryService images,
-    INotificationRealtimeDispatcher? realtime = null, ILogger<ViolationReportService>? logger = null)
+public sealed partial class ViolationReportService(AppDbContext db, IRefreshTokenService tokens, ICloudinaryService images,
+    INotificationRealtimeDispatcher? realtime = null, ILogger<ViolationReportService>? logger = null,
+    IChatRepository? chats = null, IChatImageStorage? chatImages = null)
     : IViolationReportService
 {
     private readonly List<Notification> pendingNotifications = [];
@@ -46,6 +48,7 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
         }
         if (staff && q.Mine) query = query.Where(x => x.AssignedTo == actor);
         if (staff && q.Unassigned) query = query.Where(x => x.AssignedTo == null && x.Status == "Open");
+        if (staff && q.PendingAppeal) query = query.Where(x => x.AppealPending);
         if (!string.IsNullOrWhiteSpace(q.Keyword))
         {
             var keyword = q.Keyword.Trim().ToLowerInvariant();
@@ -60,7 +63,8 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
         var names = staff ? await db.Users.Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.FullName, ct) : [];
         return new() { Page = page, PageSize = size, TotalCount = total, Items = rows.Select(x => new ViolationListItem(
             x.Id, x.TargetType, x.TargetId, x.TargetLabel, x.Reason, x.Status, staff ? x.AssignedTo : null,
-            x.AssignedTo is {} assignee ? names.GetValueOrDefault(assignee) : null, x.CreatedAt, x.UpdatedAt)).ToList() };
+            x.AssignedTo is {} assignee ? names.GetValueOrDefault(assignee) : null, x.CreatedAt, x.UpdatedAt,
+            staff && x.AppealPending)).ToList() };
     }
 
     public async Task<ViolationDetail> GetAsync(Guid id, long actor, bool staff, CancellationToken ct)
@@ -74,7 +78,8 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
         var ids = history.Select(x => x.ActorId).Append(report.ReporterId).Append(report.AssignedTo ?? 0).Distinct().ToArray();
         var names = await db.Users.Where(x => ids.Contains(x.Id)).ToDictionaryAsync(x => x.Id, x => x.FullName, ct);
         var actions = new List<string>();
-        if (staff && !await Conflict(report, actor, ct))
+        var canReview = staff && !await Conflict(report, actor, ct);
+        if (canReview)
         {
             if (report.Status == "Open") actions.Add("Claim");
             if (report.Status == "InReview" && roles.Contains("Admin") && report.AssignedTo != actor) actions.Add("Takeover");
@@ -91,7 +96,10 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
             if (roles.Contains("Admin") && report.Status is "Resolved" or "Rejected") actions.Add("Reopen");
             if (roles.Contains("Admin") && report.TargetType == "Vehicle"
                 && await db.Vehicles.AnyAsync(x => x.Id == report.TargetId && x.ModerationHoldReportId == report.Id, ct))
+            {
                 actions.Add("LiftVehicleRestriction");
+                if (ReadAppeal(report) is { Status: "Pending" }) actions.Add("UpholdVehicleRestriction");
+            }
         }
         return new(report.Id, report.ReporterId, staff ? names.GetValueOrDefault(report.ReporterId) : null,
             report.TargetType, report.TargetId, report.TargetLabel, staff ? report.TargetSnapshot : null, report.Reason,
@@ -99,10 +107,14 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
             staff ? report.AssignedTo : null, staff && report.AssignedTo is {} assigned ? names.GetValueOrDefault(assigned) : null,
             report.Decision, report.Resolution, report.CreatedAt, report.UpdatedAt, report.ClosedAt, report.Version,
             actions.ToArray(), history.Select(x => new ViolationEventDto(x.Id, x.Action, x.Note, x.Internal,
-                staff || x.ActorId == actor ? names.GetValueOrDefault(x.ActorId, "Người dùng") : "Bộ phận kiểm duyệt", x.CreatedAt)).ToList());
+                staff || x.ActorId == actor ? names.GetValueOrDefault(x.ActorId, "Người dùng") : "Bộ phận kiểm duyệt", x.CreatedAt)).ToList(),
+            canReview ? ReadAppeal(report) : null, canReview ? ReadChatEvidence(report) : null);
     }
 
-    public async Task<ViolationDetail> CreateAsync(long actor, CreateViolationRequest req, CancellationToken ct)
+    public Task<ViolationDetail> CreateAsync(long actor, CreateViolationRequest req, CancellationToken ct)
+        => CreateAsync(actor, req, null, ct);
+
+    private async Task<ViolationDetail> CreateAsync(long actor, CreateViolationRequest req, ChatViolationEvidence? chat, CancellationToken ct)
     {
         var roles = await Roles(actor, ct);
         if (!roles.Intersect(["Customer", "Owner"]).Any() || IsStaff(roles))
@@ -114,7 +126,7 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
         var description = ViolationRules.Text(req.Description, 20, 4000, "Mô tả");
         var evidence = ViolationRules.Evidence(req.EvidenceUrls);
         var (label, snapshot) = await ValidateTarget(actor, req.TargetType, req.TargetId, ct);
-        if (await db.ViolationReports.AnyAsync(x => x.ReporterId == actor && x.TargetType == req.TargetType
+        if (chat is null && await db.ViolationReports.AnyAsync(x => x.ReporterId == actor && x.ChatMessageId == null && x.TargetType == req.TargetType
             && x.TargetId == req.TargetId && (x.Status == "Open" || x.Status == "InReview"), ct))
             throw new ViolationException(409, "Bạn đã có báo cáo đang xử lý cho đối tượng này. Hãy theo dõi báo cáo đã gửi.");
         // Bound repeated submissions without treating report volume as proof of guilt.
@@ -123,7 +135,8 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
             throw new ViolationException(429, "Bạn đã gửi 10 báo cáo trong 24 giờ. Vui lòng thử lại sau.");
         var report = new ViolationReport { ReporterId = actor, TargetType = req.TargetType, TargetId = req.TargetId,
             TargetLabel = label, TargetSnapshot = snapshot, Reason = req.Reason, Description = description,
-            EvidenceJson = JsonSerializer.Serialize(evidence) };
+            EvidenceJson = JsonSerializer.Serialize(evidence), ChatMessageId = chat?.MessageId,
+            ChatEvidenceJson = chat is null ? null : JsonSerializer.Serialize(chat) };
         db.ViolationReports.Add(report);
         Event(report, actor, "Submitted", "Đã tiếp nhận báo cáo. Chưa có kết luận vi phạm.");
         var reviewers = await (from ur in db.UserRoles join role in db.Roles on ur.RoleId equals role.Id
@@ -201,23 +214,38 @@ public sealed class ViolationReportService(AppDbContext db, IRefreshTokenService
                 report.AssignedTo = null; report.Status = "Open";
                 Event(report, actor, req.Action, "Hồ sơ được trả về hàng đợi.");
             }
-            else if (req.Action == "LiftVehicleRestriction")
+            else if (req.Action is "LiftVehicleRestriction" or "UpholdVehicleRestriction")
             {
-                var explanation = ViolationRules.Text(req.Resolution, 20, 2000, "Lý do gỡ hạn chế gửi chủ xe");
+                var explanation = ViolationRules.Text(req.Resolution, 20, 2000, "Kết luận gửi chủ xe");
                 var vehicle = await db.Vehicles.SingleOrDefaultAsync(x => x.Id == report.TargetId && x.ModerationHoldReportId == report.Id, ct)
                     ?? throw new ViolationException(409, "Biện pháp hạn chế đã thay đổi. Vui lòng tải lại.");
-                vehicle.ModerationHoldReportId = null;
-                if (vehicle.RejectionReason?.StartsWith("Tin xe bị ẩn do vi phạm:", StringComparison.Ordinal) == true)
-                    vehicle.RejectionReason = null;
-                // A review only lifts the hold. It does not silently republish a hidden listing.
-                Event(report, actor, req.Action, explanation);
-                Notify(vehicle.OwnerId, "Đã gỡ hạn chế do vi phạm", explanation + " Tin xe chưa được tự động mở lại.", "/owner/vehicles/" + vehicle.Id);
+                var lift = req.Action == "LiftVehicleRestriction";
+                if (lift)
+                {
+                    vehicle.ModerationHoldReportId = null;
+                    if (vehicle.RejectionReason?.StartsWith("Tin xe bị ẩn do vi phạm:", StringComparison.Ordinal) == true)
+                        vehicle.RejectionReason = null;
+                }
+                if (ReadAppeal(report) is { Status: "Pending" } appeal)
+                {
+                    report.AppealPending = false;
+                    report.AppealJson = JsonSerializer.Serialize(appeal with
+                    {
+                        Status = lift ? "Accepted" : "Declined",
+                        DecidedAt = DateTime.UtcNow,
+                        Resolution = explanation
+                    });
+                }
+                Event(report, actor, req.Action, explanation, internalOnly: true);
+                Notify(vehicle.OwnerId, lift ? "Đã gỡ hạn chế do vi phạm" : "Giữ nguyên hạn chế sau khi xem xét",
+                    lift ? explanation + " Tin xe chưa được tự động mở lại." : explanation, "/owner/vehicles/" + vehicle.Id);
             }
             else if (req.Action == "Reopen")
             {
                 // Opening a second active report by the same reporter is prevented by the filtered unique index.
-                if (await db.ViolationReports.AnyAsync(x => x.Id != id && x.ReporterId == report.ReporterId
-                    && x.TargetType == report.TargetType && x.TargetId == report.TargetId && (x.Status == "Open" || x.Status == "InReview"), ct))
+                if (report.ChatMessageId is null && await db.ViolationReports.AnyAsync(x => x.Id != id && x.ReporterId == report.ReporterId
+                    && x.ChatMessageId == null && x.TargetType == report.TargetType && x.TargetId == report.TargetId
+                    && (x.Status == "Open" || x.Status == "InReview"), ct))
                     throw new ViolationException(409, "Đã có hồ sơ khác đang xử lý đối tượng này.");
                 report.Status = "Open"; report.AssignedTo = null; report.ClosedAt = null;
                 report.Decision = null; report.Resolution = null;

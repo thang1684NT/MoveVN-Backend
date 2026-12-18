@@ -17,8 +17,10 @@ using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.Chats.Interfaces;
 using MoveVN.Application.Modules.ViolationReports;
 using MoveVN.Domain.Entities;
+using MoveVN.Domain.Documents;
 using MoveVN.Infrastructure.Persistence;
 using MoveVN.Infrastructure.Services;
 
@@ -26,6 +28,59 @@ namespace MoveVN.Tests;
 
 public sealed class ViolationReportTests
 {
+    [Fact]
+    public async Task Vehicle_owner_can_submit_private_evidence_and_admin_can_decide_without_republishing()
+    {
+        await using var fx = await Fixture.Create();
+        var report = await fx.Service.CreateAsync(3, Request("Vehicle", 10), default);
+        report = await fx.Change(report, 2, "Claim");
+        report = await fx.Change(report, 2, "HideVehicle");
+        var request = new SubmitVehicleAppealRequest(report.Version, "Chủ xe đã sửa lỗi và gửi ảnh để xác minh.", ["https://example.com/fix.png"]);
+        await Assert.ThrowsAsync<ViolationException>(() => fx.Service.SubmitVehicleAppealAsync(5, 10, request, default));
+        var submitted = await fx.Service.SubmitVehicleAppealAsync(4, 10, request, default);
+        submitted.Appeal!.Status.Should().Be("Pending");
+        (await fx.Service.GetAsync(report.Id, 3, false, default)).Appeal.Should().BeNull();
+        await Assert.ThrowsAsync<ViolationException>(() => fx.Service.SubmitVehicleAppealAsync(4, 10, request, default));
+        var queue = await fx.Service.ListAsync(1, true, new() { PendingAppeal = true }, default);
+        queue.Items.Should().ContainSingle(x => x.Id == report.Id && x.PendingAppeal);
+        var admin = await fx.Service.GetAsync(report.Id, 1, true, default);
+        admin.Appeal!.EvidenceUrls.Should().Equal("https://example.com/fix.png");
+        var result = await fx.Change(admin, 1, "LiftVehicleRestriction");
+        result.Appeal!.Status.Should().Be("Accepted");
+        var restriction = await fx.Service.GetVehicleRestrictionAsync(4, 10, default);
+        restriction!.IsHeld.Should().BeFalse();
+        restriction.Appeal!.Status.Should().Be("Accepted");
+        (await fx.Db.Vehicles.SingleAsync()).Status.Should().Be("Hidden");
+    }
+
+    [Fact]
+    public async Task Reports_a_real_counterparty_message_and_keeps_it_private_from_nonreviewers()
+    {
+        await using var fx = await Fixture.Create();
+        const string roomId = "662a00000000000000000001";
+        const string messageId = "662a00000000000000000002";
+        var room = new ChatRoomDocument { Id = roomId, BookingId = "20", Participants = [new() { UserId = "3" }, new() { UserId = "4" }] };
+        var message = new ChatMessageDocument { Id = messageId, RoomId = roomId, SenderId = "4", Content = "Message retained for moderation" };
+        fx.Chats = DeliveryTestProxy.Create<IChatRepository>((method, args) => method.Name switch
+        {
+            "GetRoomByIdAsync" => Task.FromResult<ChatRoomDocument?>((string?)args![0] == roomId ? room : null),
+            "GetMessageAsync" => Task.FromResult<ChatMessageDocument?>((string?)args![1] == messageId ? message : null),
+            _ => throw new NotSupportedException(method.Name)
+        });
+        var request = new CreateChatViolationRequest(roomId, messageId, "Harassment", "Please review this message for abusive language.");
+        await Assert.ThrowsAsync<ViolationException>(() => fx.Service.CreateChatAsync(5, request, default));
+        await Assert.ThrowsAsync<ViolationException>(() => fx.Service.CreateChatAsync(4, request, default));
+
+        var original = await fx.Service.CreateAsync(3, Request("Booking", 20), default);
+        var report = await fx.Service.CreateChatAsync(3, request, default);
+        report.Id.Should().NotBe(original.Id);
+        report.ChatEvidence.Should().BeNull();
+        var staff = await fx.Service.GetAsync(report.Id, 2, true, default);
+        staff.ChatEvidence!.Content.Should().Be(message.Content);
+        (await fx.Service.CreateChatAsync(3, request, default)).Id.Should().Be(report.Id);
+        (await fx.Db.ViolationReports.CountAsync()).Should().Be(2);
+    }
+
     [Fact]
     public async Task Http_routes_enforce_roles_privacy_versions_and_actual_workflow()
     {
@@ -303,7 +358,8 @@ public sealed class ViolationReportTests
         private readonly SqliteConnection connection = new("Data Source=:memory:");
         public AppDbContext Db { get; private set; } = null!;
         public FakeTokens Tokens { get; } = new();
-        public ViolationReportService Service => new(Db, Tokens, new FakeImages());
+        public IChatRepository? Chats { get; set; }
+        public ViolationReportService Service => new(Db, Tokens, new FakeImages(), chats: Chats);
         public async Task<ViolationDetail> Change(ViolationDetail d, long actor, string action, string note = "")
             => await Service.ChangeAsync(d.Id, actor, new(d.Version, action, note, "Đã kiểm tra thông tin và xác minh căn cứ xử lý sự việc này."), default);
         public static async Task<Fixture> Create()

@@ -7,6 +7,41 @@ namespace MoveVN.Tests;
 public class SupportQualityTests
 {
     [Fact]
+    public async Task Closing_preserves_resolution_and_a_reopen_request_starts_no_sla_until_accepted()
+    {
+        await using var f = new SupportQualityFixture();
+        await f.InitializeAsync();
+        var ticket = await f.AddTicketAsync();
+        f.Clock.UtcNow = f.Clock.UtcNow.AddMinutes(20);
+        var resolved = await f.Tickets.UpdateStatusAsync(ticket.Id, 2, new() { Status = "Resolved" });
+        f.Clock.UtcNow = f.Clock.UtcNow.AddMinutes(40);
+        var closed = await f.Tickets.UpdateStatusAsync(ticket.Id, 2, new() { Status = "Closed" });
+        Assert.Equal(resolved.ResolvedAt, closed.ResolvedAt);
+        Assert.Equal(f.Clock.UtcNow, closed.ClosedAt);
+        Assert.Equal(closed.ResolvedAt, (await f.Db.SupportSlaCycles.SingleAsync()).ResolvedAt);
+        await Assert.ThrowsAsync<MoveVN.Application.Common.Exceptions.AppException>(() =>
+            f.Tickets.RequestReopenAsync(ticket.Id, 5, new("The customer is still waiting for a refund.")));
+
+        var requested = await f.Tickets.RequestReopenAsync(ticket.Id, 4, new("The customer is still waiting for a refund."));
+        Assert.Equal("Closed", requested.Status);
+        Assert.NotNull(requested.ReopenRequestedAt);
+        Assert.Equal(1, await f.Db.SupportSlaCycles.CountAsync());
+        await f.Tickets.RequestReopenAsync(ticket.Id, 4, new("The customer is still waiting for a refund."));
+        Assert.Equal(1, await f.Db.TicketMessages.CountAsync());
+
+        f.Clock.UtcNow = f.Clock.UtcNow.AddMinutes(15);
+        var reopened = await f.Tickets.UpdateStatusAsync(ticket.Id, 2,
+            new() { Status = "InProgress", ExpectedReopenRequestedAt = requested.ReopenRequestedAt });
+        Assert.Null(reopened.ReopenRequestedAt);
+        Assert.Null(reopened.ClosedAt);
+        Assert.Null(reopened.ResolvedAt);
+        var cycles = await f.Db.SupportSlaCycles.OrderBy(cycle => cycle.Number).ToListAsync();
+        Assert.Equal(2, cycles.Count);
+        Assert.Equal(resolved.ResolvedAt, cycles[0].ResolvedAt);
+        Assert.Equal(f.Clock.UtcNow, cycles[1].StartedAt);
+    }
+
+    [Fact]
     public async Task Creation_integrates_tracking_and_reply_measurements_rollback_with_the_ticket_transaction()
     {
         await using var f = new SupportQualityFixture(); await f.InitializeAsync();

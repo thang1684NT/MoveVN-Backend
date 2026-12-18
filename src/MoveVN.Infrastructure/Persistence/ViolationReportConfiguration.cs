@@ -20,8 +20,11 @@ internal static class ViolationReportConfiguration
         reports.Property(x => x.Status).HasMaxLength(20);
         reports.Property(x => x.Decision).HasMaxLength(30);
         reports.Property(x => x.Resolution).HasMaxLength(2000);
+        reports.Property(x => x.ChatMessageId).HasMaxLength(24);
+        reports.HasIndex(x => new { x.ReporterId, x.ChatMessageId }).IsUnique()
+            .HasFilter("chat_message_id IS NOT NULL");
         reports.HasIndex(x => new { x.ReporterId, x.TargetType, x.TargetId }).IsUnique()
-            .HasFilter("status IN ('Open', 'InReview')");
+            .HasFilter("chat_message_id IS NULL AND status IN ('Open', 'InReview')");
         reports.HasIndex(x => new { x.Status, x.CreatedAt });
         reports.HasIndex(x => new { x.AssignedTo, x.Status });
         reports.HasOne<User>().WithMany().HasForeignKey(x => x.ReporterId).OnDelete(DeleteBehavior.Restrict);

@@ -60,6 +60,7 @@ public class SupportTicketRepository : ISupportTicketRepository
     public async Task<(List<SupportTicketListItem> Items, int TotalCount)> GetStaffTicketsAsync(SupportTicketListRequest request, CancellationToken cancellationToken = default)
     {
         var query = ApplyFilters(BuildListQuery(), request);
+        if (request.ReopenPending) query = query.Where(ticket => ticket.ReopenRequestedAt != null);
         var totalCount = await query.CountAsync(cancellationToken);
         var items = await ApplyPaging(query, request).ToListAsync(cancellationToken);
         return (items, totalCount);
@@ -118,6 +119,8 @@ public class SupportTicketRepository : ISupportTicketRepository
                    .Select(message => (DateTime?)message.CreatedAt)
                    .FirstOrDefault(),
                ResolvedAt = ticket.ResolvedAt,
+               ClosedAt = ticket.ClosedAt,
+               ReopenRequestedAt = ticket.ReopenRequestedAt,
                CreatedAt = ticket.CreatedAt
            };
 
@@ -231,6 +234,8 @@ public class SupportTicketRepository : ISupportTicketRepository
             MessageCount = item.MessageCount,
             LastMessageAt = item.LastMessageAt,
             ResolvedAt = item.ResolvedAt,
+            ClosedAt = item.ClosedAt,
+            ReopenRequestedAt = item.ReopenRequestedAt,
             CreatedAt = item.CreatedAt,
             Messages = messages
         };
