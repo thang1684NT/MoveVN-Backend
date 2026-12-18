@@ -473,6 +473,103 @@ public class DriverLicenseService : IDriverLicenseService
         await ReviewRejectLikeAsync(id, "NeedMoreInfo", reason, cancellationToken);
     }
 
+    /// <summary>
+    /// Terminates the validity of a verified GPLX request (Verified -> Revoked).
+    /// Keeps the request, Cloudinary images, OCR data and history intact; only removes the
+    /// CustomerDriverLicense row that was verified by this exact request and clears the
+    /// profile flag when no other verified GPLX remains.
+    /// </summary>
+    public async Task RevokeAsync(long id, string? reason, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            throw new AppException(ErrorCode.STAFF_REASON_REQUIRED);
+        }
+
+        var trimmedReason = reason.Trim();
+        var reviewerId = GetCurrentUserId();
+        long userId = 0;
+        long requestId = 0;
+        DateTime revokedAt = default;
+        var licenseRecordRemoved = false;
+        var profileDriverLicenseVerified = false;
+
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var request = await _verificationRepository.LockForUpdateAsync(id, ct);
+            if (request is null || request.Type != VerificationType)
+            {
+                throw new AppException(ErrorCode.DRIVER_LICENSE_VERIFICATION_NOT_FOUND);
+            }
+            if (request.Status != "Verified")
+            {
+                throw new AppException(ErrorCode.DRIVER_LICENSE_REVOKE_INVALID_STATE);
+            }
+
+            var profile = await _userRepository.GetCustomerProfileByUserIdAsync(request.UserId, ct)
+                ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
+
+            revokedAt = DateTime.UtcNow;
+            request.Status = "Revoked";
+            request.RevokedBy = reviewerId;
+            request.RevokedAt = revokedAt;
+            request.RevocationReason = trimmedReason;
+            _verificationRepository.Update(request);
+
+            // Only the exact CustomerDriverLicense linked to this request is removed; other vehicle types stay intact.
+            var linkedLicense = await _customerDriverLicenseRepository.GetByVerificationRequestIdAsync(request.Id, ct);
+            if (linkedLicense is not null)
+            {
+                _customerDriverLicenseRepository.Remove(linkedLicense);
+                licenseRecordRemoved = true;
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+
+            // Clear the profile flag only when no other verified GPLX record remains for the user.
+            if (!await _customerDriverLicenseRepository.HasAnyOtherThanVerificationRequestAsync(request.UserId, request.Id, ct)
+                && profile.DriverLicenseVerified)
+            {
+                profile.DriverLicenseVerified = false;
+                _userRepository.UpdateCustomerProfile(profile);
+                await _unitOfWork.SaveChangesAsync(ct);
+            }
+
+            userId = request.UserId;
+            requestId = request.Id;
+            profileDriverLicenseVerified = profile.DriverLicenseVerified;
+        }, cancellationToken);
+
+        await NotifyDriverLicenseAsync(userId, requestId, "Revoked", trimmedReason, cancellationToken);
+        try
+        {
+            await _logService.LogAsync(new DriverLicenseVerificationLogEntry
+            {
+                UserId = userId,
+                VerificationRequestId = requestId,
+                Provider = "MANUAL_REVIEW",
+                Action = "Revoke",
+                ActorUserId = reviewerId,
+                Recommendation = "Revoked",
+                Message = trimmedReason,
+                Request = new
+                {
+                    previousStatus = "Verified",
+                    newStatus = "Revoked",
+                    reason = trimmedReason,
+                    revokedBy = reviewerId,
+                    revokedAt,
+                    linkedLicenseRemoved = licenseRecordRemoved,
+                    driverLicenseVerified = profileDriverLicenseVerified
+                }
+            }, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to write revocation audit log for driver license verification {Id}.", requestId);
+        }
+    }
+
     private async Task ReviewRejectLikeAsync(long id, string status, string? reason, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(reason))
@@ -511,6 +608,7 @@ public class DriverLicenseService : IDriverLicenseService
             "Pending" => ("GPLX đang chờ kiểm tra", "Ảnh GPLX của bạn cần nhân viên kiểm tra thêm.", "DriverLicensePendingReview"),
             "NeedMoreInfo" => ("GPLX cần bổ sung", "Vui lòng chụp lại ảnh GPLX rõ hơn để tiếp tục xác minh.", "DriverLicenseNeedMoreInfo"),
             "Rejected" or "Reject" => ("GPLX bị từ chối", "Giấy phép lái xe của bạn chưa đạt yêu cầu xác minh.", "DriverLicenseRejected"),
+            "Revoked" => ("GPLX đã bị thu hồi", "Giấy phép lái xe của bạn đã bị thu hồi xác minh.", "DriverLicenseRevoked"),
             "Failed" => ("Xác minh GPLX thất bại", "Hệ thống chưa thể xác minh GPLX. Vui lòng thử lại sau.", "DriverLicenseFailed"),
             _ => ("Cập nhật xác minh GPLX", "Trạng thái xác minh GPLX của bạn đã được cập nhật.", "DriverLicenseUpdated")
         };
@@ -769,6 +867,9 @@ public class DriverLicenseService : IDriverLicenseService
             ReviewedBy = request.ReviewedBy,
             ReviewedAt = request.ReviewedAt,
             RejectionReason = request.RejectionReason,
+            RevokedBy = request.RevokedBy,
+            RevokedAt = request.RevokedAt,
+            RevocationReason = request.RevocationReason,
             CreatedAt = request.CreatedAt
         };
     }

@@ -10,6 +10,8 @@ public class NationalIdVerificationLogEntry
     public long UserId { get; set; }
     public long? VerificationRequestId { get; set; }
     public string Provider { get; set; } = "AI_VERIFICATION";
+    public string? Action { get; set; }
+    public long? ActorUserId { get; set; }
     public string DocumentType { get; set; } = "NationalId";
     public object? Request { get; set; }
     public object? Response { get; set; }

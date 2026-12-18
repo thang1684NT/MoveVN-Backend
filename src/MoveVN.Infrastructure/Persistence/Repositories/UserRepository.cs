@@ -146,11 +146,39 @@ public class UserRepository : IUserRepository
         return _context.VerificationRequests.FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
     }
 
+    public async Task<VerificationRequest?> LockVerificationRequestForUpdateAsync(long id, CancellationToken cancellationToken = default)
+    {
+        // Row-level lock serialises concurrent revocations of the same request (PostgreSQL FOR UPDATE).
+        var query = _context.Database.IsRelational()
+            ? _context.VerificationRequests.FromSqlInterpolated($"SELECT * FROM \"VerificationRequests\" WHERE id = {id} FOR UPDATE")
+            : _context.VerificationRequests.Where(x => x.Id == id);
+        var request = await query.FirstOrDefaultAsync(cancellationToken);
+        if (request is not null)
+        {
+            await _context.Entry(request).ReloadAsync(cancellationToken);
+        }
+        return request;
+    }
+
     public Task<VerificationRequest?> GetLatestNationalIdVerificationByUserIdAsync(long userId, CancellationToken cancellationToken = default)
     {
         return _context.VerificationRequests
             .Where(x => x.UserId == userId && x.Type == "NationalId")
             .OrderByDescending(x => x.CreatedAt)
+            .FirstOrDefaultAsync(cancellationToken);
+    }
+
+    public Task<VerificationRequest?> GetLatestVerifiedNationalIdVerificationByUserIdAsync(long userId, CancellationToken cancellationToken = default)
+    {
+        // The current verification basis is the most recently reviewed/created non-deleted verified CCCD request.
+        return _context.VerificationRequests
+            .AsNoTracking()
+            .Where(x => x.UserId == userId
+                && x.Type == "NationalId"
+                && x.Status == "Verified"
+                && x.DeletedAt == null)
+            .OrderByDescending(x => x.ReviewedAt ?? x.CreatedAt)
+            .ThenByDescending(x => x.Id)
             .FirstOrDefaultAsync(cancellationToken);
     }
 
@@ -237,6 +265,13 @@ public class UserRepository : IUserRepository
                     vr.ReviewedBy,
                     vr.ReviewedAt,
                     vr.RejectionReason,
+                    vr.RevokedBy,
+                    RevokedByName = _context.Users
+                        .Where(u => u.Id == vr.RevokedBy)
+                        .Select(u => u.FullName)
+                        .FirstOrDefault(),
+                    vr.RevokedAt,
+                    vr.RevocationReason,
                     vr.CreatedAt
                 })
             .FirstOrDefaultAsync(cancellationToken);
@@ -250,13 +285,15 @@ public class UserRepository : IUserRepository
         var externalResultJson = ReadVerificationField(item.ExternalResultJson);
         var decisionReason = ReadVerificationField(item.DecisionReason);
         var rejectionReason = ReadVerificationField(item.RejectionReason);
+        var revocationReason = ReadVerificationField(item.RevocationReason);
 
         return new NationalIdVerificationDetailDto
         {
             HasUnreadableData = (!string.IsNullOrEmpty(item.FrontImageUrl) && frontImageUrl is null)
                 || (!string.IsNullOrEmpty(item.ExternalResultJson) && externalResultJson is null)
                 || (!string.IsNullOrEmpty(item.DecisionReason) && decisionReason is null)
-                || (!string.IsNullOrEmpty(item.RejectionReason) && rejectionReason is null),
+                || (!string.IsNullOrEmpty(item.RejectionReason) && rejectionReason is null)
+                || (!string.IsNullOrEmpty(item.RevocationReason) && revocationReason is null),
             Id = item.Id,
             UserId = item.UserId,
             UserFullName = item.FullName,
@@ -273,6 +310,10 @@ public class UserRepository : IUserRepository
             ReviewedBy = item.ReviewedBy,
             ReviewedAt = item.ReviewedAt,
             RejectionReason = rejectionReason,
+            RevokedBy = item.RevokedBy,
+            RevokedByName = item.RevokedByName,
+            RevokedAt = item.RevokedAt,
+            RevocationReason = revocationReason,
             CreatedAt = item.CreatedAt
         };
     }

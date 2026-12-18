@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MoveVN.Application.Common.Errors;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Vehicles.DTOs;
@@ -62,6 +64,37 @@ public class VehiclesController : BaseApiController
     public async Task<ActionResult<ApiResponse<VehicleRegistrationVerificationResult>>> TestDocumentOcr(long id, long documentId, CancellationToken cancellationToken = default)
     {
         var result = await _vehicleModerationService.TestDocumentOcrAsync(id, documentId, cancellationToken);
+        return Success(result, "OCR test completed without changing verification status.");
+    }
+
+    [HttpPost("test-ocr-upload")]
+    public async Task<ActionResult<ApiResponse<VehicleRegistrationVerificationResult>>> TestOcrUpload(IFormFile image, CancellationToken cancellationToken = default)
+    {
+        if (image is null || image.Length == 0)
+        {
+            return BadRequest(ApiResponse<VehicleRegistrationVerificationResult>.Failed(ErrorCode.VALIDATION_ERROR.Code, "Vui lòng upload ảnh để test OCR."));
+        }
+
+        var allowedExtensions = new[] { ".jpg", ".jpeg", ".png", ".webp" };
+        if (!allowedExtensions.Contains(Path.GetExtension(image.FileName).ToLowerInvariant()))
+        {
+            return BadRequest(ApiResponse<VehicleRegistrationVerificationResult>.Failed(ErrorCode.VALIDATION_ERROR.Code, "Chỉ chấp nhận file JPG, PNG hoặc WebP."));
+        }
+
+        const int maxSize = 5 * 1024 * 1024;
+        if (image.Length > maxSize)
+        {
+            return BadRequest(ApiResponse<VehicleRegistrationVerificationResult>.Failed(ErrorCode.VALIDATION_ERROR.Code, "Kích thước file tối đa là 5MB."));
+        }
+
+        using var stream = new MemoryStream();
+        await image.CopyToAsync(stream, cancellationToken);
+        var bytes = stream.ToArray();
+        if (!ImageFileSignature.IsAllowedImage(bytes))
+        {
+            return BadRequest(ApiResponse<VehicleRegistrationVerificationResult>.Failed(ErrorCode.VALIDATION_ERROR.Code, "Nội dung file không phải ảnh JPG, PNG hoặc WebP hợp lệ."));
+        }
+        var result = await _vehicleModerationService.TestOcrUploadAsync(bytes, image.FileName, cancellationToken);
         return Success(result, "OCR test completed without changing verification status.");
     }
 
