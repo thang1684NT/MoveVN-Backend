@@ -510,6 +510,38 @@ public class DisputeService : IDisputeService
         return await GetDetailOrThrowAsync(dispute.Id, cancellationToken);
     }
 
+    internal static bool CanWithdraw(Dispute dispute, long customerId)
+        => dispute.OpenedBy == customerId && !dispute.IsTrafficFine && dispute.Status == "Open"
+            && !dispute.AssignedStaffId.HasValue && !dispute.AdminManaged && !dispute.DecidedBy.HasValue;
+
+    public async Task<DisputeDetailResponse> WithdrawAsync(long id, long customerId, DateTime updatedAt, CancellationToken cancellationToken = default)
+    {
+        var dispute = await GetMutableOrThrowAsync(id, cancellationToken);
+        var booking = await _repository.GetBookingByIdAsync(dispute.BookingId, cancellationToken);
+        if (booking?.CustomerId != customerId || dispute.OpenedBy != customerId)
+            throw new ValidationException(["Chỉ khách thuê đã mở tranh chấp mới có thể hủy."]);
+        await EnsureNotTrafficFineAsync(dispute, cancellationToken);
+        EnsureFresh(dispute, updatedAt);
+        if (!CanWithdraw(dispute, customerId))
+            throw new ValidationException(["Chỉ có thể hủy tranh chấp chưa được tiếp nhận."]);
+
+        const string reason = "Khách thuê đã hủy tranh chấp trước khi tiếp nhận.";
+        await _repository.ExecuteInTransactionAsync(async ct =>
+        {
+            var now = DateTime.UtcNow;
+            booking.UpdatedAt = now;
+            dispute.Resolution = reason;
+            CloseDispute(dispute, customerId, null, now);
+            await CloseReportIfResolvedAsync(dispute, ct);
+            _repository.Update(dispute);
+            await _repository.SaveChangesAsync(ct);
+            await AddAuditAsync(id, customerId, "Customer", "DisputeWithdrawn", "Open", reason, ct);
+        }, cancellationToken);
+        await NotifyParticipantsAsync(dispute, "Đã hủy tranh chấp", reason, cancellationToken);
+        await NotifyStaffAsync(dispute, "Đã hủy tranh chấp", reason, cancellationToken);
+        return await GetDetailOrThrowAsync(id, cancellationToken);
+    }
+
     public async Task<DisputeDetailResponse> AdminCloseAsync(long id, long adminId, AdminCloseDisputeRequest request, CancellationToken cancellationToken = default)
     {
         var dispute = await GetMutableOrThrowAsync(id, cancellationToken);

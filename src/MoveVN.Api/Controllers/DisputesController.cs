@@ -345,6 +345,14 @@ public class DisputesController : BaseApiController
         return Success(result, "External settlement confirmed.");
     }
 
+    public sealed record WithdrawRequest(DateTime UpdatedAt);
+
+    [Authorize(Roles = "Customer")]
+    [HttpPut("{id:long}/withdraw")]
+    public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> Withdraw(
+        long id, WithdrawRequest request, CancellationToken ct)
+        => Success(await _disputeService.WithdrawAsync(id, CurrentUserId(), request.UpdatedAt, ct));
+
     [Authorize(Roles = "Customer,Owner")]
     [HttpPut("{id:long}/accept-resolution")]
     public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> AcceptResolution(

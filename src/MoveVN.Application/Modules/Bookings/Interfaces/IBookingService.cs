@@ -37,6 +37,7 @@ public interface IBookingService
     Task<InspectionReportResponse> CreateCheckOutReportAsync(long bookingId, long ownerId, CreateInspectionReportRequest request, CancellationToken cancellationToken = default, bool staffAssisted = false);
     Task<BookingResponse> ConfirmCheckInAsync(long bookingId, long customerId, CancellationToken cancellationToken = default);
     Task<InspectionReportResponse> RequestCheckInRevisionAsync(long id, long customerId, CheckInReviewRequest request, CancellationToken ct = default) => throw new NotSupportedException();
+    Task<InspectionReportResponse> RequestCheckOutRevisionAsync(long id, long customerId, CheckInReviewRequest request, CancellationToken ct = default) => throw new NotSupportedException();
     Task<BookingResponse> ConfirmCheckInVersionAsync(long id, long customerId, int expectedVersion, CancellationToken ct = default) => ConfirmCheckInAsync(id, customerId, ct);
     Task<BookingResponse> StaffConfirmCheckInAsync(long bookingId, long staffId, string overrideReason, CancellationToken cancellationToken = default);
     Task<BookingResponse> StaffConfirmCheckOutAsync(long bookingId, long staffId, StaffConfirmCheckoutRequest request, CancellationToken ct);

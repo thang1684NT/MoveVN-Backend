@@ -35,11 +35,17 @@ public class DisputeRepository : IDisputeRepository
         => _context.InspectionReports.FirstOrDefaultAsync(report => report.BookingId == bookingId && report.Type == type, cancellationToken);
 
     public Task<bool> HasOpenDisputeForBookingAsync(long bookingId, CancellationToken cancellationToken = default)
-        => _context.Disputes.AnyAsync(dispute =>
+        => OpenDisputes(bookingId).AnyAsync(cancellationToken);
+
+    public Task<Dispute?> GetOpenDisputeForBookingAsync(long bookingId, CancellationToken cancellationToken = default)
+        => OpenDisputes(bookingId).AsNoTracking().OrderByDescending(d => d.Id).FirstOrDefaultAsync(cancellationToken);
+
+    private IQueryable<Dispute> OpenDisputes(long bookingId)
+        => _context.Disputes.Where(dispute =>
             dispute.BookingId == bookingId
             && !dispute.IsTrafficFine
             && !_context.Reports.Any(r => r.Id == dispute.ReportId && r.ReportType == "TrafficFine")
-            && dispute.Status != "Resolved", cancellationToken);
+            && dispute.Status != "Resolved");
 
     public Task<decimal> GetCompletedPlatformSettlementForBookingAsync(long bookingId, CancellationToken cancellationToken = default)
         => _context.Disputes
