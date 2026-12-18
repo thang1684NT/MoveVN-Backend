@@ -55,8 +55,12 @@ public class DisputeService : IDisputeService
         }
 
         var now = DateTime.UtcNow;
-        var pendingCheckout = booking.Status == "Returning"
-            && await _repository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken) is not null;
+        var pendingCheckOutReport = booking.Status == "Returning"
+            ? await _repository.GetInspectionReportAsync(booking.Id, "CheckOut", cancellationToken)
+            : null;
+        if (reportType != "TrafficFine" && pendingCheckOutReport is { RequiresRevision: true })
+            throw new ValidationException(["Biên bản trả xe đang chờ chủ xe lập lại. Vui lòng đợi chủ xe cập nhật biên bản mới trước khi mở tranh chấp."]);
+        var pendingCheckout = pendingCheckOutReport is not null;
         if (reportType == "TrafficFine" ? booking.Status is not ("InProgress" or "Returning" or "Returned" or "Completed")
             : booking.Status != "Completed" && booking.Status != "Returned" && !pendingCheckout)
             throw new ValidationException(["Chỉ có thể tạo tranh chấp cho booking đã hoàn tất hoặc đã trả xe."]);
