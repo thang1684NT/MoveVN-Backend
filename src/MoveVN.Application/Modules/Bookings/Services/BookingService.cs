@@ -153,8 +153,8 @@ public partial class BookingService : IBookingService
         request.StartDate = MoveVN.Application.Common.Helpers.RentalAvailabilityRules.InputToUtc(request.StartDate);
         request.EndDate = MoveVN.Application.Common.Helpers.RentalAvailabilityRules.InputToUtc(request.EndDate);
 
-        if (request.StartDate <= DateTime.UtcNow)
-            throw new ValidationException(new[] { "Giờ nhận xe phải ở tương lai." });
+        if (request.StartDate < RentalAvailabilityRules.ReadyAt(DateTime.UtcNow))
+            throw new ValidationException(new[] { "Vui lòng chọn giờ nhận cách hiện tại ít nhất 60 phút để chủ xe chuẩn bị xe." });
 
         if (request.EndDate <= request.StartDate)
             throw new ValidationException(new[] { "Ngày trả phải sau ngày nhận." });
