@@ -85,6 +85,8 @@ public class DisputeListItem
     public long Id { get; set; }
     public long BookingId { get; set; }
     public string BookingCode { get; set; } = string.Empty;
+    public string? VehicleName { get; set; }
+    public string? VehicleLicensePlate { get; set; }
     public long OpenedBy { get; set; }
     public string OpenedByName { get; set; } = string.Empty;
     public long CustomerId { get; set; }

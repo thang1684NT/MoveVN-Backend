@@ -14,10 +14,11 @@ namespace MoveVN.Infrastructure.Services.Assistant;
 // Scoped unit of work. Business changes and document projections enter the same SQL commit.
 // All writers serialize by conversation; the Mongo transaction atomically applies each batch.
 public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocuments documents,
-    ILogger<AssistantDocumentSession> logger, AssistantOutboxPayloadProtector? protector = null)
+    ILogger<AssistantDocumentSession> logger, AssistantOutboxPayloadProtector? protector = null, IAssistantEvents? assistantEvents = null)
 {
     private readonly Dictionary<(Type, Guid), (object Value, string? Original)> tracked = [];
     private readonly HashSet<Guid> locked = [];
+    private readonly List<(long UserId, Guid ConversationId, string Status)> completedNotifications = [];
     private bool active;
     private bool projecting;
     private bool allowQuarantined;
@@ -47,6 +48,7 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
     {
         tracked.Clear();
         locked.Clear();
+        completedNotifications.Clear();
         cachedSnapshot = null;
         cachedSnapshotId = default;
         active = true;
@@ -229,6 +231,8 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
                     receipt.Status = receipt.Outcome == "cancelled" ? "Cancelled" : receipt.ErrorCode == null ? "Completed" : "Failed";
                     receipt.CompletedAt = DateTime.UtcNow;
                     receipt.UpdatedAt = DateTime.UtcNow;
+                    if (receipt.Kind == "turn" && receipt.ActorId > 0)
+                        completedNotifications.Add((receipt.ActorId, receipt.ConversationId, receipt.Status));
                 }
             }
             db.AssistantSyncEvents.Remove(item);
@@ -279,6 +283,13 @@ public sealed class AssistantDocumentSession(AppDbContext db, IAssistantDocument
                 await using var tx = await BeginAsync(ct);
                 await LockAsync(id, ct);
                 await tx.CommitAsync(ct);
+                if (assistantEvents != null && completedNotifications.Count > 0)
+                {
+                    var notifications = completedNotifications.ToArray();
+                    completedNotifications.Clear();
+                    foreach (var notification in notifications)
+                        await assistantEvents.PublishAsync(notification.UserId, notification.ConversationId, notification.Status, ct);
+                }
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
