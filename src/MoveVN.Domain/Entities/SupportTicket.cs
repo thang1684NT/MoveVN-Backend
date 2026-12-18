@@ -12,6 +12,8 @@ public class SupportTicket
     public long? AssignedStaffId { get; set; }
     public string Priority { get; set; } = "Normal";
     public DateTime? ResolvedAt { get; set; }
+    public DateTime? ClosedAt { get; set; }
+    public DateTime? ReopenRequestedAt { get; set; }
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 }
 

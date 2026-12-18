@@ -11,6 +11,8 @@ public class DriverLicenseVerificationLogDocument
     public long UserId { get; set; }
     public long? VerificationRequestId { get; set; }
     public string Provider { get; set; } = "AI_VERIFICATION";
+    public string? Action { get; set; }
+    public long? ActorUserId { get; set; }
     public string DocumentType { get; set; } = "DriverLicense";
     public BsonDocument? Request { get; set; }
     public BsonDocument? Response { get; set; }

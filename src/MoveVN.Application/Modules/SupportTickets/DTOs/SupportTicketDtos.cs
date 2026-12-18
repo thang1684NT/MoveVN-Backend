@@ -4,6 +4,7 @@ public class SupportTicketListRequest
 {
     public long? BookingId { get; set; }
     public string? Status { get; set; }
+    public bool ReopenPending { get; set; }
     public string? Priority { get; set; }
     public string? Category { get; set; }
     public string? Keyword { get; set; }
@@ -30,7 +31,10 @@ public class AddTicketMessageRequest
 public class UpdateSupportTicketStatusRequest
 {
     public string Status { get; set; } = string.Empty;
+    public DateTime? ExpectedReopenRequestedAt { get; set; }
 }
+
+public sealed record SupportTicketReopenRequest(string Reason, DateTime? ExpectedReopenRequestedAt = null);
 
 public class SupportTicketListItem
 {
@@ -48,6 +52,8 @@ public class SupportTicketListItem
     public int MessageCount { get; set; }
     public DateTime? LastMessageAt { get; set; }
     public DateTime? ResolvedAt { get; set; }
+    public DateTime? ClosedAt { get; set; }
+    public DateTime? ReopenRequestedAt { get; set; }
     public DateTime CreatedAt { get; set; }
 }
 

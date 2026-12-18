@@ -29,6 +29,10 @@ public class NationalIdVerificationDetailDto
     public long? ReviewedBy { get; set; }
     public DateTime? ReviewedAt { get; set; }
     public string? RejectionReason { get; set; }
+    public long? RevokedBy { get; set; }
+    public string? RevokedByName { get; set; }
+    public DateTime? RevokedAt { get; set; }
+    public string? RevocationReason { get; set; }
     public DateTime CreatedAt { get; set; }
 }
 

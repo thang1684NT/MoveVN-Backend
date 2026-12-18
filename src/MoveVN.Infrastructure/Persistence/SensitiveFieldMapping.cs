@@ -11,7 +11,7 @@ public static class SensitiveFieldMapping
     // One allowlist is shared by the EF writer and the operational backfill.
     public static readonly IReadOnlyDictionary<Type, string[]> Fields = new Dictionary<Type, string[]>
     {
-        [typeof(VerificationRequest)] = ["FrontImageUrl", "BackImageUrl", "SelfieUrl", "FrontImagePublicId", "BackImagePublicId", "ExternalResultJson", "DecisionReason", "RejectionReason"],
+        [typeof(VerificationRequest)] = ["FrontImageUrl", "BackImageUrl", "SelfieUrl", "FrontImagePublicId", "BackImagePublicId", "ExternalResultJson", "DecisionReason", "RejectionReason", "RevocationReason"],
         [typeof(CustomerDriverLicense)] = ["FrontImageUrl", "FrontImagePublicId", "LicenseNumber"],
         [typeof(VehicleDocument)] = ["FileUrl", "FilePublicId", "OcrLicensePlate", "OcrEngineNumber", "OcrChassisNumber", "DecisionReason", "DeleteReason"],
         [typeof(CustomerProfile)] = ["NationalId", "VerifiedFullName", "Address", "BankAccountNumber", "BankAccountHolderName"],

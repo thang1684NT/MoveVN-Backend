@@ -8,6 +8,7 @@ using MoveVN.Application.Modules.Notifications.Interfaces;
 using MoveVN.Application.Modules.SupportTickets;
 using MoveVN.Application.Modules.SupportTickets.DTOs;
 using MoveVN.Application.Modules.SupportTickets.Interfaces;
+using MoveVN.Application.Modules.SupportQuality;
 using MoveVN.Domain.Entities;
 
 namespace MoveVN.Application.Modules.SupportTickets.Services;
@@ -23,19 +24,22 @@ public class SupportTicketService : ISupportTicketService
     private readonly ICloudinaryService _cloudinaryService;
     private readonly MoveVN.Application.Modules.Assistant.IAssistantTicketGuard? _assistantGuard;
     private readonly MoveVN.Application.Modules.SupportQuality.ISupportQualityTracker? _quality;
+    private readonly TimeProvider _time;
 
     public SupportTicketService(
         ISupportTicketRepository repository,
         INotificationService notificationService,
         ICloudinaryService cloudinaryService,
         MoveVN.Application.Modules.Assistant.IAssistantTicketGuard? assistantGuard = null,
-        MoveVN.Application.Modules.SupportQuality.ISupportQualityTracker? quality = null)
+        MoveVN.Application.Modules.SupportQuality.ISupportQualityTracker? quality = null,
+        TimeProvider? timeProvider = null)
     {
         _repository = repository;
         _notificationService = notificationService;
         _cloudinaryService = cloudinaryService;
         _assistantGuard = assistantGuard;
         _quality = quality;
+        _time = timeProvider ?? TimeProvider.System;
     }
 
     public async Task<SupportTicketDetailResponse> CreateAsync(CreateSupportTicketRequest request, long customerId, CancellationToken cancellationToken = default)
@@ -191,9 +195,24 @@ public class SupportTicketService : ISupportTicketService
             ?? throw new NotFoundException("Support ticket not found.");
 
         var previousStatus = ticket.Status;
+        if (request.ExpectedReopenRequestedAt is { } expected && ticket.ReopenRequestedAt != expected)
+            throw new ValidationException(["Yêu cầu mở lại đã thay đổi. Vui lòng tải lại."]);
         ticket.Status = Normalize(request.Status, Statuses, "Open");
+        if (ticket.Status == previousStatus)
+            return await GetDetailOrThrowAsync(ticket.Id, cancellationToken);
         ticket.AssignedStaffId ??= staffId;
-        ticket.ResolvedAt = ticket.Status is "Resolved" or "Closed" ? DateTime.UtcNow : null;
+        var now = _time.GetUtcNow().UtcDateTime;
+        if (SupportQualityRules.Closed(ticket.Status))
+        {
+            ticket.ResolvedAt ??= now;
+            ticket.ClosedAt = ticket.Status == "Closed" ? ticket.ClosedAt ?? now : null;
+        }
+        else
+        {
+            ticket.ResolvedAt = null;
+            ticket.ClosedAt = null;
+            ticket.ReopenRequestedAt = null;
+        }
 
         _repository.Update(ticket);
         if (_quality != null) await _quality.StatusAsync(ticket, previousStatus, staffId, cancellationToken);
@@ -211,6 +230,56 @@ public class SupportTicketService : ISupportTicketService
 
         if (lease is { IsAssistantTicket: true }) await lease.CommitAsync(cancellationToken);
         return await GetDetailOrThrowAsync(ticket.Id, cancellationToken);
+    }
+
+    public Task<SupportTicketDetailResponse> RequestReopenAsync(long ticketId, long customerId, SupportTicketReopenRequest request, CancellationToken cancellationToken = default)
+        => ChangeReopenRequestAsync(ticketId, customerId, request, requestedByCustomer: true, cancellationToken);
+
+    public Task<SupportTicketDetailResponse> DeclineReopenAsync(long ticketId, long staffId, SupportTicketReopenRequest request, CancellationToken cancellationToken = default)
+        => ChangeReopenRequestAsync(ticketId, staffId, request, requestedByCustomer: false, cancellationToken);
+
+    private async Task<SupportTicketDetailResponse> ChangeReopenRequestAsync(
+        long ticketId, long actorId, SupportTicketReopenRequest request, bool requestedByCustomer, CancellationToken ct)
+    {
+        var text = request.Reason?.Trim();
+        if (text is null || text.Length is < 10 or > 2000)
+            throw new ValidationException(["Lý do phải có từ 10 đến 2.000 ký tự."]);
+
+        await using var lease = _assistantGuard == null ? null : await _assistantGuard.BeginAsync(ticketId, actorId, !requestedByCustomer, ct);
+        await using var qualityLease = _quality == null ? null : await _quality.BeginAsync(ticketId, ct);
+        var ticket = await _repository.GetByIdAsync(ticketId, ct) ?? throw new NotFoundException("Không tìm thấy yêu cầu hỗ trợ.");
+        if (requestedByCustomer && ticket.UserId != actorId)
+            throw new AppException(ErrorCode.FORBIDDEN);
+        if (!SupportQualityRules.Closed(ticket.Status))
+            throw new ValidationException(["Yêu cầu hỗ trợ đang được xử lý."]);
+        if (!requestedByCustomer && request.ExpectedReopenRequestedAt is { } expected && ticket.ReopenRequestedAt != expected)
+            throw new ValidationException(["Yêu cầu mở lại đã thay đổi. Vui lòng tải lại."]);
+        if (requestedByCustomer == ticket.ReopenRequestedAt.HasValue)
+            return await GetDetailOrThrowAsync(ticket.Id, ct);
+
+        var now = _time.GetUtcNow().UtcDateTime;
+        ticket.ReopenRequestedAt = requestedByCustomer ? now : null;
+        var title = requestedByCustomer ? "Khách yêu cầu mở lại ticket" : "Yêu cầu mở lại ticket bị từ chối";
+        _repository.Update(ticket);
+        await _repository.AddMessageAsync(new TicketMessage
+        {
+            TicketId = ticketId,
+            SenderId = actorId,
+            Message = title + ": " + text,
+            CreatedAt = now
+        }, ct);
+        await _repository.SaveChangesAsync(ct);
+        if (qualityLease != null) await qualityLease.CommitAsync(ct);
+        if (lease is { IsAssistantTicket: false }) await lease.CommitAsync(ct);
+
+        if (!requestedByCustomer)
+            await NotifyUserAsync(ticket.UserId, ticket, title, ticket.TicketNumber, SupportTicketNotificationTarget.ForCustomer(ticket.Id), ct);
+        else if (ticket.AssignedStaffId is long assigned)
+            await NotifyUserAsync(assigned, ticket, title, ticket.TicketNumber, SupportTicketNotificationTarget.ForStaff(ticket.Id), ct);
+        else
+            await NotifyStaffAsync(ticket, title, ticket.TicketNumber, ct);
+        if (lease is { IsAssistantTicket: true }) await lease.CommitAsync(ct);
+        return await GetDetailOrThrowAsync(ticket.Id, ct);
     }
 
     public async Task<string> UploadAttachmentAsync(Stream fileStream, string fileName, long userId, CancellationToken cancellationToken = default)

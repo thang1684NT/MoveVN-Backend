@@ -13,4 +13,5 @@ public interface INationalIdReviewService
     Task ApproveAsync(long id, CancellationToken cancellationToken = default);
     Task RejectAsync(long id, string reason, CancellationToken cancellationToken = default);
     Task RequestMoreInfoAsync(long id, string reason, CancellationToken cancellationToken = default);
+    Task RevokeAsync(long id, string? reason, CancellationToken cancellationToken = default);
 }

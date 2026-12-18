@@ -599,6 +599,7 @@ public sealed class AssistantProcessor(AppDbContext db, AssistantDocumentSession
         if (degradationReason != null && caseMiner != null)
             await caseMiner.AddAsync(conversationId, messageId, degradationReason, snapshot.Content, ct);
         await finish.CommitAsync(ct);
+        if (documents.ProjectionPending) scheduler?.WakeUp();
         if (events != null) await events.PublishAsync(receipt.ActorId, conversationId, documents.ProjectionPending ? "Projecting" : pending.Status, ct);
     }
 

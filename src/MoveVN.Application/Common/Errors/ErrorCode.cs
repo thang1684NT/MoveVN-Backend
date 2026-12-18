@@ -103,6 +103,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode OWNER_VERIFICATION_PROCESSING = new("OWNER_6013", "Yêu cầu xác thực CCCD đang được xử lý. Vui lòng đợi.", HttpStatusCode.Conflict);
     public static readonly ErrorCode OWNER_NATIONAL_ID_VERIFICATION_NOT_FOUND = new("OWNER_6014", "Không tìm thấy yêu cầu xác thực CCCD.", HttpStatusCode.NotFound);
     public static readonly ErrorCode OWNER_NATIONAL_ID_REVIEW_INVALID_STATE = new("OWNER_6015", "Yêu cầu xác thực CCCD không ở trạng thái chờ duyệt.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode OWNER_NATIONAL_ID_REVOKE_INVALID_STATE = new("OWNER_6018", "Chỉ có thể thu hồi CCCD đã được xác thực.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode NATIONAL_ID_UPLOAD_LOCKED = new("OWNER_6017", "Tải lên CCCD tạm thời bị khoá.", HttpStatusCode.TooManyRequests);
     public static readonly ErrorCode PIN_NOT_SET = new("PIN_1101", "Chưa thiết lập mã PIN.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode PIN_ALREADY_SET = new("PIN_1102", "Mã PIN đã được thiết lập.", HttpStatusCode.BadRequest);
@@ -133,6 +134,7 @@ public sealed class ErrorCode
     public static readonly ErrorCode DRIVER_LICENSE_MANUAL_FIELDS_REQUIRED = new("LICENSE_8310", "Số bằng và hạng bằng là bắt buộc khi duyệt OCR không đọc được.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode DRIVER_LICENSE_VEHICLE_TYPE_INVALID = new("LICENSE_8311", "Loại xe yêu cầu trên bằng lái không hợp lệ.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode DRIVER_LICENSE_EXPIRED = new("LICENSE_8312", "GPLX đã hết hạn. Vui lòng cập nhật GPLX mới trước khi đặt xe.", HttpStatusCode.BadRequest);
+    public static readonly ErrorCode DRIVER_LICENSE_REVOKE_INVALID_STATE = new("LICENSE_8313", "Chỉ có thể thu hồi GPLX đã được xác minh.", HttpStatusCode.BadRequest);
     public static readonly ErrorCode VEHICLE_FEATURE_NOT_FOUND = new("FEATURE_8401", "Không tìm thấy tính năng xe.", HttpStatusCode.NotFound);
     public static readonly ErrorCode PRICING_REGION_NOT_FOUND = new("PRICE_8501", "Không tìm thấy vùng giá.", HttpStatusCode.NotFound);
     public static readonly ErrorCode AREA_NOT_FOUND = new("PRICE_8502", "Không tìm thấy khu vực.", HttpStatusCode.NotFound);

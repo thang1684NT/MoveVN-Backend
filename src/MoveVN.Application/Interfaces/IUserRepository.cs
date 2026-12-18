@@ -33,7 +33,9 @@ public interface IUserRepository
     Task AddVerificationRequestAsync(VerificationRequest request, CancellationToken cancellationToken = default);
     void UpdateVerificationRequest(VerificationRequest request);
     Task<VerificationRequest?> GetVerificationRequestByIdAsync(long id, CancellationToken cancellationToken = default);
+    Task<VerificationRequest?> LockVerificationRequestForUpdateAsync(long id, CancellationToken cancellationToken = default);
     Task<VerificationRequest?> GetLatestNationalIdVerificationByUserIdAsync(long userId, CancellationToken cancellationToken = default);
+    Task<VerificationRequest?> GetLatestVerifiedNationalIdVerificationByUserIdAsync(long userId, CancellationToken cancellationToken = default);
     Task<List<VerificationRequest>> GetVerificationRequestsByUserIdAsync(long userId, CancellationToken cancellationToken = default);
     Task<(List<NationalIdVerificationListItem> Items, int TotalCount)> GetNationalIdVerificationsPagedAsync(string? status, string? keyword, int page, int pageSize, CancellationToken cancellationToken = default);
     Task<NationalIdVerificationDetailDto?> GetNationalIdVerificationDetailAsync(long id, CancellationToken cancellationToken = default);

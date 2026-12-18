@@ -1,13 +1,18 @@
-using Microsoft.AspNetCore.Authorization;
-using Microsoft.AspNetCore.DataProtection;
+using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text.Json;
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.DataProtection;
 using Microsoft.AspNetCore.Mvc;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Auth.Interfaces;
+using MoveVN.Application.Modules.Bookings.DTOs;
+using MoveVN.Application.Modules.Bookings.Interfaces;
+using MoveVN.Application.Modules.Contracts.Interfaces;
 using MoveVN.Application.Modules.Disputes.DTOs;
 using MoveVN.Application.Modules.Disputes.Interfaces;
+using MoveVN.Domain.Entities;
 
 namespace MoveVN.Api.Controllers;
 
@@ -118,11 +123,159 @@ public class DisputesController : BaseApiController
     }
 
     [HttpGet("{id:long}/pdf")]
-    public async Task<IActionResult> DownloadPdf(long id, [FromServices] IDisputePdfGenerator generator, CancellationToken cancellationToken)
+    public async Task<IActionResult> DownloadPdf(
+        long id,
+        [FromServices] IDisputePdfGenerator generator,
+        [FromServices] IInspectionPdfImageLoader imageLoader,
+        CancellationToken cancellationToken)
     {
         var detail = await _disputeService.GetByIdAsync(id, CurrentUserId(), IsStaffOrAdmin(), cancellationToken);
+        var images = await LoadDisputeImagesAsync(detail, imageLoader, cancellationToken);
         Response.Headers.CacheControl = "no-store";
-        return File(generator.Generate(detail), "application/pdf", $"MoveVN-tranh-chap-{id}.pdf");
+        return File(generator.Generate(detail, images), "application/pdf", $"MoveVN-tranh-chap-{id}.pdf");
+    }
+
+    [HttpGet("{id:long}/package")]
+    public async Task<IActionResult> DownloadPackage(
+        long id,
+        [FromServices] IDisputePdfGenerator disputePdfGenerator,
+        [FromServices] IContractService contractService,
+        [FromServices] IBookingService bookingService,
+        [FromServices] IInspectionPdfGenerator inspectionPdfGenerator,
+        [FromServices] IInspectionPdfImageLoader imageLoader,
+        CancellationToken cancellationToken)
+    {
+        var userId = CurrentUserId();
+        var isOps = IsStaffOrAdmin();
+        var detail = await _disputeService.GetByIdAsync(id, userId, isOps, cancellationToken);
+
+        using var zipStream = new MemoryStream();
+        using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            static void AddEntry(ZipArchive zip, string entryName, byte[] content)
+            {
+                var entry = zip.CreateEntry(entryName, CompressionLevel.Optimal);
+                using var s = entry.Open();
+                s.Write(content, 0, content.Length);
+            }
+
+            // 1. Dispute / TrafficFine PDF (with embedded evidence images)
+            var disputeImages = await LoadDisputeImagesAsync(detail, imageLoader, cancellationToken);
+            var disputePdf = disputePdfGenerator.Generate(detail, disputeImages);
+            AddEntry(archive, $"01_BienBan_TranhChap_TC{detail.Id}.pdf", disputePdf);
+
+            // 2. Signed Contract PDF (reusing Booking ContractPdfGenerator)
+            try
+            {
+                var contracts = await contractService.GetByBookingAsync(detail.BookingId, cancellationToken);
+                var signedContract = contracts
+                    .Where(c => c.OwnerSignStatus == ContractSignStatus.Signed && c.CustomerSignStatus == ContractSignStatus.Signed)
+                    .OrderByDescending(c => c.Version)
+                    .FirstOrDefault();
+                if (signedContract is not null)
+                {
+                    var contractPdf = await contractService.ExportPdfAsync(signedContract.Id, cancellationToken);
+                    AddEntry(archive, $"02_HopDong_{signedContract.ContractNumber}-v{signedContract.Version}.pdf", contractPdf);
+                }
+            }
+            catch
+            {
+                // Keep ZIP export resilient if contract is not yet signed or unavailable
+            }
+
+            // 3 & 4. Check-in and Check-out Inspection PDFs (reusing Booking InspectionPdfGenerator + ImageLoader)
+            try
+            {
+                var booking = await bookingService.GetByIdAsync(detail.BookingId, userId, isOps, cancellationToken);
+                var latestReports = detail.InspectionReports
+                    .GroupBy(r => r.Type)
+                    .Select(g => g.OrderByDescending(r => r.Version).ThenByDescending(r => r.CreatedAt).First())
+                    .ToList();
+
+                var checkIn = latestReports.FirstOrDefault(r => string.Equals(r.Type, "CheckIn", StringComparison.OrdinalIgnoreCase));
+                if (checkIn is not null)
+                {
+                    var ciImages = await imageLoader.LoadAsync(checkIn, cancellationToken);
+                    var ciPdf = inspectionPdfGenerator.Generate(booking, checkIn, ciImages);
+                    AddEntry(archive, $"03_BienBan_CheckIn_{detail.BookingCode}.pdf", ciPdf);
+                }
+
+                var checkOut = latestReports.FirstOrDefault(r => string.Equals(r.Type, "CheckOut", StringComparison.OrdinalIgnoreCase));
+                if (checkOut is not null)
+                {
+                    var coImages = await imageLoader.LoadAsync(checkOut, cancellationToken);
+                    var coPdf = inspectionPdfGenerator.Generate(booking, checkOut, coImages);
+                    AddEntry(archive, $"04_BienBan_CheckOut_{detail.BookingCode}.pdf", coPdf);
+                }
+            }
+            catch
+            {
+                // Keep ZIP export resilient if inspection reports are unavailable
+            }
+        }
+
+        Response.Headers.CacheControl = "no-store";
+        return File(zipStream.ToArray(), "application/zip", $"MoveVN-HoSoTranhChap-TC{detail.Id}-{detail.BookingCode}.zip");
+    }
+
+    private static async Task<IReadOnlyDictionary<string, byte[]>> LoadDisputeImagesAsync(
+        DisputeDetailResponse detail,
+        IInspectionPdfImageLoader imageLoader,
+        CancellationToken ct)
+    {
+        var rawSources = new List<string?> { detail.EvidenceUrls };
+        rawSources.AddRange(detail.EvidenceSubmissions.Select(s => s.EvidenceUrls));
+        if (detail.TrafficFine is not null)
+        {
+            rawSources.Add(detail.TrafficFine.OwnerPaymentEvidenceUrls);
+            rawSources.AddRange(detail.TrafficFine.PaymentProofs.Select(p => p.EvidenceUrls));
+        }
+
+        var urls = new List<string>();
+        foreach (var raw in rawSources)
+        {
+            if (string.IsNullOrWhiteSpace(raw)) continue;
+            var trimmed = raw.Trim();
+            if (trimmed.StartsWith('['))
+            {
+                try
+                {
+                    var arr = JsonSerializer.Deserialize<List<string>>(trimmed);
+                    if (arr is not null) urls.AddRange(arr);
+                    continue;
+                }
+                catch (JsonException) { }
+            }
+            urls.AddRange(raw.Split(['\n', '\r', ','], StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries));
+        }
+
+        var distinct = urls
+            .Where(u => Uri.TryCreate(u, UriKind.Absolute, out var uri) && uri.Scheme == "https")
+            .Distinct()
+            .ToList();
+        if (distinct.Count == 0) return new Dictionary<string, byte[]>();
+
+        var synthetic = new InspectionReportResponse
+        {
+            Id = detail.Id,
+            BookingId = detail.BookingId,
+            Type = "DisputeEvidence",
+            Images = distinct.Select((u, idx) => new CheckInOutImageResponse
+            {
+                Id = idx + 1,
+                ImageUrl = u,
+                ImageType = "Evidence"
+            }).ToList()
+        };
+
+        var loadedById = await imageLoader.LoadAsync(synthetic, ct);
+        var byUrl = new Dictionary<string, byte[]>(StringComparer.Ordinal);
+        for (var i = 0; i < distinct.Count; i++)
+        {
+            if (loadedById.TryGetValue(i + 1, out var bytes))
+                byUrl[distinct[i]] = bytes;
+        }
+        return byUrl;
     }
 
     [Authorize(Roles = "Staff,Admin")]

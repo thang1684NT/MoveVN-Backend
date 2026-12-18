@@ -59,7 +59,7 @@ public sealed class SupportQualityTracker(AppDbContext db, TimeProvider clock) :
             await CreatedAsync(ticket, ct);
             current = await CurrentAsync(ticket.Id, ct);
             if (current is not null && !SupportQualityRules.Closed(previousStatus) && SupportQualityRules.Closed(ticket.Status))
-            { current.ResolvedAt = Now; current.ResolvedBy = staffId; }
+            { current.ResolvedAt = ticket.ResolvedAt ?? Now; current.ResolvedBy = staffId; }
         }
     }
     private sealed class Lease(IDbContextTransaction? transaction) : ISupportQualityLease
