@@ -117,6 +117,18 @@ public class SupportTicketsController : BaseApiController
         return Success(result, "Support ticket updated.");
     }
 
+    [Authorize(Roles = "Customer,Owner")]
+    [HttpPost("{id:long}/reopen")]
+    public async Task<ActionResult<ApiResponse<SupportTicketDetailResponse>>> RequestReopen(
+        long id, SupportTicketReopenRequest request, CancellationToken ct)
+        => Success(await _supportTicketService.RequestReopenAsync(id, _currentUser.UserId!.Value, request, ct));
+
+    [Authorize(Roles = "Staff,Admin")]
+    [HttpPost("{id:long}/reopen/decline")]
+    public async Task<ActionResult<ApiResponse<SupportTicketDetailResponse>>> DeclineReopen(
+        long id, SupportTicketReopenRequest request, CancellationToken ct)
+        => Success(await _supportTicketService.DeclineReopenAsync(id, _currentUser.UserId!.Value, request, ct));
+
     private bool IsStaffOrAdmin()
         => User.IsInRole("Staff") || User.IsInRole("Admin");
 

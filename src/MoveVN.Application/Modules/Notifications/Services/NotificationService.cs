@@ -249,13 +249,14 @@ public class NotificationService : INotificationService, INotificationEmailRecov
         var result = new BroadcastNotificationResponse { TotalTargeted = targetUsers.Count };
         var now = DateTime.UtcNow;
 
-        var emailTargets = new List<(string Email, string FullName, long UserId)>();
-
         foreach (var user in targetUsers)
         {
-            try
+            cancellationToken.ThrowIfCancellationRequested();
+            var failuresBefore = result.Errors.Count;
+            var acceptedBefore = result.InAppCreatedCount + result.EmailQueuedCount;
+            if (sendInApp)
             {
-                if (sendInApp)
+                try
                 {
                     var notification = new Notification
                     {
@@ -269,58 +270,52 @@ public class NotificationService : INotificationService, INotificationEmailRecov
                         CreatedAt = now
                     };
                     await _notificationRepository.AddOrGetAsync(notification, cancellationToken);
+                    result.InAppCreatedCount++;
                     await TryPublishCreatedAsync(user.Id, Map(notification), cancellationToken);
                 }
-
-                if (sendEmail && !string.IsNullOrWhiteSpace(user.Email))
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
-                    var preference = await _notificationRepository.GetPreferenceByUserIdAsync(user.Id, cancellationToken);
-                    if (preference is not { EmailEnabled: false })
-                    {
-                        emailTargets.Add((user.Email, user.FullName, user.Id));
-                    }
+                    result.Errors.Add($"UserId={user.Id}: in-app: {ex.Message}");
                 }
-
-                result.SuccessCount++;
             }
-            catch (Exception ex)
-            {
-                result.FailedCount++;
-                result.Errors.Add($"UserId={user.Id}: {ex.Message}");
-            }
-        }
 
-        if (emailTargets.Count > 0)
-        {
-            foreach (var target in emailTargets)
+            if (sendEmail)
             {
                 try
                 {
-                    await _emailSender.SendBroadcastAsync(
-                        target.Email,
-                        target.FullName,
-                        title,
-                        body,
-                        broadcastEmailAccount!.Id,
-                        cancellationToken);
-                    result.EmailQueuedCount++;
+                    var preference = string.IsNullOrWhiteSpace(user.Email)
+                        ? null : await _notificationRepository.GetPreferenceByUserIdAsync(user.Id, cancellationToken);
+                    if (string.IsNullOrWhiteSpace(user.Email) || preference is { EmailEnabled: false })
+                        result.EmailSkippedCount++;
+                    else
+                    {
+                        await _emailSender.SendBroadcastAsync(user.Email, user.FullName, title, body,
+                            broadcastEmailAccount!.Id, cancellationToken);
+                        result.EmailQueuedCount++;
+                    }
                 }
-                catch (Exception exception)
+                catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
                 {
-                    result.Errors.Add($"UserId={target.UserId}: email enqueue failed: {exception.Message}");
-                    result.FailedCount++;
-                    result.SuccessCount = Math.Max(0, result.SuccessCount - 1);
+                    result.Errors.Add($"UserId={user.Id}: email enqueue: {ex.Message}");
                 }
             }
+
+            if (result.Errors.Count > failuresBefore) result.FailedCount++;
+            else if (result.InAppCreatedCount + result.EmailQueuedCount > acceptedBefore) result.SuccessCount++;
+            else result.SkippedCount++;
         }
 
         log.TotalTargeted = result.TotalTargeted;
         log.SuccessCount = result.SuccessCount;
         log.FailedCount = result.FailedCount;
+        log.SkippedCount = result.SkippedCount;
+        log.InAppCreatedCount = result.InAppCreatedCount;
+        log.EmailSkippedCount = result.EmailSkippedCount;
+        log.EmailQueuedCount = result.EmailQueuedCount;
         log.Errors = result.Errors.Take(100).ToList();
         log.Status = result.FailedCount == 0
             ? "Completed"
-            : result.SuccessCount == 0 ? "Failed" : "Partial";
+            : result.InAppCreatedCount + result.EmailQueuedCount == 0 ? "Failed" : "Partial";
         log.CompletedAt = DateTime.UtcNow;
         await _broadcastLogService.LogBroadcastAsync(log, cancellationToken);
 

@@ -30,6 +30,10 @@ public class BroadcastNotificationLogDocument
     public int TotalTargeted { get; set; }
     public int SuccessCount { get; set; }
     public int FailedCount { get; set; }
+    public int? SkippedCount { get; set; }
+    public int? InAppCreatedCount { get; set; }
+    public int? EmailSkippedCount { get; set; }
+    public int? EmailQueuedCount { get; set; }
     public string Status { get; set; } = "Completed";
     public List<string> Errors { get; set; } = [];
 }

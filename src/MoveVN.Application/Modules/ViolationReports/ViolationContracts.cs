@@ -8,6 +8,13 @@ public sealed class ViolationException(int status, string message) : Exception(m
 }
 public sealed record CreateViolationRequest(string TargetType, long TargetId, string Reason, string Description, List<string>? EvidenceUrls);
 public sealed record ChangeViolationRequest(Guid Version, string Action, string? Note, string? Resolution);
+public sealed record CreateChatViolationRequest(string RoomId, string MessageId, string Reason, string Description);
+public sealed record SubmitVehicleAppealRequest(Guid Version, string Reason, List<string>? EvidenceUrls);
+public sealed record VehicleAppeal(string Status, string Reason, List<string> EvidenceUrls, DateTime RequestedAt,
+    string? Resolution, DateTime? DecidedAt);
+public sealed record VehicleRestriction(Guid ReportId, Guid Version, string? RestrictionReason, bool IsHeld, VehicleAppeal? Appeal);
+public sealed record ChatViolationEvidence(string RoomId, string MessageId, string SenderId, string? Content,
+    DateTime SentAt, int AttachmentCount);
 public sealed class ViolationQuery
 {
     public int Page { get; set; } = 1;
@@ -17,20 +24,27 @@ public sealed class ViolationQuery
     public string? Keyword { get; set; }
     public bool Mine { get; set; }
     public bool Unassigned { get; set; }
+    public bool PendingAppeal { get; set; }
 }
 public sealed record ViolationOption(string Code, string Label, string[] TargetTypes);
 public sealed record ViolationListItem(Guid Id, string TargetType, long TargetId, string TargetLabel,
-    string Reason, string Status, long? AssignedTo, string? AssigneeName, DateTime CreatedAt, DateTime UpdatedAt);
+    string Reason, string Status, long? AssignedTo, string? AssigneeName, DateTime CreatedAt, DateTime UpdatedAt,
+    bool PendingAppeal = false);
 public sealed record ViolationEventDto(long Id, string Action, string Note, bool Internal, string ActorName, DateTime CreatedAt);
 public sealed record ViolationDetail(Guid Id, long ReporterId, string? ReporterName, string TargetType, long TargetId,
     string TargetLabel, string? TargetSnapshot, string Reason, string Description, List<string> EvidenceUrls,
     string Status, long? AssignedTo, string? AssigneeName, string? Decision, string? Resolution,
-    DateTime CreatedAt, DateTime UpdatedAt, DateTime? ClosedAt, Guid Version, string[] AllowedActions, List<ViolationEventDto> History);
+    DateTime CreatedAt, DateTime UpdatedAt, DateTime? ClosedAt, Guid Version, string[] AllowedActions, List<ViolationEventDto> History,
+    VehicleAppeal? Appeal = null, ChatViolationEvidence? ChatEvidence = null);
 public interface IViolationReportService
 {
     Task<PagedResult<ViolationListItem>> ListAsync(long actor, bool staff, ViolationQuery query, CancellationToken ct);
     Task<ViolationDetail> GetAsync(Guid id, long actor, bool staff, CancellationToken ct);
     Task<ViolationDetail> CreateAsync(long actor, CreateViolationRequest request, CancellationToken ct);
+    Task<ViolationDetail> CreateChatAsync(long actor, CreateChatViolationRequest request, CancellationToken ct);
+    Task<VehicleRestriction?> GetVehicleRestrictionAsync(long actor, long vehicleId, CancellationToken ct);
+    Task<VehicleRestriction> SubmitVehicleAppealAsync(long actor, long vehicleId, SubmitVehicleAppealRequest request, CancellationToken ct);
+    Task<MoveVN.Application.Modules.Chats.DTOs.ChatImageFile> GetChatEvidenceImageAsync(Guid id, long actor, int index, CancellationToken ct);
     Task<ViolationDetail> ChangeAsync(Guid id, long actor, ChangeViolationRequest request, CancellationToken ct);
     Task<string> UploadAsync(long actor, Stream stream, string fileName, CancellationToken ct);
 }

@@ -52,6 +52,9 @@ public class BroadcastNotificationResponse
     public int TotalTargeted { get; set; }
     public int SuccessCount { get; set; }
     public int FailedCount { get; set; }
+    public int SkippedCount { get; set; }
+    public int InAppCreatedCount { get; set; }
+    public int EmailSkippedCount { get; set; }
     public int EmailQueuedCount { get; set; }
     public List<string> Errors { get; set; } = [];
 }
@@ -74,6 +77,10 @@ public class BroadcastNotificationLogResponse
     public int TotalTargeted { get; set; }
     public int SuccessCount { get; set; }
     public int FailedCount { get; set; }
+    public int? SkippedCount { get; set; }
+    public int? InAppCreatedCount { get; set; }
+    public int? EmailSkippedCount { get; set; }
+    public int? EmailQueuedCount { get; set; }
     public string Status { get; set; } = string.Empty;
     public List<string> Errors { get; set; } = [];
     public DateTime Timestamp { get; set; }

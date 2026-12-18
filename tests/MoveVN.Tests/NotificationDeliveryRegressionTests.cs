@@ -45,7 +45,8 @@ public class NotificationDeliveryRegressionTests
                 new NotificationRepository(Db), realtime, email,
                 DeliveryTestProxy.Create<ISystemConfigService>((_, _) => Task.FromResult(true)),
                 DeliveryTestProxy.Create<IBroadcastNotificationLogService>((_, _) => Task.CompletedTask),
-                DeliveryTestProxy.Create<IEmailAccountResolver>((_, _) => throw new InvalidOperationException("Unexpected SMTP lookup")));
+                DeliveryTestProxy.Create<IEmailAccountResolver>((_, _) =>
+                    Task.FromResult<EmailAccount?>(new EmailAccount { Id = 1, IsActive = true, DailyQuota = 100 })));
         }
         public void Dispose() => Db.Dispose();
     }
@@ -85,6 +86,43 @@ public class NotificationDeliveryRegressionTests
             new BroadcastNotificationRequest { Title = "Audit", Body = "Body", Channel = "Invalid" } })
             await ((Func<Task>)(async () => await fx.Service.BroadcastAsync(request))).Should().ThrowAsync<AppException>();
         (await fx.Db.Notifications.CountAsync()).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Email_only_broadcast_counts_opt_out_and_missing_addresses_as_skipped()
+    {
+        using var fx = new Fixture();
+        fx.Db.Users.AddRange(new User { Id = 4, Status = "Active", Email = "" },
+            new User { Id = 5, Status = "Active", Email = "opted-out@example.invalid" });
+        fx.Db.Set<NotificationPreference>().Add(new() { UserId = 5, EmailEnabled = false });
+        await fx.Db.SaveChangesAsync();
+
+        var result = await fx.Service.BroadcastAsync(new()
+        {
+            Title = "Maintenance", Body = "Test announcement", Channel = "Email", EmailAccountId = 1
+        });
+
+        result.TotalTargeted.Should().Be(3);
+        result.SuccessCount.Should().Be(1);
+        result.EmailQueuedCount.Should().Be(1);
+        result.EmailSkippedCount.Should().Be(2);
+        result.SkippedCount.Should().Be(2);
+        result.FailedCount.Should().Be(0);
+        result.InAppCreatedCount.Should().Be(0);
+    }
+
+    [Fact]
+    public async Task Both_channels_preserve_inbox_delivery_when_email_queue_fails()
+    {
+        using var fx = new Fixture { EmailFails = true };
+        var result = await fx.Service.BroadcastAsync(new()
+        {
+            Title = "Maintenance", Body = "Test announcement", Channel = "Both", EmailAccountId = 1
+        });
+        result.FailedCount.Should().Be(1);
+        result.InAppCreatedCount.Should().Be(1);
+        result.EmailQueuedCount.Should().Be(0);
+        (await fx.Db.Notifications.CountAsync()).Should().Be(1);
     }
 
     [Fact]

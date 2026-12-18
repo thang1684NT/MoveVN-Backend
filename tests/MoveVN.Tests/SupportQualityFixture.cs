@@ -38,7 +38,7 @@ internal sealed class SupportQualityFixture : IAsyncDisposable
     public SupportQualityTracker Tracker => new(Db, Clock);
     public SupportQualityService Service => new(Db, Tracker, Clock);
     public SupportQualityProcessor Processor => new(Db, Tracker, Notifications, Clock, NullLogger<SupportQualityProcessor>.Instance);
-    public SupportTicketService Tickets => new(new SupportTicketRepository(Db), Notifications, new UnusedCloudinary(), quality: Tracker);
+    public SupportTicketService Tickets => new(new SupportTicketRepository(Db), Notifications, new UnusedCloudinary(), quality: Tracker, timeProvider: Clock);
     public AppDbContext IndependentContext() => new QualityContext(new DbContextOptionsBuilder<AppDbContext>().UseNpgsql(independentConnection).Options);
     public async Task InitializeAsync()
     {

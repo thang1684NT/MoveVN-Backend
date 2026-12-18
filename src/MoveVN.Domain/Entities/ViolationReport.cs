@@ -12,6 +12,10 @@ public sealed class ViolationReport
     public string Reason { get; set; } = "";
     public string Description { get; set; } = "";
     public string EvidenceJson { get; set; } = "[]";
+    public string? ChatMessageId { get; set; }
+    public string? ChatEvidenceJson { get; set; }
+    public string? AppealJson { get; set; }
+    public bool AppealPending { get; set; }
     public string Status { get; set; } = "Open";
     public long? AssignedTo { get; set; }
     public string? Decision { get; set; }
