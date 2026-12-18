@@ -31,20 +31,20 @@ public static class RateLimitPolicies
             await context.HttpContext.Response.WriteAsync(json, cancellationToken);
         };
 
-        options.AddPolicy("AuthLogin", Partition("AuthLogin", 5, TimeSpan.FromMinutes(1)));
+        options.AddPolicy("AuthLogin", Partition("AuthLogin", 30, TimeSpan.FromMinutes(1)));
         options.AddPolicy("AuthRegister", Partition("AuthRegister", 3, TimeSpan.FromMinutes(5)));
         options.AddPolicy("AuthForgotPassword", Partition("AuthForgotPassword", 3, TimeSpan.FromMinutes(5)));
         options.AddPolicy("AuthResetPassword", Partition("AuthResetPassword", 3, TimeSpan.FromMinutes(5)));
         options.AddPolicy("AuthVerifyOtp", Partition("AuthVerifyOtp", 5, TimeSpan.FromMinutes(2)));
         options.AddPolicy("AuthResendOtp", Partition("AuthResendOtp", 3, TimeSpan.FromMinutes(5)));
         options.AddPolicy("AuthChangePassword", Partition("AuthChangePassword", 5, TimeSpan.FromMinutes(1)));
-        options.AddPolicy("AuthRefresh", Partition("AuthRefresh", 10, TimeSpan.FromMinutes(1)));
+        options.AddPolicy("AuthRefresh", Partition("AuthRefresh", 120, TimeSpan.FromMinutes(1)));
     }
 
     public static void AddMiscPolicies(this RateLimiterOptions options)
     {
         options.AddPolicy("NationalIdUpload", Partition("NationalIdUpload", 5, TimeSpan.FromMinutes(1)));
-        options.AddPolicy("PublicVehicleSearch", Partition("PublicVehicleSearch", 30, TimeSpan.FromMinutes(1)));
+        options.AddPolicy("PublicVehicleSearch", Partition("PublicVehicleSearch", 120, TimeSpan.FromMinutes(1)));
 
         // Tra cứu thanh toán theo orderCode: giới hạn theo từng user (rơi về IP nếu chưa
         // đăng nhập) để chặn dò mã đơn hàng loạt. Luồng polling hợp lệ chỉ cần
@@ -121,13 +121,36 @@ public static class RateLimitPolicies
             var last = forwardedFor
                 .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
                 .LastOrDefault();
-            if (IPAddress.TryParse(last, out var forwardedIp))
+            if (TryParseForwardedIp(last, out var forwardedIp))
             {
                 return "ip:" + forwardedIp;
             }
         }
 
         return "ip:" + (remoteIp?.ToString() ?? "unknown");
+    }
+
+    private static bool TryParseForwardedIp(string? raw, out IPAddress? ipAddress)
+    {
+        ipAddress = null;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return false;
+        }
+
+        if (IPAddress.TryParse(raw, out ipAddress))
+        {
+            return true;
+        }
+
+        // Azure App Service gửi X-Forwarded-For kèm cổng (vd: 14.161.x.x:54321 hoặc [::1]:54321).
+        if (IPEndPoint.TryParse(raw, out var endPoint))
+        {
+            ipAddress = endPoint.Address;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool IsPrivateNetwork(IPAddress address)
