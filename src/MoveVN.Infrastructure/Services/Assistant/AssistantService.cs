@@ -178,6 +178,7 @@ public sealed class AssistantService(AppDbContext db, AssistantDocumentSession d
                 documents.Add(message);
                 await db.SaveChangesAsync(ct);
                 await tx.CommitAsync(ct);
+                if (documents.ProjectionPending) scheduler.WakeUp();
                 if (events != null) await events.PublishAsync(userId, id, documents.ProjectionPending ? "Projecting" : "Completed", ct);
                 var completed = Map(message);
                 return documents.ProjectionPending ? completed with { ProjectionStatus = "Pending", Phase = "Accepted" } : completed;

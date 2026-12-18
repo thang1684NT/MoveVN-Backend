@@ -175,6 +175,8 @@ public class DisputeRepository : IDisputeRepository
             Id = item.Id,
             BookingId = item.BookingId,
             BookingCode = item.BookingCode,
+            VehicleName = item.VehicleName,
+            VehicleLicensePlate = item.VehicleLicensePlate,
             OpenedBy = item.OpenedBy,
             OpenedByName = item.OpenedByName,
             CustomerId = item.CustomerId,
@@ -309,6 +311,9 @@ public class DisputeRepository : IDisputeRepository
         => from dispute in _context.Disputes.AsNoTracking()
            join booking in _context.Bookings.AsNoTracking()
                on dispute.BookingId equals booking.Id
+           join vehicleRow in _context.Vehicles.AsNoTracking()
+               on booking.VehicleId equals vehicleRow.Id into vehicleJoin
+           from vehicle in vehicleJoin.DefaultIfEmpty()
            join opener in _context.Users.AsNoTracking()
                on dispute.OpenedBy equals opener.Id
            join customer in _context.Users.AsNoTracking()
@@ -339,6 +344,10 @@ public class DisputeRepository : IDisputeRepository
                Id = dispute.Id,
                BookingId = dispute.BookingId,
                BookingCode = booking.BookingCode,
+               VehicleName = vehicle == null
+                   ? null
+                   : ((vehicle.Brand == null ? "" : vehicle.Brand.Name) + " " + (vehicle.Model == null ? "" : vehicle.Model.Name) + " " + vehicle.Year).Trim(),
+               VehicleLicensePlate = vehicle == null ? null : vehicle.LicensePlate,
                OpenedBy = dispute.OpenedBy,
                OpenedByName = opener.FullName,
                CustomerId = booking.CustomerId,
@@ -401,6 +410,8 @@ public class DisputeRepository : IDisputeRepository
             var keyword = request.Keyword.Trim().ToLowerInvariant();
             query = query.Where(dispute =>
                 dispute.BookingCode.ToLower().Contains(keyword)
+                || (dispute.VehicleName != null && dispute.VehicleName.ToLower().Contains(keyword))
+                || (dispute.VehicleLicensePlate != null && dispute.VehicleLicensePlate.ToLower().Contains(keyword))
                 || dispute.CustomerName.ToLower().Contains(keyword)
                 || dispute.OwnerName.ToLower().Contains(keyword)
                 || dispute.Description.ToLower().Contains(keyword));
