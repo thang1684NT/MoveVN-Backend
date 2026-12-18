@@ -1909,7 +1909,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 {
                     InspectionReportId = report.Id, Version = report.Version, ChangedBy = ownerId,
                     Reason = "Lập lại biên bản theo yêu cầu khách: " + report.RevisionReason,
-                    SnapshotJson = JsonSerializer.Serialize(new { Report = report, Images = await _repo.GetCheckInOutImagesAsync(bookingId, ct) })
+                    SnapshotJson = JsonSerializer.Serialize(new { Report = report, Images = (await _repo.GetCheckInOutImagesAsync(bookingId, ct)).Where(i => i.InspectionId == report.Id && i.CreatedAt >= report.CreatedAt) })
                 }, ct);
                 report.Version++;
                 report.OdometerKm = request.OdometerKm;
@@ -1962,7 +1962,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             cancellationToken);
 
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
-        return MapInspectionReport(report, images, isCustomerConfirmed: false);
+        var response = MapInspectionReport(report, images, isCustomerConfirmed: false);
+        await IncludeCheckInHistoryAsync(response, cancellationToken);
+        return response;
     }
 
     public async Task<InspectionReportResponse> CreateCheckOutReportAsync(
@@ -2164,7 +2166,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         {
             report.RequiresRevision = true;
             report.RevisionReason = request.Reason.Trim();
-            report.Version++;
+            report.Version++; // Invalidate stale forms without publishing another document.
             booking.UpdatedAt = DateTime.UtcNow;
             _repo.Update(booking);
             await _repo.AddStatusHistoryAsync(new BookingStatusHistory
@@ -2176,7 +2178,34 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         }, ct);
         await NotifyUserAsync(booking.OwnerId, booking, "Khách yêu cầu lập lại biên bản nhận xe",
             $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckInRevisionRequested", ct);
-        return MapInspectionReport(report, await _repo.GetCheckInOutImagesAsync(id, ct), false);
+        return (await GetInspectionReportsAsync(id, customerId, false, ct)).Single(r => r.Type == report.Type);
+    }
+
+    public async Task<InspectionReportResponse> RequestCheckOutRevisionAsync(long id, long customerId, CheckInReviewRequest request, CancellationToken ct = default)
+    {
+        var booking = await _repo.GetByIdAsync(id, ct) ?? throw new NotFoundException("Booking không tồn tại.");
+        if (booking.CustomerId != customerId || booking.Status is not ("InProgress" or "Returning"))
+            throw new ValidationException(["Chỉ khách thuê của chuyến đang trả xe được yêu cầu lập lại biên bản."]);
+        await _repo.EnsureAvailableAsync(booking, ct);
+        if (string.IsNullOrWhiteSpace(request.Reason) || request.Reason.Trim().Length > 1000)
+            throw new ValidationException(["Nhập lý do yêu cầu lập lại biên bản (tối đa 1000 ký tự)."]);
+        if (await _disputeRepository.HasOpenDisputeForBookingAsync(id, ct))
+            throw new ValidationException(["Biên bản đang có tranh chấp. Vui lòng chờ xử lý."]);
+        var report = await _repo.GetInspectionReportAsync(id, "CheckOut", ct) ?? throw new ValidationException(["Chưa có biên bản trả xe."]);
+        if (report.Version != request.ExpectedVersion || report.RequiresRevision)
+            throw new ValidationException(["Biên bản đã thay đổi, đang chờ lập lại hoặc đã được xác nhận. Vui lòng tải lại."]);
+        await _disputeRepository.ExecuteInTransactionAsync(async innerCt =>
+        {
+            report.RequiresRevision = true;
+            report.RevisionReason = request.Reason.Trim();
+            report.Version++; // Invalidate stale forms without publishing another document.
+            booking.UpdatedAt = DateTime.UtcNow;
+            _repo.Update(booking);
+            await _repo.AddStatusHistoryAsync(new BookingStatusHistory { BookingId = id, FromStatus = booking.Status, ToStatus = booking.Status, ChangedBy = customerId, Note = "Khách yêu cầu lập lại biên bản trả xe: " + report.RevisionReason }, innerCt);
+            await _repo.SaveChangesAsync(innerCt);
+        }, ct);
+        await NotifyUserAsync(booking.OwnerId, booking, "Khách yêu cầu lập lại biên bản trả xe", $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckOutRevisionRequested", ct);
+        return (await GetInspectionReportsAsync(id, customerId, false, ct)).Single(r => r.Type == report.Type);
     }
 
     public Task<BookingResponse> ConfirmCheckInVersionAsync(long id, long customerId, int expectedVersion, CancellationToken ct = default)
@@ -2380,6 +2409,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         if (report is null)
             throw new ValidationException(new[] { "Chua co bien ban check-out de xac nhan." });
 
+        if (report.RequiresRevision)
+            throw new ValidationException(["Biên bản trả xe đang chờ chủ xe lập lại."]);
         if (report.Version != expectedVersion)
             throw new ValidationException(["Biên bản đã thay đổi. Vui lòng tải lại và kiểm tra trước khi xác nhận."]);
         if (await _disputeRepository.HasOpenDisputeForBookingAsync(bookingId, cancellationToken))
@@ -2696,8 +2727,19 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                     var mileage = ExcessMileageSurchargeCalculator.Calculate(booking, checkIn.OdometerKm, report.OdometerKm, term)!;
                     response.TravelledKm = mileage.TravelledKm; response.IncludedKm = mileage.IncludedKm; response.ExcessKm = mileage.ExcessKm;
                 }
+                if (userId == booking.CustomerId &&
+                    await _disputeRepository.GetOpenDisputeForBookingAsync(bookingId, cancellationToken) is { } active)
+                {
+                    response.ActiveDispute = new CheckoutDisputeResponse(active.Id, active.UpdatedAt,
+                        DisputeService.CanWithdraw(active, booking.CustomerId));
+                }
                 response.Revisions = await _repo.GetInspectionRevisionsAsync(report.Id, cancellationToken);
             }
+            // Check-in archives prior documents. Checkout snapshots include the current document.
+            if (report.Type == "CheckIn")
+                await IncludeCheckInHistoryAsync(response, cancellationToken);
+            else
+                response.DisplayVersion = Math.Max(1, response.Revisions.Count);
             responses.Add(response);
         }
         return responses;
@@ -2838,6 +2880,28 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
     private async Task<DateOnly?> GetNextAvailableDateAsync(long vehicleId, DateTime startDate, DateTime endDate, CancellationToken cancellationToken)
     {
         return await _repo.GetNextAvailableDateAsync(vehicleId, startDate, endDate, cancellationToken);
+    }
+
+    private sealed record CheckInArchive(InspectionReport Report, List<CheckInOutImage> Images);
+
+    private async Task IncludeCheckInHistoryAsync(InspectionReportResponse current, CancellationToken ct)
+    {
+        var revisions = await _repo.GetInspectionRevisionsAsync(current.Id, ct);
+        current.DisplayVersion = revisions.Count + 1;
+        var number = 0;
+        foreach (var revision in revisions.OrderBy(r => r.Version))
+        {
+            number++;
+            CheckInArchive? archive;
+            try { archive = JsonSerializer.Deserialize<CheckInArchive>(revision.SnapshotJson); }
+            catch (JsonException) { continue; }
+            if (archive?.Report is not { Type: "CheckIn" } previous ||
+                previous.Id != current.Id || previous.BookingId != current.BookingId) continue;
+
+            var item = MapInspectionReport(previous, archive.Images ?? [], false);
+            item.DisplayVersion = number;
+            current.PreviousCheckIns.Add(item);
+        }
     }
 
     private static InspectionReportResponse MapInspectionReport(

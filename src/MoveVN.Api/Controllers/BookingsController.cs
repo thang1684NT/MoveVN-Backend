@@ -63,7 +63,7 @@ public class BookingsController : BaseApiController
         if (report is null) return NotFound();
         var booking = await _bookingService.GetByIdAsync(id, userId, IsStaffOrAdmin(), cancellationToken);
         var images = await imageLoader.LoadAsync(report, cancellationToken);
-        return File(generator.Generate(booking, report, images), "application/pdf", $"MoveVN-{id}-{report.Type}-v{report.Version}.pdf");
+        return File(generator.Generate(booking, report, images), "application/pdf", $"MoveVN-{id}-{report.Type}-v{report.DisplayVersion ?? report.Version}.pdf");
     }
 
     [HttpGet("my-bookings")]
@@ -214,6 +214,11 @@ public class BookingsController : BaseApiController
     [HttpPost("{id:long}/check-in/revision-request")]
     public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> RequestCheckInRevision(long id, CheckInReviewRequest request, CancellationToken ct)
         => Success(await _bookingService.RequestCheckInRevisionAsync(id, _currentUser.UserId!.Value, request, ct), "Đã yêu cầu chủ xe lập lại biên bản nhận xe.");
+
+    [Authorize(Roles = "Customer")]
+    [HttpPost("{id:long}/check-out/revision-request")]
+    public async Task<ActionResult<ApiResponse<InspectionReportResponse>>> RequestCheckOutRevision(long id, CheckInReviewRequest request, CancellationToken ct)
+        => Success(await _bookingService.RequestCheckOutRevisionAsync(id, _currentUser.UserId!.Value, request, ct), "Đã yêu cầu chủ xe lập lại biên bản trả xe.");
 
     [Authorize(Roles = "Customer")]
     [HttpPost("{id:long}/check-in/confirm-version")]

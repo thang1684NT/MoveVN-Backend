@@ -49,11 +49,16 @@ public class InspectionImageUpload
     public DateTime? CapturedAt { get; set; }
 }
 
+public sealed record CheckoutDisputeResponse(long Id, DateTime UpdatedAt, bool CanWithdraw);
+
 public class InspectionReportResponse
 {
     public bool RequiresRevision { get; set; }
     public string? RevisionReason { get; set; }
     public int Version { get; set; }
+    public CheckoutDisputeResponse? ActiveDispute { get; set; }
+    public List<InspectionReportResponse> PreviousCheckIns { get; set; } = [];
+    public int? DisplayVersion { get; set; }
     public List<InspectionReportRevision> Revisions { get; set; } = [];
     public DateTime? ActualReturnAt { get; set; }
     public decimal? LateReturnFee { get; set; }

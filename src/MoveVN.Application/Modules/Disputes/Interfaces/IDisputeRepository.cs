@@ -10,6 +10,8 @@ public interface IDisputeRepository
     Task<Dispute?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
     Task<Report?> GetReportByIdAsync(long id, CancellationToken cancellationToken = default);
     Task<InspectionReport?> GetInspectionReportAsync(long bookingId, string type, CancellationToken cancellationToken = default);
+    Task<Dispute?> GetOpenDisputeForBookingAsync(long bookingId, CancellationToken cancellationToken = default)
+        => Task.FromResult<Dispute?>(null);
     Task<bool> HasOpenDisputeForBookingAsync(long bookingId, CancellationToken cancellationToken = default);
     Task<decimal> GetCompletedPlatformSettlementForBookingAsync(long bookingId, CancellationToken cancellationToken = default);
     Task<decimal> GetCompletedDepositRefundForBookingAsync(long bookingId, CancellationToken cancellationToken = default);

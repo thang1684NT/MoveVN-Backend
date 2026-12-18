@@ -32,7 +32,7 @@ public sealed class InspectionPdfGenerator : IInspectionPdfGenerator
             {
                 c.Item().Text("MoveVN").FontSize(22).Bold().FontColor("#166534");
                 c.Item().Text(checkout ? "BIÊN BẢN TRẢ XE (CHECK-OUT)" : "BIÊN BẢN NHẬN XE (CHECK-IN)").FontSize(17).Bold();
-                c.Item().Text($"Đơn {booking.BookingCode} | Biên bản #{report.Id} | Phiên bản {report.Version}");
+                c.Item().Text($"Đơn {booking.BookingCode} | Biên bản #{report.Id} | Phiên bản {report.DisplayVersion ?? report.Version}");
             });
             page.Content().Column(c =>
             {
@@ -98,7 +98,7 @@ public sealed class InspectionPdfGenerator : IInspectionPdfGenerator
                 page.Header().PaddingBottom(15).Column(c =>
                 {
                     c.Item().Text($"MoveVN - ẢNH BIÊN BẢN {(checkout ? "TRẢ" : "NHẬN")} XE").Bold().FontSize(15);
-                    c.Item().Text($"Đơn {booking.BookingCode} | Phiên bản {report.Version} | Ảnh {number}/{report.Images.Count}");
+                    c.Item().Text($"Đơn {booking.BookingCode} | Phiên bản {report.DisplayVersion ?? report.Version} | Ảnh {number}/{report.Images.Count}");
                     if (photo.PhotoCategory is not null) c.Item().Text(PhotoLabel(photo.PhotoCategory));
                 });
                 page.Content().Column(c =>
