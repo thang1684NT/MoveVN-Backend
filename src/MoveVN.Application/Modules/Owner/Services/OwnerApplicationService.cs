@@ -450,13 +450,14 @@ public class OwnerApplicationService : IOwnerApplicationService
         var application = await _userRepository.GetLatestOwnerApplicationByUserIdAsync(userId, cancellationToken)
             ?? throw new AppException(ErrorCode.OWNER_APPLICATION_NOT_FOUND);
 
-        if (application.Status is "Approved" or "Rejected" or "Cancelled")
+        var customerProfile = await _userRepository.GetCustomerProfileByUserIdAsync(userId, cancellationToken)
+            ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
+
+        var isRevokedOwnerReupload = application.Status == "Approved" && !customerProfile.NationalIdVerified;
+        if (!isRevokedOwnerReupload && application.Status is "Approved" or "Rejected" or "Cancelled")
         {
             throw new AppException(ErrorCode.OWNER_APPLICATION_NOT_FOUND);
         }
-
-        var customerProfile = await _userRepository.GetCustomerProfileByUserIdAsync(userId, cancellationToken)
-            ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
 
         var wasAlreadyVerified = customerProfile.NationalIdVerified;
         if (wasAlreadyVerified)
@@ -617,9 +618,12 @@ public class OwnerApplicationService : IOwnerApplicationService
                         && !string.IsNullOrWhiteSpace(application.BankAccountNumber)
                         && !string.IsNullOrWhiteSpace(application.BankAccountHolderName);
                     var user = await _userRepository.GetByIdAsync(userId, cancellationToken);
-                    application.Status = !customerProfile.DriverLicenseVerified
-                        ? "WaitingDriverLicense"
-                        : bankInfoCompleted ? "ReadyToSubmit" : "WaitingBankInfo";
+                    if (application.Status != "Approved")
+                    {
+                        application.Status = !customerProfile.DriverLicenseVerified
+                            ? "WaitingDriverLicense"
+                            : bankInfoCompleted ? "ReadyToSubmit" : "WaitingBankInfo";
+                    }
                     application.UpdatedAt = DateTime.UtcNow;
                     _userRepository.UpdateOwnerApplication(application);
                     application.NationalIdVerificationRequestId = verificationRequest.Id;
