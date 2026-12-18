@@ -12,6 +12,7 @@ public interface IDriverLicenseVerificationRepository
     Task<VerificationRequest?> GetPreviousVerifiedByUserIdAsync(long userId, long currentRequestId, string vehicleType, CancellationToken cancellationToken = default);
     Task<VerificationRequest?> GetPendingByUserIdAsync(long userId, string vehicleType, CancellationToken cancellationToken = default);
     Task<VerificationRequest?> GetByIdAsync(long id, CancellationToken cancellationToken = default);
+    Task<VerificationRequest?> LockForUpdateAsync(long id, CancellationToken cancellationToken = default);
     Task AddAsync(VerificationRequest request, CancellationToken cancellationToken = default);
     void Update(VerificationRequest request);
     Task<PagedResult<DriverLicenseVerificationListItem>> GetPagedAsync(

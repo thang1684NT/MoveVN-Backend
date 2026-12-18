@@ -36,6 +36,8 @@ public class NationalIdVerificationLogService : INationalIdVerificationLogServic
                 UserId = entry.UserId,
                 VerificationRequestId = entry.VerificationRequestId,
                 Provider = entry.Provider,
+                Action = entry.Action,
+                ActorUserId = entry.ActorUserId,
                 DocumentType = entry.DocumentType,
                 Request = VerificationLogPayloadProtector.Store(entry.Request, encryption),
                 Response = VerificationLogPayloadProtector.Store(entry.Response, encryption),

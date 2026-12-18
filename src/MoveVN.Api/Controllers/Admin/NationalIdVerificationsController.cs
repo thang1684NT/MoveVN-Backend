@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using MoveVN.Application.Common.Helpers;
 using MoveVN.Application.Common.Interfaces;
 using MoveVN.Application.Common.Models;
 using MoveVN.Application.Modules.Owner.DTOs;
@@ -58,6 +59,13 @@ public class NationalIdVerificationsController : BaseApiController
         return Success<object>(null, "Requested more national ID information.");
     }
 
+    [HttpPost("{id:long}/revoke")]
+    public async Task<ActionResult<ApiResponse<object>>> Revoke(long id, [FromBody] NationalIdReviewActionRequest? request, CancellationToken cancellationToken = default)
+    {
+        await _nationalIdReviewService.RevokeAsync(id, request?.Reason, cancellationToken);
+        return Success<object>(null, "National ID revoked.");
+    }
+
     [HttpPost("{id:long}/test-ocr")]
     public async Task<ActionResult<ApiResponse<NationalIdPreVerifyResult>>> TestOcr(long id, CancellationToken cancellationToken = default)
     {
@@ -87,7 +95,12 @@ public class NationalIdVerificationsController : BaseApiController
 
         using var stream = new MemoryStream();
         await image.CopyToAsync(stream, cancellationToken);
-        var result = await _nationalIdReviewService.TestOcrUploadAsync(stream.ToArray(), image.FileName, cancellationToken);
+        var bytes = stream.ToArray();
+        if (!ImageFileSignature.IsAllowedImage(bytes))
+        {
+            return BadRequest(ApiResponse<NationalIdPreVerifyResult>.Failed("OWNER_6010", "Nội dung file không phải ảnh JPG, PNG hoặc WebP hợp lệ."));
+        }
+        var result = await _nationalIdReviewService.TestOcrUploadAsync(bytes, image.FileName, cancellationToken);
         return Success(result, "OCR test completed without changing verification status.");
     }
 }

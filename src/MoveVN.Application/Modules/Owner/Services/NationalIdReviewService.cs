@@ -24,6 +24,7 @@ public class NationalIdReviewService : INationalIdReviewService
     private readonly IEncryptionService _encryption;
     private readonly IImageDownloader _imageDownloader;
     private readonly INationalIdVerificationClient _verificationClient;
+    private readonly INationalIdVerificationLogService _nationalIdLogService;
     private readonly ILogger<NationalIdReviewService> _logger;
 
     public NationalIdReviewService(
@@ -34,6 +35,7 @@ public class NationalIdReviewService : INationalIdReviewService
         IEncryptionService encryption,
         IImageDownloader imageDownloader,
         INationalIdVerificationClient verificationClient,
+        INationalIdVerificationLogService nationalIdLogService,
         ILogger<NationalIdReviewService> logger)
     {
         _currentUserContext = currentUserContext;
@@ -43,6 +45,7 @@ public class NationalIdReviewService : INationalIdReviewService
         _encryption = encryption;
         _imageDownloader = imageDownloader;
         _verificationClient = verificationClient;
+        _nationalIdLogService = nationalIdLogService;
         _logger = logger;
     }
 
@@ -267,12 +270,102 @@ public class NationalIdReviewService : INationalIdReviewService
         await NotifyUserAsync(request.UserId, request.Id, "NeedMoreInfo", reason.Trim(), cancellationToken);
     }
 
+    /// <summary>
+    /// Terminates the validity of a verified CCCD request (Verified -> Revoked).
+    /// Keeps the request, Cloudinary images, OCR data, encrypted NationalId data and history intact.
+    /// Clears CustomerProfile.NationalIdVerified only when this request is the current verification basis.
+    /// </summary>
+    public async Task RevokeAsync(long id, string? reason, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(reason))
+        {
+            throw new AppException(ErrorCode.STAFF_REASON_REQUIRED);
+        }
+
+        var trimmedReason = reason.Trim();
+        var reviewerId = GetCurrentUserId();
+        long userId = 0;
+        long requestId = 0;
+        DateTime revokedAt = default;
+        var nationalIdVerifiedAfter = false;
+        var wasCurrentBasis = false;
+
+        await _unitOfWork.ExecuteInTransactionAsync(async ct =>
+        {
+            var request = await _userRepository.LockVerificationRequestForUpdateAsync(id, ct);
+            if (request is null || request.Type != "NationalId")
+            {
+                throw new AppException(ErrorCode.OWNER_NATIONAL_ID_VERIFICATION_NOT_FOUND);
+            }
+            if (request.Status != "Verified")
+            {
+                throw new AppException(ErrorCode.OWNER_NATIONAL_ID_REVOKE_INVALID_STATE);
+            }
+
+            var customerProfile = await _userRepository.GetCustomerProfileByUserIdAsync(request.UserId, ct)
+                ?? throw new AppException(ErrorCode.USER_NOT_FOUND);
+
+            // Determine whether this request backs the current CCCD verification before changing its status.
+            var currentBasis = await _userRepository.GetLatestVerifiedNationalIdVerificationByUserIdAsync(request.UserId, ct);
+            wasCurrentBasis = currentBasis?.Id == request.Id;
+
+            revokedAt = DateTime.UtcNow;
+            request.Status = "Revoked";
+            request.RevokedBy = reviewerId;
+            request.RevokedAt = revokedAt;
+            request.RevocationReason = trimmedReason;
+            _userRepository.UpdateVerificationRequest(request);
+
+            if (wasCurrentBasis && customerProfile.NationalIdVerified)
+            {
+                customerProfile.NationalIdVerified = false;
+                _userRepository.UpdateCustomerProfile(customerProfile);
+            }
+
+            await _unitOfWork.SaveChangesAsync(ct);
+
+            userId = request.UserId;
+            requestId = request.Id;
+            nationalIdVerifiedAfter = customerProfile.NationalIdVerified;
+        }, cancellationToken);
+
+        await NotifyUserAsync(userId, requestId, "Revoked", trimmedReason, cancellationToken);
+        try
+        {
+            await _nationalIdLogService.LogAsync(new NationalIdVerificationLogEntry
+            {
+                UserId = userId,
+                VerificationRequestId = requestId,
+                Provider = "MANUAL_REVIEW",
+                Action = "Revoke",
+                ActorUserId = reviewerId,
+                Recommendation = "Revoked",
+                Message = trimmedReason,
+                Request = new
+                {
+                    previousStatus = "Verified",
+                    newStatus = "Revoked",
+                    reason = trimmedReason,
+                    revokedBy = reviewerId,
+                    revokedAt,
+                    wasCurrentBasis,
+                    nationalIdVerified = nationalIdVerifiedAfter
+                }
+            }, cancellationToken);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "Failed to write revocation audit log for national ID verification {Id}.", requestId);
+        }
+    }
+
     private async Task NotifyUserAsync(long userId, long requestId, string status, string message, CancellationToken cancellationToken)
     {
         var (title, fallbackBody, action) = status switch
         {
             "Verified" => ("CCCD đã được xác thực", "CCCD của bạn đã được nhân viên xác thực thành công.", "NationalIdVerified"),
             "Rejected" => ("CCCD không đạt yêu cầu", "CCCD của bạn chưa đạt yêu cầu xác minh.", "NationalIdRejected"),
+            "Revoked" => ("CCCD đã bị thu hồi xác thực", "CCCD của bạn đã bị thu hồi xác thực.", "NationalIdRevoked"),
             "NeedMoreInfo" => ("CCCD cần bổ sung", "Vui lòng chụp lại ảnh CCCD rõ hơn để tiếp tục xác minh.", "NationalIdNeedMoreInfo"),
             _ => ("Cập nhật xác thực CCCD", "Trạng thái xác thực CCCD của bạn đã được cập nhật.", "NationalIdUpdated")
         };

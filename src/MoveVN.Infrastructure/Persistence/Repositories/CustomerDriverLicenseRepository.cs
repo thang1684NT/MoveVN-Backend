@@ -28,6 +28,12 @@ public class CustomerDriverLicenseRepository : ICustomerDriverLicenseRepository
             .FirstOrDefaultAsync(x => x.UserId == userId && x.VehicleType == vehicleType, cancellationToken);
     }
 
+    public Task<CustomerDriverLicense?> GetByVerificationRequestIdAsync(long verificationRequestId, CancellationToken cancellationToken = default)
+    {
+        return _context.CustomerDriverLicenses
+            .FirstOrDefaultAsync(x => x.VerificationRequestId == verificationRequestId, cancellationToken);
+    }
+
     public Task<List<CustomerDriverLicense>> GetWithMissingExpiryDateAsync(int take, CancellationToken cancellationToken = default)
     {
         var limit = Math.Clamp(take, 1, 500);
@@ -44,6 +50,13 @@ public class CustomerDriverLicenseRepository : ICustomerDriverLicenseRepository
         return _context.CustomerDriverLicenses.AnyAsync(x => x.UserId == userId, cancellationToken);
     }
 
+    public Task<bool> HasAnyOtherThanVerificationRequestAsync(long userId, long verificationRequestId, CancellationToken cancellationToken = default)
+    {
+        return _context.CustomerDriverLicenses.AnyAsync(
+            x => x.UserId == userId && x.VerificationRequestId != verificationRequestId,
+            cancellationToken);
+    }
+
     public async Task AddAsync(CustomerDriverLicense license, CancellationToken cancellationToken = default)
     {
         await _context.CustomerDriverLicenses.AddAsync(license, cancellationToken);
@@ -52,5 +65,10 @@ public class CustomerDriverLicenseRepository : ICustomerDriverLicenseRepository
     public void Update(CustomerDriverLicense license)
     {
         _context.CustomerDriverLicenses.Update(license);
+    }
+
+    public void Remove(CustomerDriverLicense license)
+    {
+        _context.CustomerDriverLicenses.Remove(license);
     }
 }

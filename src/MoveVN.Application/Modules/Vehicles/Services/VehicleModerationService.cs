@@ -334,6 +334,20 @@ public class VehicleModerationService : IVehicleModerationService
         }
     }
 
+    /// <summary>
+    /// Runs registration OCR on an uploaded image for diagnosis.
+    /// Read-only: never creates verification requests, stores images or changes document status.
+    /// </summary>
+    public async Task<VehicleRegistrationVerificationResult> TestOcrUploadAsync(byte[] imageBytes, string fileName, CancellationToken cancellationToken = default)
+    {
+        using var stream = new MemoryStream(imageBytes);
+        return await _registrationVerificationService.VerifyFileAsync(new VehicleRegistrationVerificationRequest
+        {
+            ExpectedVehicleType = "Unknown",
+            FileUrl = "uploaded-file"
+        }, stream, string.IsNullOrWhiteSpace(fileName) ? "vehicle-registration.jpg" : fileName, cancellationToken);
+    }
+
     public async Task RejectDocumentAsync(long vehicleId, long documentId, string reason, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(reason))

@@ -6507,6 +6507,18 @@ namespace MoveVN.Infrastructure.Persistence.Migrations
                         .HasColumnType("bigint")
                         .HasColumnName("reviewed_by");
 
+                    b.Property<string>("RevocationReason")
+                        .HasColumnType("text")
+                        .HasColumnName("revocation_reason");
+
+                    b.Property<DateTime?>("RevokedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("revoked_at");
+
+                    b.Property<long?>("RevokedBy")
+                        .HasColumnType("bigint")
+                        .HasColumnName("revoked_by");
+
                     b.Property<string>("SelfieUrl")
                         .HasColumnType("text")
                         .HasColumnName("selfie_url");

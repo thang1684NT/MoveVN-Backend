@@ -75,6 +75,20 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
             .FirstOrDefaultAsync(x => x.Id == id && x.Type == "DriverLicense", cancellationToken);
     }
 
+    public async Task<VerificationRequest?> LockForUpdateAsync(long id, CancellationToken cancellationToken = default)
+    {
+        // Row-level lock serialises concurrent revocations of the same request (PostgreSQL FOR UPDATE).
+        var query = _context.Database.IsRelational()
+            ? _context.VerificationRequests.FromSqlInterpolated($"SELECT * FROM \"VerificationRequests\" WHERE id = {id} FOR UPDATE")
+            : _context.VerificationRequests.Where(x => x.Id == id);
+        var request = await query.FirstOrDefaultAsync(cancellationToken);
+        if (request is not null)
+        {
+            await _context.Entry(request).ReloadAsync(cancellationToken);
+        }
+        return request;
+    }
+
     public async Task AddAsync(VerificationRequest request, CancellationToken cancellationToken = default)
     {
         await _context.VerificationRequests.AddAsync(request, cancellationToken);
@@ -210,6 +224,13 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
                     request.ReviewedBy,
                     request.ReviewedAt,
                     request.RejectionReason,
+                    request.RevokedBy,
+                    RevokedByName = _context.Users
+                        .Where(u => u.Id == request.RevokedBy)
+                        .Select(u => u.FullName)
+                        .FirstOrDefault(),
+                    request.RevokedAt,
+                    request.RevocationReason,
                     request.CreatedAt
                 })
             .FirstOrDefaultAsync(cancellationToken);
@@ -258,6 +279,10 @@ public class DriverLicenseVerificationRepository : IDriverLicenseVerificationRep
             ReviewedBy = item.ReviewedBy,
             ReviewedAt = item.ReviewedAt,
             RejectionReason = item.RejectionReason,
+            RevokedBy = item.RevokedBy,
+            RevokedByName = item.RevokedByName,
+            RevokedAt = item.RevokedAt,
+            RevocationReason = item.RevocationReason,
             CreatedAt = item.CreatedAt
         };
     }
