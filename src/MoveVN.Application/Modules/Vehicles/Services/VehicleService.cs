@@ -694,6 +694,12 @@ public class VehicleService : IVehicleService
         };
 
         ApplyVerificationResult(vehicle, document, verificationResult);
+        var resubmittedFromRejected = vehicle.Status == VehicleStatus.Rejected
+            && document.VerificationStatus is VehicleDocumentVerificationStatus.Verified or VehicleDocumentVerificationStatus.ManualReview;
+        if (resubmittedFromRejected)
+        {
+            vehicle.Status = VehicleStatus.Pending;
+        }
         _repository.Add(document);
         await _repository.SaveChangesAsync(cancellationToken);
 
@@ -719,7 +725,13 @@ public class VehicleService : IVehicleService
             await _repository.SaveChangesAsync(cancellationToken);
         }
 
-        return await GetByIdAsync(vehicle.Id, ownerId, null, cancellationToken);
+        var updatedDetail = await GetByIdAsync(vehicle.Id, ownerId, null, cancellationToken);
+        if (resubmittedFromRejected)
+        {
+            await NotifyModeratorsAsync(updatedDetail, resubmitted: true, cancellationToken);
+        }
+
+        return updatedDetail;
     }
 
     public async Task<VehicleDetailResponse> UpdateAsync(long id, long ownerId, UpdateVehicleRequest request, CancellationToken cancellationToken = default)

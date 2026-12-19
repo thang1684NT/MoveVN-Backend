@@ -60,6 +60,7 @@ public partial class BookingServiceStaffCheckInTests
             new() { ExpectedVersion = 1, Reason = "Sửa số km và ảnh xe" });
         rejected.RequiresRevision.Should().BeTrue();
         rejected.Version.Should().Be(2);
+        rejected.DisplayVersion.Should().Be(1);
         (await db.Bookings.SingleAsync()).Status.Should().Be("DepositPaid");
         await Assert.ThrowsAsync<ValidationException>(() => service.ConfirmCheckInAsync(BookingId, CustomerId));
         using var image = new MemoryStream([1, 2, 3]);
@@ -69,6 +70,10 @@ public partial class BookingServiceStaffCheckInTests
         });
         updated.Id.Should().Be(original.Id);
         updated.Version.Should().Be(3);
+        updated.DisplayVersion.Should().Be(2);
+        updated.PreviousCheckIns.Should().ContainSingle().Which.DisplayVersion.Should().Be(1);
+        var reloaded = (await service.GetInspectionReportsAsync(BookingId, CustomerId, false)).Single();
+        reloaded.DisplayVersion.Should().Be(2);
         updated.RequiresRevision.Should().BeFalse();
         updated.OdometerKm.Should().Be(1400);
         updated.Images.Should().HaveCount(1);
@@ -77,6 +82,8 @@ public partial class BookingServiceStaffCheckInTests
         (await db.InspectionReports.CountAsync()).Should().Be(1);
         await Assert.ThrowsAsync<ValidationException>(() => service.ConfirmCheckInVersionAsync(BookingId, CustomerId, 1));
         (await service.ConfirmCheckInVersionAsync(BookingId, CustomerId, 3)).Status.Should().Be("InProgress");
+        var confirmed = (await service.GetInspectionReportsAsync(BookingId, OwnerId, false)).Single();
+        confirmed.DisplayVersion.Should().Be(2);
     }
 
     [Theory]

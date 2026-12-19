@@ -314,12 +314,17 @@ public class VehicleModerationService : IVehicleModerationService
             throw new AppException(ErrorCode.VALIDATION_ERROR, ["Tài liệu chưa có file ảnh để chạy OCR."]);
         }
 
+        var brand = await _repository.GetVehicleBrandByIdAsync(vehicle.BrandId, cancellationToken);
+        var model = await _repository.GetVehicleModelByIdAsync(vehicle.ModelId, cancellationToken);
+
         try
         {
             return await _registrationVerificationService.VerifyAsync(new VehicleRegistrationVerificationRequest
             {
                 ExpectedVehicleType = vehicle.VehicleType,
                 ExpectedLicensePlate = vehicle.LicensePlate,
+                ExpectedBrand = brand?.Name,
+                ExpectedModel = model?.Name,
                 FileUrl = ReadDocument(document.FileUrl)!,
             }, cancellationToken);
         }

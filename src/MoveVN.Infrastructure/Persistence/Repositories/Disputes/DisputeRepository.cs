@@ -157,6 +157,13 @@ public class DisputeRepository : IDisputeRepository
                 mapped.LateReturnFeeStatus = late is null && mapped.LateReturnHours > 0 ? "MissingPolicy" : mapped.LateReturnHours > 0 ? "Configured" : "OnTime";
                 mapped.Revisions = await _context.Set<InspectionReportRevision>().AsNoTracking()
                     .Where(r => r.InspectionReportId == report.Id).OrderBy(r => r.Version).ToListAsync(cancellationToken);
+                mapped.DisplayVersion = Math.Max(1, mapped.Revisions.Count);
+            }
+            else if (report.Type == "CheckIn")
+            {
+                var checkInRevisionCount = await _context.Set<InspectionReportRevision>().AsNoTracking()
+                    .CountAsync(r => r.InspectionReportId == report.Id, cancellationToken);
+                mapped.DisplayVersion = checkInRevisionCount + 1;
             }
             mappedReports.Add(mapped);
         }

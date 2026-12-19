@@ -72,6 +72,7 @@ public sealed class DisputePdfGenerator : IDisputePdfGenerator
         "DisputeResponseOverdue" => "Quá hạn phản hồi — tự động chuyển Admin",
         "DisputeResultAccepted" => "Chấp nhận phương án",
         "ExternalSettlementConfirmed" => "Xác nhận quyết toán",
+        "DisputeWithdrawn" => "Khách thuê hủy tranh chấp",
         "DisputeAdminClosed" => "Admin đóng hồ sơ",
         "TrafficFineCreated" => "Mở hồ sơ phạt nguội",
         "TrafficFineVerified" => "Xác minh thông báo phạt nguội",

@@ -510,7 +510,9 @@ public sealed class BookingDraftService(AppDbContext db, AssistantDocumentSessio
 
     private async Task ValidateAsync(DraftSlots slots, AssistantConversation conversation, CancellationToken ct)
     {
-        if (slots.StartAt < DateTimeOffset.UtcNow || slots.EndAt < DateTimeOffset.UtcNow || slots.StartAt.HasValue && slots.EndAt <= slots.StartAt)
+        if (slots.StartAt < DateTimeOffset.UtcNow.AddMinutes(RentalAvailabilityRules.TurnaroundMinutes))
+            throw Invalid("Vui lòng chọn giờ nhận cách hiện tại ít nhất 60 phút để chủ xe chuẩn bị xe.");
+        if (slots.EndAt < DateTimeOffset.UtcNow || slots.StartAt.HasValue && slots.EndAt <= slots.StartAt)
             throw Invalid("Ngày nhận phải ở tương lai và ngày trả phải sau ngày nhận.");
         if (slots.PickupMode is not (null or "self_pickup" or "delivery")) throw Invalid("Cách nhận xe không hợp lệ.");
         foreach (var (latitude, longitude) in new[] { (slots.PickupLatitude, slots.PickupLongitude), (slots.ReturnLatitude, slots.ReturnLongitude) })
