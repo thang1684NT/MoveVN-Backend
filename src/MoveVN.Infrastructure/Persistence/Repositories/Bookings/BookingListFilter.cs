@@ -62,13 +62,13 @@ public static class BookingListFilter
 
         if (request.FromDate.HasValue)
         {
-            var fromDate = request.FromDate.Value.ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            var fromDate = VietnamTime.StartOfDayUtc(request.FromDate.Value);
             query = query.Where(b => b.EndDate >= fromDate);
         }
 
         if (request.ToDate.HasValue)
         {
-            var exclusiveEnd = request.ToDate.Value.AddDays(1).ToDateTime(TimeOnly.MinValue, DateTimeKind.Utc);
+            var exclusiveEnd = VietnamTime.StartOfDayUtc(request.ToDate.Value.AddDays(1));
             query = query.Where(b => b.StartDate < exclusiveEnd);
         }
 

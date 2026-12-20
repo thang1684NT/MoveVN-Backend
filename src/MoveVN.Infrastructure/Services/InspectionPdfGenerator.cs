@@ -18,7 +18,7 @@ public sealed class InspectionPdfGenerator : IInspectionPdfGenerator
         "Damage" => "Trầy xước / hư hỏng", _ => "Ảnh bổ sung"
     };
     private static string Money(decimal amount) => amount.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " đ";
-    private static string Date(DateTime value) => (value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime()).AddHours(7).ToString("dd/MM/yyyy HH:mm") + " (GMT+7)";
+    private static string Date(DateTime value) => (value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime()).AddHours(7).ToString("dd/MM/yyyy HH:mm:ss") + " (GMT+7)";
     public byte[] Generate(BookingResponse booking, InspectionReportResponse report, IReadOnlyDictionary<long, byte[]>? images = null)
     {
         QuestPDF.Settings.License = LicenseType.Community;

@@ -1959,7 +1959,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             "customer",
             $"/customer/bookings/{booking.Id}",
             "CheckInReportCreated",
-            cancellationToken);
+            cancellationToken,
+            $"v{report.Version}");
 
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
         var response = MapInspectionReport(report, images, isCustomerConfirmed: false);
@@ -1995,9 +1996,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         ExcessMileageSurchargeCalculator.Calculate(booking, checkIn?.OdometerKm, request.OdometerKm, mileageTerm);
         if (request.ActualReturnAt is null)
             throw new ValidationException(["Cần nhập thời điểm thực tế nhận lại xe."]);
-        var actualReturnAt = RentalAvailabilityRules.InputToUtc(request.ActualReturnAt.Value);
-        if (actualReturnAt < await CheckoutReportService.CheckoutStartAsync(_repo, booking, cancellationToken) || actualReturnAt > now)
-            throw new ValidationException(["Giờ bàn giao phải nằm từ lúc bắt đầu thuê đến hiện tại."]);
+        var actualReturnAt = await CheckoutReportService.NormalizeReturnAtAsync(_repo, booking, request.ActualReturnAt.Value, now, cancellationToken);
         if (request.Images.Count is < 1 or > InspectionPhotoRules.MaxPhotos)
             throw new ValidationException(["Cần từ 1 đến 20 ảnh trả xe."]);
 
@@ -2078,8 +2077,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await new CheckoutReportService(_repo, _walletService).AmendAsync(booking, ownerId, request, innerCt);
             await _repo.SaveChangesAsync(innerCt);
         }, ct);
-        await NotifyUserAsync(booking.CustomerId, booking, "Biên bản trả xe đã được sửa", "Vui lòng kiểm tra giờ bàn giao và phụ phí của phiên bản mới trước khi xác nhận.", "customer", $"/customer/bookings/{bookingId}", "CheckoutAmended", ct);
-        return (await GetInspectionReportsAsync(bookingId, ownerId, false, ct)).Single(r => r.Type == "CheckOut");
+        var amended = (await GetInspectionReportsAsync(bookingId, ownerId, false, ct)).Single(r => r.Type == "CheckOut");
+        await NotifyUserAsync(booking.CustomerId, booking, "Biên bản trả xe đã được sửa", "Vui lòng kiểm tra giờ bàn giao và phụ phí của phiên bản mới trước khi xác nhận.", "customer", $"/customer/bookings/{bookingId}", "CheckoutAmended", ct, $"v{amended.Version}");
+        return amended;
     }
 
     private async Task<decimal> CreatePendingLateReturnSurchargeAsync(
@@ -2177,7 +2177,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await _repo.SaveChangesAsync(innerCt);
         }, ct);
         await NotifyUserAsync(booking.OwnerId, booking, "Khách yêu cầu lập lại biên bản nhận xe",
-            $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckInRevisionRequested", ct);
+            $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckInRevisionRequested", ct, $"v{report.Version}");
         return (await GetInspectionReportsAsync(id, customerId, false, ct)).Single(r => r.Type == report.Type);
     }
 
@@ -2204,7 +2204,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await _repo.AddStatusHistoryAsync(new BookingStatusHistory { BookingId = id, FromStatus = booking.Status, ToStatus = booking.Status, ChangedBy = customerId, Note = "Khách yêu cầu lập lại biên bản trả xe: " + report.RevisionReason }, innerCt);
             await _repo.SaveChangesAsync(innerCt);
         }, ct);
-        await NotifyUserAsync(booking.OwnerId, booking, "Khách yêu cầu lập lại biên bản trả xe", $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckOutRevisionRequested", ct);
+        await NotifyUserAsync(booking.OwnerId, booking, "Khách yêu cầu lập lại biên bản trả xe", $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckOutRevisionRequested", ct, $"v{report.Version}");
         return (await GetInspectionReportsAsync(id, customerId, false, ct)).Single(r => r.Type == report.Type);
     }
 
@@ -2512,7 +2512,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 ownerConfirmation ? "Chủ xe đã xác nhận nhận tiền phụ thu" : "Khách cập nhật thanh toán phụ thu",
                 $"{booking.BookingCode}: " + (ownerConfirmation ? "Đã ghi nhận tiền phụ thu trực tiếp. Xem trạng thái nhận lại xe trong chi tiết chuyến." : "Mở chi tiết chuyến để kiểm tra thanh toán phụ thu."),
                 ownerConfirmation ? "customer" : "owner",
-                ownerConfirmation ? $"/customer/bookings/{id}" : $"/owner/bookings/{id}", "CheckoutPaymentUpdated", ct);
+                ownerConfirmation ? $"/customer/bookings/{id}" : $"/owner/bookings/{id}", "CheckoutPaymentUpdated", ct, $"{request.Action}:{booking.UpdatedAt.Ticks}");
         return await MapAsync(booking, ct);
     }
 
@@ -2676,6 +2676,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var reports = await _repo.GetInspectionReportsAsync(bookingId, cancellationToken);
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
         var fees = await _repo.GetSurchargesAsync(bookingId, cancellationToken);
+        var pickupConfirmedAt = reports.Any(r => r.Type == "CheckOut")
+            ? await CheckoutReportService.ConfirmedPickupAtAsync(_repo, booking, cancellationToken)
+            : null;
 
         var responses = new List<InspectionReportResponse>();
         foreach (var report in reports)
@@ -2686,6 +2689,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             var response = MapInspectionReport(report, images, confirmed);
             if (report.Type == "CheckOut")
             {
+                response.ActualReturnAt = CheckoutReportService.ResolveReturnAt(report.ActualReturnAt, pickupConfirmedAt, report.CreatedAt);
                 response.LateReturnFee = fees.Where(f => f.FeeType == "LateReturn" && f.Status != "Cancelled").Sum(f => f.Amount);
                 var savedTerms = await _repo.GetSurchargeTermsAsync(bookingId, cancellationToken);
                 var lateTerm = savedTerms.FirstOrDefault(t => t.FeeType.Equals("LateReturn", StringComparison.OrdinalIgnoreCase));
@@ -2753,8 +2757,12 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         string roleTarget,
         string targetPath,
         string action,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? deduplicationSuffix = null)
     {
+        var deduplicationKey = string.IsNullOrWhiteSpace(deduplicationSuffix)
+            ? $"booking:{booking.Id}:{action}:{userId}"
+            : $"booking:{booking.Id}:{action}:{deduplicationSuffix}:{userId}";
         await _notificationService.CreateAsync(new CreateNotificationRequest
         {
             UserId = userId,
@@ -2773,7 +2781,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 action
             }),
             Channel = "InApp",
-            DeduplicationKey = $"booking:{booking.Id}:{action}:{userId}"
+            DeduplicationKey = deduplicationKey
         }, cancellationToken);
     }
 
@@ -3051,7 +3059,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             CompletedAt = b.CompletedAt,
             PickupConfirmedAt = pickupConfirmation?.CreatedAt,
             PickupAutomaticallyConfirmed = pickupConfirmation is not null && pickupConfirmation.ChangedBy is null,
-            ActualReturnAt = checkoutReport?.ActualReturnAt,
+            ActualReturnAt = CheckoutReportService.ResolveReturnAt(checkoutReport?.ActualReturnAt, pickupConfirmation?.CreatedAt, checkoutReport?.CreatedAt),
             PickupAddress = b.PickupAddress,
             ReturnAddress = b.ReturnAddress,
             CustomerNote = b.CustomerNote,

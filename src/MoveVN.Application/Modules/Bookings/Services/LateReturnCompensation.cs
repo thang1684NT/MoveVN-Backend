@@ -109,7 +109,7 @@ public static class LateReturnCompensation
             FromStatus = next.Status,
             ToStatus = next.Status,
             ChangedBy = null,
-            Note = $"Bù giờ tự động +{hours:0.#} giờ do chuyến trước trả muộn: EndDate {oldEndDate:dd/MM/yyyy HH:mm} → {next.EndDate:dd/MM/yyyy HH:mm}. " +
+            Note = $"Bù giờ tự động +{hours:0.#} giờ do chuyến trước trả muộn: EndDate {MoveVN.Application.Common.VietnamTime.ToVietnam(oldEndDate):dd/MM/yyyy HH:mm:ss} → {MoveVN.Application.Common.VietnamTime.ToVietnam(next.EndDate):dd/MM/yyyy HH:mm:ss}. " +
                    $"Giá trị bù {amount:N0}đ lấy từ phí trả muộn của chuyến trước ({lateFee:N0}đ).",
             CreatedAt = DateTime.UtcNow,
         }, ct);

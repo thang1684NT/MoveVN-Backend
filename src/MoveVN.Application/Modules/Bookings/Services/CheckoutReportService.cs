@@ -111,23 +111,59 @@ public class CheckoutReportService(IBookingRepository repo, IBookingWalletServic
             throw new ValidationException(["Cần mô tả hư hỏng khi biên bản có ghi nhận hư hỏng."]);
     }
 
-    public static async Task<DateTime> CheckoutStartAsync(IBookingRepository repository, Booking booking, CancellationToken ct)
+    public static async Task<DateTime?> ConfirmedPickupAtAsync(IBookingRepository repository, Booking booking, CancellationToken ct)
     {
-        // A confirmed early pickup starts the trip before its scheduled start.
         var history = await repository.GetStatusHistoryAsync(booking.Id, ct);
-        var first = history.Where(h => h.ToStatus == "InProgress")
-            .Select(h => h.CreatedAt).Append(booking.StartDate).Min();
-        // Inputs capture minutes; accept the minute of confirmed handover.
-        return first.AddTicks(-(first.Ticks % TimeSpan.TicksPerMinute));
+        return history.Where(h => h.ToStatus == "InProgress")
+            .Select(h => (DateTime?)h.CreatedAt)
+            .Min();
     }
 
-    private async Task<DateTime> ValidateReturnAtAsync(Booking booking, DateTime value, CancellationToken ct)
+    public static async Task<DateTime> RentalStartUtcAsync(IBookingRepository repository, Booking booking, CancellationToken ct)
+        => await ConfirmedPickupAtAsync(repository, booking, ct) ?? booking.StartDate;
+
+    public static DateTime TruncateToMinute(DateTime value)
+        => value.AddTicks(-(value.Ticks % TimeSpan.TicksPerMinute));
+
+    public static async Task<DateTime> CheckoutStartAsync(IBookingRepository repository, Booking booking, CancellationToken ct)
     {
+        // Use confirmed pickup time once InProgress; fallback to scheduled start before handover.
+        var start = await RentalStartUtcAsync(repository, booking, ct);
+        // Inputs capture minutes; accept the minute of confirmed handover.
+        return TruncateToMinute(start);
+    }
+
+    public static async Task<DateTime> NormalizeReturnAtAsync(IBookingRepository repository, Booking booking, DateTime value, DateTime? nowUtc, CancellationToken ct)
+    {
+        var now = nowUtc ?? DateTime.UtcNow;
         var at = RentalAvailabilityRules.InputToUtc(value);
-        if (at < await CheckoutStartAsync(repo, booking, ct) || at > DateTime.UtcNow)
+        var rentalStart = await RentalStartUtcAsync(repository, booking, ct);
+        var minAllowed = TruncateToMinute(rentalStart);
+        if (at < minAllowed || at > now)
             throw new ValidationException(["Giờ bàn giao phải nằm từ lúc bắt đầu thuê đến hiện tại."]);
+        // Minute-precision input in the current minute keeps server seconds so handover times stay natural.
+        if (at.Second == 0 && at.Millisecond == 0 && TruncateToMinute(at) == TruncateToMinute(now) && now >= rentalStart)
+            at = now;
+        else if (at < rentalStart)
+            at = rentalStart <= now ? rentalStart : now;
         return at;
     }
+
+    public static DateTime? ResolveReturnAt(DateTime? actualReturnAt, DateTime? pickupConfirmedAt, DateTime? checkOutCreatedAt)
+    {
+        if (!actualReturnAt.HasValue || !pickupConfirmedAt.HasValue) return actualReturnAt;
+        if (actualReturnAt.Value >= pickupConfirmedAt.Value) return actualReturnAt;
+        // Legacy fast-checkout records could save minute-truncated ActualReturnAt earlier than PickupConfirmedAt;
+        // recover the real submission timestamp (CheckOut.CreatedAt) when submitted shortly after pickup.
+        if (checkOutCreatedAt.HasValue
+            && checkOutCreatedAt.Value >= pickupConfirmedAt.Value
+            && (checkOutCreatedAt.Value - pickupConfirmedAt.Value) <= TimeSpan.FromMinutes(10))
+            return checkOutCreatedAt.Value;
+        return pickupConfirmedAt.Value;
+    }
+
+    private Task<DateTime> ValidateReturnAtAsync(Booking booking, DateTime value, CancellationToken ct)
+        => NormalizeReturnAtAsync(repo, booking, value, DateTime.UtcNow, ct);
 
     public static InspectionReportRevision Snapshot(InspectionReport report, decimal fee, long actor, string reason, decimal mileageFee = 0m, IEnumerable<BookingSurcharge>? additional = null) => new()
     {
