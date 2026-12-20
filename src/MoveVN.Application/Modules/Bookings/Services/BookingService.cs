@@ -1995,9 +1995,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         ExcessMileageSurchargeCalculator.Calculate(booking, checkIn?.OdometerKm, request.OdometerKm, mileageTerm);
         if (request.ActualReturnAt is null)
             throw new ValidationException(["Cần nhập thời điểm thực tế nhận lại xe."]);
-        var actualReturnAt = RentalAvailabilityRules.InputToUtc(request.ActualReturnAt.Value);
-        if (actualReturnAt < await CheckoutReportService.CheckoutStartAsync(_repo, booking, cancellationToken) || actualReturnAt > now)
-            throw new ValidationException(["Giờ bàn giao phải nằm từ lúc bắt đầu thuê đến hiện tại."]);
+        var actualReturnAt = await CheckoutReportService.NormalizeReturnAtAsync(_repo, booking, request.ActualReturnAt.Value, now, cancellationToken);
         if (request.Images.Count is < 1 or > InspectionPhotoRules.MaxPhotos)
             throw new ValidationException(["Cần từ 1 đến 20 ảnh trả xe."]);
 
@@ -2676,6 +2674,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         var reports = await _repo.GetInspectionReportsAsync(bookingId, cancellationToken);
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
         var fees = await _repo.GetSurchargesAsync(bookingId, cancellationToken);
+        var pickupConfirmedAt = reports.Any(r => r.Type == "CheckOut")
+            ? await CheckoutReportService.ConfirmedPickupAtAsync(_repo, booking, cancellationToken)
+            : null;
 
         var responses = new List<InspectionReportResponse>();
         foreach (var report in reports)
@@ -2686,6 +2687,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             var response = MapInspectionReport(report, images, confirmed);
             if (report.Type == "CheckOut")
             {
+                response.ActualReturnAt = CheckoutReportService.ResolveReturnAt(report.ActualReturnAt, pickupConfirmedAt, report.CreatedAt);
                 response.LateReturnFee = fees.Where(f => f.FeeType == "LateReturn" && f.Status != "Cancelled").Sum(f => f.Amount);
                 var savedTerms = await _repo.GetSurchargeTermsAsync(bookingId, cancellationToken);
                 var lateTerm = savedTerms.FirstOrDefault(t => t.FeeType.Equals("LateReturn", StringComparison.OrdinalIgnoreCase));
@@ -3051,7 +3053,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             CompletedAt = b.CompletedAt,
             PickupConfirmedAt = pickupConfirmation?.CreatedAt,
             PickupAutomaticallyConfirmed = pickupConfirmation is not null && pickupConfirmation.ChangedBy is null,
-            ActualReturnAt = checkoutReport?.ActualReturnAt,
+            ActualReturnAt = CheckoutReportService.ResolveReturnAt(checkoutReport?.ActualReturnAt, pickupConfirmation?.CreatedAt, checkoutReport?.CreatedAt),
             PickupAddress = b.PickupAddress,
             ReturnAddress = b.ReturnAddress,
             CustomerNote = b.CustomerNote,

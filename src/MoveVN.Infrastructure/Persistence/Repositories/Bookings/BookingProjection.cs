@@ -158,5 +158,32 @@ public static class BookingProjection
             foreach (var item in items)
                 item.DirectRentalReceivedAmount = direct.Contains(item.Id) ? direct[item.Id].Sum(r => r.Amount) : null;
         }
+
+        // Normalize legacy bookings where minute-truncated ActualReturnAt was saved earlier than PickupConfirmedAt.
+        var invertedIds = items
+            .Where(i => i.PickupConfirmedAt.HasValue && i.ActualReturnAt.HasValue && i.ActualReturnAt.Value < i.PickupConfirmedAt.Value)
+            .Select(i => i.Id)
+            .ToArray();
+        if (invertedIds.Length > 0)
+        {
+            var checkOutCreatedByBooking = await context.InspectionReports.AsNoTracking()
+                .Where(r => invertedIds.Contains(r.BookingId) && r.Type == "CheckOut")
+                .GroupBy(r => r.BookingId)
+                .Select(g => new
+                {
+                    BookingId = g.Key,
+                    CreatedAt = g.OrderByDescending(r => r.CreatedAt).ThenByDescending(r => r.Id).Select(r => (DateTime?)r.CreatedAt).FirstOrDefault(),
+                })
+                .ToDictionaryAsync(x => x.BookingId, x => x.CreatedAt, cancellationToken);
+            foreach (var item in items)
+            {
+                if (item.PickupConfirmedAt.HasValue && item.ActualReturnAt.HasValue && item.ActualReturnAt.Value < item.PickupConfirmedAt.Value)
+                {
+                    checkOutCreatedByBooking.TryGetValue(item.Id, out var checkOutCreatedAt);
+                    item.ActualReturnAt = MoveVN.Application.Modules.Bookings.Services.CheckoutReportService.ResolveReturnAt(
+                        item.ActualReturnAt, item.PickupConfirmedAt, checkOutCreatedAt);
+                }
+            }
+        }
     }
 }

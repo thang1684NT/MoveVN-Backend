@@ -16,7 +16,7 @@ public sealed class DisputePdfGenerator : IDisputePdfGenerator
     private const string Rule = "#999999";
 
     private static string Money(decimal? amount) => amount.HasValue ? amount.Value.ToString("N0", Locale) + " đ" : "Chưa ghi nhận";
-    private static string Date(DateTime value) => (value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime()).AddHours(7).ToString("dd/MM/yyyy HH:mm", Locale) + " (GMT+7)";
+    private static string Date(DateTime value) => (value.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(value, DateTimeKind.Utc) : value.ToUniversalTime()).AddHours(7).ToString("dd/MM/yyyy HH:mm:ss", Locale) + " (GMT+7)";
 
     private static string Status(string value) => value switch
     {
