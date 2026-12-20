@@ -18,10 +18,15 @@ public class TrafficFineActionRequest
 {
     public int ExpectedVersion { get; set; }
     public string Note { get; set; } = string.Empty;
+    public bool? ContactAuthoritiesIfUnresolved { get; set; }
 }
 public class RespondTrafficFineRequest : TrafficFineActionRequest
 {
     public bool AcceptResponsibility { get; set; }
+}
+public class RespondTrafficFineRejectionRequest : TrafficFineActionRequest
+{
+    public bool AcceptRejection { get; set; }
 }
 public class SubmitTrafficFinePaymentRequest : TrafficFineActionRequest
 {

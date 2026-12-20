@@ -62,7 +62,9 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         DisputeHandlingRules.EnsureHandler(parent, actor, role);
         await DisputeHandlingRules.EnsureReceivedAsync(parent, actor, role, disputes, ct);
         await DisputeHandlingRules.EnsureEvidenceCompleteAsync(parent, role, disputes, ct);
-        if (fine.Status is not ("Submitted" or "ResponsibilityDisputed")) throw Invalid("Hồ sơ hiện không chờ xác minh trách nhiệm.");
+        var canVerify = fine.Status is "Submitted" or "ResponsibilityDisputed"
+            || (role == "Admin" && fine.Status is "AwaitingOwnerRejectionReview" or "RejectionDisputed");
+        if (!canVerify) throw Invalid("Hồ sơ hiện không chờ xác minh trách nhiệm.");
         var note = Text(request.Note, "kết quả đối chiếu thông báo, lịch thuê và chứng từ", 2000);
         if (note.Length < 10) throw Invalid("Kết quả đối chiếu cần ít nhất 10 ký tự.");
         await RefreshRentalTimesAsync(fine, booking, ct);
@@ -70,6 +72,8 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         await ChangeAsync(fine, parent, actor, role, "TrafficFineVerified", async () => {
             fine.VerifiedBy = actor; fine.VerifiedAt = DateTime.UtcNow; fine.VerificationNote = note;
             fine.Status = "AwaitingCustomerResponse";
+            if (request.ContactAuthoritiesIfUnresolved.HasValue)
+                parent.ContactAuthoritiesIfUnresolved = request.ContactAuthoritiesIfUnresolved.Value;
             if (role == "Staff") parent.AssignedStaffId ??= actor;
             parent.AdminManaged |= role == "Admin";
             parent.Status = "Investigating";
@@ -166,7 +170,21 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         await DisputeHandlingRules.EnsureReceivedAsync(parent, actor, role, disputes, ct);
         await DisputeHandlingRules.EnsureEvidenceCompleteAsync(parent, role, disputes, ct);
         if (fine.Status == "PaymentProofSubmitted") throw Invalid("Cần xử lý chứng từ đang chờ trước khi từ chối hồ sơ.");
+        if (role == "Staff" && fine.Status == "AwaitingOwnerRejectionReview")
+            throw Invalid("Đã gửi đề xuất từ chối; đang chờ chủ xe phản hồi.");
         var reason = Text(request.Note, "lý do từ chối hồ sơ", 2000);
+        if (role == "Staff")
+        {
+            await ChangeAsync(fine, parent, actor, role, "TrafficFineRejectionProposed", () => {
+                fine.Status = "AwaitingOwnerRejectionReview";
+                fine.RejectionReason = reason;
+                parent.Status = "Investigating";
+                return Task.CompletedTask;
+            }, ct);
+            await NotifyAsync(fine, parent, "Đề xuất từ chối hồ sơ phạt nguội",
+                $"Nhân viên đề xuất từ chối hồ sơ với lý do: {reason}. Chủ xe cần xác nhận đồng ý hoặc phản đối để chuyển Admin xem xét.", true, ct);
+            return;
+        }
         await ChangeAsync(fine, parent, actor, role, "TrafficFineCaseRejected", async () => {
             fine.Status = "Rejected"; fine.RejectionReason = reason;
             await CloseAsync(fine, parent, actor, reason, ct);
@@ -174,12 +192,54 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         await NotifyAsync(fine, parent, "Hồ sơ phạt nguội bị từ chối", $"Lý do: {reason}. Đây là kết quả hồ sơ trên MoveVN, không phải hủy thông báo phạt của cơ quan thông báo.", true, ct);
     }
 
+    public async Task RespondRejectionAsync(long id, long actor, RespondTrafficFineRejectionRequest request, CancellationToken ct)
+    {
+        var (fine, parent, booking) = await LoadAsync(id, request.ExpectedVersion, ct);
+        if (actor != booking.OwnerId) throw new AppException(ErrorCode.FORBIDDEN);
+        if (fine.Status != "AwaitingOwnerRejectionReview") throw Invalid("Hồ sơ hiện không chờ chủ xe phản hồi kết quả từ chối.");
+        if (request.AcceptRejection)
+        {
+            var reason = string.IsNullOrWhiteSpace(fine.RejectionReason)
+                ? "Chủ xe đồng ý từ chối hồ sơ phạt nguội."
+                : fine.RejectionReason;
+            await ChangeAsync(fine, parent, actor, "Owner", "TrafficFineRejectionAccepted", async () => {
+                fine.Status = "Rejected";
+                await CloseAsync(fine, parent, actor, reason, ct);
+            }, ct);
+            await NotifyAsync(fine, parent, "Chủ xe đồng ý từ chối hồ sơ phạt nguội",
+                $"Lý do: {reason}. Hồ sơ đã kết thúc trên MoveVN.", true, ct);
+            return;
+        }
+        var objection = Text(request.Note, "lý do phản đối kết quả từ chối", 2000);
+        await ChangeAsync(fine, parent, actor, "Owner", "TrafficFineRejectionDisputed", () => {
+            fine.Status = "RejectionDisputed";
+            parent.Status = "Escalated";
+            parent.AdminManaged = true;
+            parent.EscalatedBy = actor;
+            parent.EscalatedAt = DateTime.UtcNow;
+            return Task.CompletedTask;
+        }, ct);
+        await NotifyAsync(fine, parent, "Chủ xe phản đối kết quả từ chối phạt nguội",
+            $"Lý do phản đối: {objection}. Hồ sơ đã được chuyển lên Admin xem xét và quyết định cuối cùng.", true, ct);
+    }
+
+    public async Task<TrafficFineCase> PrepareAdminCloseAsync(long disputeId, CancellationToken ct)
+    {
+        var fine = await fines.GetByDisputeIdAsync(disputeId, ct)
+            ?? throw Invalid("Hồ sơ cũ chưa có thông tin phạt nguội cấu trúc. Cần lập hồ sơ mới với đầy đủ chứng từ.");
+        if (fine.Status is "Resolved" or "Rejected" or "Closed")
+            throw Invalid("Hồ sơ phạt nguội đã kết thúc.");
+        if (fine.Status == "PaymentProofSubmitted")
+            throw Invalid("Cần xử lý chứng từ thanh toán đang chờ trước khi đóng hồ sơ.");
+        return fine;
+    }
+
     private async Task<(TrafficFineCase Fine, Dispute Parent, Booking Booking)> LoadAsync(long id, int version, CancellationToken ct)
     {
         var parent = await disputes.GetByIdAsync(id, ct) ?? throw new NotFoundException("Không tìm thấy hồ sơ.");
         var fine = await fines.GetByDisputeIdAsync(id, ct) ?? throw Invalid("Hồ sơ cũ chưa có thông tin phạt nguội cấu trúc. Cần lập hồ sơ mới với đầy đủ chứng từ.");
         if (version <= 0 || fine.Version != version) throw Invalid("Hồ sơ đã thay đổi, vui lòng tải lại trước khi thao tác.");
-        if (parent.Status == "Resolved" || fine.Status is "Resolved" or "Rejected") throw Invalid("Hồ sơ đã kết thúc.");
+        if (parent.Status == "Resolved" || fine.Status is "Resolved" or "Rejected" or "Closed") throw Invalid("Hồ sơ đã kết thúc.");
         var booking = await disputes.GetBookingByIdAsync(parent.BookingId, ct) ?? throw new NotFoundException("Không tìm thấy booking.");
         return (fine, parent, booking);
     }
@@ -209,7 +269,6 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         var now = DateTime.UtcNow;
         fine.ResolvedAt = now;
         parent.Status = "Resolved"; parent.Resolution = reason; parent.ResolvedAt = now; parent.ClosedAt = now; parent.ClosedBy = actor;
-        if (fine.Status == "Rejected") parent.AdminCloseReason = reason;
         if (parent.ReportId.HasValue) {
             var report = await disputes.GetReportByIdAsync(parent.ReportId.Value, ct);
             if (report is not null) { report.Status = "Closed"; disputes.UpdateReport(report); }

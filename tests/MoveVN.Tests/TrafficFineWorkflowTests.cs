@@ -299,7 +299,9 @@ public class TrafficFineWorkflowTests
         var d = await x.Create(n); var f = await x.Case(d.Id); f.MatchesRentalPeriod.Should().BeFalse();
         await FluentActions.Invoking(() => x.Verify(d.Id, f.Version)).Should().ThrowAsync<ValidationException>();
         await x.Fine.RejectAsync(d.Id, 9, "Staff", new() { ExpectedVersion = f.Version, Note = "Vi phạm xảy ra sau giờ trả xe thực tế; sai người thuê." }, default);
-        f.Status.Should().Be("Rejected"); f.PaymentProofs.Should().BeEmpty(); f.RejectionReason.Should().NotBeNullOrEmpty();
+        f.Status.Should().Be("AwaitingOwnerRejectionReview"); f.PaymentProofs.Should().BeEmpty(); f.RejectionReason.Should().NotBeNullOrEmpty();
+        await x.Fine.RespondRejectionAsync(d.Id, 8, new() { ExpectedVersion = f.Version, AcceptRejection = true }, default);
+        f.Status.Should().Be("Rejected");
     }
 
     [Fact]
@@ -333,8 +335,97 @@ public class TrafficFineWorkflowTests
         var f = await x.Case(d.Id); await x.Verify(d.Id, f.Version); x.Notifications.Requests.Clear();
         await x.Fine.SendRemindersAsync(default); var keys = x.Notifications.Requests.Select(n => n.DeduplicationKey).ToList(); keys.Should().HaveCount(2);
         x.Notifications.Requests.Clear(); await x.Fine.SendRemindersAsync(default); x.Notifications.Requests.Select(n => n.DeduplicationKey).Should().Equal(keys);
-        await x.Fine.RejectAsync(d.Id, 9, "Staff", new() { ExpectedVersion = f.Version, Note = "Thông báo không hợp lệ sau khi kiểm tra chứng từ." }, default);
+        await x.Disputes.MarkInvestigatingAsync(d.Id, 99, "Admin");
+        await x.Fine.RejectAsync(d.Id, 99, "Admin", new() { ExpectedVersion = f.Version, Note = "Thông báo không hợp lệ sau khi kiểm tra chứng từ." }, default);
         x.Notifications.Requests.Clear(); await x.Fine.SendRemindersAsync(default); x.Notifications.Requests.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task AdminVerify_CanFlagContactAuthorities_AndAdminClose_ClosesTrafficFineWithoutLoop()
+    {
+        using var x = new Fixture();
+        var d = await x.Create();
+        var f = await x.Case(d.Id);
+        await x.Disputes.MarkInvestigatingAsync(d.Id, 99, "Admin");
+        await x.Fine.VerifyAsync(d.Id, 99, "Admin", new()
+        {
+            ExpectedVersion = f.Version,
+            Note = "Đã đối chiếu biên bản, biển số và thời gian thuê khớp hoàn toàn.",
+            ContactAuthoritiesIfUnresolved = true,
+        }, default);
+
+        var afterVerify = await x.Disputes.GetByIdAsync(d.Id, 99, true);
+        afterVerify.ContactAuthoritiesIfUnresolved.Should().BeTrue();
+        afterVerify.TrafficFine!.Status.Should().Be("AwaitingCustomerResponse");
+
+        await x.Fine.RespondAsync(d.Id, 40, new() { ExpectedVersion = f.Version, AcceptResponsibility = false, Note = "Khách không đồng ý nộp phạt." }, default);
+        f.Status.Should().Be("ResponsibilityDisputed");
+
+        var closed = await x.Disputes.AdminCloseAsync(d.Id, 99, new()
+        {
+            Reason = "Khách không hợp tác sau xác minh; đóng hồ sơ để chuyển cơ quan chức năng.",
+            UpdatedAt = (await x.Db.Disputes.SingleAsync()).UpdatedAt,
+        });
+
+        closed.Status.Should().Be("Resolved");
+        closed.AdminCloseReason.Should().Contain("chuyển cơ quan chức năng");
+        closed.ContactAuthoritiesIfUnresolved.Should().BeTrue();
+        closed.TrafficFine!.Status.Should().Be("Closed");
+
+        x.Notifications.Requests.Clear();
+        await x.Fine.SendRemindersAsync(default);
+        x.Notifications.Requests.Should().BeEmpty();
+
+        await FluentActions.Invoking(() => x.Fine.VerifyAsync(d.Id, 99, "Admin", new()
+        {
+            ExpectedVersion = closed.TrafficFine.Version,
+            Note = "Thử xác minh lại sau khi đã đóng.",
+        }, default)).Should().ThrowAsync<ValidationException>();
+    }
+
+    [Fact]
+    public async Task AdminClose_RejectsTrafficFineWithPendingPaymentProof_AndRejectDoesNotSetAdminCloseReason()
+    {
+        using var x = new Fixture();
+        var f = await x.AwaitPayment();
+        await x.Submit(f);
+        await x.Disputes.MarkInvestigatingAsync(f.DisputeId, 99, "Admin");
+        await FluentActions.Invoking(() => x.Disputes.AdminCloseAsync(f.DisputeId, 99, new()
+        {
+            Reason = "Đóng khi đang có chứng từ chờ duyệt.",
+        })).Should().ThrowAsync<ValidationException>();
+
+        using var y = new Fixture();
+        var d2 = await y.Create();
+        var f2 = await y.Case(d2.Id);
+        await y.Disputes.MarkInvestigatingAsync(d2.Id, 99, "Admin");
+        await y.Fine.RejectAsync(d2.Id, 99, "Admin", new() { ExpectedVersion = f2.Version, Note = "Biên bản sai biển số xe." }, default);
+        var rejected = await y.Db.Disputes.SingleAsync();
+        rejected.AdminCloseReason.Should().BeNull();
+        f2.Status.Should().Be("Rejected");
+        f2.RejectionReason.Should().Be("Biên bản sai biển số xe.");
+    }
+
+    [Fact]
+    public async Task StaffReject_AllowsOwnerToAppealToAdmin_AndAdminMakesFinalDecision()
+    {
+        using var x = new Fixture();
+        var d = await x.Create();
+        var f = await x.Case(d.Id);
+        await x.Disputes.MarkInvestigatingAsync(d.Id, 9, "Staff");
+        await x.Fine.RejectAsync(d.Id, 9, "Staff", new() { ExpectedVersion = f.Version, Note = "Không đủ chứng cứ bàn giao." }, default);
+        f.Status.Should().Be("AwaitingOwnerRejectionReview");
+        (await x.Db.Disputes.SingleAsync()).Status.Should().Be("Investigating");
+
+        await x.Fine.RespondRejectionAsync(d.Id, 8, new() { ExpectedVersion = f.Version, AcceptRejection = false, Note = "Có ảnh bàn giao rõ ràng khớp giờ vi phạm." }, default);
+        f.Status.Should().Be("RejectionDisputed");
+        var escalated = await x.Db.Disputes.SingleAsync();
+        escalated.Status.Should().Be("Escalated");
+        escalated.AdminManaged.Should().BeTrue();
+
+        await x.Disputes.MarkInvestigatingAsync(d.Id, 99, "Admin");
+        await x.Fine.VerifyAsync(d.Id, 99, "Admin", new() { ExpectedVersion = f.Version, Note = "Admin đối chiếu lại khớp giờ thuê, yêu cầu khách phản hồi.", ContactAuthoritiesIfUnresolved = true }, default);
+        f.Status.Should().Be("AwaitingCustomerResponse");
     }
 
     [Fact]

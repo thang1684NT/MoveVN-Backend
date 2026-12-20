@@ -37,8 +37,11 @@ public sealed class DisputePdfGenerator : IDisputePdfGenerator
         "ResponsibilityDisputed" => "Khách khiếu nại trách nhiệm",
         "AwaitingPayment" => "Chờ khách nộp phạt",
         "PaymentProofSubmitted" => "Khách đã nộp chứng từ",
+        "AwaitingOwnerRejectionReview" => "Chờ chủ xe phản hồi đề xuất từ chối",
+        "RejectionDisputed" => "Chủ xe phản đối từ chối (chuyển Admin)",
         "Resolved" => "Đã hoàn tất phạt nguội",
         "Rejected" => "Đã từ chối hồ sơ",
+        "Closed" => "Đã đóng hồ sơ (chuyển cơ quan chức năng)",
         _ => value
     };
 
@@ -82,6 +85,10 @@ public sealed class DisputePdfGenerator : IDisputePdfGenerator
         "TrafficFinePaymentVerified" => "Duyệt chứng từ thanh toán phạt nguội",
         "TrafficFinePaymentRejected" => "Từ chối chứng từ thanh toán phạt nguội",
         "TrafficFineRejected" => "Từ chối hồ sơ phạt nguội",
+        "TrafficFineCaseRejected" => "Từ chối hồ sơ phạt nguội",
+        "TrafficFineRejectionProposed" => "Nhân viên đề xuất từ chối hồ sơ phạt nguội",
+        "TrafficFineRejectionAccepted" => "Chủ xe đồng ý từ chối hồ sơ phạt nguội",
+        "TrafficFineRejectionDisputed" => "Chủ xe phản đối kết quả từ chối (chuyển Admin)",
         _ => value
     };
 
@@ -231,6 +238,14 @@ public sealed class DisputePdfGenerator : IDisputePdfGenerator
                             });
                             RenderImagesOrLinks(proof.EvidenceUrls, $"Ảnh chứng từ {proof.TransactionReference}");
                         }
+                    }
+                    if (dispute.ContactAuthoritiesIfUnresolved)
+                    {
+                        column.Item().Border(0.8f).BorderColor(Ink).Padding(8).Column(warn =>
+                        {
+                            warn.Item().Text("Lưu ý xử lý với cơ quan chức năng:").SemiBold();
+                            warn.Item().Text("Trường hợp hai bên không đạt thỏa thuận hoặc không thực hiện nghĩa vụ, hệ thống MoveVN hỗ trợ đóng gói đầy đủ hồ sơ liên quan (hợp đồng điện tử, biên bản nhận–trả xe, hình ảnh bằng chứng và lịch sử đối soát) để gửi lên cơ quan chức năng có thẩm quyền xử lý theo quy định pháp luật.").FontSize(9);
+                        });
                     }
                 }
                 else

@@ -414,6 +414,14 @@ public class DisputesController : BaseApiController
     }
 
     [Authorize(Roles = "Customer,Owner")]
+    [HttpPut("{id:long}/traffic-fine/respond-rejection")]
+    public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> RespondTrafficFineRejection(long id, RespondTrafficFineRejectionRequest request, CancellationToken ct)
+    {
+        await _trafficFines.RespondRejectionAsync(id, CurrentUserId(), request, ct);
+        return Success(await _disputeService.GetByIdAsync(id, CurrentUserId(), false, ct));
+    }
+
+    [Authorize(Roles = "Customer,Owner")]
     [HttpPut("{id:long}/traffic-fine/confirm-owner-receipt")]
     public async Task<ActionResult<ApiResponse<DisputeDetailResponse>>> ConfirmTrafficFineOwnerReceipt(long id, TrafficFineActionRequest request, CancellationToken ct)
     {
