@@ -1959,7 +1959,8 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             "customer",
             $"/customer/bookings/{booking.Id}",
             "CheckInReportCreated",
-            cancellationToken);
+            cancellationToken,
+            $"v{report.Version}");
 
         var images = await _repo.GetCheckInOutImagesAsync(bookingId, cancellationToken);
         var response = MapInspectionReport(report, images, isCustomerConfirmed: false);
@@ -2076,8 +2077,9 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await new CheckoutReportService(_repo, _walletService).AmendAsync(booking, ownerId, request, innerCt);
             await _repo.SaveChangesAsync(innerCt);
         }, ct);
-        await NotifyUserAsync(booking.CustomerId, booking, "Biên bản trả xe đã được sửa", "Vui lòng kiểm tra giờ bàn giao và phụ phí của phiên bản mới trước khi xác nhận.", "customer", $"/customer/bookings/{bookingId}", "CheckoutAmended", ct);
-        return (await GetInspectionReportsAsync(bookingId, ownerId, false, ct)).Single(r => r.Type == "CheckOut");
+        var amended = (await GetInspectionReportsAsync(bookingId, ownerId, false, ct)).Single(r => r.Type == "CheckOut");
+        await NotifyUserAsync(booking.CustomerId, booking, "Biên bản trả xe đã được sửa", "Vui lòng kiểm tra giờ bàn giao và phụ phí của phiên bản mới trước khi xác nhận.", "customer", $"/customer/bookings/{bookingId}", "CheckoutAmended", ct, $"v{amended.Version}");
+        return amended;
     }
 
     private async Task<decimal> CreatePendingLateReturnSurchargeAsync(
@@ -2175,7 +2177,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await _repo.SaveChangesAsync(innerCt);
         }, ct);
         await NotifyUserAsync(booking.OwnerId, booking, "Khách yêu cầu lập lại biên bản nhận xe",
-            $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckInRevisionRequested", ct);
+            $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckInRevisionRequested", ct, $"v{report.Version}");
         return (await GetInspectionReportsAsync(id, customerId, false, ct)).Single(r => r.Type == report.Type);
     }
 
@@ -2202,7 +2204,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
             await _repo.AddStatusHistoryAsync(new BookingStatusHistory { BookingId = id, FromStatus = booking.Status, ToStatus = booking.Status, ChangedBy = customerId, Note = "Khách yêu cầu lập lại biên bản trả xe: " + report.RevisionReason }, innerCt);
             await _repo.SaveChangesAsync(innerCt);
         }, ct);
-        await NotifyUserAsync(booking.OwnerId, booking, "Khách yêu cầu lập lại biên bản trả xe", $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckOutRevisionRequested", ct);
+        await NotifyUserAsync(booking.OwnerId, booking, "Khách yêu cầu lập lại biên bản trả xe", $"{booking.BookingCode}: {report.RevisionReason}", "owner", $"/owner/bookings/{id}", "CheckOutRevisionRequested", ct, $"v{report.Version}");
         return (await GetInspectionReportsAsync(id, customerId, false, ct)).Single(r => r.Type == report.Type);
     }
 
@@ -2510,7 +2512,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 ownerConfirmation ? "Chủ xe đã xác nhận nhận tiền phụ thu" : "Khách cập nhật thanh toán phụ thu",
                 $"{booking.BookingCode}: " + (ownerConfirmation ? "Đã ghi nhận tiền phụ thu trực tiếp. Xem trạng thái nhận lại xe trong chi tiết chuyến." : "Mở chi tiết chuyến để kiểm tra thanh toán phụ thu."),
                 ownerConfirmation ? "customer" : "owner",
-                ownerConfirmation ? $"/customer/bookings/{id}" : $"/owner/bookings/{id}", "CheckoutPaymentUpdated", ct);
+                ownerConfirmation ? $"/customer/bookings/{id}" : $"/owner/bookings/{id}", "CheckoutPaymentUpdated", ct, $"{request.Action}:{booking.UpdatedAt.Ticks}");
         return await MapAsync(booking, ct);
     }
 
@@ -2755,8 +2757,12 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
         string roleTarget,
         string targetPath,
         string action,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        string? deduplicationSuffix = null)
     {
+        var deduplicationKey = string.IsNullOrWhiteSpace(deduplicationSuffix)
+            ? $"booking:{booking.Id}:{action}:{userId}"
+            : $"booking:{booking.Id}:{action}:{deduplicationSuffix}:{userId}";
         await _notificationService.CreateAsync(new CreateNotificationRequest
         {
             UserId = userId,
@@ -2775,7 +2781,7 @@ public async Task<BookingResponse> RejectAsync(long bookingId, long ownerId, Rej
                 action
             }),
             Channel = "InApp",
-            DeduplicationKey = $"booking:{booking.Id}:{action}:{userId}"
+            DeduplicationKey = deduplicationKey
         }, cancellationToken);
     }
 
