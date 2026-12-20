@@ -549,11 +549,19 @@ public class DisputeService : IDisputeService
     public async Task<DisputeDetailResponse> AdminCloseAsync(long id, long adminId, AdminCloseDisputeRequest request, CancellationToken cancellationToken = default)
     {
         var dispute = await GetMutableOrThrowAsync(id, cancellationToken);
-        await EnsureNotTrafficFineAsync(dispute, cancellationToken);
         DisputeHandlingRules.EnsureHandler(dispute, adminId, "Admin");
         await DisputeHandlingRules.EnsureReceivedAsync(dispute, adminId, "Admin", _repository, cancellationToken);
         EnsureFresh(dispute, request.UpdatedAt);
         EnsureNotResolved(dispute);
+
+        var report = dispute.ReportId.HasValue ? await _repository.GetReportByIdAsync(dispute.ReportId.Value, cancellationToken) : null;
+        var isTrafficFine = dispute.IsTrafficFine || report?.ReportType == "TrafficFine";
+        TrafficFineCase? trafficFine = null;
+        if (isTrafficFine)
+        {
+            trafficFine = await (_trafficFines ?? throw new ValidationException(["Chưa cấu hình xử lý phạt nguội."]))
+                .PrepareAdminCloseAsync(dispute.Id, cancellationToken);
+        }
 
         var reason = RequireText(request.Reason, "Vui lòng nhập lý do đóng hồ sơ.");
         var oldStatus = dispute.Status;
@@ -561,6 +569,14 @@ public class DisputeService : IDisputeService
         {
             var now = DateTime.UtcNow;
             CloseDispute(dispute, adminId, reason, now);
+            if (trafficFine is not null)
+            {
+                trafficFine.Status = "Closed";
+                trafficFine.ResolvedAt = now;
+                trafficFine.UpdatedAt = now;
+                dispute.Resolution = reason;
+                dispute.IsTrafficFine = true;
+            }
             await CloseReportIfResolvedAsync(dispute, ct);
             _repository.Update(dispute);
             await _repository.SaveChangesAsync(ct);

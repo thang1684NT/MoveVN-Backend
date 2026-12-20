@@ -17,7 +17,6 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
     public byte[] GeneratePdf(ContractContentDto content)
     {
         QuestPDF.Settings.License = LicenseType.Community;
-        QuestPDF.Settings.UseSystemFonts = true; // the approved Word template uses Calibri
 
         var snapshot = content.Data ?? new ContractSnapshot();
         var document = Document.Create(root => root.Page(page =>
@@ -27,7 +26,7 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
             page.MarginBottom(56.7f);
             page.MarginLeft(70.85f);
             page.MarginRight(56.7f);
-            page.DefaultTextStyle(style => style.FontFamily("Calibri").FontSize(11).LineHeight(1.35f));
+            page.DefaultTextStyle(style => style.FontFamily("Lato").FontSize(11).LineHeight(1.35f));
 
             page.Content().Column(column =>
             {
