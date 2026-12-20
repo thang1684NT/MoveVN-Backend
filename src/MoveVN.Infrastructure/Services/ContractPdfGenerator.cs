@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Reflection;
+using MoveVN.Application.Common;
 using MoveVN.Application.Modules.Contracts.DTOs;
 using MoveVN.Application.Modules.Contracts.Interfaces;
 using QuestPDF.Fluent;
@@ -223,8 +224,8 @@ public sealed class ContractPdfGenerator : IContractPdfGenerator
     private static void SurchargeRow(TableDescriptor table, string name, string description) { table.Cell().Element(Cell).Text(name); table.Cell().Element(Cell).Text(description); }
     private static void SignatureCell(IContainer cell, string title, string? fullName, string status, DateTime? signedAt) => cell.Padding(8).Column(column => { column.Item().AlignCenter().Text(title).Bold(); column.Item().AlignCenter().Text(status == "Signed" ? "(Đã ký điện tử)" : "(Chưa ký)"); column.Item().PaddingTop(10).Text($"Họ tên: {fullName.OrDash()}"); column.Item().Text($"Thời gian ký: {(signedAt.HasValue ? DateTimeText(signedAt.Value) : "-")}"); column.Item().Text(text => { text.Span("Trạng thái: "); if (status == "Signed") text.Span("ĐÃ KÝ").Bold().FontColor("#047857"); else text.Span("CHƯA KÝ"); }); });
     private static string Money(decimal value) => value.ToString("N0", CultureInfo.GetCultureInfo("vi-VN")) + " VNĐ";
-    private static string Date(DateTime value) => value.ToString("dd/MM/yyyy", CultureInfo.InvariantCulture);
-    private static string DateTimeText(DateTime value) => value.ToString("HH:mm, dd/MM/yyyy", CultureInfo.InvariantCulture);
+    private static string Date(DateTime value) => VietnamTime.FormatDate(value);
+    private static string DateTimeText(DateTime value) => VietnamTime.FormatDateTime(value);
 }
 
 internal static class ContractPdfStringExtensions

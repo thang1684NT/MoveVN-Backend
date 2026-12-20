@@ -189,10 +189,19 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         var pickup = await fines.GetConfirmedPickupAtAsync(booking.Id, ct);
         var checkIn = await disputes.GetInspectionReportAsync(booking.Id, "CheckIn", ct);
         var checkOut = await disputes.GetInspectionReportAsync(booking.Id, "CheckOut", ct);
-        fine.RentalStartAt = pickup ?? checkIn?.CreatedAt ?? booking.StartDate;
-        fine.RentalEndAt = checkOut?.ActualReturnAt ?? (booking.Status is "InProgress" or "Returning" ? DateTime.UtcNow : booking.EndDate);
+        var rentalStart = pickup ?? checkIn?.CreatedAt ?? booking.StartDate;
+        var resolvedReturn = MoveVN.Application.Modules.Bookings.Services.CheckoutReportService.ResolveReturnAt(
+            checkOut?.ActualReturnAt, pickup, checkOut?.CreatedAt);
+        var rentalEnd = resolvedReturn ?? (booking.Status is "InProgress" or "Returning" ? DateTime.UtcNow : booking.EndDate);
+        if (rentalEnd < rentalStart) rentalEnd = rentalStart;
+        fine.RentalStartAt = rentalStart;
+        fine.RentalEndAt = rentalEnd;
         fine.HasConfirmedRentalTimes = pickup.HasValue && checkOut?.ActualReturnAt is not null;
-        fine.MatchesRentalPeriod = fine.ViolationAt >= fine.RentalStartAt && fine.ViolationAt <= fine.RentalEndAt;
+        var periodStart = rentalStart.AddTicks(-(rentalStart.Ticks % TimeSpan.TicksPerMinute));
+        var periodEnd = rentalEnd.Ticks % TimeSpan.TicksPerMinute == 0
+            ? rentalEnd
+            : rentalEnd.AddTicks(TimeSpan.TicksPerMinute - (rentalEnd.Ticks % TimeSpan.TicksPerMinute));
+        fine.MatchesRentalPeriod = fine.ViolationAt >= periodStart && fine.ViolationAt <= periodEnd;
     }
 
     private async Task CloseAsync(TrafficFineCase fine, Dispute parent, long actor, string reason, CancellationToken ct)
@@ -285,7 +294,7 @@ public class TrafficFineService(ITrafficFineRepository fines, IDisputeRepository
         LicensePlate = f.LicensePlate, ViolationAt = f.ViolationAt, DueAt = f.DueAt, Amount = f.Amount,
         PaymentMode = f.PaymentMode, OwnerPaidAt = f.OwnerPaidAt, OwnerPaymentEvidenceUrls = f.OwnerPaymentEvidenceUrls,
         Status = f.Status, IsOverdue = f.VerifiedAt.HasValue && f.DueAt < DateTime.UtcNow && f.Status is "AwaitingCustomerResponse" or "AwaitingPayment" or "ResponsibilityDisputed",
-        RentalStartAt = f.RentalStartAt, RentalEndAt = f.RentalEndAt, HasConfirmedRentalTimes = f.HasConfirmedRentalTimes,
+        RentalStartAt = f.RentalStartAt, RentalEndAt = f.RentalEndAt < f.RentalStartAt ? f.RentalStartAt : f.RentalEndAt, HasConfirmedRentalTimes = f.HasConfirmedRentalTimes,
         MatchesRentalPeriod = f.MatchesRentalPeriod, VerifiedAt = f.VerifiedAt, VerifiedBy = f.VerifiedBy,
         VerificationNote = f.VerificationNote, CustomerRespondedAt = f.CustomerRespondedAt, CustomerResponse = f.CustomerResponse,
         RejectionReason = f.RejectionReason, ResolvedAt = f.ResolvedAt, PaymentProofs = f.PaymentProofs.OrderByDescending(p => p.Id).ToList(),
